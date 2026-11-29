@@ -515,23 +515,34 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
     });
   };
 
-  const focus = useListFocus<HTMLDivElement>(warnings.length <= limit);
+  // Expanded, the list sits above the tabs, outside their scrolling area, so it scrolls on its own and the tabs stay in view.
+  const expanded = limit > WARNINGS_SHOWN;
+  const scroll = useScrollRestoration(store.warningsScroll, expanded);
+  const focus = useListFocus(warnings.length <= limit, scroll.ref);
 
   if (!warnings.length) {
     return null;
   }
 
   return (
-    <div
-      ref={focus.ref}
-      tabIndex={-1}
-      role="group"
-      aria-label="Object warnings"
-      className="flex flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-    >
-      {warnings.slice(0, limit).map((warning, i) => {
-        return <Warning key={i}>{warning}</Warning>;
-      })}
+    <>
+      <div
+        ref={scroll.ref}
+        onScroll={scroll.onScroll}
+        // A scrolling list must be reachable from the keyboard.
+        tabIndex={expanded ? 0 : undefined}
+        role="group"
+        aria-label="Object warnings"
+        className={cn(
+          'flex flex-col',
+          expanded && 'max-h-[40%] min-h-16 overflow-y-auto',
+          'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+        )}
+      >
+        {warnings.slice(0, limit).map((warning, i) => {
+          return <Warning key={i}>{warning}</Warning>;
+        })}
+      </div>
       {warnings.length > limit && (
         <Button
           variant="outline"
@@ -542,10 +553,10 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
             setLimit(limit + 50);
           }}
         >
-          Show more warnings ({warnings.length - limit} remaining)
+          Show more warnings ({(warnings.length - limit).toLocaleString('en-US')} remaining)
         </Button>
       )}
-    </div>
+    </>
   );
 };
 

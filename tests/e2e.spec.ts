@@ -4275,7 +4275,7 @@ test('indexes a page whose /Contents array lists 100,000 references and reaches 
   const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
 
   await expect(inspector.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
-  await expect(inspector.getByRole('button', { name: 'Show more warnings (99995 remaining)' })).toBeVisible();
+  await expect(inspector.getByRole('button', { name: 'Show more warnings (99,995 remaining)' })).toBeVisible();
   await inspector.getByRole('button', { name: 'Show more items (99,001 remaining)' }).click();
   await expect(inspector.getByRole('button', { name: 'Show more items (98,001 remaining)' })).toBeVisible();
   // The real content stream is the last item, one click away.
@@ -4347,11 +4347,11 @@ test('going back restores how far a long array and the warnings were expanded', 
   await expect(inspector.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await expect(inspector.getByRole('button', { name: /Show more items/ })).toHaveCount(0);
   await expect(stream).toBeInViewport();
-  await inspector.getByRole('button', { name: 'Show more warnings (1495 remaining)' }).click();
+  await inspector.getByRole('button', { name: 'Show more warnings (1,495 remaining)' }).click();
   await page.getByRole('button', { exact: true, name: 'Forward' }).click();
   await expect(inspector.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
   await back.click();
-  await expect(inspector.getByRole('button', { name: 'Show more warnings (1445 remaining)' })).toBeVisible();
+  await expect(inspector.getByRole('button', { name: 'Show more warnings (1,445 remaining)' })).toBeVisible();
 });
 test('keeps keyboard focus in a list after its last Show more click', async ({ page }) => {
   const missing = Array.from({ length: 2500 }, (_, index) => {
@@ -4391,6 +4391,49 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await inspector.getByRole('button', { name: 'Show more warnings (2 remaining)' }).focus();
   await page.keyboard.press('Enter');
   await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
+});
+test('keeps the properties in view after showing more warnings', async ({ page }) => {
+  const missing = Array.from({ length: 1500 }, (_, index) => {
+    return `${index + 10} 0 R`;
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${missing}] >>`],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'many-warnings.pdf',
+  });
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+  const warnings = inspector.getByRole('group', { name: 'Object warnings' });
+
+  // Collapsed, the five warnings and the button show in full.
+  await expect(inspector.getByRole('button', { name: 'Show more warnings (1,495 remaining)' })).toBeInViewport();
+  await inspector.getByRole('button', { name: 'Show more warnings (1,495 remaining)' }).click();
+  await expect(warnings.locator('p')).toHaveCount(55);
+  await expect(inspector.getByRole('tab', { name: 'Properties' })).toBeInViewport();
+  await expect(inspector.getByText('/MediaBox', { exact: true })).toBeInViewport();
+  // The warnings scroll on their own, and the button stays below them.
+  await expect(inspector.getByRole('button', { name: 'Show more warnings (1,445 remaining)' })).toBeInViewport();
+  await warnings.evaluate((element) => {
+    element.scrollTop = 600;
+    element.dispatchEvent(new Event('scroll'));
+  });
+  await inspector.getByTitle('Open object 2 0 in the inspector').first().click();
+  await expect(inspector.getByRole('heading', { name: /2 0\s+obj/ })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(inspector.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+  await expect
+    .poll(() => {
+      return warnings.evaluate((element) => {
+        return element.scrollTop;
+      });
+    })
+    .toBe(600);
 });
 test('opens a page whose array passes the item limit and says what was left out', async ({ page }) => {
   const numbers = Array.from({ length: 250_010 }, () => {
