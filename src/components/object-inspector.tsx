@@ -505,7 +505,7 @@ interface ObjectInspectorProps {
 
 const WARNINGS_SHOWN = 5;
 
-/** An object can carry one warning per dangling reference, so a long list opens collapsed. */
+/** An object can carry a thousand dangling-reference warnings, so a long list opens collapsed. */
 const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; warnings: string[] }) => {
   const { store, update } = useListExpansion(expansion);
   const limit = store.warnings ?? WARNINGS_SHOWN;
