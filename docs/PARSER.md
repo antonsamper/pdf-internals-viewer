@@ -24,7 +24,7 @@ A dedicated worker parses the document and indexes every object, reference, reso
 
 - requires LibPDF 0.5.3 exactly and checks the SHA-256 of its bundle;
 - never modifies `node_modules` or the input PDF;
-- finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text, and gets an object's value and its end from one parse in the adapter (the engine's document parser reads the object separately);
+- finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text. The engine's document parser records each uncompressed object's end, identity and raw stream bytes while it loads the object, so an object is parsed once. A record is kept only when the object parsed without a recovery warning, because a recovery parse can read into the next object. Any other object, and one the parser didn't load such as the encryption dictionary, is parsed again strictly for its range, and a parse error leaves it without one;
 - bounds Flate decoding and stubs out two optional cloud-signing imports the read-only adapter never uses;
 - builds parsed arrays and collects recovery warnings without spreading them into call arguments, so a list of hundreds of thousands of items, such as a long `/Contents` array, doesn't overflow the stack in a browser worker.
 

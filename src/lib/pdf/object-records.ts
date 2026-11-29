@@ -1,7 +1,7 @@
 import type { PdfObject, PdfRef as EngineRef, PdfStream } from '@libpdf/core';
 import type { ParsedDocument, XRefEntry } from 'pdf-internals-viewer/inspection';
 
-import { PdfRef, inspectionCompressedLocation, inspectionReadIndirect } from 'pdf-internals-viewer/inspection';
+import { PdfRef, inspectionCompressedLocation, inspectionObjectLocation, inspectionReadIndirect } from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
@@ -118,19 +118,36 @@ const numberObjectValue = (object: PdfObject | null) => {
   return object?.type === 'number' ? object.value : null;
 };
 
+/**
+ * Where the object at an uncompressed xref entry starts and ends, its identity and its raw stream bytes.
+ * The document parser records these when it loads the object. Only an object it didn't load, such as the
+ * encryption dictionary, is parsed again here.
+ */
+const indirectLocation = (index: ObjectIndex, number: number, entry: UncompressedEntry) => {
+  const recorded = inspectionObjectLocation(number, entry.generation);
+
+  if (recorded) {
+    return recorded;
+  }
+
+  const result = inspectionReadIndirect(index.bytes, entry.offset, (ref) => {
+    return numberObjectValue(index.parsed.getObject(ref));
+  });
+
+  return { ...result, rawData: isStream(result.value) ? result.value.data : undefined };
+};
+
 // Also records the stream's original bytes, which raw reads and stream ranges use.
 const fileSource = (index: ObjectIndex, number: number, entry: UncompressedEntry, id: string): SourceLocation | undefined => {
-  const { bytes, parsed } = index;
-  const result = inspectionReadIndirect(bytes, entry.offset, (ref) => {
-    return numberObjectValue(parsed.getObject(ref));
-  });
+  const { bytes } = index;
+  const result = indirectLocation(index, number, entry);
 
   if (result.objNum !== number || result.genNum !== entry.generation) {
     throw new Error('Cross-reference target has a different object identity.');
   }
 
-  if (isStream(result.value)) {
-    index.rawStreams.set(id, result.value.data);
+  if (result.rawData) {
+    index.rawStreams.set(id, result.rawData);
   }
 
   const { end } = result;

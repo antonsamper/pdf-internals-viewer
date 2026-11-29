@@ -139,3 +139,26 @@ it('distinguishes unusable encryption metadata from a missing password', async (
   expect(document.encryptionError).toContain('invalid or unsupported');
   expect(document.objects).toHaveLength(0);
 });
+
+it('gives the encryption dictionary its exact original range after another document was opened', async () => {
+  const inspector = new PdfInspector();
+
+  await inspector.open(new Uint8Array(readFileSync('public/samples/minimal.pdf')));
+  const bytes = fixture('AES-128', false);
+  const document = await inspector.open(bytes);
+  const encrypt = document.objects.find((object) => {
+    return (
+      object.value.type === 'dictionary' &&
+      object.value.entries.some((entry) => {
+        return entry.key === 'Filter' && entry.value.text === '/Standard';
+      })
+    );
+  });
+
+  expect(encrypt?.provenance.type).toBe('file');
+  const { end, start } = (encrypt!.provenance as { range: { end: number; start: number } }).range;
+  const text = new TextDecoder('latin1').decode(bytes.subarray(start, end));
+
+  expect(text.startsWith(`${encrypt!.objectNumber} ${encrypt!.generation} obj`)).toBe(true);
+  expect(text.endsWith('endobj')).toBe(true);
+});
