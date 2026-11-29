@@ -3,7 +3,7 @@ import type { PdfObject } from '@libpdf/core';
 import type { PdfValue } from './types';
 
 import { byteText, refId } from './engine-objects.ts';
-import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES } from './limits.ts';
+import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES, MIN_ARRAY_ITEMS } from './limits.ts';
 
 const MAX_NESTING_DEPTH = 60;
 const MAX_STRING_PREVIEW = 4096;
@@ -59,7 +59,11 @@ const scalarValue = (object: ScalarObject): PdfValue => {
     case 'number':
       return { text: String(object.value), type: 'number', value: object.value };
     case 'name':
-      return { text: `/${object.value}`, type: 'name', value: object.value };
+      return {
+        text: `/${object.value.slice(0, MAX_STRING_PREVIEW)}${object.value.length > MAX_STRING_PREVIEW ? '…' : ''}`,
+        type: 'name',
+        value: object.value,
+      };
     case 'string':
       return stringValue(object);
     case 'raw':
@@ -116,7 +120,7 @@ const joinTexts = (texts: string[], separator: string, budget: ValueBudget) => {
 
   for (let index = 0; index < texts.length; index++) {
     if (text.length >= limit) {
-      text += `${index ? separator : ''}…`;
+      text += `${index ? separator : ''}… (display text limit)`;
       break;
     }
 
@@ -128,11 +132,17 @@ const joinTexts = (texts: string[], separator: string, budget: ValueBudget) => {
   return text;
 };
 
+// Past the budget an array still keeps its first plain items, so a small array such as /MediaBox or /Kids is never emptied by
+// values before it. Nested arrays and dictionaries are left out, which keeps the total bounded.
+const keepsPastBudget = (item: PdfObject, index: number) => {
+  return index < MIN_ARRAY_ITEMS && item.type !== 'array' && item.type !== 'dict' && item.type !== 'stream';
+};
+
 const arrayValue = (object: ObjectOfType<'array'>, references: Set<string>, budget: ValueBudget, depth: number): PdfValue => {
   const items: PdfValue[] = [];
 
   for (const item of object.toArray()) {
-    if (items.length < MAX_ARRAY_ITEMS && budget.remaining > 0) {
+    if (items.length < MAX_ARRAY_ITEMS && (budget.remaining > 0 || keepsPastBudget(item, items.length))) {
       items.push(buildValue(item, references, budget, depth + 1));
     } else {
       collectReferences(item, references, depth + 1);
@@ -155,7 +165,6 @@ const arrayValue = (object: ObjectOfType<'array'>, references: Set<string>, budg
 };
 
 // Dictionary entries are always kept, even past the budget, so a key such as /OpenAction can't be pushed out by values before it.
-// Their values still count against the budget, so arrays after a long dictionary can be left empty.
 const dictionaryValue = (
   object: ObjectOfType<'dict' | 'stream'>,
   references: Set<string>,

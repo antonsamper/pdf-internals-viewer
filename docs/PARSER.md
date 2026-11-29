@@ -24,7 +24,7 @@ A dedicated worker parses the document and indexes every object, reference, reso
 
 - requires LibPDF 0.5.3 exactly and checks the SHA-256 of its bundle;
 - never modifies `node_modules` or the input PDF;
-- finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text, and reads each object once to get both its value and its end;
+- finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text, and gets an object's value and its end from one parse in the adapter (the engine's document parser reads the object separately);
 - bounds Flate decoding and stubs out two optional cloud-signing imports the read-only adapter never uses;
 - builds parsed arrays and collects recovery warnings without spreading them into call arguments, so a list of hundreds of thousands of items, such as a long `/Contents` array, doesn't overflow the stack in a browser worker.
 
@@ -34,7 +34,7 @@ Import the adapter as `pdf-internals-viewer/inspection`, which resolves in the b
 
 `src/lib/pdf/limits.ts` sets the main limits: 64 MiB per file, 100,000 objects, 32 MiB of decoded data per stream, 256 KiB previews and a 15-second timeout per operation. Each document also has a 128 MiB budget for all decoded data. These bound decoded data and work, not total browser memory.
 
-An object's properties keep at most 250,000 items of one array, and stop adding array items once 500,000 values are built. The left-out items are counted on the array, and the object gets a warning that the Issues list shows as an inspection limit. Dictionary keys are always kept, so values before a key such as `/OpenAction` can't push it out. The left-out items are still walked for references, up to the 60-level nesting limit, so the reference index and dangling-reference warnings stay complete. Page text, page resources and the Actions report say when an array they read was cut short. Display text stops after 256 KiB per array or dictionary and 1 MiB per object, because each container repeats its children's text. If a record is still too large to serialise for transfer, for example a dictionary with millions of keys, it is sent without its properties and with a warning, and the rest of the document opens.
+An object's properties keep at most 250,000 items of one array, and stop adding array items once 500,000 values are built. Past that point an array still keeps its first 10,000 items that aren't arrays or dictionaries, so small arrays such as `/MediaBox` stay whole. The left-out items are counted on the array, and the object gets a warning that the Issues list shows as an inspection limit. Every dictionary that is shown keeps all its keys, so values before a key such as `/OpenAction` can't push it out. The left-out items are still walked for references, up to the 60-level nesting limit, so the reference index and dangling-reference warnings stay complete. Page text, page resources and the Actions report say when an array they read was cut short. Display text stops after 256 KiB per array or dictionary and 1 MiB per object, because each container repeats its children's text, and says where it was cut. Names show their first 4,096 characters. If a record or the trailer is still too large to serialise for transfer, for example a dictionary with millions of keys, it is sent without its properties and with a warning, and the rest of the document opens.
 
 ## Known limits
 

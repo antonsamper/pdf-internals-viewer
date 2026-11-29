@@ -281,3 +281,25 @@ it('sends an object too large to serialise without its properties, and opens the
     spy.mockRestore();
   }
 });
+
+it('sends a trailer too large to serialise as a placeholder, with a warning', async () => {
+  const document = await new PdfInspector().open(embeddedFilesPdf().bytes);
+  const stringify = JSON.stringify;
+  const spy = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...rest) => {
+    if (value?.type === 'document' && value.document.trailer.type !== 'raw') {
+      throw new RangeError('Invalid string length');
+    }
+
+    return stringify(value, ...rest);
+  });
+
+  try {
+    const result = transferred(document);
+
+    expect(result.trailer).toMatchObject({ type: 'raw', value: 'The trailer is too large to transfer from the parser.' });
+    expect(result.warnings.at(-1)).toContain('inspection limit');
+    expect(result.objects).toHaveLength(document.objects.length);
+  } finally {
+    spy.mockRestore();
+  }
+});

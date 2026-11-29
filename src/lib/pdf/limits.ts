@@ -14,3 +14,5 @@ export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
 export const MAX_ARRAY_ITEMS = 250_000;
 /** Values built for one object's properties before later array items are left out. Bounds the size of a record sent from the worker. */
 export const MAX_OBJECT_VALUES = 500_000;
+/** Items an array keeps past the object's value budget, if they aren't arrays or dictionaries. At the page-text /Contents limit, so a cut /Contents always lists more references than page text follows. */
+export const MIN_ARRAY_ITEMS = MAX_CONTENT_REFERENCES;

@@ -273,7 +273,7 @@ describe('read-only PDF inspection', () => {
     expect(contents?.type === 'array' && contents.items.length).toBe(MAX_ARRAY_ITEMS);
     expect(contents?.type === 'array' && contents.omitted).toBe(11);
     // The text of a long array stops after the display limit.
-    expect(contents?.text.endsWith(' … ]')).toBe(true);
+    expect(contents?.text.endsWith(' … (display text limit) ]')).toBe(true);
     expect(contents?.text.length).toBeLessThan(MAX_DISPLAY_BYTES + 100);
     expect(
       entries.map((entry) => {
@@ -318,7 +318,7 @@ describe('read-only PDF inspection', () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
       [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
-      [3, `<< /Rows [${rows}] /Last 5 0 R >>`],
+      [3, `<< /Rows [${rows}] /MediaBox [0 0 612 792] /Last 5 0 R >>`],
       [5, '<< >>'],
     ]);
     const document = await new PdfInspector().open(fixture.bytes);
@@ -336,15 +336,20 @@ describe('read-only PDF inspection', () => {
     };
 
     count(record.value);
-    // /Last comes after the budget runs out, and dictionary keys are kept anyway.
-    expect(values).toBe(MAX_OBJECT_VALUES + 1);
+    // The row being built when the budget runs out is finished, then the later rows are left out.
+    expect(values).toBeGreaterThan(MAX_OBJECT_VALUES);
+    expect(values).toBeLessThan(MAX_OBJECT_VALUES + 1000);
+    const entries = record.value.type === 'dictionary' ? record.value.entries : [];
+
+    // Keys after the budget are kept, and so are small arrays of plain values.
+    expect(entries[1]).toMatchObject({ key: 'MediaBox', value: { items: [{ value: 0 }, { value: 0 }, { value: 612 }, { value: 792 }] } });
     expect(
       record.value.type === 'dictionary' &&
         record.value.entries.map((entry) => {
           return entry.key;
         })
-    ).toEqual(['Rows', 'Last']);
-    expect(record.value.text.endsWith('\n…\n>>')).toBe(true);
+    ).toEqual(['Rows', 'MediaBox', 'Last']);
+    expect(record.value.text.endsWith('\n… (display text limit)\n>>')).toBe(true);
     expect(record.references).toContain('5 0');
     expect(record.warnings.join(' ')).toContain('past the inspection limit');
   }, 30_000);

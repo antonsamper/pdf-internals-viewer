@@ -80,6 +80,12 @@ describe('object comparison', () => {
       ['New', 'added'],
     ]);
   });
+  it('compares arrays cut short at different lengths as changed', () => {
+    const items = [number(1)];
+
+    expect(samePdfValue({ items, omitted: 2, text: '', type: 'array' }, { items, omitted: 3, text: '', type: 'array' })).toBe(false);
+    expect(samePdfValue({ items, omitted: 2, text: '', type: 'array' }, { items, omitted: 2, text: '', type: 'array' })).toBe(true);
+  });
   it('retains duplicate key occurrences', () => {
     const left = object('1 0', { A: number(1) }),
       right = object('2 0', { A: number(1) });
@@ -153,5 +159,11 @@ describe('resource page context', () => {
     expect(result.pages.get('4 0')).toEqual([1]);
     expect(result.pages.get('5 0')).toEqual([1]);
     expect(result.incomplete).toBe(false);
+  });
+  it('says page context is incomplete when an array it follows was cut short', () => {
+    const page = object('1 0', { Resources: { items: [], omitted: 3, text: '', type: 'array' } });
+    const result = resourcePageAccess({ objects: [page], pages: ['1 0'] } as PdfDocumentInfo, new Map([['1 0', page]]));
+
+    expect(result.incomplete).toBe(true);
   });
 });

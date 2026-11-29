@@ -103,17 +103,30 @@ const tooLargeToTransfer = (object: PdfObjectRecord): PdfObjectRecord => {
   };
 };
 
-/** The serialised length of a transfer item. An object too large to serialise loses its properties, with a warning. */
+// The trailer can also hold a value too large to serialise, such as a name of millions of characters.
+const trailerTooLarge = (document: Extract<DocumentTransferItem, { type: 'document' }>['document']) => {
+  const text = 'The trailer is too large to transfer from the parser.';
+
+  return {
+    ...document,
+    trailer: { text, type: 'raw' as const, value: text },
+    warnings: [...document.warnings, `${text} This passes an inspection limit; Original bytes still show it.`],
+  };
+};
+
+/** The serialised length of a transfer item. An object or trailer too large to serialise loses its properties, with a warning. */
 const transferLength = (item: DocumentTransferItem): number => {
   try {
     return JSON.stringify(item).length;
   } catch (error) {
     // Chrome and Safari throw a RangeError past the string limit, Firefox an InternalError.
-    if (item.type !== 'object') {
+    if (item.type === 'object') {
+      item.object = tooLargeToTransfer(item.object);
+    } else if (item.type === 'document') {
+      item.document = trailerTooLarge(item.document);
+    } else {
       throw error;
     }
-
-    item.object = tooLargeToTransfer(item.object);
 
     return JSON.stringify(item).length;
   }
