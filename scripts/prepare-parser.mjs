@@ -53,9 +53,18 @@ FlateFilter.prototype.inflate = function(data) {
 const inspectionDecodeOriginal = PdfStream.prototype.getDecodedData;
 let inspectionDecodedCache = new WeakMap();
 let inspectionDecodedBytes = 0;
+/** Where the document parser found each uncompressed object, by "number generation", and its raw stream bytes. */
+const inspectionObjectLocations = new Map();
 function inspectionResetDecodedCache() {
   inspectionDecodedCache = new WeakMap();
   inspectionDecodedBytes = 0;
+}
+/** The locations belong to one document's indexing: clear them before parsing it and once its records are built. */
+function inspectionClearObjectLocations() {
+  inspectionObjectLocations.clear();
+}
+function inspectionObjectLocation(objectNumber, generation) {
+  return inspectionObjectLocations.get(objectNumber + ' ' + generation);
 }
 PdfStream.prototype.getDecodedData = function() {
   const cached = inspectionDecodedCache.get(this);
@@ -75,33 +84,7 @@ PdfStream.prototype.getDecodedData = function() {
 const inspectionObjectStreamCache = new WeakMap();
 /** Parse a verified xref target using the engine, capturing original endobj. */
 function inspectionReadIndirect(bytes, offset, lengthResolver) {
-  const scanner = new Scanner(bytes);
-  const parser = new IndirectObjectParser(scanner, lengthResolver);
-  // The same steps as IndirectObjectParser.parseObject, inlined so each object is parsed once and its end is known.
-  // For a non-stream object the parser holds two lookahead tokens, and the first unconsumed one has the exact endobj offset.
-  scanner.moveTo(offset);
-  const reader = new TokenReader(scanner);
-  const objNum = reader.nextToken();
-  const genNum = reader.nextToken();
-  const keyword = reader.nextToken();
-  const header = objNum.type === 'number' && objNum.isInteger && genNum.type === 'number' && genNum.isInteger && keyword.type === 'keyword' && keyword.value === 'obj';
-  const objectParser = new ObjectParser(reader);
-  const result = header ? objectParser.parseObject() : null;
-  if (!result) {
-    // Let the engine report its own error for a bad header or a missing value.
-    return { ...parser.parseObjectAt(offset), end: undefined };
-  }
-  if (!result.hasStream) {
-    const token = objectParser.buf1;
-    const end = token?.type === 'keyword' && token.value === 'endobj' ? token.position + 6 : undefined;
-    return { objNum: objNum.value, genNum: genNum.value, value: result.object, end };
-  }
-  scanner.moveTo(result.streamKeywordPosition + 6);
-  const value = parser.readStream(result.object);
-  try { parser.expectKeyword('endobj'); } catch {}
-  const candidate = scanner.position;
-  const end = String.fromCharCode(...bytes.subarray(candidate - 6, candidate)) === 'endobj' ? candidate : undefined;
-  return { objNum: objNum.value, genNum: genNum.value, value, end };
+  return new IndirectObjectParser(new Scanner(bytes), lengthResolver).parseObjectAt(offset);
 }
 function inspectionCompressedLocation(stream, index, objectNumber) {
   let parser = inspectionObjectStreamCache.get(stream);
@@ -123,7 +106,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionResetDecodedCache };
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache };
 `;
 const fromEngine = createRequire(sourceFile);
 const lruEntry = fromEngine.resolve('lru-cache');
@@ -165,6 +148,36 @@ for (const [spread, replacement] of [
   browserSource = browserSource.replace(spread, replacement);
 }
 
+// The viewer needs each object's end offset for its original bytes. The engine's own parse finds it and records it,
+// so the adapter doesn't parse every object a second time. For a non-stream object the parser holds two lookahead
+// tokens, and the first unconsumed one has the exact endobj offset; a stream's end is where endobj was consumed.
+for (const [shape, replacement] of [
+  ['\t\tlet value;\n\t\tif (result.hasStream) {', '\t\tlet value;\n\t\tlet end;\n\t\tif (result.hasStream) {'],
+  [
+    '\t\t\ttry {\n\t\t\t\tthis.expectKeyword("endobj");\n\t\t\t} catch {}\n',
+    '\t\t\ttry {\n\t\t\t\tthis.expectKeyword("endobj");\n\t\t\t} catch {}\n\t\t\tconst candidate = this.scanner.position;\n\t\t\tif (String.fromCharCode(...this.scanner.bytes.subarray(candidate - 6, candidate)) === "endobj") end = candidate;\n',
+  ],
+  [
+    '\t\t\tvalue = result.object;\n\t\t\tconst endObjToken = reader.nextToken();',
+    '\t\t\tvalue = result.object;\n\t\t\tconst endToken = objectParser.buf1;\n\t\t\tif (endToken?.type === "keyword" && endToken.value === "endobj") end = endToken.position + 6;\n\t\t\tconst endObjToken = reader.nextToken();',
+  ],
+  ['\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue\n\t\t};', '\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue,\n\t\t\tend\n\t\t};'],
+  [
+    '\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
+    '\t\t\t\t\t\tconst inspectionWarnings = this.warnings.length;\n\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
+  ],
+  // A recovery-mode parse can skip stray keywords and read into the next object, so its end is recorded only when
+  // the object parsed without a warning. Any other object is parsed again strictly, which reports its error.
+  [
+    '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
+    '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tif (this.warnings.length === inspectionWarnings) inspectionObjectLocations.set(key, { objNum: result.objNum, genNum: result.genNum, end: result.end, rawData: obj.type === "stream" ? obj.data : undefined });\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
+  ],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected object parser shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
 // Relocating the bundle must preserve every dependency's engine-local resolution.
 // The complete upstream source is hash-pinned above; only static bare imports move.
 const relocated = browserSource.replace(/^(import .+? from )"([^".][^"]*)";/gm, (_, prefix, specifier) => {
@@ -183,8 +196,10 @@ export class InspectionScanner { constructor(bytes:Uint8Array); position:number 
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
+export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};
+export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
 export { PdfRef } from '@libpdf/core';
 `);
 console.log(`Prepared LibPDF 0.5.3 inspection adapter (sha256 ${digest})`);

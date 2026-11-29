@@ -5,6 +5,7 @@ import {
   InspectionDocumentParser,
   InspectionScanner,
   InspectionXRefParser,
+  inspectionClearObjectLocations,
   inspectionResetDecodedCache,
 } from 'pdf-internals-viewer/inspection';
 
@@ -220,6 +221,7 @@ export class PdfInspector {
     this.streams.clear();
     this.rawStreams.clear();
     inspectionResetDecodedCache();
+    inspectionClearObjectLocations();
     const parsed = parseDocument(bytes, password);
 
     this.encrypted = parsed.isEncrypted;
@@ -239,7 +241,13 @@ export class PdfInspector {
       streams: this.streams,
       warnings,
     };
-    const records = locked ? new Map<string, PdfObjectRecord>() : indexObjects(index, entries);
+    let records: Map<string, PdfObjectRecord>;
+
+    try {
+      records = locked ? new Map<string, PdfObjectRecord>() : indexObjects(index, entries);
+    } finally {
+      inspectionClearObjectLocations();
+    }
 
     linkRecords(records);
 

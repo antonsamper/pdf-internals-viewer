@@ -1,3 +1,10 @@
+import {
+  InspectionDocumentParser,
+  InspectionScanner,
+  PdfRef,
+  inspectionClearObjectLocations,
+  inspectionObjectLocation,
+} from 'pdf-internals-viewer/inspection';
 import { describe, expect, it } from 'vitest';
 
 import type { PdfValue } from '../src/lib/pdf/types';
@@ -376,4 +383,47 @@ describe('read-only PDF inspection', () => {
     // Without a per-object budget each of the 50 levels would repeat the 200,000 characters of the innermost array.
     expect(characters).toBeLessThan(2_000_000);
   }, 30_000);
+
+  it('records exact object ends while loading, for objects that parse without recovery', () => {
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, '[1 2 3]'],
+      [4, '<< /Length 3 >>\nstream\nabc\nendstream'],
+      [5, '[1 foo 2]'],
+    ]);
+    const parsed = new InspectionDocumentParser(new InspectionScanner(fixture.bytes), { lenient: true }).parse();
+
+    inspectionClearObjectLocations();
+    for (const id of [1, 2, 3, 4, 5]) {
+      parsed.getObject(PdfRef.of(id, 0));
+    }
+
+    for (const id of [1, 2, 3, 4]) {
+      expect(inspectionObjectLocation(id, 0)).toMatchObject({ end: fixture.ranges.get(id).end, genNum: 0, objNum: id });
+    }
+
+    const { offsets } = fixture;
+
+    expect(inspectionObjectLocation(4, 0)?.rawData).toEqual(fixture.bytes.subarray(offsets.get(4) + 31, offsets.get(4) + 34));
+    // The recovery parse turned `foo` into null, so its end is left to the strict parse.
+    expect(inspectionObjectLocation(5, 0)).toBeUndefined();
+    inspectionClearObjectLocations();
+  });
+
+  it('gives no original range to an object whose recovery parse reads into the next object', async () => {
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, '<< /A'],
+      [4, '<< /Length 3 >>\nstream\nabc\nendstream'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+    const broken = object(document, '3 0');
+
+    expect(broken.provenance.type).toBe('unknown');
+    expect(broken.warnings.length).toBeGreaterThan(0);
+    expect(broken.stream?.range).toBeUndefined();
+    expect(object(document, '4 0').provenance).toEqual({ range: fixture.ranges.get(4), type: 'file' });
+  });
 });
