@@ -4353,6 +4353,45 @@ test('going back restores how far a long array and the warnings were expanded', 
   await back.click();
   await expect(inspector.getByRole('button', { name: 'Show more warnings (1445 remaining)' })).toBeVisible();
 });
+test('keeps keyboard focus in a list after its last Show more click', async ({ page }) => {
+  const missing = Array.from({ length: 2500 }, (_, index) => {
+    return `${index + 10} 0 R`;
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${missing} 4 0 R] >>`],
+    [4, '<< /Length 0 >>\nstream\n\nendstream'],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Widths [10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R] >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'long-lists.pdf',
+  });
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+
+  // A click that leaves items to load keeps focus on its button.
+  await inspector.getByRole('button', { name: 'Show more items (1,501 remaining)' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(inspector.getByRole('button', { name: 'Show more items (501 remaining)' })).toBeFocused();
+  await inspector.getByRole('button', { name: 'Show last 501 items' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(inspector.getByRole('button', { name: /Show more items/ })).toHaveCount(0);
+  // Focus lands just before the first item the click revealed, so Tab continues there rather than at the top.
+  await expect(inspector.getByText('All 2,501 items shown')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(inspector.getByTitle('Open object 2010 0 in the inspector')).toBeFocused();
+
+  // Seven dangling references give seven warnings: one click shows them all.
+  await page.getByRole('button', { name: 'All objects' }).click();
+  await page.getByRole('button', { name: /5 0\s+Font/ }).click();
+  await inspector.getByRole('button', { name: 'Show more warnings (2 remaining)' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
+});
 test('opens a page whose array passes the item limit and says what was left out', async ({ page }) => {
   const numbers = Array.from({ length: 250_010 }, () => {
     return '0';
