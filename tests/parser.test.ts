@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import type { PdfValue } from '../src/lib/pdf/types';
+
 // The fixture generator is deliberately plain Node ESM, shared with sample generation.
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import {
@@ -16,7 +18,7 @@ import {
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
-import { MAX_ARRAY_ITEMS, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
+import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
   const value = document.objects.find((item) => {
@@ -270,8 +272,9 @@ describe('read-only PDF inspection', () => {
 
     expect(contents?.type === 'array' && contents.items.length).toBe(MAX_ARRAY_ITEMS);
     expect(contents?.type === 'array' && contents.omitted).toBe(11);
-    expect(contents?.text.endsWith('… 11 more items left out ]')).toBe(true);
-    // The entry after the long array is still within the object's value limit.
+    // The text of a long array stops after the display limit.
+    expect(contents?.text.endsWith(' … ]')).toBe(true);
+    expect(contents?.text.length).toBeLessThan(MAX_DISPLAY_BYTES + 100);
     expect(
       entries.map((entry) => {
         return entry.key;
@@ -305,7 +308,7 @@ describe('read-only PDF inspection', () => {
     expect(object(receiver.finish(), '3 0').value).toEqual(page.value);
   }, 30_000);
 
-  it('stops adding values past the object limit, including in nested arrays and dictionaries', async () => {
+  it('stops adding array items past the object limit, including in nested arrays, and keeps every dictionary key', async () => {
     const row = `[${Array.from({ length: 999 }, () => {
       return '0';
     }).join(' ')}]`;
@@ -333,9 +336,39 @@ describe('read-only PDF inspection', () => {
     };
 
     count(record.value);
-    expect(values).toBe(MAX_OBJECT_VALUES);
-    expect(record.value.type === 'dictionary' && record.value.omitted).toBe(1);
+    // /Last comes after the budget runs out, and dictionary keys are kept anyway.
+    expect(values).toBe(MAX_OBJECT_VALUES + 1);
+    expect(
+      record.value.type === 'dictionary' &&
+        record.value.entries.map((entry) => {
+          return entry.key;
+        })
+    ).toEqual(['Rows', 'Last']);
+    expect(record.value.text.endsWith('\n…\n>>')).toBe(true);
     expect(record.references).toContain('5 0');
     expect(record.warnings.join(' ')).toContain('past the inspection limit');
+  }, 30_000);
+
+  it('bounds the display text of a deeply nested object', async () => {
+    const numbers = Array.from({ length: 100_000 }, () => {
+      return '1';
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, `${'['.repeat(50)}${numbers}${']'.repeat(50)}`],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+    let characters = 0;
+    const count = (value: PdfValue): void => {
+      characters += value.text.length;
+      if (value.type === 'array') {
+        value.items.forEach(count);
+      }
+    };
+
+    count(object(document, '3 0').value);
+    // Without a per-object budget each of the 50 levels would repeat the 200,000 characters of the innermost array.
+    expect(characters).toBeLessThan(2_000_000);
   }, 30_000);
 });

@@ -69,6 +69,10 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
 
     const visitChildren = (value: PdfValue, depth: number) => {
       if (value.type === 'array') {
+        if (value.omitted) {
+          incomplete = true;
+        }
+
         for (const child of value.items) {
           if (remaining <= 0) {
             incomplete = true;
@@ -113,7 +117,7 @@ const semanticValue = (value: PdfValue): unknown => {
           }),
       ];
     case 'array':
-      return [value.type, value.items.map(semanticValue)];
+      return [value.type, value.items.map(semanticValue), value.omitted ?? 0];
     case 'reference':
       return [value.type, value.ref];
     case 'null':

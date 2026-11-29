@@ -543,8 +543,8 @@ const Limitations = function Limitations() {
         <dd>{MAX_DECODED_BYTES / 1024 / 1024} MiB</dd>
         <dt>Values shown in an object’s properties</dt>
         <dd>
-          {MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and {MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. The
-          rest are left out with a note, and their references are still indexed.
+          {MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and {MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. Later
+          array items are left out with a note, and their references are still indexed. Dictionary keys are kept.
         </dd>
         <dt>Displayed source/stream preview</dt>
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>

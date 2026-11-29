@@ -370,6 +370,21 @@ describe('page text source mapping', () => {
     expect(pageContentIds(contentsPage(9_999), objects)).toEqual({ complete: true, ids: ['4 0'] });
     expect(pageContentIds(contentsPage(10_000), objects)).toEqual({ complete: false, ids: [] });
   });
+  it('says a page lists more /Contents references than it follows when the inspector cut its /Contents short', () => {
+    const stream = { id: '4 0', stream: { filters: [], length: 1 } } as PdfObjectRecord;
+    const page = contentsPage(0);
+    const contents = page.value.entries[0].value;
+
+    expect(
+      pageContentIds(
+        { ...page, value: { ...page.value, entries: [{ key: 'Contents', value: { ...contents, omitted: 1 } }] } } as PdfObjectRecord,
+        new Map([['4 0', stream]])
+      )
+    ).toEqual({
+      complete: false,
+      ids: ['4 0'],
+    });
+  });
   it('does not report a page with exactly 100 sources as limited', async () => {
     const list = await streamPageSources(
       [

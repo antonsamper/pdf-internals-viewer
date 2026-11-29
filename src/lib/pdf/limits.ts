@@ -12,5 +12,5 @@ export const OPERATION_TIMEOUT_MS = 15_000;
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
 /** Items kept from one array in an object's properties. Above the 200,000-reference /Contents arrays the parser is tested with. */
 export const MAX_ARRAY_ITEMS = 250_000;
-/** Values kept from one object's properties, so every record stays small enough to transfer from the worker. */
+/** Values built for one object's properties before later array items are left out. Bounds the size of a record sent from the worker. */
 export const MAX_OBJECT_VALUES = 500_000;

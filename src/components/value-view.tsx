@@ -7,7 +7,7 @@ import { Note } from '@/components/inspector/notes';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { omittedCount } from '@/lib/pdf/value-tree';
+import { moreItems } from '@/lib/pdf/value-tree';
 import { cn } from '@/lib/utils';
 const SCALAR_TONE: Record<string, string> = { name: 'text-foreground', string: 'text-pdf-string' };
 
@@ -108,14 +108,13 @@ const DictionaryValue = ({ value, ...context }: ValueContext & { value: Extract<
           </div>
         );
       })}
-      {value.omitted !== undefined && <OmittedValues count={value.omitted} noun="entry" />}
     </div>
   );
 };
 
-/** The inspector keeps a bounded part of very large values. The object's warning gives the limit. */
-const OmittedValues = ({ count, noun }: { count: number; noun: 'entry' | 'item' }) => {
-  return <span className="text-muted-foreground">… {omittedCount(count, noun)} left out by the inspection limit</span>;
+/** The inspector keeps a bounded part of very large arrays. The object's warning gives the limits. */
+const OmittedItems = ({ count }: { count: number }) => {
+  return <span className="text-muted-foreground">… {moreItems(count)} left out by the inspection limit</span>;
 };
 
 /**
@@ -145,7 +144,7 @@ const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfVa
           Show more items ({value.items.length - limit} remaining)
         </Button>
       )}
-      {value.omitted !== undefined && <OmittedValues count={value.omitted} noun="item" />}
+      {value.omitted !== undefined && <OmittedItems count={value.omitted} />}
       <span className="text-muted-foreground">]</span>
     </div>
   );

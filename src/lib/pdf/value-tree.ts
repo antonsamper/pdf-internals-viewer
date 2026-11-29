@@ -12,14 +12,18 @@ type ObjectOfType<T extends PdfObject['type']> = Extract<PdfObject, { type: T }>
 type ContainerObject = ObjectOfType<'ref' | 'array' | 'dict' | 'stream'>;
 type ScalarObject = Exclude<PdfObject, ContainerObject>;
 
-/** Values one object may still build, and how many array items and dictionary entries it has left out. */
+/** Characters of display text kept across all the arrays and dictionaries of one object. */
+const MAX_OBJECT_TEXT = 4 * MAX_DISPLAY_BYTES;
+
+/** What one object may still build: values before later array items are left out, and display text. */
 export interface ValueBudget {
   remaining: number;
   omitted: number;
+  text: number;
 }
 
 export const valueBudget = (): ValueBudget => {
-  return { omitted: 0, remaining: MAX_OBJECT_VALUES };
+  return { omitted: 0, remaining: MAX_OBJECT_VALUES, text: MAX_OBJECT_TEXT };
 };
 
 const hexText = (bytes: Uint8Array) => {
@@ -90,15 +94,38 @@ const collectReferences = (object: PdfObject, references: Set<string>, depth: nu
   }
 };
 
-const OMITTED_NOUNS = { entry: ['entry', 'entries'], item: ['item', 'items'] };
-
-/** "1 more item" or "3 more entries", for the text of a value that was cut short. */
-export const omittedCount = (omitted: number, noun: keyof typeof OMITTED_NOUNS) => {
-  return `${omitted.toLocaleString('en-US')} more ${OMITTED_NOUNS[noun][omitted === 1 ? 0 : 1]}`;
+/** "1 more item" or "3 more items", for an array that was cut short. */
+export const moreItems = (count: number) => {
+  return `${count.toLocaleString('en-US')} more item${count === 1 ? '' : 's'}`;
 };
 
-const omittedText = (omitted: number, noun: keyof typeof OMITTED_NOUNS) => {
-  return omitted ? ` … ${omittedCount(omitted, noun)} left out` : '';
+/** The warning for a value whose arrays were cut short. It names the limit, so the Issues list shows it as an inspection limit. */
+export const omittedWarning = (omitted: number, subject: string) => {
+  return (
+    `Properties leave out ${omitted.toLocaleString('en-US')} array items of ${subject}, past the inspection limit ` +
+    `of ${MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and ${MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. ` +
+    'References in them are still indexed.'
+  );
+};
+
+// A container's text repeats all of its children's text, so without a limit per container and per object
+// the text of a deeply nested object grows with its depth, past what a string can hold.
+const joinTexts = (texts: string[], separator: string, budget: ValueBudget) => {
+  const limit = Math.min(MAX_DISPLAY_BYTES, budget.text);
+  let text = '';
+
+  for (let index = 0; index < texts.length; index++) {
+    if (text.length >= limit) {
+      text += `${index ? separator : ''}…`;
+      break;
+    }
+
+    text += index ? `${separator}${texts[index]}` : texts[index];
+  }
+
+  budget.text -= text.length;
+
+  return text;
 };
 
 const arrayValue = (object: ObjectOfType<'array'>, references: Set<string>, budget: ValueBudget, depth: number): PdfValue => {
@@ -113,49 +140,41 @@ const arrayValue = (object: ObjectOfType<'array'>, references: Set<string>, budg
   }
 
   const omitted = object.length - items.length;
+  const texts = items.map((item) => {
+    return item.text;
+  });
 
   budget.omitted += omitted;
 
   return {
     items,
     ...(omitted ? { omitted } : {}),
-    text: `[ ${items
-      .map((item) => {
-        return item.text;
-      })
-      .join(' ')}${omittedText(omitted, 'item')} ]`,
+    text: `[ ${joinTexts(omitted ? [...texts, `… ${moreItems(omitted)} left out`] : texts, ' ', budget)} ]`,
     type: 'array',
   };
 };
 
+// Dictionary entries are always kept, even past the budget, so a key such as /OpenAction can't be pushed out by values before it.
+// Their values still count against the budget, so arrays after a long dictionary can be left empty.
 const dictionaryValue = (
   object: ObjectOfType<'dict' | 'stream'>,
   references: Set<string>,
   budget: ValueBudget,
   depth: number
 ): PdfValue => {
-  const entries: { key: string; value: PdfValue }[] = [];
-  let omitted = 0;
-
-  for (const [key, value] of object) {
-    if (budget.remaining > 0) {
-      entries.push({ key: key.value, value: buildValue(value, references, budget, depth + 1) });
-    } else {
-      omitted++;
-      collectReferences(value, references, depth + 1);
-    }
-  }
-
-  budget.omitted += omitted;
+  const entries = Array.from(object, ([key, value]) => {
+    return {
+      key: key.value,
+      value: buildValue(value, references, budget, depth + 1),
+    };
+  });
+  const texts = entries.map((entry) => {
+    return `  /${entry.key} ${entry.value.text.replace(/\n/g, '\n  ')}`;
+  });
 
   return {
     entries,
-    ...(omitted ? { omitted } : {}),
-    text: `<<\n${entries
-      .map((entry) => {
-        return `  /${entry.key} ${entry.value.text.replace(/\n/g, '\n  ')}`;
-      })
-      .join('\n')}${omitted ? `\n ${omittedText(omitted, 'entry')}` : ''}\n>>`,
+    text: `<<\n${joinTexts(texts, '\n', budget)}\n>>`,
     type: object.type === 'stream' ? 'stream' : 'dictionary',
   };
 };
@@ -188,7 +207,7 @@ const buildValue = (object: PdfObject, references: Set<string>, budget: ValueBud
 
 /**
  * Builds the display tree for a PDF object and collects the references it contains.
- * Past the budget, array items and dictionary entries are left out and counted in `budget.omitted`.
+ * Past the budget, array items are left out and counted in `budget.omitted`.
  */
 export const valueTree = (object: PdfObject, references: Set<string>, budget = valueBudget()): PdfValue => {
   return buildValue(object, references, budget, 0);

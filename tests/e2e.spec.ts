@@ -4298,7 +4298,7 @@ test('opens a page whose array passes the item limit and says what was left out'
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
 
-  await expect(inspector).toContainText('Properties leave out 10 array items or dictionary entries of this object');
+  await expect(inspector).toContainText('Properties leave out 10 array items of this object');
   await expect(inspector.getByRole('button', { name: 'Show more items (249000 remaining)' })).toBeVisible();
   await expect(inspector).toContainText('… 10 more items left out by the inspection limit');
   await inspector.screenshot({ path: screenshotPath('array-item-limit.png') });
