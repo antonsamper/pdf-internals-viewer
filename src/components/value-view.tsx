@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'react';
+
 import { ChevronRight, Info } from 'lucide-react';
 import { useState } from 'react';
 
@@ -7,7 +9,7 @@ import { Note } from '@/components/inspector/notes';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { moreItems } from '@/lib/pdf/value-tree';
+import { itemCount, moreItems } from '@/lib/pdf/value-tree';
 import { cn } from '@/lib/utils';
 const SCALAR_TONE: Record<string, string> = { name: 'text-foreground', string: 'text-pdf-string' };
 
@@ -119,31 +121,57 @@ const OmittedItems = ({ count }: { count: number }) => {
 
 /**
  * A page's /Contents can list hundreds of thousands of references, and rendering them all at once freezes the tab.
- * Ordinary arrays, such as a font's /Widths, stay under the limit, so their expanded state survives Back.
+ * A long array shows its first items and, on request, its last ones, with the rest loaded 1,000 at a time.
  */
 const ARRAY_ITEMS_SHOWN = 1000;
 
-const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfValue, { type: 'array' }> }) => {
-  const [limit, setLimit] = useState(ARRAY_ITEMS_SHOWN);
+/** The items of `items` from `start` to `end`, keeping their real indexes in the path. */
+const ArrayItems = ({ items, start, end, ...context }: ValueContext & { items: PdfValue[]; start: number; end: number }) => {
+  return items.slice(start, end).map((child, offset) => {
+    const index = start + offset;
 
+    return <ValueView key={index} {...context} value={child} depth={context.depth + 1} path={[...context.path, `[${index}]`]} />;
+  });
+};
+
+/** One of the buttons that load more of a long array. */
+const ArrayButton = (props: ComponentProps<typeof Button>) => {
+  return <Button variant="outline" size="xs" className="text-detail" {...props} />;
+};
+
+const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfValue, { type: 'array' }> }) => {
+  const [shown, setShown] = useState({ head: ARRAY_ITEMS_SHOWN, tail: 0 });
+  const { length } = value.items;
+  const hidden = Math.max(0, length - shown.head - shown.tail);
+  const step = Math.min(ARRAY_ITEMS_SHOWN, hidden);
+  // Items past the parser's limit are left out, so the last items shown are the last ones it kept.
+  const last = value.omitted ? `Show last ${itemCount(step)} kept` : `Show last ${itemCount(step)}`;
+
+  // Each click grows the head or the tail by at most the hidden items, so no item ever moves from one list to the other
+  // and remounts: the head's items stay mounted as it grows, and so do the tail's.
   return (
     <div className="flex flex-wrap items-baseline gap-1.75 text-detail leading-[inherit]">
       <span className="text-muted-foreground">[</span>
-      {value.items.slice(0, limit).map((child, index) => {
-        return <ValueView key={index} {...context} value={child} depth={context.depth + 1} path={[...context.path, `[${index}]`]} />;
-      })}
-      {value.items.length > limit && (
-        <Button
-          variant="outline"
-          size="xs"
-          className="text-detail"
-          onClick={() => {
-            return setLimit(limit + ARRAY_ITEMS_SHOWN);
-          }}
-        >
-          Show more items ({value.items.length - limit} remaining)
-        </Button>
+      <ArrayItems {...context} items={value.items} start={0} end={Math.min(shown.head, length - shown.tail)} />
+      {hidden > 0 && (
+        <>
+          <ArrayButton
+            onClick={() => {
+              return setShown({ ...shown, head: shown.head + step });
+            }}
+          >
+            Show more items ({hidden.toLocaleString('en-US')} remaining)
+          </ArrayButton>
+          <ArrayButton
+            onClick={() => {
+              return setShown({ ...shown, tail: shown.tail + step });
+            }}
+          >
+            {shown.tail ? `Show ${itemCount(step)} earlier` : last}
+          </ArrayButton>
+        </>
       )}
+      <ArrayItems {...context} items={value.items} start={length - shown.tail} end={length} />
       {value.omitted !== undefined && <OmittedItems count={value.omitted} />}
       <span className="text-muted-foreground">]</span>
     </div>
