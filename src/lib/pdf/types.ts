@@ -11,7 +11,12 @@ export type PdfValue =
   | { type: 'number'; value: number; text: string }
   | { type: 'name' | 'string' | 'raw'; value: string; text: string }
   | { type: 'reference'; ref: string; text: string }
-  | { type: 'array'; items: PdfValue[]; text: string }
+  | {
+      type: 'array';
+      items: PdfValue[];
+      /** Items left out past the value limits. Their references are still indexed. */ omitted?: number;
+      text: string;
+    }
   | {
       type: 'dictionary' | 'stream';
       entries: { key: string; value: PdfValue }[];

@@ -91,6 +91,47 @@ const sameScalar = function sameScalar(existing: PdfValue, value: PdfValue): boo
   );
 };
 
+// Value limits keep records small, but a dictionary can still hold millions of keys.
+// Without this, one such record would stop the whole document from opening.
+const tooLargeToTransfer = (object: PdfObjectRecord): PdfObjectRecord => {
+  const text = 'Properties are too large to transfer from the parser.';
+
+  return {
+    ...object,
+    value: { text, type: 'raw', value: text },
+    warnings: [...object.warnings, `${text} This passes an inspection limit; Source still shows the object.`],
+  };
+};
+
+// The trailer can also hold a value too large to serialise, such as a name of millions of characters.
+const trailerTooLarge = (document: Extract<DocumentTransferItem, { type: 'document' }>['document']) => {
+  const text = 'The trailer is too large to transfer from the parser.';
+
+  return {
+    ...document,
+    trailer: { text, type: 'raw' as const, value: text },
+    warnings: [...document.warnings, `${text} This passes an inspection limit; Original bytes still show it.`],
+  };
+};
+
+/** The serialised length of a transfer item. An object or trailer too large to serialise loses its properties, with a warning. */
+const transferLength = (item: DocumentTransferItem): number => {
+  try {
+    return JSON.stringify(item).length;
+  } catch (error) {
+    // Chrome and Safari throw a RangeError past the string limit, Firefox an InternalError.
+    if (item.type === 'object') {
+      item.object = tooLargeToTransfer(item.object);
+    } else if (item.type === 'document') {
+      item.document = trailerTooLarge(item.document);
+    } else {
+      throw error;
+    }
+
+    return JSON.stringify(item).length;
+  }
+};
+
 /** Pull protocol: only one bounded batch is in flight. Each acknowledgement
  * creates a new browser task, giving rendering and cancellation a chance to run.
  * Keep structured cloning so numbers and optional fields retain their exact values.
@@ -98,6 +139,7 @@ const sameScalar = function sameScalar(existing: PdfValue, value: PdfValue): boo
 export class DocumentTransfer {
   private items: Generator<DocumentTransferItem>;
   private queued: DocumentTransferItem | undefined;
+  private queuedLength = 0;
   constructor(document: PdfDocumentInfo) {
     this.items = documentItems(document);
   }
@@ -119,9 +161,11 @@ export class DocumentTransfer {
         }
 
         this.queued = item.value;
+        // Measured once: an item that doesn't fit this batch waits for the next one.
+        this.queuedLength = transferLength(this.queued);
       }
 
-      const length = JSON.stringify(this.queued).length;
+      const length = this.queuedLength;
 
       if (batch.length && characters + length + 1 > TRANSFER_BATCH_CHARACTERS) {
         break;

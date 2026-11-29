@@ -14,7 +14,7 @@ import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
-import { valueTree } from './value-tree.ts';
+import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 
 export { MAX_INPUT_BYTES } from './limits.ts';
 
@@ -128,6 +128,12 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   const { bytes, parsed } = opened;
   const root = parsed.trailer.getRef('Root');
   const catalog = opened.locked ? null : parsed.getCatalog();
+  const trailerBudget = valueBudget();
+  const trailer = valueTree(parsed.trailer, new Set(), trailerBudget);
+
+  if (trailerBudget.omitted) {
+    opened.warnings.push(omittedWarning(trailerBudget.omitted, 'the trailer'));
+  }
 
   return {
     catalogId: root ? refId(root) : undefined,
@@ -141,7 +147,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     recovered: parsed.recoveredViaBruteForce,
     size: bytes.length,
     startXref: opened.startXref,
-    trailer: valueTree(parsed.trailer, new Set()),
+    trailer,
     version: parsed.version,
     warnings: [...new Set([...opened.warnings, ...parsed.warnings])],
     xrefFormat: opened.xrefFormat,

@@ -4279,6 +4279,30 @@ test('indexes and shows a page whose /Contents array lists 100,000 references', 
   await inspector.getByRole('button', { name: 'Show more items (99001 remaining)' }).click();
   await expect(inspector.getByRole('button', { name: 'Show more items (98001 remaining)' })).toBeVisible();
 });
+test('opens a page whose array passes the item limit and says what was left out', async ({ page }) => {
+  const numbers = Array.from({ length: 250_010 }, () => {
+    return '0';
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Values [${numbers}] >>`],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'long-array.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('3 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+
+  await expect(inspector).toContainText('Properties leave out 10 array items of this object');
+  await expect(inspector.getByRole('button', { name: 'Show more items (249000 remaining)' })).toBeVisible();
+  await expect(inspector).toContainText('… 10 more items left out by the inspection limit');
+  await inspector.screenshot({ path: screenshotPath('array-item-limit.png') });
+});
 test('page text search says when a page lists more content references than it follows', async ({ page }) => {
   await cacheEngineAssets(page);
   const content = 'BT /F1 12 Tf 72 700 Td (Hello) Tj ET';

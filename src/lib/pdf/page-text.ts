@@ -500,7 +500,7 @@ export const sourceTextMatches = (text: string, fonts: Map<string, Decoder | und
   return run.matches;
 };
 
-/** A page's content streams in order; `complete` is false when /Contents has more than MAX_CONTENT_REFERENCES references. */
+/** A page's content streams in order; `complete` is false when /Contents has more than MAX_CONTENT_REFERENCES references or was cut short by the value limits. */
 export const pageContentIds = (page: PdfObjectRecord, objects: Map<string, PdfObjectRecord>): { ids: string[]; complete: boolean } => {
   const ids: string[] = [];
   const seen = new Set<string>();
@@ -516,6 +516,9 @@ export const pageContentIds = (page: PdfObjectRecord, objects: Map<string, PdfOb
       value.items.forEach((item) => {
         return collect(item, depth + 1);
       });
+      if (value.omitted) {
+        complete = false;
+      }
     }
   };
 

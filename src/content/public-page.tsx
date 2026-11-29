@@ -14,6 +14,8 @@ import {
   MAX_OBJECTS,
   MAX_DECODED_BYTES,
   OPERATION_TIMEOUT_MS,
+  MAX_ARRAY_ITEMS,
+  MAX_OBJECT_VALUES,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
@@ -539,6 +541,11 @@ const Limitations = function Limitations() {
         <dd>{MAX_OBJECTS.toLocaleString('en-US')}</dd>
         <dt>Decoded bytes per stream</dt>
         <dd>{MAX_DECODED_BYTES / 1024 / 1024} MiB</dd>
+        <dt>Values shown in an object’s properties</dt>
+        <dd>
+          {MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and {MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. Later
+          array items are left out with a note, and their references are still indexed. Small arrays and dictionary keys are kept.
+        </dd>
         <dt>Displayed source/stream preview</dt>
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>
         <dt>Parser operation timeout</dt>

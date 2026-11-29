@@ -10,3 +10,9 @@ export const MAX_DECODED_BYTES = 32 * 1024 * 1024;
 export const OPERATION_TIMEOUT_MS = 15_000;
 /** How long page text search waits for its engine to download and start, before the search time limit begins. */
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
+/** Items kept from one array in an object's properties. Above the 200,000-reference /Contents arrays the parser is tested with. */
+export const MAX_ARRAY_ITEMS = 250_000;
+/** Values built for one object's properties before later array items are left out. Bounds the size of a record sent from the worker. */
+export const MAX_OBJECT_VALUES = 500_000;
+/** Items an array keeps past the object's value budget, if they aren't arrays or dictionaries. At the page-text /Contents limit, so a cut /Contents always lists more references than page text follows. */
+export const MIN_ARRAY_ITEMS = MAX_CONTENT_REFERENCES;

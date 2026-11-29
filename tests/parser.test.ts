@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import type { PdfValue } from '../src/lib/pdf/types';
+
 // The fixture generator is deliberately plain Node ESM, shared with sample generation.
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import {
@@ -13,7 +15,10 @@ import {
   classicPdf,
   oversizedDecodedPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { documentIssues } from '../src/lib/pdf/issues';
+import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
   const value = document.objects.find((item) => {
@@ -246,5 +251,129 @@ describe('read-only PDF inspection', () => {
 
     expect(document.recovered).toBe(true);
     expect(document.pages).toEqual(['4 0']);
+  }, 30_000);
+
+  it('keeps part of an array past the item limit, still indexes its references and says what was left out', async () => {
+    const missing = Array.from({ length: MAX_ARRAY_ITEMS + 10 }, (_, index) => {
+      return `${1000 + index} 0 R`;
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${missing} 4 0 R] /Rotate 90 >>`],
+      [4, '<< /Length 0 >>\nstream\n\nendstream'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+    const page = object(document, '3 0');
+    const entries = page.value.type === 'dictionary' ? page.value.entries : [];
+    const contents = entries.find((entry) => {
+      return entry.key === 'Contents';
+    })?.value;
+
+    expect(contents?.type === 'array' && contents.items.length).toBe(MAX_ARRAY_ITEMS);
+    expect(contents?.type === 'array' && contents.omitted).toBe(11);
+    // The text of a long array stops after the display limit.
+    expect(contents?.text.endsWith(' … (display text limit) ]')).toBe(true);
+    expect(contents?.text.length).toBeLessThan(MAX_DISPLAY_BYTES + 100);
+    expect(
+      entries.map((entry) => {
+        return entry.key;
+      })
+    ).toContain('Rotate');
+    // The real stream sits past the cut, so only the reference walk finds it.
+    expect(page.references).toContain('4 0');
+    expect(object(document, '4 0').referencedBy).toEqual(['3 0']);
+    expect(
+      page.warnings.filter((warning) => {
+        return warning.startsWith('Dangling');
+      })
+    ).toHaveLength(MAX_ARRAY_ITEMS + 10);
+    const issue = documentIssues(document).find((item) => {
+      return item.evidence.startsWith('Properties leave out 11 array items');
+    });
+
+    expect(issue).toMatchObject({ objectId: '3 0', severity: 'limitation' });
+
+    const sender = new DocumentTransfer(document);
+    const receiver = new DocumentReceiver();
+    let done = false;
+
+    while (!done) {
+      const batch = sender.next();
+
+      receiver.accept(structuredClone(batch.items));
+      done = batch.done;
+    }
+
+    expect(object(receiver.finish(), '3 0').value).toEqual(page.value);
+  }, 30_000);
+
+  it('stops adding array items past the object limit, including in nested arrays, and keeps every dictionary key', async () => {
+    const row = `[${Array.from({ length: 999 }, () => {
+      return '0';
+    }).join(' ')}]`;
+    const rows = Array.from({ length: Math.ceil(MAX_OBJECT_VALUES / 1000) + 2 }, () => {
+      return row;
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, `<< /Rows [${rows}] /MediaBox [0 0 612 792] /Last 5 0 R >>`],
+      [5, '<< >>'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+    const record = object(document, '3 0');
+    let values = 0;
+    const count = (value: (typeof record)['value']): void => {
+      values++;
+      if (value.type === 'array') {
+        value.items.forEach(count);
+      } else if (value.type === 'dictionary' || value.type === 'stream') {
+        value.entries.forEach((entry) => {
+          return count(entry.value);
+        });
+      }
+    };
+
+    count(record.value);
+    // The row being built when the budget runs out is finished, then the later rows are left out.
+    expect(values).toBeGreaterThan(MAX_OBJECT_VALUES);
+    expect(values).toBeLessThan(MAX_OBJECT_VALUES + 1000);
+    const entries = record.value.type === 'dictionary' ? record.value.entries : [];
+
+    // Keys after the budget are kept, and so are small arrays of plain values.
+    expect(entries[1]).toMatchObject({ key: 'MediaBox', value: { items: [{ value: 0 }, { value: 0 }, { value: 612 }, { value: 792 }] } });
+    expect(
+      record.value.type === 'dictionary' &&
+        record.value.entries.map((entry) => {
+          return entry.key;
+        })
+    ).toEqual(['Rows', 'MediaBox', 'Last']);
+    expect(record.value.text.endsWith('\n… (display text limit)\n>>')).toBe(true);
+    expect(record.references).toContain('5 0');
+    expect(record.warnings.join(' ')).toContain('past the inspection limit');
+  }, 30_000);
+
+  it('bounds the display text of a deeply nested object', async () => {
+    const numbers = Array.from({ length: 100_000 }, () => {
+      return '1';
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, `${'['.repeat(50)}${numbers}${']'.repeat(50)}`],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+    let characters = 0;
+    const count = (value: PdfValue): void => {
+      characters += value.text.length;
+      if (value.type === 'array') {
+        value.items.forEach(count);
+      }
+    };
+
+    count(object(document, '3 0').value);
+    // Without a per-object budget each of the 50 levels would repeat the 200,000 characters of the innermost array.
+    expect(characters).toBeLessThan(2_000_000);
   }, 30_000);
 });

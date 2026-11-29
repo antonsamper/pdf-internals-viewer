@@ -7,6 +7,7 @@ import { Note } from '@/components/inspector/notes';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { moreItems } from '@/lib/pdf/value-tree';
 import { cn } from '@/lib/utils';
 const SCALAR_TONE: Record<string, string> = { name: 'text-foreground', string: 'text-pdf-string' };
 
@@ -111,6 +112,11 @@ const DictionaryValue = ({ value, ...context }: ValueContext & { value: Extract<
   );
 };
 
+/** The inspector keeps a bounded part of very large arrays. The object's warning gives the limits. */
+const OmittedItems = ({ count }: { count: number }) => {
+  return <span className="text-muted-foreground">… {moreItems(count)} left out by the inspection limit</span>;
+};
+
 /**
  * A page's /Contents can list hundreds of thousands of references, and rendering them all at once freezes the tab.
  * Ordinary arrays, such as a font's /Widths, stay under the limit, so their expanded state survives Back.
@@ -138,6 +144,7 @@ const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfVa
           Show more items ({value.items.length - limit} remaining)
         </Button>
       )}
+      {value.omitted !== undefined && <OmittedItems count={value.omitted} />}
       <span className="text-muted-foreground">]</span>
     </div>
   );

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 
@@ -253,4 +253,53 @@ it('preserves scalar semantics when display text collides, including special num
   other.accept([{ document, type: 'document' }]);
   other.accept(structuredClone([{ object: records[8], type: 'object' }]));
   expect(other.finish().objects[0].value).not.toBe(result[8].value);
+});
+
+it('sends an object too large to serialise without its properties, and opens the rest of the document', async () => {
+  const document = await new PdfInspector().open(embeddedFilesPdf().bytes);
+  const [target] = document.objects;
+  const stringify = JSON.stringify;
+  const spy = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...rest) => {
+    if (value?.type === 'object' && value.object.id === target.id && value.object.value.type !== 'raw') {
+      throw new RangeError('Invalid string length');
+    }
+
+    return stringify(value, ...rest);
+  });
+
+  try {
+    const result = transferred(document);
+    const received = result.objects.find((object) => {
+      return object.id === target.id;
+    });
+
+    expect(result.objects).toHaveLength(document.objects.length);
+    expect(received?.value).toMatchObject({ type: 'raw', value: 'Properties are too large to transfer from the parser.' });
+    expect(received?.warnings.at(-1)).toContain('inspection limit');
+    expect(received?.source).toBe(target.source);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('sends a trailer too large to serialise as a placeholder, with a warning', async () => {
+  const document = await new PdfInspector().open(embeddedFilesPdf().bytes);
+  const stringify = JSON.stringify;
+  const spy = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...rest) => {
+    if (value?.type === 'document' && value.document.trailer.type !== 'raw') {
+      throw new RangeError('Invalid string length');
+    }
+
+    return stringify(value, ...rest);
+  });
+
+  try {
+    const result = transferred(document);
+
+    expect(result.trailer).toMatchObject({ type: 'raw', value: 'The trailer is too large to transfer from the parser.' });
+    expect(result.warnings.at(-1)).toContain('inspection limit');
+    expect(result.objects).toHaveLength(document.objects.length);
+  } finally {
+    spy.mockRestore();
+  }
 });

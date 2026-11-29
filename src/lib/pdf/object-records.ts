@@ -7,7 +7,7 @@ import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
 import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
 import { MAX_DISPLAY_BYTES } from './limits.ts';
-import { valueTree } from './value-tree.ts';
+import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 
 type InUseEntry = Exclude<XRefEntry, { type: 'free' }>;
 type UncompressedEntry = Extract<XRefEntry, { type: 'uncompressed' }>;
@@ -224,7 +224,13 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
 
   const warnings: string[] = [];
   const references = new Set<string>();
-  const value = valueTree(object, references);
+  const budget = valueBudget();
+  const value = valueTree(object, references, budget);
+
+  if (budget.omitted) {
+    warnings.push(omittedWarning(budget.omitted, 'this object'));
+  }
+
   const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
 
   return {

@@ -317,6 +317,17 @@ const MISSING_TARGET: Record<string, string> = {
   URI: '/URI',
 };
 
+/** The note for an array the inspector cut short. The walk can't read the items past the cut. */
+const omittedNote = (value: PdfValue | undefined, label: string) => {
+  if (value?.type !== 'array' || !value.omitted) {
+    return undefined;
+  }
+
+  const count = value.omitted.toLocaleString('en-US');
+
+  return `${label}: ${count} ${value.omitted === 1 ? 'item past the inspection limit is' : 'items past the inspection limit are'} not read.`;
+};
+
 /** Adds a walk note once, keeping at most `MAX_NOTES` so a damaged file cannot flood the panel. */
 const addNote = (walk: Walk, note: string) => {
   if (walk.noted.has(note)) {
@@ -443,6 +454,11 @@ const readNext = (walk: Walk, action: PdfAction, value: PdfValue, chain: Chain) 
   }
 
   const { arrayId, items } = nextItems(next, walk.objects);
+  const omitted = omittedNote(resolve(next, walk.objects).value, '/Next');
+
+  if (omitted) {
+    action.notes.push(omitted);
+  }
 
   // An indirect /Next array can list the action that holds it, so the array's own object counts as part of the chain.
   if (arrayId && chain.ids.includes(arrayId)) {
@@ -643,6 +659,11 @@ const addAnnotations = (walk: Walk, page: PdfObjectRecord, pageNumber: number) =
   }
 
   const items = annots.value.items;
+  const omitted = omittedNote(annots.value, `Page ${pageNumber} (${page.id} obj): /Annots`);
+
+  if (omitted) {
+    addNote(walk, omitted);
+  }
 
   for (let index = 0; index < items.length && !isFull(walk); index++) {
     addAnnotation(walk, page, pageNumber, items[index], index);
@@ -745,8 +766,13 @@ const walkTree = (walk: Walk, roots: PdfValue[], label: string, visit: Visit, ho
   }
 };
 
-const arrayItems = (value: PdfValue | undefined, objects: Objects) => {
-  const resolved = resolve(value, objects).value;
+const arrayItems = (walk: Walk, value: PdfValue | undefined, label: string) => {
+  const resolved = resolve(value, walk.objects).value;
+  const omitted = omittedNote(resolved, label);
+
+  if (omitted) {
+    addNote(walk, omitted);
+  }
 
   return resolved?.type === 'array' ? resolved.items : [];
 };
@@ -758,12 +784,12 @@ const addFields = (walk: Walk, catalog: PdfObjectRecord) => {
     return;
   }
 
-  walkTree(walk, arrayItems(property(form, 'Fields'), walk.objects), 'Form fields', (value, id, place) => {
+  walkTree(walk, arrayItems(walk, property(form, 'Fields'), 'Form fields: /Fields'), 'Form fields', (value, id, place) => {
     const name = fieldName(value, walk.objects);
 
     addWidgetLike(walk, value, id, place, name ? `Form field (${name})` : 'Form field');
 
-    return arrayItems(property(value, 'Kids'), walk.objects);
+    return arrayItems(walk, property(value, 'Kids'), `Form fields: /Kids in ${id ?? place}`);
   });
 };
 
@@ -810,6 +836,12 @@ const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string): PdfV
     addNote(walk, `${SCRIPTS_LABEL}: /${key} in ${label} ${resolved.note ? `could not be read. ${resolved.note}` : 'is not an array.'}`);
 
     return [];
+  }
+
+  const omitted = omittedNote(resolved.value, `${SCRIPTS_LABEL}: /${key} in ${label}`);
+
+  if (omitted) {
+    addNote(walk, omitted);
   }
 
   return resolved.value.items;

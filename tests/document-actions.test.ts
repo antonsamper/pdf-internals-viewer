@@ -8,6 +8,7 @@ import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions, flattenActions, scriptText } from '../src/lib/pdf/document-actions';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { MAX_ARRAY_ITEMS } from '../src/lib/pdf/limits';
 
 const inspect = async (bytes: Uint8Array) => {
   const document = await new PdfInspector().open(bytes, 'actions.pdf');
@@ -633,4 +634,25 @@ describe('documentActions', () => {
     // The full walk takes several seconds; the budget keeps the whole transfer well under the 15-second request limit.
     expect(elapsed).toBeLessThan(5000);
   });
+
+  it('reads keys after an array past the value limit, and notes an /Annots array cut short', async () => {
+    // Two arrays at the item limit use up the object's value budget.
+    const zeros = `[${Array.from({ length: MAX_ARRAY_ITEMS }, () => {
+      return '0';
+    }).join(' ')}]`;
+    const padding = `/P1 ${zeros} /P2 ${zeros}`;
+    const report = await inspect(
+      minimal(
+        `${padding} /OpenAction << /S /JavaScript /JS (app.alert(1)) >>`,
+        `${padding} /Annots [<< /Subtype /Link /A << /S /URI /URI (https://example.com) >> >>]`
+      )
+    );
+
+    expect(
+      report.actions.map((action) => {
+        return [action.entry, action.type];
+      })
+    ).toEqual([['/OpenAction', 'JavaScript']]);
+    expect(report.notes).toContain('Page 1 (3 0 obj): /Annots: 1 item past the inspection limit is not read.');
+  }, 30_000);
 });

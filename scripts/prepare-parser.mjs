@@ -77,24 +77,31 @@ const inspectionObjectStreamCache = new WeakMap();
 function inspectionReadIndirect(bytes, offset, lengthResolver) {
   const scanner = new Scanner(bytes);
   const parser = new IndirectObjectParser(scanner, lengthResolver);
-  const parsed = parser.parseObjectAt(offset);
-  let end;
-  if (parsed.value.type === 'stream') {
-    const candidate = scanner.position;
-    if (String.fromCharCode(...bytes.subarray(candidate - 6, candidate)) === 'endobj') end = candidate;
-  } else {
-    // The object parser maintains two lookahead tokens. The first unconsumed
-    // token has the exact endobj offset, unlike the scanner's lookahead cursor.
-    const probe = new Scanner(bytes);
-    probe.moveTo(offset);
-    const reader = new TokenReader(probe);
-    reader.nextToken(); reader.nextToken(); reader.nextToken();
-    const objectParser = new ObjectParser(reader);
-    objectParser.parseObject();
-    const token = objectParser.buf1;
-    if (token?.type === 'keyword' && token.value === 'endobj') end = token.position + 6;
+  // The same steps as IndirectObjectParser.parseObject, inlined so each object is parsed once and its end is known.
+  // For a non-stream object the parser holds two lookahead tokens, and the first unconsumed one has the exact endobj offset.
+  scanner.moveTo(offset);
+  const reader = new TokenReader(scanner);
+  const objNum = reader.nextToken();
+  const genNum = reader.nextToken();
+  const keyword = reader.nextToken();
+  const header = objNum.type === 'number' && objNum.isInteger && genNum.type === 'number' && genNum.isInteger && keyword.type === 'keyword' && keyword.value === 'obj';
+  const objectParser = new ObjectParser(reader);
+  const result = header ? objectParser.parseObject() : null;
+  if (!result) {
+    // Let the engine report its own error for a bad header or a missing value.
+    return { ...parser.parseObjectAt(offset), end: undefined };
   }
-  return { ...parsed, end };
+  if (!result.hasStream) {
+    const token = objectParser.buf1;
+    const end = token?.type === 'keyword' && token.value === 'endobj' ? token.position + 6 : undefined;
+    return { objNum: objNum.value, genNum: genNum.value, value: result.object, end };
+  }
+  scanner.moveTo(result.streamKeywordPosition + 6);
+  const value = parser.readStream(result.object);
+  try { parser.expectKeyword('endobj'); } catch {}
+  const candidate = scanner.position;
+  const end = String.fromCharCode(...bytes.subarray(candidate - 6, candidate)) === 'endobj' ? candidate : undefined;
+  return { objNum: objNum.value, genNum: genNum.value, value, end };
 }
 function inspectionCompressedLocation(stream, index, objectNumber) {
   let parser = inspectionObjectStreamCache.get(stream);
