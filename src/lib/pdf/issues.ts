@@ -24,6 +24,10 @@ export const diagnosticIssue = function diagnosticIssue(evidence: string, object
     severity = 'error';
     title = 'Invalid cross-reference target';
     explanation = 'The object index points to an invalid location or a different object. Referenced content may be unavailable.';
+  } else if (/Dangling or unresolved references not listed:/.test(evidence)) {
+    title = 'More unresolved object references';
+    explanation =
+      'This object has more references without an available target than the warnings list one by one. The evidence gives how many more.';
   } else if (/Dangling or unresolved reference:/.test(evidence)) {
     title = 'Unresolved object reference';
     explanation =

@@ -15,6 +15,8 @@ import {
   MAX_DECODED_BYTES,
   OPERATION_TIMEOUT_MS,
   MAX_ARRAY_ITEMS,
+  MAX_DANGLING_WARNINGS,
+  MAX_DOCUMENT_DANGLING_WARNINGS,
   MAX_OBJECT_VALUES,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
@@ -546,6 +548,11 @@ const Limitations = function Limitations() {
         <dd>
           {MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and {MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. Later
           array items are left out with a note, and their references are still indexed. Small arrays and dictionary keys are kept.
+        </dd>
+        <dt>Unresolved-reference warnings</dt>
+        <dd>
+          {MAX_DANGLING_WARNINGS.toLocaleString('en-US')} per object and {MAX_DOCUMENT_DANGLING_WARNINGS.toLocaleString('en-US')} per
+          document. Past that, each object gets one warning that counts the rest.
         </dd>
         <dt>Displayed source/stream preview</dt>
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>

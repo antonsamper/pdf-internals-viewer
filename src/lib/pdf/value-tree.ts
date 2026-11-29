@@ -79,7 +79,7 @@ const referenceValue = (object: ObjectOfType<'ref'>, references: Set<string>): P
   return { ref: id, text: `${id} R`, type: 'reference' };
 };
 
-// Values left out of the tree still contribute their references, so the reference index and dangling-reference warnings stay complete.
+// Values left out of the tree still contribute their references, so the reference index and the dangling-reference count stay complete.
 const collectReferences = (object: PdfObject, references: Set<string>, depth: number) => {
   if (depth > MAX_NESTING_DEPTH) {
     return;

@@ -6,7 +6,7 @@ import { PdfRef, inspectionCompressedLocation, inspectionReadIndirect } from 'pd
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
 import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
-import { MAX_DISPLAY_BYTES } from './limits.ts';
+import { MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_DOCUMENT_DANGLING_WARNINGS } from './limits.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 
 type InUseEntry = Exclude<XRefEntry, { type: 'free' }>;
@@ -285,22 +285,40 @@ const linkContainerRange = (record: PdfObjectRecord, records: Map<string, PdfObj
   }
 };
 
-const linkReferences = (record: PdfObjectRecord, records: Map<string, PdfObjectRecord>) => {
+// An array can list millions of missing references, and a file can spread them over thousands of objects,
+// so only the first ones get a warning each and every object counts the rest in one warning.
+const linkReferences = (record: PdfObjectRecord, records: Map<string, PdfObjectRecord>, listed: { count: number }) => {
+  let dangling = 0;
+  let unlisted = 0;
+
   for (const id of record.references) {
     const target = records.get(id);
 
     if (target) {
       target.referencedBy.push(record.id);
-    } else {
+    } else if (++dangling <= MAX_DANGLING_WARNINGS && listed.count < MAX_DOCUMENT_DANGLING_WARNINGS) {
+      listed.count++;
       record.warnings.push(`Dangling or unresolved reference: ${id} R`);
+    } else {
+      unlisted++;
     }
+  }
+
+  if (unlisted) {
+    record.warnings.push(
+      `Dangling or unresolved references not listed: ${unlisted.toLocaleString('en-US')}. ` +
+        `Warnings list the first ${MAX_DANGLING_WARNINGS.toLocaleString('en-US')} of each object ` +
+        `and ${MAX_DOCUMENT_DANGLING_WARNINGS.toLocaleString('en-US')} in all.`
+    );
   }
 };
 
 /** Fills in back-references, dangling-reference warnings and container ranges. */
 export const linkRecords = (records: Map<string, PdfObjectRecord>) => {
+  const listed = { count: 0 };
+
   for (const record of records.values()) {
     linkContainerRange(record, records);
-    linkReferences(record, records);
+    linkReferences(record, records, listed);
   }
 };

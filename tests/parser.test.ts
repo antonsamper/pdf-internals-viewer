@@ -18,7 +18,7 @@ import {
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
-import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
+import { MAX_ARRAY_ITEMS, MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
   const value = document.objects.find((item) => {
@@ -287,7 +287,7 @@ describe('read-only PDF inspection', () => {
       page.warnings.filter((warning) => {
         return warning.startsWith('Dangling');
       })
-    ).toHaveLength(MAX_ARRAY_ITEMS + 10);
+    ).toHaveLength(MAX_DANGLING_WARNINGS + 1);
     const issue = documentIssues(document).find((item) => {
       return item.evidence.startsWith('Properties leave out 11 array items');
     });
