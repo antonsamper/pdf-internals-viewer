@@ -82,7 +82,7 @@ The welcome screen and About page show `public/brand/pdf-internals-logo.png` in 
 ## Components
 
 - Buttons: solid red for the main action; outline, secondary and ghost variants for everything else.
-- Inspector tabs: a flat line list, with the active tab in violet and a red underline.
+- Inspector tabs: a flat line list, with the active tab in violet and a red underline. An object's warnings sit above the tabs. Once expanded past the first five, they scroll on their own within 40% of the pane, with the Show more button below them, so the tabs and the tab content stay in view.
 - Badges label data and are never actions.
 - References are violet, underline on hover and keep a visible focus ring.
 - Keyboard focus on buttons, tab triggers, links and selects is one 2px solid `--ring` outline with a 2px offset, the same on native and shadcn controls. The `base` rule in `index.css` gives it to every `button`, `a` and `select` that doesn't set its own outline. The shadcn button and tab trigger variants set the same outline in place of shadcn's ring and border, so a focused control never shows more than one ring. The search scope and the search result rows draw the 2px ring inside their edge so it isn't clipped. The shadcn `Input` keeps its violet border and soft ring, and the search field shows that highlight only while the query input has focus. When the last "Show more" button of a list disappears, focus stays in the list: an array moves it to a hidden marker just before the first item that click revealed, so Tab continues there, and the warning list takes focus itself with the same ring drawn inside its edge.
