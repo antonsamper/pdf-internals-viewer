@@ -26,6 +26,7 @@ import { hasSubtype } from '@/lib/pdf/navigation';
 import { objectName, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useListExpansion } from '@/lib/use-list-expansion';
+import { useListFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 
 const ObjectTab = ({ className, ...props }: ComponentProps<typeof TabsTrigger>) => {
@@ -514,8 +515,20 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
     });
   };
 
+  const focus = useListFocus<HTMLDivElement>(warnings.length <= limit);
+
+  if (!warnings.length) {
+    return null;
+  }
+
   return (
-    <>
+    <div
+      ref={focus.ref}
+      tabIndex={-1}
+      role="group"
+      aria-label="Object warnings"
+      className="flex flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
       {warnings.slice(0, limit).map((warning, i) => {
         return <Warning key={i}>{warning}</Warning>;
       })}
@@ -525,13 +538,14 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
           size="sm"
           className="mx-5.5 mb-3 self-start max-w480:mx-4.5"
           onClick={() => {
-            return setLimit(limit + 50);
+            focus.expectFocus();
+            setLimit(limit + 50);
           }}
         >
           Show more warnings ({warnings.length - limit} remaining)
         </Button>
       )}
-    </>
+    </div>
   );
 };
 

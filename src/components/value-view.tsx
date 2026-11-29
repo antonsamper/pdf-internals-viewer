@@ -1,7 +1,7 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, RefObject } from 'react';
 
 import { ChevronRight, Info } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 import type { PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 import type { ListExpansion } from '@/lib/use-list-expansion';
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { itemCount, moreItems } from '@/lib/pdf/value-tree';
 import { useListExpansion } from '@/lib/use-list-expansion';
+import { useListFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 const SCALAR_TONE: Record<string, string> = { name: 'text-foreground', string: 'text-pdf-string' };
 
@@ -128,12 +129,38 @@ const OmittedItems = ({ count }: { count: number }) => {
  */
 const ARRAY_ITEMS_SHOWN = 1000;
 
+/** Where keyboard focus lands when an array finishes loading: just before the first item that click revealed. */
+interface FocusMarker {
+  index: number;
+  label: string;
+  ref: RefObject<HTMLSpanElement | null>;
+}
+
 /** The items of `items` from `start` to `end`, keeping their real indexes in the path. */
-const ArrayItems = ({ items, start, end, ...context }: ValueContext & { items: PdfValue[]; start: number; end: number }) => {
+const ArrayItems = ({
+  items,
+  start,
+  end,
+  marker,
+  ...context
+}: ValueContext & { items: PdfValue[]; start: number; end: number; marker?: FocusMarker }) => {
   return items.slice(start, end).map((child, offset) => {
     const index = start + offset;
+    const item = <ValueView key={index} {...context} value={child} depth={context.depth + 1} path={[...context.path, `[${index}]`]} />;
 
-    return <ValueView key={index} {...context} value={child} depth={context.depth + 1} path={[...context.path, `[${index}]`]} />;
+    if (marker?.index !== index) {
+      return item;
+    }
+
+    // Tab from the marker continues with the newly shown items, not from the top of the array.
+    return (
+      <Fragment key={index}>
+        <span ref={marker.ref} tabIndex={-1} className="sr-only">
+          {marker.label}
+        </span>
+        {item}
+      </Fragment>
+    );
   });
 };
 
@@ -147,43 +174,51 @@ const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfVa
   // Object ids and decoded names can hold spaces, so the parts are joined with a character neither can.
   const key = [...context.ancestors, ...context.path].join('\u0000');
   const shown = store.arrays[key] ?? { head: ARRAY_ITEMS_SHOWN, tail: 0 };
-  const setShown = (next: typeof shown) => {
-    update((target) => {
-      target.arrays[key] = next;
-    });
-  };
-
   const { length } = value.items;
   const hidden = Math.max(0, length - shown.head - shown.tail);
   const step = Math.min(ARRAY_ITEMS_SHOWN, hidden);
   // Items past the parser's limit are left out, so the last items shown are the last ones it kept.
   const last = value.omitted ? `Show last ${itemCount(step)} kept` : `Show last ${itemCount(step)}`;
+  const focus = useListFocus<HTMLSpanElement>(hidden === 0);
+  const [revealed, setRevealed] = useState<number>();
+  const marker = revealed === undefined ? undefined : { index: revealed, label: `All ${itemCount(length)} shown`, ref: focus.ref };
+  const show = (next: typeof shown) => {
+    // The click that shows the last hidden items removes the buttons, so focus moves to the first item it revealed.
+    if (next.head + next.tail >= length) {
+      setRevealed(shown.head);
+      focus.expectFocus();
+    }
+
+    update((target) => {
+      target.arrays[key] = next;
+    });
+  };
 
   // Each click grows the head or the tail by at most the hidden items, so no item ever moves from one list to the other
   // and remounts: the head's items stay mounted as it grows, and so do the tail's.
   return (
     <div className="flex flex-wrap items-baseline gap-1.75 text-detail leading-[inherit]">
       <span className="text-muted-foreground">[</span>
-      <ArrayItems {...context} items={value.items} start={0} end={Math.min(shown.head, length - shown.tail)} />
+      <ArrayItems {...context} items={value.items} start={0} end={Math.min(shown.head, length - shown.tail)} marker={marker} />
       {hidden > 0 && (
         <>
           <ArrayButton
             onClick={() => {
-              return setShown({ ...shown, head: shown.head + step });
+              return show({ ...shown, head: shown.head + step });
             }}
           >
             Show more items ({hidden.toLocaleString('en-US')} remaining)
           </ArrayButton>
           <ArrayButton
             onClick={() => {
-              return setShown({ ...shown, tail: shown.tail + step });
+              return show({ ...shown, tail: shown.tail + step });
             }}
           >
             {shown.tail ? `Show ${itemCount(step)} earlier` : last}
           </ArrayButton>
         </>
       )}
-      <ArrayItems {...context} items={value.items} start={length - shown.tail} end={length} />
+      <ArrayItems {...context} items={value.items} start={length - shown.tail} end={length} marker={marker} />
       {value.omitted !== undefined && <OmittedItems count={value.omitted} />}
       <span className="text-muted-foreground">]</span>
     </div>
