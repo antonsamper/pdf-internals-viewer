@@ -10,3 +10,7 @@ export const MAX_DECODED_BYTES = 32 * 1024 * 1024;
 export const OPERATION_TIMEOUT_MS = 15_000;
 /** How long page text search waits for its engine to download and start, before the search time limit begins. */
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
+/** Items kept from one array in an object's properties. Above the 200,000-reference /Contents arrays the parser is tested with. */
+export const MAX_ARRAY_ITEMS = 250_000;
+/** Values kept from one object's properties, so every record stays small enough to transfer from the worker. */
+export const MAX_OBJECT_VALUES = 500_000;

@@ -6,8 +6,8 @@ import { PdfRef, inspectionCompressedLocation, inspectionReadIndirect } from 'pd
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
 import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
-import { MAX_DISPLAY_BYTES } from './limits.ts';
-import { valueTree } from './value-tree.ts';
+import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES } from './limits.ts';
+import { valueBudget, valueTree } from './value-tree.ts';
 
 type InUseEntry = Exclude<XRefEntry, { type: 'free' }>;
 type UncompressedEntry = Extract<XRefEntry, { type: 'uncompressed' }>;
@@ -213,6 +213,14 @@ const streamDetails = (object: PdfObject, original: Uint8Array | undefined, byte
     : {};
 };
 
+const omittedWarning = (omitted: number) => {
+  return (
+    `Properties leave out ${omitted.toLocaleString('en-US')} array items or dictionary entries of this object, past the inspection limit ` +
+    `of ${MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and ${MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. ` +
+    'References in them are still indexed.'
+  );
+};
+
 const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | undefined => {
   const [number, entry] = item;
   const id = entryId(number, entry);
@@ -224,7 +232,13 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
 
   const warnings: string[] = [];
   const references = new Set<string>();
-  const value = valueTree(object, references);
+  const budget = valueBudget();
+  const value = valueTree(object, references, budget);
+
+  if (budget.omitted) {
+    warnings.push(omittedWarning(budget.omitted));
+  }
+
   const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
 
   return {

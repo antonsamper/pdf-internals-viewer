@@ -13,7 +13,10 @@ import {
   classicPdf,
   oversizedDecodedPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { documentIssues } from '../src/lib/pdf/issues';
+import { MAX_ARRAY_ITEMS, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
   const value = document.objects.find((item) => {
@@ -246,5 +249,93 @@ describe('read-only PDF inspection', () => {
 
     expect(document.recovered).toBe(true);
     expect(document.pages).toEqual(['4 0']);
+  }, 30_000);
+
+  it('keeps part of an array past the item limit, still indexes its references and says what was left out', async () => {
+    const missing = Array.from({ length: MAX_ARRAY_ITEMS + 10 }, (_, index) => {
+      return `${1000 + index} 0 R`;
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${missing} 4 0 R] /Rotate 90 >>`],
+      [4, '<< /Length 0 >>\nstream\n\nendstream'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+    const page = object(document, '3 0');
+    const entries = page.value.type === 'dictionary' ? page.value.entries : [];
+    const contents = entries.find((entry) => {
+      return entry.key === 'Contents';
+    })?.value;
+
+    expect(contents?.type === 'array' && contents.items.length).toBe(MAX_ARRAY_ITEMS);
+    expect(contents?.type === 'array' && contents.omitted).toBe(11);
+    expect(contents?.text.endsWith('… 11 more items left out ]')).toBe(true);
+    // The entry after the long array is still within the object's value limit.
+    expect(
+      entries.map((entry) => {
+        return entry.key;
+      })
+    ).toContain('Rotate');
+    // The real stream sits past the cut, so only the reference walk finds it.
+    expect(page.references).toContain('4 0');
+    expect(object(document, '4 0').referencedBy).toEqual(['3 0']);
+    expect(
+      page.warnings.filter((warning) => {
+        return warning.startsWith('Dangling');
+      })
+    ).toHaveLength(MAX_ARRAY_ITEMS + 10);
+    const issue = documentIssues(document).find((item) => {
+      return item.evidence.startsWith('Properties leave out 11 array items');
+    });
+
+    expect(issue).toMatchObject({ objectId: '3 0', severity: 'limitation' });
+
+    const sender = new DocumentTransfer(document);
+    const receiver = new DocumentReceiver();
+    let done = false;
+
+    while (!done) {
+      const batch = sender.next();
+
+      receiver.accept(structuredClone(batch.items));
+      done = batch.done;
+    }
+
+    expect(object(receiver.finish(), '3 0').value).toEqual(page.value);
+  }, 30_000);
+
+  it('stops adding values past the object limit, including in nested arrays and dictionaries', async () => {
+    const row = `[${Array.from({ length: 999 }, () => {
+      return '0';
+    }).join(' ')}]`;
+    const rows = Array.from({ length: Math.ceil(MAX_OBJECT_VALUES / 1000) + 2 }, () => {
+      return row;
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, `<< /Rows [${rows}] /Last 5 0 R >>`],
+      [5, '<< >>'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+    const record = object(document, '3 0');
+    let values = 0;
+    const count = (value: (typeof record)['value']): void => {
+      values++;
+      if (value.type === 'array') {
+        value.items.forEach(count);
+      } else if (value.type === 'dictionary' || value.type === 'stream') {
+        value.entries.forEach((entry) => {
+          return count(entry.value);
+        });
+      }
+    };
+
+    count(record.value);
+    expect(values).toBe(MAX_OBJECT_VALUES);
+    expect(record.value.type === 'dictionary' && record.value.omitted).toBe(1);
+    expect(record.references).toContain('5 0');
+    expect(record.warnings.join(' ')).toContain('past the inspection limit');
   }, 30_000);
 });

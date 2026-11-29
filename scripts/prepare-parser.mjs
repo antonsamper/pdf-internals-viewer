@@ -77,22 +77,27 @@ const inspectionObjectStreamCache = new WeakMap();
 function inspectionReadIndirect(bytes, offset, lengthResolver) {
   const scanner = new Scanner(bytes);
   const parser = new IndirectObjectParser(scanner, lengthResolver);
+  // Same steps as IndirectObjectParser.parseObject, kept here so a non-stream object is parsed once:
+  // the object parser holds two lookahead tokens, and the first unconsumed one has the exact endobj offset.
+  scanner.moveTo(offset);
+  const reader = new TokenReader(scanner);
+  const objNum = reader.nextToken();
+  const genNum = reader.nextToken();
+  const keyword = reader.nextToken();
+  const header = objNum.type === 'number' && objNum.isInteger && genNum.type === 'number' && genNum.isInteger && keyword.type === 'keyword' && keyword.value === 'obj';
+  const objectParser = new ObjectParser(reader);
+  const result = header ? objectParser.parseObject() : null;
+  if (result && !result.hasStream) {
+    const token = objectParser.buf1;
+    const end = token?.type === 'keyword' && token.value === 'endobj' ? token.position + 6 : undefined;
+    return { objNum: objNum.value, genNum: genNum.value, value: result.object, end };
+  }
+  // Streams, and headers or values the engine rejects, go through the engine so it reads the data and reports its own errors.
   const parsed = parser.parseObjectAt(offset);
   let end;
   if (parsed.value.type === 'stream') {
     const candidate = scanner.position;
     if (String.fromCharCode(...bytes.subarray(candidate - 6, candidate)) === 'endobj') end = candidate;
-  } else {
-    // The object parser maintains two lookahead tokens. The first unconsumed
-    // token has the exact endobj offset, unlike the scanner's lookahead cursor.
-    const probe = new Scanner(bytes);
-    probe.moveTo(offset);
-    const reader = new TokenReader(probe);
-    reader.nextToken(); reader.nextToken(); reader.nextToken();
-    const objectParser = new ObjectParser(reader);
-    objectParser.parseObject();
-    const token = objectParser.buf1;
-    if (token?.type === 'keyword' && token.value === 'endobj') end = token.position + 6;
   }
   return { ...parsed, end };
 }

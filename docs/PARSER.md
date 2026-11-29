@@ -24,7 +24,7 @@ A dedicated worker parses the document and indexes every object, reference, reso
 
 - requires LibPDF 0.5.3 exactly and checks the SHA-256 of its bundle;
 - never modifies `node_modules` or the input PDF;
-- finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text;
+- finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text, and reads a non-stream object once to get both its value and its end;
 - bounds Flate decoding and stubs out two optional cloud-signing imports the read-only adapter never uses;
 - builds parsed arrays and collects recovery warnings without spreading them into call arguments, so a list of hundreds of thousands of items, such as a long `/Contents` array, doesn't overflow the stack in a browser worker.
 
@@ -33,6 +33,8 @@ Import the adapter as `pdf-internals-viewer/inspection`, which resolves in the b
 ## Processing limits
 
 `src/lib/pdf/limits.ts` sets the main limits: 64 MiB per file, 100,000 objects, 32 MiB of decoded data per stream, 256 KiB previews and a 15-second timeout per operation. Each document also has a 128 MiB budget for all decoded data. These bound decoded data and work, not total browser memory.
+
+An object's properties keep at most 250,000 items of one array and 500,000 values in all. Past that, array items and dictionary entries are left out of the value tree and counted on the array or dictionary, and the object gets a warning that the Issues list shows as an inspection limit. The left-out values are still walked for references, so the reference index and dangling-reference warnings stay complete. Without the cap, one array of millions of numbers made a record too large to serialise for transfer.
 
 ## Known limits
 
