@@ -4316,6 +4316,43 @@ test('keeps the last items of an array open while the rest of it loads', async (
   // The last items stay mounted while the first ones grow into them, so the expansion stays open.
   await expect(expanded).toHaveCount(1);
 });
+test('going back restores how far a long array and the warnings were expanded', async ({ page }) => {
+  const missing = Array.from({ length: 1500 }, (_, index) => {
+    return `${index + 10} 0 R`;
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${missing} 4 0 R] >>`],
+    [4, '<< /Length 0 >>\nstream\n\nendstream'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'long-contents.pdf',
+  });
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+
+  await inspector.getByRole('button', { name: 'Show more items (501 remaining)' }).click();
+  const stream = inspector.getByTitle('Open object 4 0 in the inspector');
+
+  await stream.scrollIntoViewIfNeeded();
+  await stream.click();
+  await expect(inspector.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
+  const back = page.getByRole('button', { exact: true, name: 'Back' });
+
+  await back.click();
+  await expect(inspector.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+  await expect(inspector.getByRole('button', { name: /Show more items/ })).toHaveCount(0);
+  await expect(stream).toBeInViewport();
+  await inspector.getByRole('button', { name: 'Show more warnings (1495 remaining)' }).click();
+  await page.getByRole('button', { exact: true, name: 'Forward' }).click();
+  await expect(inspector.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
+  await back.click();
+  await expect(inspector.getByRole('button', { name: 'Show more warnings (1445 remaining)' })).toBeVisible();
+});
 test('opens a page whose array passes the item limit and says what was left out', async ({ page }) => {
   const numbers = Array.from({ length: 250_010 }, () => {
     return '0';

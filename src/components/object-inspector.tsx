@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
+import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { ContentStreamView } from '@/components/content-stream-view';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
@@ -24,6 +25,7 @@ import { embeddedDownloads } from '@/lib/pdf/downloads';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { objectName, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
+import { useListExpansion } from '@/lib/use-list-expansion';
 import { cn } from '@/lib/utils';
 
 const ObjectTab = ({ className, ...props }: ComponentProps<typeof TabsTrigger>) => {
@@ -439,6 +441,7 @@ const ObjectDownloads = ({
 };
 
 const PropertiesContent = ({
+  listExpansion,
   links,
   object,
   objects,
@@ -446,12 +449,20 @@ const PropertiesContent = ({
   resources,
   onInspect,
   onNavigate,
-}: Omit<RelationshipListProps, 'objects'> & Pick<ObjectInspectorProps, 'objects' | 'resources' | 'onInspect' | 'onNavigate'>) => {
+}: Omit<RelationshipListProps, 'objects'> &
+  Pick<ObjectInspectorProps, 'listExpansion' | 'objects' | 'resources' | 'onInspect' | 'onNavigate'>) => {
   const known = objects ?? EMPTY_OBJECTS;
 
   return (
     <>
-      <ValueView key={object.id} value={object.value} onNavigate={onNavigate} objects={objects} ancestors={[object.id]} />
+      <ValueView
+        key={object.id}
+        value={object.value}
+        onNavigate={onNavigate}
+        expansion={listExpansion}
+        objects={objects}
+        ancestors={[object.id]}
+      />
       <section className="mt-7.5">
         {resources && <PageResources objectId={object.id} objects={objects} resources={resources} onNavigate={onNavigate} />}
         <OutgoingReferences links={links} object={object} objects={known} pages={pages} onNavigate={onNavigate} />
@@ -470,6 +481,8 @@ const PropertiesContent = ({
 interface ObjectInspectorProps {
   object: PdfObjectRecord;
   scrollPositionRef: ScrollPosition;
+  /** How far long arrays and the warning list are expanded in this visit. */
+  listExpansion?: ListExpansion;
   resources?: {
     value: PdfValue;
     inheritedFrom?: string;
@@ -492,8 +505,14 @@ interface ObjectInspectorProps {
 const WARNINGS_SHOWN = 5;
 
 /** An object can carry one warning per dangling reference, so a long list opens collapsed. */
-const ObjectWarnings = ({ warnings }: { warnings: string[] }) => {
-  const [limit, setLimit] = useState(WARNINGS_SHOWN);
+const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; warnings: string[] }) => {
+  const { store, update } = useListExpansion(expansion);
+  const limit = store.warnings ?? WARNINGS_SHOWN;
+  const setLimit = (next: number) => {
+    update((target) => {
+      target.warnings = next;
+    });
+  };
 
   return (
     <>
@@ -519,6 +538,7 @@ const ObjectWarnings = ({ warnings }: { warnings: string[] }) => {
 export const ObjectInspector = function ObjectInspector({
   object,
   scrollPositionRef,
+  listExpansion,
   tab,
   onTabChange,
   onNavigate,
@@ -558,7 +578,7 @@ export const ObjectInspector = function ObjectInspector({
         extractStream={extractStream}
       />
       <ProvenanceNote object={object} onNavigate={onNavigate} />
-      <ObjectWarnings key={object.id} warnings={object.warnings} />
+      <ObjectWarnings key={object.id} expansion={listExpansion} warnings={object.warnings} />
       <Tabs
         value={safeTab}
         onValueChange={(value) => {
@@ -578,6 +598,7 @@ export const ObjectInspector = function ObjectInspector({
         </TabsList>
         <TabsContent value="properties" render={<PaneBody />} {...scrollFor('properties')}>
           <PropertiesContent
+            listExpansion={listExpansion}
             links={relationships}
             object={object}
             objects={objects}

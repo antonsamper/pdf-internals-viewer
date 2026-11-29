@@ -6,6 +6,7 @@ import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { TextSource } from '@/lib/pdf/page-text';
 import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
+import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { ObjectInspector } from '@/components/object-inspector';
 import { effectiveResources } from '@/lib/pdf/navigation';
@@ -13,6 +14,7 @@ import { effectiveResources } from '@/lib/pdf/navigation';
 /** Inspector for the selected object, aware of the page the user came from. */
 export const SelectedObjectPane = ({
   downloadIndex,
+  listExpansion,
   objectMap,
   pages,
   scrollPositionRef,
@@ -29,6 +31,7 @@ export const SelectedObjectPane = ({
   onTabChange,
 }: {
   downloadIndex: Map<string, EmbeddedDownload[]>;
+  listExpansion: ListExpansion;
   objectMap: Map<string, PdfObjectRecord>;
   pages: string[] | undefined;
   scrollPositionRef: ScrollPosition;
@@ -52,6 +55,7 @@ export const SelectedObjectPane = ({
       object={selected}
       textMatchRanges={textSource?.id === selected.id ? textSource.ranges : undefined}
       scrollPositionRef={scrollPositionRef}
+      listExpansion={listExpansion}
       tab={tab}
       resources={selected.kind === 'Page' ? effectiveResources(selected, objectMap) : undefined}
       onTabChange={onTabChange}
