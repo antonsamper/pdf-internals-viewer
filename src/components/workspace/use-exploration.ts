@@ -69,7 +69,14 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
       return;
     }
 
-    setViewportHistory(viewportHistory.slice(0, historyIndex + 1).concat(newViewports()));
+    const entry = newViewports();
+
+    // Changing section or byte range keeps the same object in the inspector, so its expanded lists carry over.
+    if (next.id && next.id === selection.id) {
+      entry.inspectorLists = { arrays: { ...viewports.inspectorLists.arrays }, warnings: viewports.inspectorLists.warnings };
+    }
+
+    setViewportHistory(viewportHistory.slice(0, historyIndex + 1).concat(entry));
     setHistory(history.slice(0, historyIndex + 1).concat(next));
     setHistoryIndex(historyIndex + 1);
   };

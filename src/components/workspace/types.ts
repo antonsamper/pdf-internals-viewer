@@ -1,6 +1,7 @@
 import type { PageTreeState } from '@/components/page-tree';
 import type { BookmarkSelection } from '@/lib/pdf/bookmark-storage';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
+import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { ACTION_PAGE_SIZE } from '@/lib/pdf/document-actions';
 
@@ -17,6 +18,7 @@ export const newViewports = () => {
     actionLimit: ACTION_PAGE_SIZE,
     bytes: {} as ScrollPosition,
     inspector: {} as ScrollPosition,
+    inspectorLists: { arrays: {} } as ListExpansion,
     issueLimit: 50,
     resourceLimit: 50,
   };

@@ -103,6 +103,7 @@ export const WorkspaceInspector = ({
   const objectInspector = selected ? (
     <SelectedObjectPane
       downloadIndex={downloadIndex}
+      listExpansion={viewports.inspectorLists}
       objectMap={objectMap}
       pages={document?.pages}
       scrollPositionRef={viewports.inspector}

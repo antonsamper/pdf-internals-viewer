@@ -4,18 +4,21 @@ import { ChevronRight, Info } from 'lucide-react';
 import { useState } from 'react';
 
 import type { PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
+import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { Note } from '@/components/inspector/notes';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { itemCount, moreItems } from '@/lib/pdf/value-tree';
+import { useListExpansion } from '@/lib/use-list-expansion';
 import { cn } from '@/lib/utils';
 const SCALAR_TONE: Record<string, string> = { name: 'text-foreground', string: 'text-pdf-string' };
 
 /** Where a value sits in the tree: shared by every kind of value below. */
 interface ValueContext {
   onNavigate: (id: string, path?: string[]) => void;
+  expansion?: ListExpansion;
   depth: number;
   objects?: Map<string, PdfObjectRecord>;
   ancestors: string[];
@@ -140,7 +143,16 @@ const ArrayButton = (props: ComponentProps<typeof Button>) => {
 };
 
 const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfValue, { type: 'array' }> }) => {
-  const [shown, setShown] = useState({ head: ARRAY_ITEMS_SHOWN, tail: 0 });
+  const { store, update } = useListExpansion(context.expansion);
+  // Object ids and decoded names can hold spaces, so the parts are joined with a character neither can.
+  const key = [...context.ancestors, ...context.path].join('\u0000');
+  const shown = store.arrays[key] ?? { head: ARRAY_ITEMS_SHOWN, tail: 0 };
+  const setShown = (next: typeof shown) => {
+    update((target) => {
+      target.arrays[key] = next;
+    });
+  };
+
   const { length } = value.items;
   const hidden = Math.max(0, length - shown.head - shown.tail);
   const step = Math.min(ARRAY_ITEMS_SHOWN, hidden);
@@ -181,6 +193,7 @@ const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfVa
 export const ValueView = function ValueView({
   value,
   onNavigate,
+  expansion,
   depth = 0,
   objects,
   ancestors = [],
@@ -189,13 +202,15 @@ export const ValueView = function ValueView({
 }: {
   value: PdfValue;
   onNavigate: (id: string, path?: string[]) => void;
+  /** Where long arrays record how far they are expanded, so Back restores them. */
+  expansion?: ListExpansion;
   depth?: number;
   objects?: Map<string, PdfObjectRecord>;
   ancestors?: string[];
   path?: string[];
   referenceDepth?: number;
 }) {
-  const context = { ancestors, depth, objects, onNavigate, path, referenceDepth };
+  const context = { ancestors, depth, expansion, objects, onNavigate, path, referenceDepth };
 
   if (depth > 12) {
     return <span className="text-muted-foreground">Expand this object in Source to inspect deeper nesting.</span>;
@@ -219,6 +234,7 @@ export const ValueView = function ValueView({
 const InlineReference = function InlineReference({
   target,
   onNavigate,
+  expansion,
   objects,
   ancestors,
   path,
@@ -227,6 +243,7 @@ const InlineReference = function InlineReference({
 }: {
   target: PdfObjectRecord;
   onNavigate: (id: string, path?: string[]) => void;
+  expansion?: ListExpansion;
   objects?: Map<string, PdfObjectRecord>;
   ancestors: string[];
   path: string[];
@@ -258,6 +275,7 @@ const InlineReference = function InlineReference({
           <ValueView
             value={target.value}
             onNavigate={onNavigate}
+            expansion={expansion}
             objects={objects}
             ancestors={[...ancestors, target.id]}
             path={path}
