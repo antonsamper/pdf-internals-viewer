@@ -200,7 +200,8 @@ endobj`}</code>
       <p>
         The example above adds line breaks for readability. Properties shows how the parser interprets each value. It may change the order
         of dictionary entries, keep only one value for duplicate keys, or display strings differently from how they were written. Use
-        Original bytes to check the exact syntax stored in the file.
+        Original bytes to check the exact syntax stored in the file. An array of more than 1,000 items shows its first 1,000; load more from
+        the start, or jump to the last items the inspector kept, such as the final stream in a long page <code>/Contents</code> list.
       </p>
       <p>
         To locate an object stored inside a compressed object stream, first decode its containing stream. The object’s offset is its

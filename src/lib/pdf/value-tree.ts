@@ -98,6 +98,11 @@ const collectReferences = (object: PdfObject, references: Set<string>, depth: nu
   }
 };
 
+/** "1 item" or "3,000 items". */
+export const itemCount = (count: number) => {
+  return `${count.toLocaleString('en-US')} item${count === 1 ? '' : 's'}`;
+};
+
 /** "1 more item" or "3 more items", for an array that was cut short. */
 export const moreItems = (count: number) => {
   return `${count.toLocaleString('en-US')} more item${count === 1 ? '' : 's'}`;

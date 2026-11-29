@@ -4254,7 +4254,7 @@ test('page text search says when a page stops at the source limit', async ({ pag
   await expect(page.locator('[data-text-source-note]')).not.toContainText('incomplete');
   await results.screenshot({ path: screenshotPath('page-text-source-limit.png') });
 });
-test('indexes and shows a page whose /Contents array lists 100,000 references', async ({ page }) => {
+test('indexes a page whose /Contents array lists 100,000 references and reaches its last items', async ({ page }) => {
   const missing = Array.from({ length: 100_000 }, (_, index) => {
     return `${index + 10} 0 R`;
   }).join(' ');
@@ -4276,8 +4276,45 @@ test('indexes and shows a page whose /Contents array lists 100,000 references', 
 
   await expect(inspector.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await expect(inspector.getByRole('button', { name: 'Show more warnings (99995 remaining)' })).toBeVisible();
-  await inspector.getByRole('button', { name: 'Show more items (99001 remaining)' }).click();
-  await expect(inspector.getByRole('button', { name: 'Show more items (98001 remaining)' })).toBeVisible();
+  await inspector.getByRole('button', { name: 'Show more items (99,001 remaining)' }).click();
+  await expect(inspector.getByRole('button', { name: 'Show more items (98,001 remaining)' })).toBeVisible();
+  // The real content stream is the last item, one click away.
+  await inspector.getByRole('button', { name: 'Show last 1,000 items' }).click();
+  await expect(inspector.getByTitle('Open object 4 0 in the inspector')).toBeVisible();
+  await expect(inspector.getByRole('button', { name: 'Show more items (97,001 remaining)' })).toBeVisible();
+  await inspector.getByRole('button', { name: 'Show 1,000 items earlier' }).click();
+  await expect(inspector.getByRole('button', { name: 'Show more items (96,001 remaining)' })).toBeVisible();
+  await inspector.getByTitle('Open object 4 0 in the inspector').click();
+  await expect(inspector.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
+});
+test('keeps the last items of an array open while the rest of it loads', async ({ page }) => {
+  const contents = Array.from({ length: 2501 }, () => {
+    return '4 0 R';
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${contents}] >>`],
+    [4, '<< /Length 0 >>\nstream\n\nendstream'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'tail-contents.pdf',
+  });
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+  const expanded = inspector.getByText('Stream · Original-file object');
+
+  await inspector.getByRole('button', { name: 'Show last 1,000 items' }).click();
+  // Item 1,501, the first of the last items, expanded in place.
+  await inspector.getByText('Expand 4 0 inline').nth(1000).click();
+  await expect(expanded).toHaveCount(1);
+  await inspector.getByRole('button', { name: 'Show more items (501 remaining)' }).click();
+  await expect(inspector.getByRole('button', { name: /Show more items/ })).toHaveCount(0);
+  // The last items stay mounted while the first ones grow into them, so the expansion stays open.
+  await expect(expanded).toHaveCount(1);
 });
 test('opens a page whose array passes the item limit and says what was left out', async ({ page }) => {
   const numbers = Array.from({ length: 250_010 }, () => {
@@ -4299,7 +4336,7 @@ test('opens a page whose array passes the item limit and says what was left out'
   const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
 
   await expect(inspector).toContainText('Properties leave out 10 array items of this object');
-  await expect(inspector.getByRole('button', { name: 'Show more items (249000 remaining)' })).toBeVisible();
+  await expect(inspector.getByRole('button', { name: 'Show more items (249,000 remaining)' })).toBeVisible();
   await expect(inspector).toContainText('… 10 more items left out by the inspection limit');
   await inspector.screenshot({ path: screenshotPath('array-item-limit.png') });
 });
