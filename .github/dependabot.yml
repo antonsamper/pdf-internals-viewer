@@ -10,6 +10,10 @@ updates:
       stryker:
         patterns:
           - '@stryker-mutator/*'
+      stryker-security:
+        applies-to: security-updates
+        patterns:
+          - '@stryker-mutator/*'
   - package-ecosystem: github-actions
     directory: /
     schedule:

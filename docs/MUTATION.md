@@ -20,7 +20,7 @@ The threshold applies to whatever was mutated, so a single weak file exits with 
 
 `stryker.config.mjs` mutates `src/lib/**/*.ts` and runs the Vitest suite. It leaves out components and the React hooks and DOM helpers in `src/lib`, because they need a browser and the Vitest suite runs in Node.
 
-Under Stryker every branch is instrumented, so the heaviest walks run several times slower. While `STRYKER_MUTATOR_WORKER` is set, Vitest allows 60 seconds per test and the shared-`/Annots` test in `tests/document-actions.test.ts` skips its 5-second budget. Normal runs keep both limits.
+Under Stryker every branch is instrumented, so the heaviest walks run several times slower. While `STRYKER_MUTATOR_WORKER` is set, the default Vitest timeout rises from 5 to 60 seconds and the shared-`/Annots` test in `tests/document-actions.test.ts` skips its 5-second budget. Tests that set their own timeout, such as the 30-second parser tests, keep it. Normal runs keep every limit.
 
 ## Score and threshold
 
@@ -28,10 +28,11 @@ The run fails when the score drops below `thresholds.break` in `stryker.config.m
 
 ## CI
 
-The `Mutation testing` workflow runs every Monday and on demand from the Actions tab. It uploads the HTML report as the `mutation-report` artefact. It isn't part of the required checks, so it never blocks a merge or a deploy.
+The `Mutation testing` workflow runs every Monday, on demand from the Actions tab, and on pull requests that change `stryker.config.mjs`, `vitest.config.ts` or the workflow itself. It uploads the HTML report as the `mutation-report` artefact. It isn't part of the required checks, so it never blocks a merge or a deploy. Runs on the same branch queue rather than cancel each other.
 
 ## Configuration notes
 
 - pnpm doesn't hoist packages, so the config lists `@stryker-mutator/vitest-runner` under `plugins` instead of relying on Stryker's discovery.
+- `ignorePatterns` keeps `.env*` and `.dev.vars*` out of the `.stryker-tmp` copy, which a failed run leaves behind.
 - Stryker rewrites tsconfig paths with the TypeScript 5 JavaScript API, which TypeScript 7 no longer has. Every path in the tsconfigs stays inside Stryker's sandbox, so the config names a tsconfig that doesn't exist and the rewrite is skipped.
-- The Vitest runner requires the exact same version of `@stryker-mutator/core`, so Dependabot updates the `@stryker-mutator/*` packages as one group.
+- The Vitest runner requires the exact same version of `@stryker-mutator/core`, so Dependabot updates the `@stryker-mutator/*` packages as one group, for security updates too.

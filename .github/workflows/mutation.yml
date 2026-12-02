@@ -1,14 +1,21 @@
 name: Mutation testing
 on:
   schedule:
-    # Mondays 05:00 UTC. A full run takes too long to gate pull requests.
+    # Mondays 05:00 UTC. A full run takes too long to gate every pull request.
     - cron: '0 5 * * 1'
   workflow_dispatch:
+  # Changes to the mutation setup itself run it before they merge.
+  pull_request:
+    paths:
+      - .github/workflows/mutation.yml
+      - stryker.config.mjs
+      - vitest.config.ts
 permissions:
   contents: read
+# A run takes over an hour, so a new one queues behind it instead of discarding its report.
 concurrency:
-  group: mutation
-  cancel-in-progress: true
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   stryker:
     runs-on: ubuntu-latest
