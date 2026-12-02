@@ -27,6 +27,10 @@ src/generated/
 playwright-report/
 test-results/
 
+# Stryker mutation testing sandboxes and reports
+.stryker-tmp/
+reports/mutation/
+
 # Cloudflare local state and credentials
 .wrangler/
 .dev.vars

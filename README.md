@@ -36,6 +36,7 @@ Open the URL printed by Vite. Installation prepares the pinned parser dependency
 - [Dependencies](docs/DEPENDENCIES.md) and [third-party notices](docs/NOTICES.md)
 - [Public content and sample maintenance](docs/PUBLIC-CONTENT.md)
 - [Browser verification](docs/BROWSERS.md) and [performance](docs/PERFORMANCE.md)
+- [Mutation testing](docs/MUTATION.md)
 - [Cloudflare hosting and deployment](docs/HOSTING.md)
 - [Build, check and fixture scripts](docs/SCRIPTS.md)
 - [Security policy](SECURITY.md)
