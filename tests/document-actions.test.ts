@@ -632,7 +632,10 @@ describe('documentActions', () => {
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
     ]);
     // The full walk takes several seconds; the budget keeps the whole transfer well under the 15-second request limit.
-    expect(elapsed).toBeLessThan(5000);
+    // Mutation testing instruments every branch, which makes the walk several times slower, so it skips the budget.
+    if (!process.env.STRYKER_MUTATOR_WORKER) {
+      expect(elapsed).toBeLessThan(5000);
+    }
   });
 
   it('reads keys after an array past the value limit, and notes an /Annots array cut short', async () => {

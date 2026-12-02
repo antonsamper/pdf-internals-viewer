@@ -5,6 +5,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # The Vitest runner requires the exact same core version, so they must move together.
+      stryker:
+        patterns:
+          - '@stryker-mutator/*'
   - package-ecosystem: github-actions
     directory: /
     schedule:

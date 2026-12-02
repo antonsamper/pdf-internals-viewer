@@ -8,7 +8,7 @@
 | UI             | Tailwind CSS 4, shadcn/ui components on Base UI, Lucide icons, Geist font                                       |
 | PDF inspection | `@libpdf/core` 0.5.3, pinned exactly                                                                            |
 | Page preview   | `@embedpdf/engine` 3.4.0 (PDFium compiled to WebAssembly), pinned exactly                                       |
-| Tests          | Vitest, Playwright                                                                                              |
+| Tests          | Vitest, Playwright, StrykerJS for [mutation testing](MUTATION.md)                                               |
 | Code quality   | Oxlint, Oxfmt, React Doctor, Husky for the pre-commit and commit-msg hooks, lint-staged for the pre-commit hook |
 | Lint plugins   | `@stylistic/eslint-plugin` 6.0.1, loaded through Oxlint's `jsPlugins`, pinned exactly                           |
 | Hosting        | Wrangler 4.160.1 for Cloudflare Pages, pinned exactly                                                           |
@@ -27,6 +27,6 @@ Use pnpm 10.33.4 (pinned in `package.json`) with Node.js 22.18 or later. `pnpm-l
 
 ## Preparation scripts
 
-`prepare:deps` runs `prepare:parser` (`scripts/prepare-parser.mjs`), which generates the LibPDF inspection adapter. The `postinstall`, `predev`, `prebuild`, `pretest` and `pretest:corpus` hooks call it. See [PARSER.md](PARSER.md).
+`prepare:deps` runs `prepare:parser` (`scripts/prepare-parser.mjs`), which generates the LibPDF inspection adapter. The `postinstall`, `predev`, `prebuild`, `pretest`, `pretest:corpus` and `pretest:mutation` hooks call it. See [PARSER.md](PARSER.md).
 
 The script checks the exact package version and SHA-256 hashes and refuses to run against anything it does not recognise. No install or build step modifies EmbedPDF or its dependencies. If you install with `--ignore-scripts`, run `pnpm run prepare:deps` afterwards.
