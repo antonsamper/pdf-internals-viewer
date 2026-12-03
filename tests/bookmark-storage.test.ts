@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { documentBookmarkKey, readBookmarks, writeBookmarks } from '../src/lib/pdf/bookmark-storage';
@@ -72,5 +73,119 @@ describe('bookmark storage', () => {
     vi.stubGlobal('localStorage', { removeItem });
     expect(writeBookmarks('document', [])).toBe(true);
     expect(removeItem).toHaveBeenCalledWith('document');
+  });
+});
+
+const memoryStorage = (items = new Map<string, string>()) => {
+  return {
+    getItem: (key: string) => {
+      return items.get(key) ?? null;
+    },
+    items,
+    removeItem: (key: string) => {
+      items.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      items.set(key, value);
+    },
+  };
+};
+
+const stored = (entries: unknown) => {
+  return memoryStorage(new Map([['document', JSON.stringify(entries)]]));
+};
+
+describe('bookmark storage keys', () => {
+  it('uses the sha-256 of the bytes under the bookmark prefix so earlier saves still load', async () => {
+    // This digest starts with a byte below 0x10, so its leading zero must survive the hex encoding.
+    const bytes = new Uint8Array([1, 2, 3]);
+    const digest = createHash('sha256').update(bytes).digest('hex');
+
+    expect(await documentBookmarkKey(bytes)).toBe(`pdf-internals:bookmarks:v1:${digest}`);
+  });
+});
+
+describe('bookmark round trip', () => {
+  it('brings back bookmarks on every tab and section with their ranges, notices and trails', () => {
+    const tabs = ['properties', 'source', 'raw', 'decoded'] as const;
+    const sections = ['overview', 'catalog', 'pages', 'resources', 'objects', 'structure', 'issues', 'actions'] as const;
+    const bookmarks = sections.map((section, index) => {
+      return {
+        key: index + 1,
+        label: `${section} bookmark`,
+        note: '',
+        selection: {
+          id: index % 2 ? `${index} 0` : null,
+          notice: index === 3 ? 'Reference 9 0 R has no available object.' : undefined,
+          range: index === 2 ? { end: 1, start: 0 } : undefined,
+          section,
+          tab: tabs[index % tabs.length],
+          trail: index === 1 ? [{ id: null, label: 'Trailer' }] : undefined,
+        },
+      };
+    });
+    const storage = memoryStorage();
+
+    vi.stubGlobal('localStorage', storage);
+    expect(writeBookmarks('document', bookmarks)).toBe(true);
+    expect(readBookmarks('document')).toEqual(bookmarks);
+    expect(readBookmarks('other document')).toEqual([]);
+
+    expect(writeBookmarks('document', [])).toBe(true);
+    expect(storage.items.has('document')).toBe(false);
+    expect(readBookmarks('document')).toEqual([]);
+  });
+
+  it('keeps the first bookmark when two share a key', () => {
+    vi.stubGlobal('localStorage', stored([{ ...bookmark, label: 'first' }, bookmark, { ...bookmark, label: 'third' }]));
+    expect(
+      readBookmarks('document').map((saved) => {
+        return saved.label;
+      })
+    ).toEqual(['first']);
+  });
+
+  it.each([
+    ['an object', { 0: bookmark }],
+    ['a number', 5],
+    ['null', null],
+  ])('reads nothing when the stored value is %s', (_, value) => {
+    vi.stubGlobal('localStorage', stored(value));
+    expect(readBookmarks('document')).toEqual([]);
+  });
+});
+
+describe('stored bookmark validation', () => {
+  const selection = bookmark.selection;
+
+  it.each([
+    ['null', null],
+    ['a string', '3 0 obj'],
+    ['a zero key', { ...bookmark, key: 0 }],
+    ['a fractional key', { ...bookmark, key: 1.5 }],
+    ['a string key', { ...bookmark, key: '1' }],
+    ['no label', { ...bookmark, label: undefined }],
+    ['a numeric note', { ...bookmark, note: 7 }],
+    ['no selection', { ...bookmark, selection: undefined }],
+    ['a numeric object id', { ...bookmark, selection: { ...selection, id: 3 } }],
+    ['an unknown tab', { ...bookmark, selection: { ...selection, tab: 'hex' } }],
+    ['an unknown section', { ...bookmark, selection: { ...selection, section: 'fonts' } }],
+    ['a numeric notice', { ...bookmark, selection: { ...selection, notice: 404 } }],
+    ['a null range', { ...bookmark, selection: { ...selection, range: null } }],
+    ['a fractional range start', { ...bookmark, selection: { ...selection, range: { end: 4, start: 1.5 } } }],
+    ['a fractional range end', { ...bookmark, selection: { ...selection, range: { end: 4.5, start: 1 } } }],
+    ['an empty range', { ...bookmark, selection: { ...selection, range: { end: 4, start: 4 } } }],
+    ['a reversed range', { ...bookmark, selection: { ...selection, range: { end: 3, start: 4 } } }],
+    ['a trail that is not a list', { ...bookmark, selection: { ...selection, trail: { 0: selection.trail[0] } } }],
+    [
+      'a trail step with a numeric id',
+      { ...bookmark, selection: { ...selection, trail: [selection.trail[0], { id: 8, label: '8 0 obj' }] } },
+    ],
+    ['a trail step without a label', { ...bookmark, selection: { ...selection, trail: [selection.trail[0], { id: '8 0' }] } }],
+  ])('drops a bookmark with %s and keeps the valid ones', (_, invalid) => {
+    const valid = { ...bookmark, key: 2 };
+
+    vi.stubGlobal('localStorage', stored([invalid, valid]));
+    expect(readBookmarks('document')).toEqual([valid]);
   });
 });
