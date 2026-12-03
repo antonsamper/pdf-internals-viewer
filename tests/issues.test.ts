@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import type { IssueSeverity, PdfIssue } from '../src/lib/pdf/issues';
+import type { PdfDocumentInfo } from '../src/lib/pdf/types';
+
 // @ts-expect-error local JavaScript fixtures have no declarations
 import { classicPdf, minimalPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
@@ -97,18 +100,213 @@ describe('PDF diagnostics', () => {
       'Dangling or unresolved references not listed: 1,000. Warnings list the first 1,000 of each object and 10,000 in all.',
     ]);
   }, 30_000);
-  it('separates inspection limitations and informational notes from PDF errors', () => {
-    for (const evidence of [
-      'Decoded inspection does not support /DCTDecode. Raw stream bytes remain available.',
-      'Decoded stream exceeds the 32 MiB inspection limit.',
-      'The encryption information is invalid or unsupported. Try an unencrypted copy.',
-      'PDF parser worker failed.',
-    ]) {
-      expect(diagnosticIssue(evidence).severity).toBe('limitation');
-    }
+});
 
-    expect(diagnosticIssue('Encrypted document unlocked locally.').severity).toBe('info');
-    expect(diagnosticIssue('Cross-reference target has a different object identity.').severity).toBe('error');
-    expect(diagnosticIssue('Something unexpected').severity).toBe('warning');
+const LIMITED = 'This part could not be checked by the viewer. This does not establish a defect in the PDF.';
+const INVALID_TARGET = 'The object index points to an invalid location or a different object. Referenced content may be unavailable.';
+const UNAVAILABLE = 'The parser could not read this object. Content or relationships depending on it may be missing.';
+
+const documentWith = function documentWith(warnings: string[], objects: Record<string, string[]> = {}): PdfDocumentInfo {
+  return {
+    objects: Object.entries(objects).map(([id, objectWarnings]) => {
+      return { id, warnings: objectWarnings };
+    }),
+    warnings,
+  } as unknown as PdfDocumentInfo;
+};
+
+const issue = function issue(severity: IssueSeverity): PdfIssue {
+  return { ...diagnosticIssue('Something unexpected'), severity };
+};
+
+describe('diagnostic classification', () => {
+  it.each([
+    [
+      'Encrypted document unlocked locally. Properties and decoded streams are decrypted; source, raw streams, and file offsets refer to the original encrypted bytes.',
+      'info',
+      'Document unlocked locally',
+      'Properties are decrypted; source bytes and offsets still refer to the original encrypted file.',
+    ],
+    ['Decoded inspection does not support /DCTDecode. Raw stream bytes remain available.', 'limitation', 'Inspection limited', LIMITED],
+    ['The encryption information is invalid or unsupported. Try an unencrypted copy.', 'limitation', 'Inspection limited', LIMITED],
+    ['Decoded stream exceeds the 32 MiB inspection limit.', 'limitation', 'Inspection limited', LIMITED],
+    [
+      'Encrypted document: a password is required for structure inspection. Original file bytes remain available.',
+      'limitation',
+      'Inspection limited',
+      LIMITED,
+    ],
+    ['PDF parser worker failed.', 'limitation', 'Inspection limited', LIMITED],
+    [
+      'PDF operation exceeded 15 seconds. Original bytes are still available; try a smaller file.',
+      'limitation',
+      'Inspection limited',
+      LIMITED,
+    ],
+    // No message of the viewer's own uses these words, but parser and engine errors reach the list unchanged.
+    ['Object walk exceeded its budget.', 'limitation', 'Inspection limited', LIMITED],
+    ['Password required.', 'limitation', 'Inspection limited', LIMITED],
+    ['The parser module failed to load.', 'limitation', 'Inspection limited', LIMITED],
+    [
+      'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
+      'warning',
+      'Damaged cross-references recovered',
+      'The parser rebuilt the object index. Locations and relationships may be incomplete.',
+    ],
+    ['Object 4 0 is unavailable: invalid cross-reference offset 0.', 'error', 'Invalid cross-reference target', INVALID_TARGET],
+    ['Object 4 0: Cross-reference target has a different object identity.', 'error', 'Invalid cross-reference target', INVALID_TARGET],
+    [
+      'Dangling or unresolved references not listed: 12. Warnings list the first 1,000 of each object and 10,000 in all.',
+      'warning',
+      'More unresolved object references',
+      'This object has more references without an available target than the warnings list one by one. The evidence gives how many more.',
+    ],
+    [
+      'Dangling or unresolved reference: 9 0 R',
+      'warning',
+      'Unresolved object reference',
+      'A reference has no available target in the inspected object set. Recovery or an earlier parsing failure may also cause this.',
+    ],
+    [
+      'Page tree: /Kids is not an array.',
+      'warning',
+      'Page tree could not be read',
+      'The page list may be incomplete. Inspect the page-tree objects to investigate.',
+    ],
+    ['Object 7 0 could not be resolved.', 'warning', 'Object unavailable', UNAVAILABLE],
+    ['Object 7 0: Compressed object container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
+    [
+      'Something unexpected',
+      'warning',
+      'Parser warning',
+      'The parser reported a concern. Inspect the evidence before drawing conclusions about the file.',
+    ],
+  ])('shows %j as %s "%s"', (evidence, severity, title, explanation) => {
+    expect(diagnosticIssue(evidence, '3 0')).toEqual({
+      evidence,
+      explanation,
+      id: expect.any(String),
+      objectId: '3 0',
+      severity,
+      title,
+    });
+  });
+  it.each([
+    'Missing delimiter after the dictionary.',
+    'The budgeted walk ended early.',
+    'A password is optional here.',
+    'Page tree walk hit a cycle.',
+    'Object 2 0: Page tree: /Kids is not an array.',
+  ])('keeps %j as a parser warning', (evidence) => {
+    expect(diagnosticIssue(evidence)).toEqual(expect.objectContaining({ severity: 'warning', title: 'Parser warning' }));
+  });
+  it('keeps the unlock note informational even when it mentions a limitation', () => {
+    expect(diagnosticIssue('Encrypted document unlocked locally. Some filters are unsupported.').severity).toBe('info');
+  });
+  it('names a recovered structure even when it mentions an unreadable object', () => {
+    expect(diagnosticIssue('Recovered structure: Object 3 0 could not be resolved.').title).toBe('Damaged cross-references recovered');
+  });
+});
+
+describe('document issue list', () => {
+  it('links a document warning only to a listed object it names', () => {
+    const issues = documentIssues(
+      documentWith(
+        [
+          'Object 12 0: Compressed object container is unavailable.',
+          'Object 3 1 could not be resolved.',
+          'Object 7 12: Cross-reference target has a different object identity.',
+          'Object 99 0 is unavailable: invalid cross-reference offset 0.',
+          'Object 12 0had no separator.',
+          'Page tree: Object 12 0 is not a page.',
+          'Recovered structure: Object 12 0 was rebuilt.',
+        ],
+        { '3 1': [], '7 12': [], '12 0': [] }
+      )
+    );
+
+    expect(
+      issues.map((item) => {
+        return [item.evidence, item.objectId];
+      })
+    ).toEqual([
+      ['Object 12 0: Compressed object container is unavailable.', '12 0'],
+      ['Object 3 1 could not be resolved.', '3 1'],
+      ['Object 7 12: Cross-reference target has a different object identity.', '7 12'],
+      ['Object 99 0 is unavailable: invalid cross-reference offset 0.', undefined],
+      ['Object 12 0had no separator.', undefined],
+      ['Page tree: Object 12 0 is not a page.', undefined],
+      ['Recovered structure: Object 12 0 was rebuilt.', undefined],
+    ]);
+  });
+  it('lists document warnings first, then each object warning in object order', () => {
+    const issues = documentIssues(
+      documentWith(['Recovered structure: cross-reference information was invalid.'], {
+        '1 0': ['Dangling or unresolved reference: 9 0 R'],
+        '2 0': ['Decoded stream exceeds the 32 MiB inspection limit.', 'Dangling or unresolved reference: 9 0 R'],
+      })
+    );
+
+    expect(
+      issues.map((item) => {
+        return [item.objectId, item.severity, item.title];
+      })
+    ).toEqual([
+      [undefined, 'warning', 'Damaged cross-references recovered'],
+      ['1 0', 'warning', 'Unresolved object reference'],
+      ['2 0', 'limitation', 'Inspection limited'],
+      ['2 0', 'warning', 'Unresolved object reference'],
+    ]);
+  });
+  it('lists a repeated warning once per object', () => {
+    const evidence = 'Object 1 0: Compressed object container is unavailable.';
+    const issues = documentIssues(documentWith([evidence, evidence], { '1 0': [evidence, evidence], '2 0': [evidence] }));
+
+    expect(
+      issues.map((item) => {
+        return item.objectId;
+      })
+    ).toEqual(['1 0', '2 0']);
+    expect(
+      new Set(
+        issues.map((item) => {
+          return item.id;
+        })
+      ).size
+    ).toBe(2);
+  });
+  it('keeps an unlinked document warning apart from the same warning on an object', () => {
+    const evidence = 'Object 5 0 could not be resolved.';
+
+    expect(
+      documentIssues(documentWith([evidence], { '1 0': [evidence] })).map((item) => {
+        return item.objectId;
+      })
+    ).toEqual([undefined, '1 0']);
+  });
+});
+
+describe('issue summary', () => {
+  it('counts each severity in panel order with singular and plural labels', () => {
+    expect(issueSummary([issue('info'), issue('limitation'), issue('warning'), issue('error')])).toBe(
+      '1 error · 1 warning · 1 inspection limitation · 1 information note'
+    );
+    expect(
+      issueSummary([
+        issue('info'),
+        issue('info'),
+        issue('limitation'),
+        issue('limitation'),
+        issue('warning'),
+        issue('warning'),
+        issue('error'),
+        issue('error'),
+        issue('error'),
+      ])
+    ).toBe('3 errors · 2 warnings · 2 inspection limitations · 2 information notes');
+  });
+  it('leaves out severities with no issues', () => {
+    expect(issueSummary([issue('limitation'), issue('error')])).toBe('1 error · 1 inspection limitation');
+    expect(issueSummary([issue('info')])).toBe('1 information note');
   });
 });
