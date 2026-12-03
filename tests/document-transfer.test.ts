@@ -82,6 +82,7 @@ it('splits large documents without losing object identity, special numbers or Un
       },
     };
   });
+
   const sender = new DocumentTransfer(document);
   const receiver = new DocumentReceiver();
   let batches = 0;
@@ -160,6 +161,7 @@ it('shares immutable scalar leaves across cloned batches without sharing diction
       },
     };
   });
+
   const transfer = new DocumentTransfer(document);
   const receiver = new DocumentReceiver();
   let done = false;

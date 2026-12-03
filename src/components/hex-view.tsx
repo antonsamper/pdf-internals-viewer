@@ -118,6 +118,14 @@ const selectionBounds = (length: number, range: HexViewProps['range'], cursor: n
   return { end, start };
 };
 
+const isInSelection = (position: number, ranges: HexViewProps['ranges'], start: number, end: number) => {
+  return ranges
+    ? ranges.some((part) => {
+        return position >= part.start && position < part.end;
+      })
+    : position >= start && position < end;
+};
+
 /** Whether a byte click selected the object around it, so the view keeps its place instead of jumping to the object's start. */
 const keepsLocalSelection = (
   local: { bytes: Uint8Array; offset: number } | null,
@@ -498,11 +506,7 @@ export const HexView = ({
       }, 0)
     : selectionEnd - selectionStart;
   const isSelected = (position: number) => {
-    return ranges
-      ? ranges.some((part) => {
-          return position >= part.start && position < part.end;
-        })
-      : position >= selectionStart && position < selectionEnd;
+    return isInSelection(position, ranges, selectionStart, selectionEnd);
   };
 
   const offsetText = (offset: number) => {
@@ -632,6 +636,7 @@ export const HexView = ({
       localSelection.current = null;
       localSelectionFrame.current = undefined;
     });
+
     setCursor(offset);
     onByteSelect?.(offset);
   };
@@ -691,6 +696,7 @@ export const HexView = ({
       setCopying(true);
       setMessage(`Copied ${selectedLength.toLocaleString()} bytes as hexadecimal.`);
       clearTimeout(copyTimer.current);
+
       copyTimer.current = setTimeout(() => {
         return setCopying(false);
       }, 1800);

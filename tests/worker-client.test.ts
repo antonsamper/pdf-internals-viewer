@@ -57,6 +57,7 @@ it('pulls the next batch only after receiving the previous one and publishes a c
       objectNumber: i + 1,
     };
   });
+
   const sender = new DocumentTransfer(document);
   const client = new PdfWorkerClient();
   const opening = client.open(minimalPdf().bytes, 'test.pdf');

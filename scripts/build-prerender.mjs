@@ -20,6 +20,7 @@ try {
       const file = page.path === '/' ? 'dist/index.html' : 'dist/about.html'
 
       html = (await readFile(file, 'utf8')).replace('<div id="root"></div>', () => { return `<div id="root">${renderPage(page)}</div>` })
+
       if (html.includes('<div id="root"></div>')) { throw new Error(`Prerender failed: ${file}`) }
 
       await writeFile(file, html)

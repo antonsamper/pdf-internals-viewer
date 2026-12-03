@@ -76,6 +76,7 @@
       "oxlint --fix",
       "oxfmt"
     ],
+    "*.{mjs,cjs}": "oxlint --fix",
     "*.{json,css,md}": [
       "oxfmt"
     ]
