@@ -247,7 +247,9 @@ try {
             try {
                 await page.goto(baseURL, { waitUntil: 'networkidle' });
                 await page.getByRole('heading', { name: 'Look inside a PDF.' }).waitFor();
+
                 result.startup = await page.evaluate(() => { return { lcp: globalThis.pdfPerformance.lcp, longTaskSupported: globalThis.pdfPerformance.longTaskSupported, navigation: performance.getEntriesByType('navigation')[0]?.toJSON(), paint: performance.getEntriesByType('paint').map(entry => { return entry.toJSON(); }), resources: performance.getEntriesByType('resource').map(entry => { return { duration: entry.duration, encodedBodySize: entry.encodedBodySize, name: new URL(entry.name).pathname, transferSize: entry.transferSize, type: entry.initiatorType }; }) }; });
+
                 if (retainedMemory) {
                     await mainCDP.send('HeapProfiler.collectGarbage');
                 }
@@ -302,11 +304,13 @@ try {
                 result.statusText = await page.getByRole('contentinfo').innerText();
                 result.mainHeapAfterOpen = await mainCDP.send('Runtime.getHeapUsage');
                 result.workerHeapAfterOpen = await workerHeap();
+
                 result.opening = await page.evaluate(() => {
                     const state = globalThis.pdfPerformance;
 
                     return { frameGaps: state.frameGaps, longTasks: state.longTasks.filter(task => { return task.startTime >= state.openingStart && task.startTime <= state.indexedAt; }), maxFrameGapMs: state.maxFrameGap, messageReads: state.messageReads, milliseconds: state.indexedAt - state.openingStart };
                 });
+
                 const navigation = [];
 
                 for (let index = 0; index < 5; index++) {
@@ -371,8 +375,11 @@ try {
             catch (error) {
                 result.status = 'failed';
                 result.error = error.message;
+
                 result.statusText = await page.getByRole('contentinfo').innerText().catch(() => { return ''; });
+
                 result.alert = await page.getByRole('alert').allTextContents().catch(() => { return []; });
+
                 result.pageErrors = pageErrors;
             }
             finally {
