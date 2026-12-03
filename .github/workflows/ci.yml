@@ -136,6 +136,7 @@ jobs:
           name: playwright-${{ matrix.browser }}-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: ignore
+          overwrite: true
   # The one required status check: it passes when every job above passed or
   # was skipped for a documentation-only change.
   passed:
