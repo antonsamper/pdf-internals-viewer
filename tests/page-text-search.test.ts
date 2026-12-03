@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { PdfInspector } from '../src/lib/pdf/inspector';
 import { searchPageText } from '../src/lib/pdf/page-text-search';
 
 const engine = vi.hoisted(() => {
@@ -11,11 +12,22 @@ const engine = vi.hoisted(() => {
   };
 });
 
+/** What the search passed to the engine and the wasm source the engine would resolve. */
+const wasm = vi.hoisted(() => {
+  return {
+    options: undefined as { wasmLoader: () => Promise<ArrayBuffer> } | undefined,
+    source: vi.fn(),
+  };
+});
+
 vi.mock('@embedpdf/engine', () => {
   return {
-    localEngine: () => {
+    localEngine: (options: typeof wasm.options) => {
+      wasm.options = options;
+
       return engine;
     },
+    resolveDefaultWasmSource: wasm.source,
   };
 });
 
@@ -160,5 +172,272 @@ describe('page text search match limit', () => {
         return sum + hit.count;
       }, 0)
     ).toBe(500);
+  });
+});
+
+/** A document whose search returns `batches` one after another. */
+const documentReturning = (...batches: object[][]) => {
+  const query = vi.fn(async ({ cursor }: { cursor?: string }) => {
+    const index = Number(cursor ?? 0);
+
+    return { matches: batches[index] ?? [], nextCursor: index + 1 < batches.length ? String(index + 1) : null };
+  });
+
+  return { ...documentWith(0, 1), search: { query } };
+};
+
+const snippetMatch = (objectNumber: number, before: string, text: string, after: string) => {
+  return { page: { objectNumber }, snippet: { after, before, match: text } };
+};
+
+describe('page text search results', () => {
+  beforeEach(() => {
+    engine.open.mockReset();
+    engine.destroy.mockClear();
+  });
+  it('starts the engine on a valid blank PDF and closes it', async () => {
+    const close = vi.fn(async () => {
+      return undefined;
+    });
+
+    engine.open.mockResolvedValueOnce({ close }).mockResolvedValueOnce(documentReturning());
+    await search();
+    const [{ bytes, kind }] = engine.open.mock.calls[0] as [{ bytes: ArrayBuffer; kind: string }];
+    const blankDocument = await new PdfInspector().open(new Uint8Array(bytes));
+
+    expect(kind).toBe('bytes');
+    const text = new TextDecoder().decode(bytes);
+
+    expect(text.startsWith('%PDF-')).toBe(true);
+    expect(blankDocument).toMatchObject({ recovered: false, warnings: [] });
+    expect(blankDocument.pages).toHaveLength(1);
+    expect(blankDocument.trailer).toMatchObject({
+      entries: expect.arrayContaining([{ key: 'Size', value: expect.objectContaining({ value: blankDocument.objects.length + 1 }) }]),
+    });
+    const offsets = Array.from(text.matchAll(/^(\d{10}) 00000 n $/gm), ([, offset]) => {
+      return Number(offset);
+    });
+
+    expect(
+      offsets.map((offset, index) => {
+        return text.startsWith(`${index + 1} 0 obj`, offset);
+      })
+    ).toEqual(
+      blankDocument.objects.map(() => {
+        return true;
+      })
+    );
+    expect(close).toHaveBeenCalled();
+  });
+  it('opens exactly the given bytes with the password', async () => {
+    const file = new Uint8Array([9, 9, 1, 2, 3, 9]).subarray(2, 5);
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning());
+    await searchPageText(file, 'term', 'secret', new AbortController().signal);
+
+    const [{ bytes, kind }, options] = engine.open.mock.calls[1] as [{ bytes: ArrayBuffer; kind: string }, unknown];
+
+    expect(kind).toBe('bytes');
+    expect(new Uint8Array(bytes)).toEqual(new Uint8Array([1, 2, 3]));
+    expect(options).toEqual({ password: 'secret' });
+  });
+  it('groups matches by page, with the first match as the context', async () => {
+    const first = snippetMatch(2, 'a ', 'term', ' b');
+    const second = snippetMatch(1, 'c ', 'term', ' d');
+    const third = snippetMatch(2, 'e ', 'term', ' f');
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning([first, second], [third]));
+    const result = await search();
+
+    expect(result.limited).toBe(false);
+    expect(result.hits).toEqual([
+      { context: first.snippet, count: 2, matches: [first, third], objectNumber: 2, snippet: 'a term b' },
+      { context: second.snippet, count: 1, matches: [second], objectNumber: 1, snippet: 'c term d' },
+    ]);
+  });
+  it('falls back to the search term when the engine gives no snippet', async () => {
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning([match(3)]));
+    const result = await search();
+
+    expect(result.hits).toEqual([{ context: undefined, count: 1, matches: [match(3)], objectNumber: 3, snippet: 'term' }]);
+  });
+  it('maps page objects to page numbers', async () => {
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning());
+    const result = await search();
+
+    expect(result.pages).toEqual(
+      new Map([
+        [1, 1],
+        [2, 2],
+        [3, 3],
+      ])
+    );
+  });
+  it('asks the engine for snippets of the exact term, and never for more matches than it can show', async () => {
+    const document = documentWith(1000, 300);
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(document);
+    await search();
+
+    expect(document.search.query).toHaveBeenCalledWith(expect.objectContaining({ matchDiacritics: true, snippets: true, text: 'term' }));
+    expect(
+      document.search.query.mock.calls.map(([{ limit }]) => {
+        return limit.matches;
+      })
+    ).toEqual([501, 201]);
+  });
+  it('shuts the engine down once the search is done, and ignores a later cancellation', async () => {
+    const controller = new AbortController();
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning([match(1)]));
+    await search(controller.signal);
+    expect(engine.destroy).toHaveBeenCalledTimes(1);
+    controller.abort();
+    expect(engine.destroy).toHaveBeenCalledTimes(1);
+  });
+  it('still returns its results when the engine fails to shut down', async () => {
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning([match(1)]));
+    engine.destroy.mockRejectedValueOnce(new Error('worker gone'));
+
+    await expect(search()).resolves.toMatchObject({ limited: false });
+  });
+});
+
+describe('page text search cancellation', () => {
+  beforeEach(() => {
+    engine.open.mockReset();
+    engine.destroy.mockClear();
+  });
+  it('does not start the engine for a search cancelled before it began', async () => {
+    const controller = new AbortController();
+
+    controller.abort();
+    await expect(search(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(engine.open).not.toHaveBeenCalled();
+  });
+  it('shuts the loading engine down as soon as the search is cancelled', async () => {
+    const controller = new AbortController();
+
+    // Like the real engine, a pending request fails once the engine is destroyed.
+    engine.open.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        engine.destroy.mockImplementationOnce(async () => {
+          reject(new Error('engine destroyed'));
+        });
+      })
+    );
+    const result = search(controller.signal);
+    const settled = vi.fn();
+
+    result.catch(settled);
+    controller.abort();
+    await vi.waitFor(() => {
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: 'AbortError' }));
+    });
+  });
+  it.each([
+    ['between batches', '1'],
+    ['during the last batch', null],
+  ])('stops when cancelled %s', async (_, nextCursor) => {
+    const controller = new AbortController();
+    const query = vi.fn(async () => {
+      if (controller.signal.aborted) {
+        throw new Error('engine destroyed');
+      }
+
+      controller.abort();
+
+      return { matches: [match(1)], nextCursor };
+    });
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce({ ...documentWith(0, 1), search: { query } });
+    await expect(search(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+/** Starts a search whose engine load never finishes, and returns the engine's wasm loader. */
+const loader = (signal = new AbortController().signal) => {
+  engine.open.mockReturnValueOnce(never());
+  const result = search(signal);
+
+  result.catch(() => {
+    return undefined;
+  });
+
+  return wasm.options!.wasmLoader;
+};
+
+describe('page text engine download', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    engine.open.mockReset();
+    wasm.source.mockReset();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  it('uses the bundled wasm when there is one', async () => {
+    const binary = new ArrayBuffer(4);
+    const fetch = vi.fn();
+
+    vi.stubGlobal('fetch', fetch);
+    wasm.source.mockResolvedValueOnce({ wasmBinary: binary });
+
+    await expect(loader()()).resolves.toBe(binary);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('downloads the wasm otherwise', async () => {
+    const binary = new ArrayBuffer(4);
+    const fetch = vi.fn(async () => {
+      return {
+        arrayBuffer: async () => {
+          return binary;
+        },
+        ok: true,
+        status: 200,
+      };
+    });
+
+    vi.stubGlobal('fetch', fetch);
+    wasm.source.mockResolvedValueOnce({ wasmUrl: 'https://example.test/engine.wasm' });
+
+    await expect(loader()()).resolves.toBe(binary);
+    expect(fetch).toHaveBeenCalledWith('https://example.test/engine.wasm', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+  it('reports a failed download with its HTTP status', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return { ok: false, status: 404 };
+      })
+    );
+    wasm.source.mockResolvedValueOnce({ wasmUrl: 'https://example.test/engine.wasm' });
+
+    await expect(loader()()).rejects.toThrow('The page text engine download failed with HTTP 404.');
+  });
+  it.each([
+    ['the search is cancelled', 0],
+    ['the engine does not load in time', 120_000],
+  ])('stops the download when %s', async (_, wait) => {
+    const controller = new AbortController();
+    const fetch = vi.fn<(url: string, init: { signal: AbortSignal }) => Promise<never>>(never);
+
+    vi.stubGlobal('fetch', fetch);
+    wasm.source.mockResolvedValueOnce({ wasmUrl: 'https://example.test/engine.wasm' });
+    void loader(controller.signal)().catch(() => {
+      return undefined;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const download = fetch.mock.calls[0]![1].signal;
+
+    expect(download.aborted).toBe(false);
+    if (wait) {
+      await vi.advanceTimersByTimeAsync(wait);
+    } else {
+      controller.abort();
+    }
+
+    expect(download.aborted).toBe(true);
   });
 });

@@ -1,11 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { deflateSync } from 'node:zlib';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SearchRequest } from '../src/lib/pdf/document-search';
-import type { PdfObjectRecord } from '../src/lib/pdf/types';
+import type { PageTextHit } from '../src/lib/pdf/page-text-search';
+import type { PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/types';
 
+// @ts-expect-error shared plain JS fixture generator
+import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { runDocumentSearch } from '../src/lib/pdf/document-search';
+import { PdfInspector } from '../src/lib/pdf/inspector';
+
+const engineSearch = vi.hoisted(() => {
+  return vi.fn();
+});
+
+vi.mock('../src/lib/pdf/page-text-search', () => {
+  return { searchPageText: engineSearch };
+});
 
 const NOTICE = 'Showing the first 500 matches. Narrow your search.';
+const PAGE_TEXT_NOTE =
+  'Results are grouped by page. Source locations cover supported fonts and direct page streams; candidate streams are labelled. Scans without a text layer need OCR.';
 
 const request = (scope: string, overrides: Partial<SearchRequest>): SearchRequest => {
   return {
@@ -30,6 +45,44 @@ const request = (scope: string, overrides: Partial<SearchRequest>): SearchReques
 const fonts = (count: number) => {
   return Array.from({ length: count }, (_, index) => {
     return { id: `${index + 1} 0`, kind: 'Font', label: 'Font', objectNumber: index + 1 } as PdfObjectRecord;
+  });
+};
+
+const name = (value: string): PdfValue => {
+  return { text: `/${value}`, type: 'name', value };
+};
+
+const dictionary = (entries: Record<string, PdfValue>, type: 'dictionary' | 'stream' = 'dictionary'): PdfValue => {
+  return {
+    entries: Object.entries(entries).map(([key, value]) => {
+      return { key, value };
+    }),
+    text: '<< >>',
+    type,
+  };
+};
+
+const record = (id: string, value: PdfValue, fields: Partial<PdfObjectRecord> = {}): PdfObjectRecord => {
+  return { id, kind: 'Dictionary', label: 'Dictionary', objectNumber: Number.parseInt(id, 10), value, ...fields } as PdfObjectRecord;
+};
+
+const decodedStream = (id: string) => {
+  return record(id, dictionary({}, 'stream'), { kind: 'Stream', label: 'Stream', stream: { filters: ['FlateDecode'], length: 1 } });
+};
+
+/** Serves the decoded text in `texts`; raw reads are empty, so only decoded reads can match. */
+const streamReader = (texts: Record<string, string | Partial<StreamResult> | Error>) => {
+  return vi.fn(async (objectId: string, mode: 'raw' | 'decoded'): Promise<StreamResult> => {
+    const entry = texts[objectId];
+
+    if (entry === undefined || entry instanceof Error) {
+      throw entry ?? new Error(`${objectId} is not a stream`);
+    }
+
+    const { text = '', ...fields } = typeof entry === 'string' ? { text: entry } : entry;
+    const shown = mode === 'decoded' ? text : '';
+
+    return { bytes: new TextEncoder().encode(shown), mode, objectId, text: shown, truncated: false, ...fields };
   });
 };
 
@@ -70,5 +123,524 @@ describe('search result limit', () => {
 
     expect(outcome?.found).toHaveLength(500);
     expect(outcome?.message).toBe(message);
+  });
+});
+
+describe('object search', () => {
+  const objects = [
+    record('1 0', dictionary({ Type: name('Catalog') }), { kind: 'Catalog', label: 'Root' }),
+    record('12 0', dictionary({ Type: name('Font') }), { kind: 'Font', label: 'Helvetica' }),
+    record('3 0', dictionary({ Type: name('Page') }), { kind: 'Page', label: 'Page 1' }),
+  ];
+
+  it.each([
+    ['the object number', '12 0', ['12 0']],
+    ['a reference', '12 0 r', ['12 0']],
+    ['the label, ignoring case', 'HELVETICA', ['12 0']],
+    ['the kind', 'catalog', ['1 0']],
+  ])('finds objects by %s', async (_, term, ids) => {
+    const outcome = await runDocumentSearch(request('objects', { objects, term }));
+
+    expect(
+      outcome?.found.map((result) => {
+        return result.id;
+      })
+    ).toEqual(ids);
+    expect(outcome?.message).toBe('');
+  });
+  it('labels each result with its object and describes it with the object label', async () => {
+    const outcome = await runDocumentSearch(request('objects', { objects, term: 'page' }));
+
+    expect(outcome).toEqual({ found: [{ detail: 'Page 1', id: '3 0', label: '3 0 obj' }], message: '' });
+  });
+  it('returns nothing when no object matches', async () => {
+    const outcome = await runDocumentSearch(request('objects', { objects, term: 'annotation' }));
+
+    expect(outcome).toEqual({ found: [], message: '' });
+  });
+});
+
+describe('dictionary key search', () => {
+  const objects = [
+    record('1 0', dictionary({ MediaBox: { items: [], text: '[]', type: 'array' }, Type: name('Page') }), { label: 'Page 1' }),
+    record(
+      '2 0',
+      dictionary({
+        Kids: {
+          items: [{ text: '0', type: 'number', value: 0 }, dictionary({ Resources: dictionary({ Font: dictionary({}) }) })],
+          text: '[]',
+          type: 'array',
+        },
+      }),
+      { label: 'Pages' }
+    ),
+    record('3 0', dictionary({ Filter: name('FlateDecode'), Length: { text: '9', type: 'number', value: 9 } }, 'stream'), {
+      label: 'Stream',
+    }),
+    record('4 0', dictionary({ Subtype: name('MediaBox') }), { label: 'MediaBox as a value' }),
+    record('5 0', dictionary({ 'A/B': name('X') }), { label: 'Decoded name with a slash' }),
+  ];
+  const ids = async (term: string) => {
+    const outcome = await runDocumentSearch(request('keys', { objects, term }));
+
+    return outcome?.found.map((result) => {
+      return result.id;
+    });
+  };
+
+  it('matches keys but not values, ignoring case', async () => {
+    expect(await ids('mediabox')).toEqual(['1 0']);
+  });
+  it('ignores a leading slash in the term', async () => {
+    expect(await ids('/MediaBox')).toEqual(['1 0']);
+  });
+  it('keeps a slash inside the term', async () => {
+    expect(await ids('a/b')).toEqual(['5 0']);
+  });
+  it('finds keys in dictionaries nested inside arrays', async () => {
+    expect(await ids('font')).toEqual(['2 0']);
+  });
+  it('finds keys in stream dictionaries', async () => {
+    expect(await ids('filter')).toEqual(['3 0']);
+  });
+  it('labels results like object search', async () => {
+    const outcome = await runDocumentSearch(request('keys', { objects, term: 'length' }));
+
+    expect(outcome).toEqual({ found: [{ detail: 'Stream', id: '3 0', label: '3 0 obj' }], message: '' });
+  });
+});
+
+describe('decoded stream search', () => {
+  it('finds text in decoded streams, ignoring case, and skips objects without a stream', async () => {
+    const readStream = streamReader({ '4 0': 'BT (Hello World) Tj ET', '5 0': 'BT (Other) Tj ET' });
+    const outcome = await runDocumentSearch(
+      request('decoded', {
+        objects: [record('1 0', dictionary({})), decodedStream('4 0'), decodedStream('5 0')],
+        readStream,
+        term: 'WORLD',
+      })
+    );
+
+    expect(outcome).toEqual({
+      found: [
+        {
+          detail: 'Decoded stream text',
+          id: '4 0',
+          label: '4 0 obj',
+          snippet: { after: ') Tj ET', before: 'BT (Hello ', match: 'World' },
+        },
+      ],
+      message: '',
+    });
+    expect(readStream).not.toHaveBeenCalledWith('1 0', expect.anything());
+  });
+  it.each([
+    ['fail to decode', { error: 'Unsupported filter' }],
+    ['were cut short', { truncated: true }],
+  ])('marks results as partial when streams %s', async (_, failure) => {
+    const outcome = await runDocumentSearch(
+      request('decoded', {
+        objects: [decodedStream('4 0'), decodedStream('5 0')],
+        readStream: streamReader({ '4 0': { text: 'x', ...failure }, '5 0': 'x' }),
+      })
+    );
+
+    expect(outcome?.found).toHaveLength(2);
+    expect(outcome?.message).toBe('1 stream(s) unsupported or incomplete. Results are partial.');
+  });
+  it('counts streams that could not be read', async () => {
+    const outcome = await runDocumentSearch(
+      request('decoded', {
+        objects: [decodedStream('4 0'), decodedStream('5 0'), decodedStream('6 0')],
+        readStream: streamReader({ '4 0': new Error('worker failed'), '5 0': new Error('worker failed'), '6 0': 'x' }),
+      })
+    );
+
+    expect(outcome?.found).toHaveLength(1);
+    expect(outcome?.message).toBe('2 stream(s) unsupported or incomplete. Results are partial.');
+  });
+  it('reports both the result limit and the partial results', async () => {
+    const outcome = await runDocumentSearch(
+      request('decoded', {
+        objects: [
+          decodedStream('0 0'),
+          ...fonts(501).map((object) => {
+            return decodedStream(object.id);
+          }),
+        ],
+        readStream: async (objectId) => {
+          if (objectId === '0 0') {
+            throw new Error('worker failed');
+          }
+
+          return { bytes: new TextEncoder().encode('x'), mode: 'decoded', objectId, text: 'x', truncated: false };
+        },
+      })
+    );
+
+    expect(outcome?.found).toHaveLength(500);
+    expect(outcome?.message).toBe(`${NOTICE} 1 stream(s) unsupported or incomplete. Results are partial.`);
+  });
+  it('stops reading streams once it has more matches than it shows', async () => {
+    const readStream = streamReader({
+      ...Object.fromEntries(
+        fonts(501).map((object) => {
+          return [object.id, 'x'];
+        })
+      ),
+      '999 0': new Error('worker failed'),
+    });
+    const outcome = await runDocumentSearch(
+      request('decoded', {
+        objects: [
+          ...fonts(501).map((object) => {
+            return decodedStream(object.id);
+          }),
+          decodedStream('999 0'),
+        ],
+        readStream,
+      })
+    );
+
+    expect(outcome?.message).toBe(NOTICE);
+    expect(readStream).not.toHaveBeenCalledWith('999 0', expect.anything());
+  });
+  it('stops when the search is no longer current', async () => {
+    const outcome = await runDocumentSearch(
+      request('decoded', {
+        isCurrent: () => {
+          return false;
+        },
+        objects: [decodedStream('4 0')],
+        readStream: streamReader({ '4 0': 'x' }),
+      })
+    );
+
+    expect(outcome).toBeNull();
+  });
+});
+
+describe('original byte search', () => {
+  const file = new TextEncoder().encode('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n');
+  const search = (scope: string, term: string, bytes = file) => {
+    return runDocumentSearch(request(scope, { bytes, term }));
+  };
+
+  it('finds every occurrence with its offset, length and surrounding bytes', async () => {
+    const outcome = await search('text', 'obj');
+
+    expect(outcome).toEqual({
+      found: [
+        {
+          detail: '3 original file bytes',
+          label: '0xD',
+          range: { end: 16, start: 13 },
+          snippet: { after: '·<< /Type /Catalog >>·endobj·', before: '%PDF-1.7·1 0 ', match: 'obj' },
+        },
+        {
+          detail: '3 original file bytes',
+          label: '0x29',
+          range: { end: 44, start: 41 },
+          snippet: { after: '·', before: '…1 0 obj·<< /Type /Catalog >>·end', match: 'obj' },
+        },
+      ],
+      message: '',
+    });
+  });
+  it('labels offsets in upper-case hex', async () => {
+    expect((await search('text', 'Catalog'))?.found[0]?.label).toBe('0x1B');
+  });
+  it('matches the whole term, with the same case', async () => {
+    expect((await search('text', 'Cats'))?.found).toEqual([]);
+    expect((await search('text', 'catalog'))?.found).toEqual([]);
+  });
+  it('finds a term at the very end of the file', async () => {
+    const outcome = await search('text', 'EOF', new TextEncoder().encode('%%EOF'));
+
+    expect(outcome?.found).toEqual([expect.objectContaining({ range: { end: 5, start: 2 } })]);
+  });
+  it('describes a single byte match in the singular', async () => {
+    const outcome = await search('text', '%');
+
+    expect(outcome?.found[0]?.detail).toBe('1 original file byte');
+  });
+  it('accepts Latin-1 characters up to 255 in byte text', async () => {
+    const outcome = await search('text', 'ÿé', Uint8Array.from([0x41, 0xff, 0xe9]));
+
+    expect(outcome?.found[0]?.range).toEqual({ end: 3, start: 1 });
+  });
+  it.each(['€', 'a€'])('rejects byte text %s with characters above 255', async (term) => {
+    await expect(search('text', term)).rejects.toThrow(
+      'Original byte-text search accepts Latin-1 characters (0–255). Use decoded search for stream content.'
+    );
+  });
+  it('finds hex bytes, ignoring spaces and case, and shows the match in hex', async () => {
+    const outcome = await search('hex', ' 50 4 4 ');
+
+    expect(outcome?.found).toEqual([
+      {
+        detail: '2 original file bytes',
+        label: '0x1',
+        range: { end: 3, start: 1 },
+        snippet: { after: ' 46 2D 31 2E 37 0A…', before: '25 ', match: '50 44' },
+      },
+    ]);
+    expect((await search('hex', '2f 54'))?.found).toHaveLength(1);
+    expect((await search('hex', '2F 54'))?.found).toHaveLength(1);
+  });
+  it('accepts any whitespace between hex bytes', async () => {
+    expect((await search('hex', '25\u300050'))?.found).toEqual([expect.objectContaining({ range: { end: 2, start: 0 } })]);
+  });
+  it.each(['xx 25', '25 xx', '255'])('rejects incomplete or non-hex input "%s"', async (term) => {
+    await expect(search('hex', term)).rejects.toThrow('Enter complete hex bytes, for example 25 50 44 46.');
+  });
+  it('stops before scanning when the search is no longer current', async () => {
+    const outcome = await runDocumentSearch(
+      request('text', {
+        bytes: new TextEncoder().encode('x'),
+        isCurrent: () => {
+          return false;
+        },
+      })
+    );
+
+    expect(outcome).toBeNull();
+  });
+  it('checks again for cancellation while scanning a large file', async () => {
+    let checks = 0;
+    // Longer than the stretch the scan covers between cancellation checks.
+    const bytes = new Uint8Array(150_000);
+    const outcome = await runDocumentSearch(
+      request('text', {
+        bytes,
+        isCurrent: () => {
+          checks++;
+
+          return checks === 1;
+        },
+      })
+    );
+
+    expect(outcome).toBeNull();
+  });
+});
+
+const stream = (content: string) => {
+  const data = deflateSync(Buffer.from(content, 'latin1'));
+
+  return Buffer.concat([Buffer.from(`<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`), data, Buffer.from('\nendstream')]);
+};
+
+/** Two pages that share content stream 6, which draws the term; page 1 also draws stream 4, which doesn't. */
+const pageTextFile = async () => {
+  const file = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 /Resources << /Font << /F1 5 0 R >> >> >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 6 0 R] >>'],
+    [4, stream('BT /F1 12 Tf 72 700 Td (Nothing here) Tj ET')],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    [6, stream('BT /F1 12 Tf 72 680 Td (Find the term) Tj ET')],
+    [7, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>'],
+    [8, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>'],
+  ]);
+  const inspector = new PdfInspector();
+  const document = await inspector.open(file.bytes);
+  const readStream = vi.fn(async (id: string, mode: 'raw' | 'decoded') => {
+    return inspector.readStream(id, mode);
+  });
+
+  return {
+    bytes: file.bytes as Uint8Array,
+    document,
+    objectMap: new Map(
+      document.objects.map((object) => {
+        return [object.id, object];
+      })
+    ),
+    objects: document.objects,
+    readStream,
+  };
+};
+
+const hit = (objectNumber: number, fields: Partial<PageTextHit> = {}): PageTextHit => {
+  return { count: 1, matches: [], objectNumber, snippet: 'Find the term', ...fields };
+};
+
+/** The engine's answer; like the real engine, it reports when it has loaded. */
+const engineFinds = (hits: PageTextHit[], pages: [number, number][] = [], limited = false) => {
+  engineSearch.mockImplementationOnce(async (...args: unknown[]) => {
+    (args[4] as { onEngineReady?: () => void } | undefined)?.onEngineReady?.();
+
+    return { hits, limited, pages: new Map(pages) };
+  });
+};
+
+describe('page text search', () => {
+  beforeEach(() => {
+    engineSearch.mockReset();
+  });
+  it.each([
+    ['no document', null],
+    ['a locked document', { locked: true }],
+  ])('asks for the PDF to be unlocked with %s', async (_, document) => {
+    await expect(runDocumentSearch(request('pageText', { document: document as SearchRequest['document'] }))).rejects.toThrow(
+      'Unlock the PDF before searching page text.'
+    );
+    expect(engineSearch).not.toHaveBeenCalled();
+  });
+  it('returns one result per page with its matches and text sources', async () => {
+    const file = await pageTextFile();
+    const context = { after: ' here', before: 'Find the ', match: 'term' };
+
+    engineFinds(
+      [hit(3, { context, count: 2 }), hit(7)],
+      [
+        [3, 1],
+        [7, 2],
+      ]
+    );
+    const signal = new AbortController().signal;
+    const outcome = await runDocumentSearch(request('pageText', { ...file, password: 'secret', signal, term: 'term' }));
+
+    expect(engineSearch).toHaveBeenCalledWith(
+      file.bytes,
+      'term',
+      'secret',
+      signal,
+      expect.objectContaining({ deadline: expect.any(Number) })
+    );
+    expect(outcome?.message).toBe(PAGE_TEXT_NOTE);
+    expect(
+      outcome?.found.map(({ detail, label, snippet }) => {
+        return { detail, label, snippet };
+      })
+    ).toEqual([
+      { detail: '2 text matches', label: 'Page 1', snippet: context },
+      { detail: '1 text match', label: 'Page 2', snippet: { after: '', before: '', match: 'Find the term' } },
+    ]);
+    expect(outcome?.found[0]?.pageText).toMatchObject({
+      contentsLimited: false,
+      count: 2,
+      matches: [],
+      pageId: '3 0',
+      pageNumber: 1,
+      snippet: 'Find the term',
+      sourcesLimited: false,
+    });
+  });
+  it('lists the streams that draw the term before candidate streams', async () => {
+    const file = await pageTextFile();
+
+    engineFinds([hit(3)], [[3, 1]]);
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(
+      outcome?.found[0]?.pageText?.sources.map((source) => {
+        return [source.id, source.ranges.length > 0];
+      })
+    ).toEqual([
+      ['6 0', true],
+      ['4 0', false],
+    ]);
+  });
+  it('reads a stream shared by several pages once', async () => {
+    const file = await pageTextFile();
+
+    engineFinds([hit(3), hit(7)]);
+    await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(
+      file.readStream.mock.calls.filter(([id]) => {
+        return id === '6 0';
+      })
+    ).toHaveLength(1);
+  });
+  it("numbers pages as the engine does, and by the document's page order when it doesn't say", async () => {
+    const file = await pageTextFile();
+
+    engineFinds([hit(3), hit(7)], [[3, 5]]);
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(
+      outcome?.found.map((result) => {
+        return result.label;
+      })
+    ).toEqual(['Page 5', 'Page 2']);
+  });
+  it('skips matches on objects that are not pages in the file', async () => {
+    const file = await pageTextFile();
+
+    engineFinds([hit(8), hit(9), hit(3)]);
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(
+      outcome?.found.map((result) => {
+        return result.pageText?.pageId;
+      })
+    ).toEqual(['3 0']);
+  });
+  it.each([
+    [1, 'Showing 1 page for the first 500 text matches. '],
+    [2, 'Showing 2 pages for the first 500 text matches. '],
+  ])('says how many pages the first 500 matches cover when cut off on %i page(s)', async (pages, prefix) => {
+    const file = await pageTextFile();
+
+    engineFinds([hit(3, { count: 300 }), hit(7, { count: 200 })].slice(0, pages), [], true);
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(outcome?.message).toBe(`${prefix}${PAGE_TEXT_NOTE}`);
+  });
+  it('stops when the search is no longer current', async () => {
+    const file = await pageTextFile();
+
+    engineFinds([hit(3)]);
+    const outcome = await runDocumentSearch(
+      request('pageText', {
+        ...file,
+        isCurrent: () => {
+          return false;
+        },
+        term: 'term',
+      })
+    );
+
+    expect(outcome).toBeNull();
+    expect(file.readStream).not.toHaveBeenCalled();
+  });
+  it('stops reading a page once the search is cancelled', async () => {
+    const file = await pageTextFile();
+    let checks = 0;
+
+    engineFinds([hit(3)]);
+    const outcome = await runDocumentSearch(
+      request('pageText', {
+        ...file,
+        isCurrent: () => {
+          checks++;
+
+          return checks === 1;
+        },
+        term: 'term',
+      })
+    );
+
+    expect(outcome).toBeNull();
+    expect(file.readStream).not.toHaveBeenCalled();
+  });
+  it('discards an engine answer that arrives after the search was replaced', async () => {
+    const file = await pageTextFile();
+
+    engineFinds([]);
+    const outcome = await runDocumentSearch(
+      request('pageText', {
+        ...file,
+        isCurrent: () => {
+          return false;
+        },
+        term: 'term',
+      })
+    );
+
+    expect(outcome).toBeNull();
   });
 });
