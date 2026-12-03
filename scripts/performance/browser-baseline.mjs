@@ -161,6 +161,7 @@ try {
             let tracingActive = false;
 
             page.on('pageerror', error => { return pageErrors.push(error.message); });
+
             await page.addInitScript(({ enableMessageProbe }) => {
                 const frame = (time) => {
                     if (state.lastFrame && state.phase === 'opening') {
@@ -188,6 +189,7 @@ try {
                     globalThis.Worker = class extends NativeWorker {
                         constructor(...args) {
                             super(...args);
+
                             this.addEventListener('message', event => {
                                 const start = performance.now();
                                 const data = event.data;
@@ -219,11 +221,13 @@ try {
                         state.openingStart = performance.now();
                     }
                 }, true);
+
                 document.addEventListener('click', event => {
                     if (event.target instanceof Element && event.target.closest('button')?.textContent?.trim() === 'Document catalogue' && state.phase === 'navigation') {
                         state.navigationStart = performance.now();
                     }
                 }, true);
+
                 new MutationObserver(() => {
                     if (state.phase === 'opening' && /\d+ objects indexed/.test(document.querySelector('footer')?.textContent ?? '')) {
                         requestAnimationFrame(() => { return requestAnimationFrame(() => { if (state.phase === 'opening') {
@@ -237,6 +241,7 @@ try {
                     }
                 }).observe(document, { characterData: true, childList: true, subtree: true });
             }, { enableMessageProbe: probeMessages });
+
             const result = { bytes: fixture.size, expectedObjects: fixture.oracle.objects, filename: fixture.filename, id: fixture.id, run };
 
             try {
@@ -260,7 +265,9 @@ try {
                 }
 
                 await page.getByLabel('Open local PDF').setInputFiles(resolve('.context/corpus', fixture.filename));
+
                 await page.waitForFunction(() => { return globalThis.pdfPerformance.indexedAt !== null; }, null, { timeout: 25000 });
+
                 if (profileDirectory) {
                     const { profile } = await mainCDP.send('Profiler.stop');
                     const completed = new Promise(resolveTrace => { return mainCDP.once('Tracing.tracingComplete', resolveTrace); });
@@ -314,9 +321,13 @@ try {
                         state.navigationStart = null;
                         state.navigationReadyAt = null;
                     });
+
                     await page.getByRole('button', { exact: true, name: 'Document catalogue' }).first().click();
+
                     await page.waitForFunction(() => { return globalThis.pdfPerformance.navigationReadyAt !== null; });
+
                     navigation.push(await page.evaluate(() => { return globalThis.pdfPerformance.navigationReadyAt - globalThis.pdfPerformance.navigationStart; }));
+
                     await page.evaluate(() => { globalThis.pdfPerformance.phase = 'opened'; });
                 }
 
@@ -372,6 +383,7 @@ try {
                     const { stream } = await completed;
 
                     await mainCDP.send('IO.close', { handle: stream });
+
                     await mainCDP.send('Profiler.stop').catch(() => { return undefined; });
                 }
 

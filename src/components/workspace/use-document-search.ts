@@ -101,6 +101,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- scroll the active result into view when results or the active index change.
   }, [activeResult, results, open]);
+
   useEffect(() => {
     if (!searching) {
       return;
@@ -114,11 +115,13 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       return clearTimeout(timer);
     };
   }, [searching, cancelRequest]);
+
   useEffect(() => {
     return () => {
       abort.current?.abort();
     };
   }, []);
+
   const previewSearch = useMemo(() => {
     return resultsScope === 'pageText' && resultsQuery
       ? {
@@ -229,6 +232,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     setSearchingScope(searchScope);
     setSearchingQuery(term);
     setInterrupted(null);
+
     // Keep the completed results and their scope/selection together until the
     // replacement is ready. Only the status changes while a search is running.
     setResults((current) => {

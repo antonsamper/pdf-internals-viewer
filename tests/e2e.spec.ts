@@ -90,6 +90,7 @@ const serveEngineAsset = async (route: Route) => {
     });
 
     engineAssets.set(url, cached);
+
     // A failed or partial fetch is not cached, so a later boot retries the server.
     cached.then(
       (asset) => {
@@ -106,6 +107,7 @@ const serveEngineAsset = async (route: Route) => {
   } catch (error) {
     // The page closed or the fetch failed; let the request fail as it would without the cache.
     console.warn(`Engine asset ${url} not served: ${error instanceof Error ? error.message : error}`);
+
     await route.abort().catch(() => {
       return undefined;
     });
@@ -125,6 +127,7 @@ const cacheEngineAssets = (page: Page) => {
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
+
 test('opens with an accessible empty workspace and sample choices', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Open a PDF/ })).toBeVisible();
@@ -140,6 +143,7 @@ test('opens with an accessible empty workspace and sample choices', async ({ pag
     path: screenshotPath('empty.png'),
   });
 });
+
 test('uses the matching logo on the welcome and About pages in each theme', async ({ page }) => {
   for (const path of ['/', '/about']) {
     await page.goto(path);
@@ -160,6 +164,7 @@ test('uses the matching logo on the welcome and About pages in each theme', asyn
     }
   }
 });
+
 test('shows the mascot drop target, dismisses on leaving, and opens a dropped PDF', async ({ page }) => {
   const dataTransfer = await page.evaluateHandle(
     (bytes) => {
@@ -208,6 +213,7 @@ test('shows the mascot drop target, dismisses on leaving, and opens a dropped PD
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
 });
+
 test('shows document status only in an active PDF workspace', async ({ page }) => {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ height: 844, width });
@@ -226,6 +232,7 @@ test('shows document status only in an active PDF workspace', async ({ page }) =
     await expect(page.getByRole('navigation', { exact: true, name: 'Project' })).toBeVisible();
   }
 });
+
 test('ends sample sessions without reopening them and preserves the current public route', async ({ page }) => {
   await page.goto('/?sample=compressed');
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
@@ -245,6 +252,7 @@ test('ends sample sessions without reopening them and preserves the current publ
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
 });
+
 test('summarizes page rotation in the document overview', async ({ page }) => {
   const rotation = page
     .locator('[data-document-facts] > div')
@@ -272,6 +280,7 @@ test('summarizes page rotation in the document overview', async ({ page }) => {
     await expect(rotation).toHaveText(expected);
   }
 });
+
 test('lists document actions without running them, with notes and an empty state', async ({ page }) => {
   const dialogs: string[] = [];
 
@@ -279,6 +288,7 @@ test('lists document actions without running them, with notes and an empty state
     dialogs.push(dialog.message());
     void dialog.dismiss();
   });
+
   await page.goto('/');
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(actionsPdf().bytes),
@@ -312,6 +322,7 @@ test('lists document actions without running them, with notes and an empty state
   await expect(panel.getByRole('status')).toHaveText('No actions found in the sources below');
   await expect(panel.getByRole('list', { name: 'Actions' }).getByRole('listitem')).toHaveCount(0);
 });
+
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -344,6 +355,7 @@ test('follows page references, reads stream representations, and navigates histo
     path: screenshotPath('desktop.png'),
   });
 });
+
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {
   // Each element reaches the token by a different route: a utility, a utility on a button, the
   // hex row the byte buttons inherit from, and the base-layer `code, pre` rule.
@@ -362,6 +374,7 @@ test('renders pdf syntax, references, bytes and code in the monospace token', as
 
   await expect(decoded.locator('code, pre').first()).toHaveCSS('font-family', monospace);
 });
+
 test('shows a prominent loading state and allows cancelling a slow open', async ({ page }) => {
   let release!: () => void;
   const pending = new Promise<void>((done) => {
@@ -372,6 +385,7 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
     await pending;
     await route.continue();
   });
+
   await page.getByRole('button', { name: /^A simple page/ }).click();
   const loading = page.getByRole('status', { exact: true, name: 'Opening PDF' });
 
@@ -393,16 +407,19 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   await expect(loading).toHaveCount(0);
   await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
 });
+
 test('shows an error and clears the loading state when a sample fails to load', async ({ page }) => {
   await page.route('**/samples/minimal.pdf', (route) => {
     return route.fulfill({ body: '', status: 404 });
   });
+
   await page.getByRole('button', { name: /^A simple page/ }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'The sample could not be loaded. Try opening a local PDF.' })).toBeVisible();
   await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
 });
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
@@ -429,6 +446,7 @@ test('explains parsing failures and retains the reason after dismissing the bann
   await upload(page, 'minimal.pdf');
   await expect(explanation).toHaveCount(0);
 });
+
 test('distinguishes confirmed encryption from an unknown parsing failure', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(encryptedPdf().bytes),
@@ -442,6 +460,7 @@ test('distinguishes confirmed encryption from an unknown parsing failure', async
   await expect(page.getByRole('button', { exact: true, name: 'First page' })).toBeDisabled();
   await expect(page.getByRole('region', { exact: true, name: 'Original file bytes' })).toBeVisible();
 });
+
 test('validates hex offsets and supports keyboard byte navigation', async ({ page }) => {
   await openMinimal(page);
   const offset = page.getByRole('textbox', {
@@ -472,6 +491,7 @@ test('validates hex offsets and supports keyboard byte navigation', async ({ pag
     })
   ).toBeVisible();
 });
+
 test('keeps a clicked byte in place while selecting its containing object', async ({ page }) => {
   const data = 'x'.repeat(20000);
   const fixture = classicPdf([
@@ -492,6 +512,7 @@ test('keeps a clicked byte in place while selecting its containing object', asyn
   await viewport.evaluate((element) => {
     element.scrollTop = 2600;
   });
+
   const chooseMiddleByte = () => {
     return viewport.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
@@ -564,6 +585,7 @@ test('keeps a clicked byte in place while selecting its containing object', asyn
     })
     .toBeLessThan(2600);
 });
+
 test('keeps exploration paths and expands cyclic references without leaving the object', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -588,6 +610,7 @@ test('keeps exploration paths and expands cyclic references without leaving the 
   await trail.getByRole('button', { exact: true, name: 'Page 1' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
+
 test('bookmarks objects and byte ranges with notes and restores them for the same PDF', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -634,6 +657,7 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
   });
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
 });
+
 test('pins an object and compares typed dictionary differences', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -694,6 +718,7 @@ test('pins an object and compares typed dictionary differences', async ({ page }
   await comparison.getByRole('button', { name: /Unpin/ }).click();
   await expect(comparison).toHaveCount(0);
 });
+
 test('explains decoded instructions and follows resources in their page context', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -714,6 +739,7 @@ test('explains decoded instructions and follows resources in their page context'
   await decoded.getByRole('button', { exact: true, name: 'Inspect /F1 resource' }).first().click();
   await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
 });
+
 test('explains split text and returns from the guide to the loaded PDF', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -770,6 +796,7 @@ test('explains split text and returns from the guide to the loaded PDF', async (
     decoded.getByRole('list', { name: 'Content stream instructions' }).locator('code').filter({ hasText: '[(lor) 17 (em)] TJ' })
   ).toBeVisible();
 });
+
 test('browses font details, generates local image thumbnails and follows using pages', async ({ page }) => {
   const remote: string[] = [];
 
@@ -778,6 +805,7 @@ test('browses font details, generates local image thumbnails and follows using p
       remote.push(request.url());
     }
   });
+
   await upload(page, 'resources.pdf');
   await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
   const browser = page.getByRole('region', { name: 'Visual resource browser' });
@@ -805,6 +833,7 @@ test('browses font details, generates local image thumbnails and follows using p
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   expect(remote).toEqual([]);
 });
+
 test('uploads and replaces local PDFs while clearing stale navigation', async ({ page }) => {
   await upload(page, 'minimal.pdf');
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -824,6 +853,7 @@ test('uploads and replaces local PDFs while clearing stale navigation', async ({
   await upload(page, 'minimal.pdf');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
 test('distinguishes compressed-object provenance and decodes filtered streams', async ({ page }) => {
   await upload(page, 'compressed.pdf');
   await page
@@ -842,6 +872,7 @@ test('distinguishes compressed-object provenance and decodes filtered streams', 
   await expect(page.getByRole('tabpanel', { exact: true, name: 'Decoded' })).toContainText('Resources and references');
   await expect(page.getByRole('tabpanel', { exact: true, name: 'Decoded' })).toContainText('FlateDecode');
 });
+
 for (const width of [1440, 390]) {
   test(`custom search scope supports keyboard selection and keeps results open at ${width}px`, async ({ page }) => {
     await cacheEngineAssets(page);
@@ -1061,6 +1092,7 @@ test('searches keys and original hex bytes with distinct navigation', async ({ p
   await results.getByRole('button', { name: /0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('4 bytes selected');
 });
+
 test('steps through search results, wraps, and resets for a new search', async ({ page }) => {
   await openMinimal(page);
   const search = page.getByRole('textbox', {
@@ -1108,6 +1140,7 @@ test('steps through search results, wraps, and resets for a new search', async (
   await expect(results.getByRole('group')).toContainText('2 of 10');
   await expect(matches.nth(1)).toHaveAttribute('aria-current', 'true');
 });
+
 test('preserves intervening navigation when an asynchronous search finishes', async ({ page }) => {
   await page.addInitScript(() => {
     const postMessage = Worker.prototype.postMessage;
@@ -1132,6 +1165,7 @@ test('preserves intervening navigation when an asynchronous search finishes', as
       }
     });
   });
+
   await page.reload();
   await openMinimal(page);
   await selectSearchScope(page, 'decoded');
@@ -1140,13 +1174,16 @@ test('preserves intervening navigation when an asynchronous search finishes', as
   await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('Searching for “Hello”…');
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+
   await page.evaluate(() => {
     return window.dispatchEvent(new Event('release-search'));
   });
+
   await expect(page.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
+
 test('keeps the mobile header compact with a long filename and search results', async ({ page }) => {
   for (const width of [320, 390, 600]) {
     await page.setViewportSize({ height: 844, width });
@@ -1194,6 +1231,7 @@ test('keeps the mobile header compact with a long filename and search results', 
     path: screenshotPath('mobile-search.png'),
   });
 });
+
 test('restores sections and exact byte selections through history', async ({ page }) => {
   await openMinimal(page);
   const back = page.getByRole('button', { exact: true, name: 'Back' });
@@ -1224,6 +1262,7 @@ test('restores sections and exact byte selections through history', async ({ pag
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await expect(forward).toBeDisabled();
 });
+
 test('restores byte-search results and unknown-byte selections', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -1249,6 +1288,7 @@ test('restores byte-search results and unknown-byte selections', async ({ page }
   await forward.click();
   await expect(page.getByRole('status').filter({ hasText: 'no known containing object' })).toBeVisible();
 });
+
 test('restores inspector tabs and byte viewports per history visit', async ({ page }) => {
   const stream = 'q Q\n'.repeat(2000);
   const fixture = classicPdf([
@@ -1272,12 +1312,15 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
 
   await page.getByRole('tab', { exact: true, name: 'Source' }).click();
   await expect(source).toContainText('endstream');
+
   await source.evaluate((el) => {
     el.scrollTop = 1200;
   });
+
   await hex.evaluate((el) => {
     el.scrollTop = 2600;
   });
+
   await expect
     .poll(() => {
       return source.evaluate((el) => {
@@ -1296,12 +1339,15 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
       });
     })
     .toBe(0);
+
   await raw.evaluate((el) => {
     el.scrollTop = 1800;
   });
+
   await hex.evaluate((el) => {
     el.scrollTop = 5200;
   });
+
   await back.click();
   await expect(source).toBeVisible();
   await expect
@@ -1341,9 +1387,11 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
   await expect(decoded).toContainText('Decoded stream bytes');
   await expect(decoded.getByRole('button', { exact: true, name: 'Decoded byte text' })).toBeVisible();
   await decoded.getByRole('button', { exact: true, name: 'Decoded byte text' }).click();
+
   await decoded.evaluate((el) => {
     el.scrollTop = 1100;
   });
+
   await back.click();
   await expect
     .poll(() => {
@@ -1373,10 +1421,12 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
     })
     .toBe(0);
   await expect(forward).toBeDisabled();
+
   // Mobile pane unmounts retain the current visit, including async streams.
   await raw.evaluate((el) => {
     el.scrollTop = 900;
   });
+
   await page.setViewportSize({ height: 844, width: 390 });
   await expect(raw).toContainText('q Q');
   await expect
@@ -1389,9 +1439,11 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
   const panes = page.getByRole('navigation', { name: 'Workspace pane' });
 
   await panes.getByRole('button', { exact: true, name: 'Original bytes' }).click();
+
   await hex.evaluate((el) => {
     el.scrollTop = 3900;
   });
+
   await panes.getByRole('button', { exact: true, name: 'Inspector' }).click();
   await expect(raw).toContainText('q Q');
   await expect
@@ -1421,6 +1473,7 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
     .toBe(0);
   await expect(back).toBeDisabled();
 });
+
 test('restores the resource browser scroll and expanded list after inspecting an object', async ({ page }) => {
   const fonts = Array.from({ length: 70 }, (_, index) => {
     return [index + 4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
@@ -1462,6 +1515,7 @@ test('restores the resource browser scroll and expanded list after inspecting an
     })
     .toBe(top);
 });
+
 test('keeps smaller object lists visible when history changes sections', async ({ page }) => {
   const fixture = classicPdf([
     [1, '<< /Type /Catalog /Pages 2 0 R >>'],
@@ -1485,9 +1539,11 @@ test('keeps smaller object lists visible when history changes sections', async (
     page.getByRole('navigation', { name: 'Page relationships' }).getByRole('button', { exact: true, name: 'Page 1 3 0 obj' })
   ).toBeVisible();
   await sections.getByRole('button', { exact: true, name: 'All objects' }).click();
+
   await page.locator('[data-object-list]').evaluate((element) => {
     element.scrollTop = 3000;
   });
+
   await expect(page.locator('[data-object-list] button').first()).not.toContainText('1 0');
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
   await expect(
@@ -1497,6 +1553,7 @@ test('keeps smaller object lists visible when history changes sections', async (
   await page.getByRole('button', { exact: true, name: 'Forward' }).click();
   await expect(page.locator('[data-object-list] button').first()).toContainText('1 0');
 });
+
 test('renders a local EmbedPDF preview without external requests or runtime errors', async ({ page }) => {
   test.setTimeout(90000);
   const errors: string[] = [];
@@ -1507,6 +1564,7 @@ test('renders a local EmbedPDF preview without external requests or runtime erro
   page.on('pageerror', (error) => {
     return errors.push(error.message);
   });
+
   page.on('request', (request) => {
     if (!request.url().startsWith(`${appOrigin}/`) && !/^(?:blob:|data:)/.test(request.url())) {
       externalRequests.push(request.url());
@@ -1516,6 +1574,7 @@ test('renders a local EmbedPDF preview without external requests or runtime erro
       writes.push(`${request.method()} ${request.url()}`);
     }
   });
+
   await upload(page, 'minimal.pdf');
   await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
   const image = page.getByRole('img', {
@@ -1542,6 +1601,7 @@ test('renders a local EmbedPDF preview without external requests or runtime erro
   expect(externalRequests).toEqual([]);
   expect(writes).toEqual([]);
 });
+
 test('uses pane navigation at mobile widths without horizontal page overflow', async ({ page }) => {
   await page.setViewportSize({ height: 844, width: 390 });
   await openMinimal(page);
@@ -1571,6 +1631,7 @@ test('uses pane navigation at mobile widths without horizontal page overflow', a
     path: screenshotPath('mobile.png'),
   });
 });
+
 test('links to the static limitations page without a modal and retains the document', async ({ page }) => {
   await expect(page.getByText('Early preview', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /View limitations/ })).toHaveCount(0);
@@ -1591,6 +1652,7 @@ test('links to the static limitations page without a modal and retains the docum
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
 });
+
 test('explores a page tree with inherited resources, explanations and labelled connections', async ({ page }) => {
   await openMinimal(page);
   const sections = page.getByRole('navigation', { name: 'Document sections' });
@@ -1664,6 +1726,7 @@ test('explores a page tree with inherited resources, explanations and labelled c
   await sections.getByRole('button', { name: /^Pages/ }).click();
   await expect(tree.getByRole('button', { exact: true, name: 'Expand Page 1 3 0' })).toBeVisible();
 });
+
 test('labels cyclic, shared and unavailable page connections', async ({ page }) => {
   const fixture = classicPdf([
     [1, '<< /Type /Catalog /Pages 2 0 R >>'],
@@ -1696,6 +1759,7 @@ test('labels cyclic, shared and unavailable page connections', async ({ page }) 
   await expect(tree).toContainText('99 0 R');
   await expect(tree).toContainText('Unavailable reference');
 });
+
 test('pages large trees and preserves later-page expansion through navigation', async ({ page }) => {
   const ids = Array.from({ length: 52 }, (_, index) => {
     return index + 3;
@@ -1736,6 +1800,7 @@ test('pages large trees and preserves later-page expansion through navigation', 
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
   await expect(tree.getByRole('button', { exact: true, name: 'Collapse Page 52 54 0' })).toBeVisible();
 });
+
 test('unlocks a password PDF after an incorrect attempt, previews it, and clears the password on replacement', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
   const password = page.getByLabel('PDF password', { exact: true });
@@ -1767,12 +1832,14 @@ test('unlocks a password PDF after an incorrect attempt, previews it, and clears
     path: screenshotPath('encrypted-password-mobile.png'),
   });
 });
+
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-empty.pdf'));
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
   await expect(page.getByLabel('PDF password', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { exact: true, name: 'First page' })).toBeEnabled();
 });
+
 test('navigates About with browser history and retains the local document', async ({ page }) => {
   const projectLinks = page.getByRole('navigation', {
     exact: true,
@@ -1823,6 +1890,7 @@ test('navigates About with browser history and retains the local document', asyn
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
 });
+
 test('opens task guides and returns to the selected PDF object', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -1841,6 +1909,7 @@ test('opens task guides and returns to the selected PDF object', async ({ page }
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
+
 test('keeps bookmarks usable when browser storage is blocked', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
@@ -1849,6 +1918,7 @@ test('keeps bookmarks usable when browser storage is blocked', async ({ page }) 
       },
     });
   });
+
   await page.reload();
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -1859,6 +1929,7 @@ test('keeps bookmarks usable when browser storage is blocked', async ({ page }) 
   await bookmarks.getByRole('textbox').fill('Temporary note');
   await expect(bookmarks.getByRole('textbox')).toHaveValue('Temporary note');
 });
+
 test('synchronizes bookmarks and notes across tabs without overwriting additions', async ({ browserName, page, context }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -1905,6 +1976,7 @@ test('synchronizes bookmarks and notes across tabs without overwriting additions
   await expect(first.getByRole('textbox')).toHaveCount(1);
   await other.close();
 });
+
 test('downloads complete attachments and embedded subset fonts', async ({ page }) => {
   const fixture = embeddedFilesPdf();
 
@@ -1960,6 +2032,7 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
     path: screenshotPath('font-download.png'),
   });
 });
+
 test('finds attachments and fonts through resource categories with direct downloads', async ({ page }) => {
   const fixture = embeddedFilesPdf();
 
@@ -2016,6 +2089,7 @@ test('finds attachments and fonts through resource categories with direct downlo
   await expect(resources.getByRole('button', { name: /^All 1$/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(resources).toContainText('No embedded font file available to download.');
 });
+
 test('downloads full-size PNG images from Resources and the object inspector', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(imageExportPdf().bytes),
@@ -2089,6 +2163,7 @@ test('downloads full-size PNG images from Resources and the object inspector', a
 
   expect(inspectorDownload.suggestedFilename()).toBe('image-6-0.png');
 });
+
 test('extracts embedded JPEG bytes unchanged and explains unsupported image export', async ({ page }) => {
   const base64 = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -2150,6 +2225,7 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
   await expect(resources).toContainText('Preview unavailable: custom decoding or image masks');
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toHaveCount(0);
 });
+
 test('reports an attachment that cannot be decoded without saving a file', async ({ page }) => {
   const data = Buffer.from('not LZW data');
   const attachment = Buffer.concat([
@@ -2191,6 +2267,7 @@ test('reports an attachment that cannot be decoded without saving a file', async
   await expect(button).toBeEnabled();
   expect(await saves()).toBe(0);
 });
+
 test('reports an image that cannot be decoded and allows another attempt', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
   const start = bytes.indexOf('stream\n', bytes.indexOf('/Subtype /Image')) + 'stream\n'.length;
@@ -2221,6 +2298,7 @@ test('reports an image that cannot be decoded and allows another attempt', async
   await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
   expect(await saves()).toBe(0);
 });
+
 test('lists and downloads inline attachment file specifications', async ({ page }) => {
   const fixture = classicPdf([
     [
@@ -2262,6 +2340,7 @@ test('lists and downloads inline attachment file specifications', async ({ page 
 
   expect(Buffer.concat(chunks).toString()).toBe('abc');
 });
+
 test('serves public answers without JavaScript and keeps articles free of inspector requests', async ({ browser, baseURL }) => {
   const context = await browser.newContext({
     baseURL,
@@ -2320,6 +2399,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
     article.on('request', (request) => {
       return requests.push(request.url());
     });
+
     await article.goto('/guides/decode-pdf-streams');
     await expect(article.getByRole('heading', { level: 1 })).toBeVisible();
     expect(
@@ -2330,6 +2410,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
     await article.close();
   }
 });
+
 test('opens each public page at the top when following links from the bottom', async ({ page }) => {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ height: 844, width });
@@ -2340,6 +2421,7 @@ test('opens each public page at the top when following links from the bottom', a
     await main.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
+
     expect(
       await main.evaluate((element) => {
         return element.scrollTop;
@@ -2360,9 +2442,11 @@ test('opens each public page at the top when following links from the bottom', a
       })
       .toBe(0);
     await expect(main).toBeFocused();
+
     await main.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
+
     await main
       .getByRole('complementary', { name: 'Related reading' })
       .getByRole('link', {
@@ -2381,6 +2465,7 @@ test('opens each public page at the top when following links from the bottom', a
     await expect(main).toBeFocused();
   }
 });
+
 test('keeps document state and route metadata across public content navigation', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -2400,17 +2485,20 @@ test('keeps document state and route metadata across public content navigation',
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /An open-source, read-only PDF inspector/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdf-internals-viewer.pages.dev/');
 });
+
 test('opens only bundled samples from tutorial links and reports no hydration errors', async ({ page }) => {
   const errors: string[] = [];
 
   page.on('pageerror', (error) => {
     return errors.push(error.message);
   });
+
   page.on('console', (message) => {
     if (message.type() === 'error') {
       errors.push(message.text());
     }
   });
+
   await page.goto('/guides/decode-pdf-streams');
   await page.getByRole('link', { exact: true, name: 'Explore Fonts & resources' }).click();
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
@@ -2422,6 +2510,7 @@ test('opens only bundled samples from tutorial links and reports no hydration er
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
 test('prerenders home and About for readers without JavaScript', async ({ browser, baseURL }) => {
   test.skip(
     !process.env.PLAYWRIGHT_CLOUDFLARE && !process.env.PLAYWRIGHT_PREVIEW && !process.env.PLAYWRIGHT_BASE_URL,
@@ -2459,6 +2548,7 @@ test('prerenders home and About for readers without JavaScript', async ({ browse
   });
   await context.close();
 });
+
 test('replaces a document during an acknowledged object transfer without exposing its partial graph', async ({ page }) => {
   await page.evaluate(() => {
     const NativeWorker = window.Worker;
@@ -2493,6 +2583,7 @@ test('replaces a document during an acknowledged object transfer without exposin
       }
     };
   });
+
   const objects: [number, string][] = [
     [1, '<< /Type /Catalog /Pages 2 0 R >>'],
     [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
@@ -2516,6 +2607,7 @@ test('replaces a document during an acknowledged object transfer without exposin
   await expect(page.getByRole('heading', { level: 1, name: /1 0\s+obj/ })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
 });
+
 for (const [route, sample, instruction] of [
   ['/examples/large-pdf', 'oversized-image', '/Im1 Do'],
   ['/examples/incorrect-text', 'incorrect-unicode', 'Invoice total:'],
@@ -2746,6 +2838,7 @@ test('opens example find-text-source and follows a page-text match to its source
   await expect(hex.locator('[data-hex-status]')).toContainText('9 bytes selected in 2 ranges');
   await expect(page.locator('[data-text-match]')).toContainText('TJ');
 });
+
 test('navigates grouped public content without JavaScript on desktop and mobile', async ({ browser, baseURL }) => {
   for (const width of [1440, 390, 320]) {
     const context = await browser.newContext({
@@ -2807,6 +2900,7 @@ test('navigates grouped public content without JavaScript on desktop and mobile'
     await context.close();
   }
 });
+
 test('keeps public header controls separate with a PDF open on narrow screens', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('link', { exact: true, name: 'User guide' }).click();
@@ -2814,6 +2908,7 @@ test('keeps public header controls separate with a PDF open on narrow screens', 
     await page.getByRole('banner').evaluate((header, font) => {
       header.style.fontFamily = font;
     }, fontFamily);
+
     for (const width of [320, 361, 375, 600, 760]) {
       await page.setViewportSize({ height: 812, width });
       const navigation = await page.getByRole('navigation', { exact: true, name: 'Main navigation' }).boundingBox();
@@ -2832,6 +2927,7 @@ test('keeps public header controls separate with a PDF open on narrow screens', 
     .click();
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
 });
+
 test('preserves a PDF selection through the new overview pages and history', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -2853,6 +2949,7 @@ test('preserves a PDF selection through the new overview pages and history', asy
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
+
 test('collects PDF issues with evidence links and resets on document replacement', async ({ page }) => {
   const fixture = classicPdf([
     [1, '<< /Type /Catalog /Pages 2 0 R /Missing 99 0 R >>'],
@@ -2886,6 +2983,7 @@ test('collects PDF issues with evidence links and resets on document replacement
   await page.setViewportSize({ height: 844, width: 390 });
   await expect(panel.getByRole('heading', { name: 'Checks and coverage' })).toBeVisible();
 });
+
 test('records unsupported stream inspection as a limitation and deduplicates retries', async ({ page }) => {
   const fixture = classicPdf([
     [1, '<< /Type /Catalog /Pages 2 0 R >>'],
@@ -2911,6 +3009,7 @@ test('records unsupported stream inspection as a limitation and deduplicates ret
     await expect(panel).toContainText('does not establish a defect in the PDF');
   }
 });
+
 test('preserves later issues and scroll position when returning from evidence', async ({ page }) => {
   const objects = [
     [1, '<< /Type /Catalog /Pages 2 0 R >>'],
@@ -2946,6 +3045,7 @@ test('preserves later issues and scroll position when returning from evidence', 
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
   await expect(panel.getByRole('button', { name: 'Inspect 57 0 obj' })).toBeInViewport();
 });
+
 test('opens the broken cross-reference example and follows both findings to evidence', async ({ page }) => {
   await page.goto('/examples');
   await page
@@ -2984,6 +3084,7 @@ test('opens the broken cross-reference example and follows both findings to evid
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
   await expect(page.getByRole('img', { name: 'broken-xref.pdf, page 1' })).toBeVisible();
 });
+
 test('appearance button toggles modes and remembers the choice across visits and pages', async ({ page }) => {
   const root = page.locator('html');
 
@@ -3031,6 +3132,7 @@ test('appearance button toggles modes and remembers the choice across visits and
     path: screenshotPath('dark-workspace.png'),
   });
 });
+
 test('appearance remains usable when browser storage is blocked', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
@@ -3039,6 +3141,7 @@ test('appearance remains usable when browser storage is blocked', async ({ page 
       },
     });
   });
+
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
@@ -3048,10 +3151,12 @@ test('appearance remains usable when browser storage is blocked', async ({ page 
   await page.getByRole('button', { name: 'Switch to light mode' }).click();
   await expect(page.locator('html')).not.toHaveClass('dark');
 });
+
 test('appearance synchronises across tabs and falls back to system for invalid saved choices', async ({ page, context }) => {
   await page.evaluate(() => {
     return localStorage.setItem('pdf-internals-theme', 'invalid');
   });
+
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
   await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
@@ -3062,13 +3167,16 @@ test('appearance synchronises across tabs and falls back to system for invalid s
   await other.getByRole('button', { name: 'Switch to dark mode' }).click();
   await expect(page.getByRole('button', { name: 'Switch to light mode' })).toBeVisible();
   await expect(page.locator('html')).toHaveClass('dark');
+
   await other.evaluate(() => {
     return localStorage.removeItem('pdf-internals-theme');
   });
+
   await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
   await expect(page.locator('html')).not.toHaveClass('dark');
   await other.close();
 });
+
 test('theme button keeps its position across workspace and public headers', async ({ page }) => {
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ height: 844, width });
@@ -3099,6 +3207,7 @@ test('theme button keeps its position across workspace and public headers', asyn
     }
   }
 });
+
 test('public headers match the workspace height and align the mobile identity row', async ({ page }) => {
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ height: 844, width });
@@ -3129,6 +3238,7 @@ test('public headers match the workspace height and align the mobile identity ro
     }
   }
 });
+
 test('keeps the site header in view while scrolling public pages, direct or followed', async ({ page }) => {
   const checkScrolled = async (width: number) => {
     const header = page.getByRole('banner');
@@ -3166,6 +3276,7 @@ test('keeps the site header in view while scrolling public pages, direct or foll
     await checkScrolled(width);
   }
 });
+
 test('lands anchors on static pages below the sticky header', async ({ page }) => {
   await page.goto('/guide#keyboard-shortcuts');
   const heading = page.getByRole('heading', { name: 'Keyboard shortcuts' });
@@ -3176,6 +3287,7 @@ test('lands anchors on static pages below the sticky header', async ({ page }) =
   expect(banner.y).toBe(0);
   expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(banner.height);
 });
+
 for (const compressed of [false, true]) {
   test(`page text search maps split words to ${compressed ? 'decoded' : 'original'} bytes`, async ({ page }) => {
     await cacheEngineAssets(page);
@@ -3322,6 +3434,7 @@ test('preview search highlights follow page rotation, zoom and page navigation',
   await expect(preview.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
   await expect(polygons).toHaveCount(0);
 });
+
 test('page text search labels unsupported font mappings as candidate streams on mobile', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.setViewportSize({ height: 844, width: 390 });
@@ -3375,6 +3488,7 @@ test('page text search labels unsupported font mappings as candidate streams on 
   await expect(page.locator('[data-text-source-bytes]')).toHaveCount(0);
   await expect(preview.locator('[data-pdf-search-highlights]')).toHaveCount(0);
 });
+
 test('page text search uses the unlock password and keeps encrypted source bytes distinct', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
@@ -3394,6 +3508,7 @@ test('page text search uses the unlock password and keeps encrypted source bytes
   await page.getByRole('button', { exact: true, name: 'Original bytes' }).click();
   await expect(page.locator('[data-text-source-note]')).toContainText('Containing stream only');
 });
+
 test('cancels a pending page text search when the document is replaced', async ({ page }) => {
   await cacheEngineAssets(page);
   await openMinimal(page);
@@ -3404,10 +3519,12 @@ test('cancels a pending page text search when the document is replaced', async (
 
   await page.route('**/*.wasm*', async (route) => {
     await gate;
+
     await route.continue().catch(() => {
       return undefined;
     });
   });
+
   await selectSearchScope(page, 'pageText');
   await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
   const loading = page.waitForRequest((request) => {
@@ -3430,6 +3547,7 @@ test('cancels a pending page text search when the document is replaced', async (
     page.getByRole('region', { exact: true, name: 'Original file bytes' }).locator('button[data-hex-byte][data-selected]')
   ).toHaveCount(9);
 });
+
 test('page text search waits for a slow engine download before its time limit starts', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.clock.install();
@@ -3441,11 +3559,13 @@ test('page text search waits for a slow engine download before its time limit st
 
   await page.route('**/*.wasm*', async (route) => {
     await gate;
+
     // Fall back to the cached engine asset route rather than the network.
     await route.fallback().catch(() => {
       return undefined;
     });
   });
+
   await selectSearchScope(page, 'pageText');
   await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('internals');
   const loading = page.waitForRequest((request) => {
@@ -3464,12 +3584,15 @@ test('page text search waits for a slow engine download before its time limit st
   await expect(results).toContainText('1 page');
   await expect(results).not.toContainText('exceeded 15 seconds');
 });
+
 test('cancelling page text search or opening another pdf cancels the engine download', async ({ page }) => {
   await openMinimal(page);
+
   // Hold the download open so only cancellation can end it.
   await page.route('**/*.wasm*', () => {
     return undefined;
   });
+
   await selectSearchScope(page, 'pageText');
   await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('internals');
   const loading = page.waitForRequest((request) => {
@@ -3500,6 +3623,7 @@ test('cancelling page text search or opening another pdf cancels the engine down
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
   await replaced;
 });
+
 test('page text search blames the engine, not the file, when the engine fails to load', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.clock.install();
@@ -3511,10 +3635,12 @@ test('page text search blames the engine, not the file, when the engine fails to
 
   await page.route('**/*.wasm*', async (route) => {
     await gate;
+
     await route.abort().catch(() => {
       return undefined;
     });
   });
+
   await selectSearchScope(page, 'pageText');
   const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
 
@@ -3534,6 +3660,7 @@ test('page text search blames the engine, not the file, when the engine fails to
   await expect(results).toContainText('The page text engine could not load. Check your connection and search again.');
   await expect(results).not.toContainText('smaller PDF');
 });
+
 for (const width of [1440, 390]) {
   test(`keeps popover results stable while searching and preserves them when hidden at ${width}px`, async ({ page }) => {
     await page.addInitScript(() => {
@@ -3559,6 +3686,7 @@ for (const width of [1440, 390]) {
         }
       });
     });
+
     await page.reload();
     await page.setViewportSize({ height: 1000, width });
     await openMinimal(page);
@@ -3590,9 +3718,11 @@ for (const width of [1440, 390]) {
     await expect(results.locator('[data-search-matches]')).toHaveCSS('opacity', '0.55');
     expect((await results.boundingBox())!.height).toBe(height);
     await expect(matches.first()).toBeDisabled();
+
     await page.evaluate(() => {
       return window.dispatchEvent(new Event('release-search'));
     });
+
     await expect(matches).toHaveCount(1);
     await expect(results).toContainText('1 match');
     expect((await results.boundingBox())!.height).toBeLessThan(height);
@@ -3646,6 +3776,7 @@ test('clearing a query cancels the pending results and the close button clears t
       }
     });
   });
+
   await page.reload();
   await openMinimal(page);
   const search = page.getByRole('textbox', {
@@ -3663,9 +3794,11 @@ test('clearing a query cancels the pending results and the close button clears t
   await expect(results).toContainText('Searching for “Hello”…');
   await search.fill('');
   await expect(results).toHaveCount(0);
+
   await page.evaluate(() => {
     return window.dispatchEvent(new Event('release-search'));
   });
+
   // A subsequent search must work and must not inherit results from the cancelled query.
   await selectSearchScope(page, 'text');
   await search.fill('not-present');
@@ -3675,6 +3808,7 @@ test('clearing a query cancels the pending results and the close button clears t
   await expect(search).toHaveValue('');
   await expect(results).toHaveCount(0);
 });
+
 for (const width of [1440, 390]) {
   test(`labels retained results during loading, cancellation and failure at ${width}px`, async ({ page }) => {
     await page.addInitScript(() => {
@@ -3700,6 +3834,7 @@ for (const width of [1440, 390]) {
         }
       });
     });
+
     await page.reload();
     await page.setViewportSize({ height: 1000, width });
     await openMinimal(page);
@@ -3756,9 +3891,11 @@ for (const width of [1440, 390]) {
     await expect(matches).toHaveCount(5);
     await expect(matches.first()).toBeEnabled();
     await expect(results.locator('[data-search-matches]')).toHaveCSS('opacity', '1');
+
     await page.evaluate(() => {
       return window.dispatchEvent(new Event('release-search'));
     });
+
     await selectSearchScope(page, 'hex');
     await search.fill('ZZ');
     await search.press('Enter');
@@ -3988,17 +4125,21 @@ for (const scope of ['text', 'pageText', 'pageTextDecoded']) {
     });
 
     await expect(bytes.locator('button[data-hex-byte][data-selected]')).toHaveCount(5);
+
     await bytes.locator('[data-hex-viewport]').evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
+
     await expect(bytes.locator('button[data-hex-byte][data-selected]')).toHaveCount(0);
     await page.getByRole('button', { exact: true, name: 'Show search results' }).click();
     await results.locator('[data-search-result]').click();
     await expect(bytes.locator('button[data-hex-byte][data-selected]')).toHaveCount(5);
     await expect(bytes.locator('button[data-hex-byte][data-selected]').first()).toBeInViewport();
+
     await bytes.locator('[data-hex-viewport]').evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
+
     await expect(bytes.locator('button[data-hex-byte][data-selected]')).toHaveCount(0);
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
     await page.getByRole('button', { exact: true, name: 'Forward' }).click();
@@ -4159,6 +4300,7 @@ test('page result actions are visible before choosing an unselected page', async
     page.getByRole('region', { exact: true, name: 'Original file bytes' }).locator('button[data-hex-byte][data-selected]')
   ).toHaveCount(5);
 });
+
 test('page text search keeps its coverage note without a limit notice when exactly 500 pages match', async ({ page }) => {
   await cacheEngineAssets(page);
   const pages = Array.from({ length: 500 }, (_, index) => {
@@ -4197,9 +4339,11 @@ test('page text search keeps its coverage note without a limit notice when exact
   await expect(results).toContainText('Results are grouped by page.');
   await expect(results).not.toContainText('for the first 500 text matches');
   await expect(results).not.toContainText('Showing the first 500 matches');
+
   await results.locator('[data-search-results-body]').evaluate((body) => {
     return body.scrollTo({ top: body.scrollHeight });
   });
+
   await results.screenshot({ path: screenshotPath('page-text-limit-note.png') });
   await selectSearchScope(page, 'objects');
   await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Page');
@@ -4210,6 +4354,7 @@ test('page text search keeps its coverage note without a limit notice when exact
   await expect(results).toContainText('500 matches · Latin-1 file bytes');
   await expect(results).toContainText('Showing the first 500 matches. Narrow your search.');
 });
+
 test('page text search says when a page stops at the source limit', async ({ page }) => {
   await cacheEngineAssets(page);
   const contents = [
@@ -4254,6 +4399,7 @@ test('page text search says when a page stops at the source limit', async ({ pag
   await expect(page.locator('[data-text-source-note]')).not.toContainText('incomplete');
   await results.screenshot({ path: screenshotPath('page-text-source-limit.png') });
 });
+
 test('indexes a page whose /Contents array lists 100,000 references and reaches its last items', async ({ page }) => {
   const missing = Array.from({ length: 100_000 }, (_, index) => {
     return `${index + 10} 0 R`;
@@ -4287,6 +4433,7 @@ test('indexes a page whose /Contents array lists 100,000 references and reaches 
   await inspector.getByTitle('Open object 4 0 in the inspector').click();
   await expect(inspector.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
 });
+
 test('keeps the last items of an array open while the rest of it loads', async ({ page }) => {
   const contents = Array.from({ length: 2501 }, () => {
     return '4 0 R';
@@ -4316,6 +4463,7 @@ test('keeps the last items of an array open while the rest of it loads', async (
   // The last items stay mounted while the first ones grow into them, so the expansion stays open.
   await expect(expanded).toHaveCount(1);
 });
+
 test('going back restores how far a long array and the warnings were expanded', async ({ page }) => {
   const missing = Array.from({ length: 1500 }, (_, index) => {
     return `${index + 10} 0 R`;
@@ -4353,6 +4501,7 @@ test('going back restores how far a long array and the warnings were expanded', 
   await back.click();
   await expect(inspector.getByRole('button', { name: 'Show more warnings (946 remaining)' })).toBeVisible();
 });
+
 test('keeps keyboard focus in a list after its last Show more click', async ({ page }) => {
   const missing = Array.from({ length: 2500 }, (_, index) => {
     return `${index + 10} 0 R`;
@@ -4392,6 +4541,7 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await page.keyboard.press('Enter');
   await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
 });
+
 test('keeps the properties in view after showing more warnings', async ({ page }) => {
   const missing = Array.from({ length: 1500 }, (_, index) => {
     return `${index + 10} 0 R`;
@@ -4419,10 +4569,12 @@ test('keeps the properties in view after showing more warnings', async ({ page }
   await expect(inspector.getByText('/MediaBox', { exact: true })).toBeInViewport();
   // The warnings scroll on their own, and the button stays below them.
   await expect(inspector.getByRole('button', { name: 'Show more warnings (946 remaining)' })).toBeInViewport();
+
   await warnings.evaluate((element) => {
     element.scrollTop = 600;
     element.dispatchEvent(new Event('scroll'));
   });
+
   await inspector.getByTitle('Open object 2 0 in the inspector').first().click();
   await expect(inspector.getByRole('heading', { name: /2 0\s+obj/ })).toBeVisible();
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
@@ -4435,6 +4587,7 @@ test('keeps the properties in view after showing more warnings', async ({ page }
     })
     .toBe(600);
 });
+
 test('opens a page whose array passes the item limit and says what was left out', async ({ page }) => {
   const numbers = Array.from({ length: 250_010 }, () => {
     return '0';
@@ -4459,6 +4612,7 @@ test('opens a page whose array passes the item limit and says what was left out'
   await expect(inspector).toContainText('… 10 more items left out by the inspection limit');
   await inspector.screenshot({ path: screenshotPath('array-item-limit.png') });
 });
+
 test('page text search says when a page lists more content references than it follows', async ({ page }) => {
   await cacheEngineAssets(page);
   const content = 'BT /F1 12 Tf 72 700 Td (Hello) Tj ET';
@@ -4489,6 +4643,7 @@ test('page text search says when a page lists more content references than it fo
   await expect(results).toContainText('This page lists more than 10,000 content references. Streams after the first 10,000 were not read.');
   await results.screenshot({ path: screenshotPath('page-text-contents-limit.png') });
 });
+
 test('page text search highlights bytes encoded through a Unicode range font map', async ({ page }) => {
   await cacheEngineAssets(page);
   const content = 'BT /F1 12 Tf 72 700 Td (Hello) Tj ET';

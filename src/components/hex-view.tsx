@@ -536,6 +536,7 @@ export const HexView = ({
       return observer.disconnect();
     };
   }, []);
+
   useLayoutEffect(() => {
     const viewportElement = viewportRef.current;
 
@@ -568,9 +569,11 @@ export const HexView = ({
     // Store synchronously too: Strict Mode may repeat this layout effect
     // before the browser emits a scroll event for the explicit reveal.
     storeScroll(scrollPositionRef, columns, viewportElement);
+
     setViewport((current) => {
       return { ...current, top: viewportElement.scrollTop };
     });
+
     const frame = requestAnimationFrame(() => {
       setCursor(null);
       setMessage('');
@@ -581,6 +584,7 @@ export const HexView = ({
       return cancelAnimationFrame(frame);
     };
   }, [rangeStart, rangeEnd, columns, bytes, scrollPositionRef, revealKey]);
+
   useEffect(() => {
     return () => {
       clearTimeout(copyTimer.current);
@@ -724,6 +728,7 @@ export const HexView = ({
           const top = event.currentTarget.scrollTop;
 
           storeScroll(scrollPositionRef, columns, event.currentTarget);
+
           setViewport((current) => {
             return { ...current, top };
           });

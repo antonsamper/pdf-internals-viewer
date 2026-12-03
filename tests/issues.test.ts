@@ -15,6 +15,7 @@ describe('PDF diagnostics', () => {
 
     expect(issueSummary(documentIssues(document))).toBe('No issues detected by these checks.');
   });
+
   it('retains recovery evidence', async () => {
     const fixture = minimalPdf();
     const document = await new PdfInspector().open(fixture.bytes.slice(0, fixture.xref));
@@ -26,6 +27,7 @@ describe('PDF diagnostics', () => {
       })
     );
   });
+
   it('links dangling reference findings to the referring object, not the missing target', async () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R /Missing 99 0 R >>'],
@@ -44,6 +46,7 @@ describe('PDF diagnostics', () => {
     document.objects[0].warnings.push(...document.objects[0].warnings);
     expect(documentIssues(document)).toEqual(issues);
   });
+
   it.each([
     [MAX_DANGLING_WARNINGS, MAX_DANGLING_WARNINGS, undefined],
     [MAX_DANGLING_WARNINGS + 1, MAX_DANGLING_WARNINGS + 1, 1],
@@ -74,6 +77,7 @@ describe('PDF diagnostics', () => {
       expect.objectContaining({ objectId: '1 0', severity: 'warning', title: 'More unresolved object references' })
     );
   });
+
   it('stops listing dangling references one by one past the document limit', async () => {
     const objects = Math.ceil(MAX_DOCUMENT_DANGLING_WARNINGS / MAX_DANGLING_WARNINGS) + 2;
     const fixture = classicPdf([
@@ -191,6 +195,7 @@ describe('diagnostic classification', () => {
       title,
     });
   });
+
   it.each([
     'Missing delimiter after the dictionary.',
     'The budgeted walk ended early.',
@@ -200,9 +205,11 @@ describe('diagnostic classification', () => {
   ])('keeps %j as a parser warning', (evidence) => {
     expect(diagnosticIssue(evidence)).toEqual(expect.objectContaining({ severity: 'warning', title: 'Parser warning' }));
   });
+
   it('keeps the unlock note informational even when it mentions a limitation', () => {
     expect(diagnosticIssue('Encrypted document unlocked locally. Some filters are unsupported.').severity).toBe('info');
   });
+
   it('names a recovered structure even when it mentions an unreadable object', () => {
     expect(diagnosticIssue('Recovered structure: Object 3 0 could not be resolved.').title).toBe('Damaged cross-references recovered');
   });
@@ -239,6 +246,7 @@ describe('document issue list', () => {
       ['Recovered structure: Object 12 0 was rebuilt.', undefined],
     ]);
   });
+
   it('lists document warnings first, then each object warning in object order', () => {
     const issues = documentIssues(
       documentWith(['Recovered structure: cross-reference information was invalid.'], {
@@ -258,6 +266,7 @@ describe('document issue list', () => {
       ['2 0', 'warning', 'Unresolved object reference'],
     ]);
   });
+
   it('lists a repeated warning once per object', () => {
     const evidence = 'Object 1 0: Compressed object container is unavailable.';
     const issues = documentIssues(documentWith([evidence, evidence], { '1 0': [evidence, evidence], '2 0': [evidence] }));
@@ -275,6 +284,7 @@ describe('document issue list', () => {
       ).size
     ).toBe(2);
   });
+
   it('keeps an unlinked document warning apart from the same warning on an object', () => {
     const evidence = 'Object 5 0 could not be resolved.';
 
@@ -305,6 +315,7 @@ describe('issue summary', () => {
       ])
     ).toBe('3 errors · 2 warnings · 2 inspection limitations · 2 information notes');
   });
+
   it('leaves out severities with no issues', () => {
     expect(issueSummary([issue('limitation'), issue('error')])).toBe('1 error · 1 inspection limitation');
     expect(issueSummary([issue('info')])).toBe('1 information note');

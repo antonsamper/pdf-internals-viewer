@@ -164,6 +164,7 @@ export const SearchForm = ({ busy, search }: { busy: boolean; search: ReturnType
           if (event.key === 'ArrowDown' && results?.length && !searching) {
             event.preventDefault();
             setOpen(true);
+
             requestAnimationFrame(() => {
               return activeMatchRef.current?.focus({
                 preventScroll: true,

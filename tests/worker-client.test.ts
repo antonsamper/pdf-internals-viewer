@@ -39,6 +39,7 @@ class ControlledWorker {
     }
   }
 }
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();

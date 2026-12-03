@@ -202,6 +202,7 @@ const SourceButtons = ({
             onClick={() => {
               selectSource(location, source, index);
               setOpen(false);
+
               requestAnimationFrame(() => {
                 return formRef.current
                   ?.closest('[data-app-shell]')
@@ -431,6 +432,7 @@ const stepWithArrows = (search: Search) => {
 
     event.preventDefault();
     search.move(event.key === 'ArrowDown' ? 1 : -1);
+
     requestAnimationFrame(() => {
       return search.activeMatchRef.current?.focus({
         preventScroll: true,

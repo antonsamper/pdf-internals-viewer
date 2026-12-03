@@ -80,12 +80,14 @@ describe('object comparison', () => {
       ['New', 'added'],
     ]);
   });
+
   it('compares arrays cut short at different lengths as changed', () => {
     const items = [number(1)];
 
     expect(samePdfValue({ items, omitted: 2, text: '', type: 'array' }, { items, omitted: 3, text: '', type: 'array' })).toBe(false);
     expect(samePdfValue({ items, omitted: 2, text: '', type: 'array' }, { items, omitted: 2, text: '', type: 'array' })).toBe(true);
   });
+
   it('retains duplicate key occurrences', () => {
     const left = object('1 0', { A: number(1) }),
       right = object('2 0', { A: number(1) });
@@ -101,6 +103,7 @@ describe('object comparison', () => {
     ).toEqual(['same', 'removed']);
   });
 });
+
 describe('bounded image previews', () => {
   it('produces accurate RGB and gray samples', () => {
     expect([...imageRgba(imagePlan(image()), new Uint8Array([255, 0, 1, 2, 3, 4]))]).toEqual([255, 0, 1, 255, 2, 3, 4, 255]);
@@ -108,6 +111,7 @@ describe('bounded image previews', () => {
       10, 10, 10, 255, 20, 20, 20, 255,
     ]);
   });
+
   it('rejects masks, alternate decode, unsupported colors, oversized images and incomplete data before rendering', () => {
     for (const changes of [
       { Mask: ref('5 0') },
@@ -129,6 +133,7 @@ describe('bounded image previews', () => {
     }).toThrow(/length/);
   });
 });
+
 describe('resource page context', () => {
   it('follows inherited resources and nested forms without following Parent cycles', () => {
     const page = object('1 0', { Parent: ref('2 0') });
@@ -160,6 +165,7 @@ describe('resource page context', () => {
     expect(result.pages.get('5 0')).toEqual([1]);
     expect(result.incomplete).toBe(false);
   });
+
   it('says page context is incomplete when an array it follows was cut short', () => {
     const page = object('1 0', { Resources: { items: [], omitted: 3, text: '', type: 'array' } });
     const result = resourcePageAccess({ objects: [page], pages: ['1 0'] } as PdfDocumentInfo, new Map([['1 0', page]]));

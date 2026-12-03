@@ -227,6 +227,7 @@ export const ContentStreamView = ({
     firstMatch.current?.scrollIntoView({ block: 'nearest' });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- scroll runs whenever the highlighted match ranges change.
   }, [textMatchRanges]);
+
   const [readable, setReadable] = useState(true);
   const [chosenContext, setChosenContext] = useState<string | null>(null);
   const contexts = useMemo(() => {

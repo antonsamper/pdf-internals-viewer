@@ -52,9 +52,11 @@ describe('page text search time limits', () => {
     engine.open.mockReset();
     engine.destroy.mockClear();
   });
+
   afterEach(() => {
     vi.useRealTimers();
   });
+
   it('waits for a slow engine load without starting the search limit', async () => {
     let loaded!: (value: typeof blank) => void;
 
@@ -78,6 +80,7 @@ describe('page text search time limits', () => {
     await timedOut;
     expect(engine.destroy).toHaveBeenCalled();
   });
+
   it('blames the engine when it does not load within 2 minutes', async () => {
     engine.open.mockReturnValueOnce(never());
     const result = expect(search()).rejects.toThrow(
@@ -88,6 +91,7 @@ describe('page text search time limits', () => {
     await result;
     expect(engine.open).toHaveBeenCalledTimes(1);
   });
+
   it('gives the engine only the time left before the deadline', async () => {
     engine.open.mockReturnValueOnce(never());
     const result = searchPageText(new Uint8Array([1]), 'term', undefined, new AbortController().signal, { deadline: Date.now() + 1000 });
@@ -98,11 +102,13 @@ describe('page text search time limits', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await settled;
   });
+
   it('blames the engine when it fails to load', async () => {
     engine.open.mockReturnValueOnce(Promise.reject(new Error('engine failed to boot')));
     await expect(search()).rejects.toThrow('The page text engine could not load. Check your connection and search again.');
     expect(engine.open).toHaveBeenCalledTimes(1);
   });
+
   it('reports a cancellation during the engine load as a cancellation', async () => {
     const controller = new AbortController();
 
@@ -157,6 +163,7 @@ describe('page text search match limit', () => {
   beforeEach(() => {
     engine.open.mockReset();
   });
+
   it.each([
     [500, 100, false],
     [500, 500, false],
@@ -195,6 +202,7 @@ describe('page text search results', () => {
     engine.open.mockReset();
     engine.destroy.mockClear();
   });
+
   it('starts the engine on a valid blank PDF and closes it', async () => {
     const close = vi.fn(async () => {
       return undefined;
@@ -229,6 +237,7 @@ describe('page text search results', () => {
     );
     expect(close).toHaveBeenCalled();
   });
+
   it('opens exactly the given bytes with the password', async () => {
     const file = new Uint8Array([9, 9, 1, 2, 3, 9]).subarray(2, 5);
 
@@ -241,6 +250,7 @@ describe('page text search results', () => {
     expect(new Uint8Array(bytes)).toEqual(new Uint8Array([1, 2, 3]));
     expect(options).toEqual({ password: 'secret' });
   });
+
   it('groups matches by page, with the first match as the context', async () => {
     const first = snippetMatch(2, 'a ', 'term', ' b');
     const second = snippetMatch(1, 'c ', 'term', ' d');
@@ -255,12 +265,14 @@ describe('page text search results', () => {
       { context: second.snippet, count: 1, matches: [second], objectNumber: 1, snippet: 'c term d' },
     ]);
   });
+
   it('falls back to the search term when the engine gives no snippet', async () => {
     engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning([match(3)]));
     const result = await search();
 
     expect(result.hits).toEqual([{ context: undefined, count: 1, matches: [match(3)], objectNumber: 3, snippet: 'term' }]);
   });
+
   it('maps page objects to page numbers', async () => {
     engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning());
     const result = await search();
@@ -273,6 +285,7 @@ describe('page text search results', () => {
       ])
     );
   });
+
   it('asks the engine for snippets of the exact term, and never for more matches than it can show', async () => {
     const document = documentWith(1000, 300);
 
@@ -286,6 +299,7 @@ describe('page text search results', () => {
       })
     ).toEqual([501, 201]);
   });
+
   it('shuts the engine down once the search is done, and ignores a later cancellation', async () => {
     const controller = new AbortController();
 
@@ -295,6 +309,7 @@ describe('page text search results', () => {
     controller.abort();
     expect(engine.destroy).toHaveBeenCalledTimes(1);
   });
+
   it('still returns its results when the engine fails to shut down', async () => {
     engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning([match(1)]));
     engine.destroy.mockRejectedValueOnce(new Error('worker gone'));
@@ -308,6 +323,7 @@ describe('page text search cancellation', () => {
     engine.open.mockReset();
     engine.destroy.mockClear();
   });
+
   it('does not start the engine for a search cancelled before it began', async () => {
     const controller = new AbortController();
 
@@ -315,6 +331,7 @@ describe('page text search cancellation', () => {
     await expect(search(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(engine.open).not.toHaveBeenCalled();
   });
+
   it('shuts the loading engine down as soon as the search is cancelled', async () => {
     const controller = new AbortController();
 
@@ -331,10 +348,12 @@ describe('page text search cancellation', () => {
 
     result.catch(settled);
     controller.abort();
+
     await vi.waitFor(() => {
       expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: 'AbortError' }));
     });
   });
+
   it.each([
     ['between batches', '1'],
     ['during the last batch', null],
@@ -373,10 +392,12 @@ describe('page text engine download', () => {
     engine.open.mockReset();
     wasm.source.mockReset();
   });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
+
   it('uses the bundled wasm when there is one', async () => {
     const binary = new ArrayBuffer(4);
     const fetch = vi.fn();
@@ -387,6 +408,7 @@ describe('page text engine download', () => {
     await expect(loader()()).resolves.toBe(binary);
     expect(fetch).not.toHaveBeenCalled();
   });
+
   it('downloads the wasm otherwise', async () => {
     const binary = new ArrayBuffer(4);
     const fetch = vi.fn(async () => {
@@ -405,6 +427,7 @@ describe('page text engine download', () => {
     await expect(loader()()).resolves.toBe(binary);
     expect(fetch).toHaveBeenCalledWith('https://example.test/engine.wasm', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
+
   it('reports a failed download with its HTTP status', async () => {
     vi.stubGlobal(
       'fetch',
@@ -416,6 +439,7 @@ describe('page text engine download', () => {
 
     await expect(loader()()).rejects.toThrow('The page text engine download failed with HTTP 404.');
   });
+
   it.each([
     ['the search is cancelled', 0],
     ['the engine does not load in time', 120_000],
@@ -425,9 +449,11 @@ describe('page text engine download', () => {
 
     vi.stubGlobal('fetch', fetch);
     wasm.source.mockResolvedValueOnce({ wasmUrl: 'https://example.test/engine.wasm' });
+
     void loader(controller.signal)().catch(() => {
       return undefined;
     });
+
     await vi.advanceTimersByTimeAsync(0);
     const download = fetch.mock.calls[0]![1].signal;
 

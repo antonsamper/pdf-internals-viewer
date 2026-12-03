@@ -70,6 +70,7 @@ export const EmbeddedDownloads = ({
       counter.current++;
     };
   }, [object]);
+
   const hasFont = assets.some((asset) => {
     return asset.kind === 'font';
   });

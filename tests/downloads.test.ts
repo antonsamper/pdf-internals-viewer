@@ -43,6 +43,7 @@ describe('embedded file extraction', () => {
     expect(measured.text).toBe('');
     expect(measured.truncated).toBe(false);
   });
+
   it('finds fonts through Type0 descendants, descriptors, and font streams, preserving subset names', async () => {
     const fixture = embeddedFilesPdf();
     const inspector = new PdfInspector();
@@ -68,6 +69,7 @@ describe('embedded file extraction', () => {
 
     expect(inspector.readStream('11 0', 'decoded', 'download').bytes).toEqual(new Uint8Array(fixture.font));
   });
+
   it('does not export undecoded data or payloads above the decoding limit', async () => {
     const inspector = new PdfInspector();
 
@@ -85,12 +87,14 @@ describe('embedded file extraction', () => {
     expect(result.error).toMatch(/limit/i);
     expect(result.bytes).toHaveLength(0);
   });
+
   it('strips paths and unsafe control characters from suggested filenames', () => {
     expect(downloadFilename('../../evil.txt', 'fallback.bin')).toBe('evil.txt');
     expect(downloadFilename('C:\\folder\\font.ttf', 'fallback.bin')).toBe('font.ttf');
     expect(downloadFilename('  .. ', 'fallback.bin')).toBe('fallback.bin');
     expect(downloadFilename('report\u202etxt.exe', 'fallback.bin')).toBe('report_txt.exe');
   });
+
   it('names font files by their font file key and subtype', () => {
     const name = (value: string): PdfValue => {
       return { text: `/${value}`, type: 'name', value };

@@ -46,10 +46,12 @@ describe('page text search code loading', () => {
     vi.resetModules();
     vi.useFakeTimers();
   });
+
   afterEach(() => {
     vi.doUnmock('../src/lib/pdf/page-text-search');
     vi.useRealTimers();
   });
+
   it('gives up with the engine message when the code does not load within 2 minutes', async () => {
     const search = mockModule(Number.POSITIVE_INFINITY);
     const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
@@ -61,6 +63,7 @@ describe('page text search code loading', () => {
     await result;
     expect(search).not.toHaveBeenCalled();
   });
+
   it('counts the time spent loading the code towards the engine limit', async () => {
     const search = mockModule(60_000);
     const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
@@ -77,6 +80,7 @@ describe('page text search code loading', () => {
       expect.objectContaining({ deadline: started + 120_000 })
     );
   });
+
   it('stops waiting for the code when the search is cancelled', async () => {
     mockModule(Number.POSITIVE_INFINITY);
     const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
@@ -86,16 +90,19 @@ describe('page text search code loading', () => {
     controller.abort();
     await result;
   });
+
   it('blames the engine when the code fails to load', async () => {
     vi.doMock('../src/lib/pdf/page-text-search', async () => {
       throw new Error('chunk failed');
     });
+
     const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
 
     await expect(runDocumentSearch(request())).rejects.toThrow(
       'The page text engine could not load. Check your connection and search again.'
     );
   });
+
   it('reports the engine as loading until the search itself starts', async () => {
     const search = mockModule(1000);
 
@@ -104,6 +111,7 @@ describe('page text search code loading', () => {
 
       return { hits: [], limited: false, pages: new Map() };
     });
+
     const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
     const loading: boolean[] = [];
     const result = runDocumentSearch({

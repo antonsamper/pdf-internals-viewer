@@ -201,6 +201,7 @@ const useStreamRead = (object: PdfObjectRecord, tab: InspectorTab, readStream: O
       active = false;
     };
   }, [object, tab, readStream]);
+
   const current = state?.object === object && state.tab === tab ? state : undefined;
 
   return { error: current?.error, stream: current?.result };

@@ -244,6 +244,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
       return cancelAnimationFrame(frame);
     };
   }, [highlights]);
+
   useEffect(() => {
     // Creating here is safe under Strict Mode's setup/cleanup/setup cycle.
     const engine = localEngine();
@@ -303,6 +304,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- engine is recreated only when the document bytes or password change.
   }, [bytes, password]);
+
   useEffect(() => {
     if (!document || !pages[currentPage - 1]) {
       return;

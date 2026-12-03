@@ -175,9 +175,11 @@ const PdfWorkspace = ({
   };
 
   useWorkspaceShortcuts(openFile, search.inputRef, search.setOpen);
+
   useInitialSample(shouldOpenInitialSample, (file) => {
     return void loader.sample(file);
   });
+
   const resources = useResourceIndex(document, objectMap);
   const explorer = (
     <ExplorerPane

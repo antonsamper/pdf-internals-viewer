@@ -41,6 +41,7 @@ describe('overview page rotation', () => {
 
     expect(pageRotationSummary(pages, objects)).toBe(expected);
   });
+
   it('reports unavailable pages and broken or cyclic parent chains as unknown', async () => {
     const { pages, objects } = await inspect();
 
