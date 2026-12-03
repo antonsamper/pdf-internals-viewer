@@ -24,7 +24,7 @@ Under Stryker every branch is instrumented, so the heaviest walks run several ti
 
 ## Score and threshold
 
-The run fails when the score drops below `thresholds.break` in `stryker.config.mjs`. Keep it a couple of points under the latest full score, because timeouts vary between machines, and raise it as the tests improve. Mutants in files with no unit tests count as undetected, so they pull the score down until those files get tests.
+The run fails when the score drops below `thresholds.break` in `stryker.config.mjs`. Set it to a whole number no more than 2 points under the latest full score. Timeouts vary between machines, so it doesn't sit right at the score. Raise it as the tests improve. Mutants in files with no unit tests count as undetected, so they pull the score down until those files get tests.
 
 ## CI
 
