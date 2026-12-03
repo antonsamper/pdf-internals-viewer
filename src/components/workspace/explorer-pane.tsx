@@ -168,7 +168,7 @@ const ObjectList = ({
 
   return (
     <div
-      className="min-h-0 flex-1 overflow-auto px-1.75"
+      className="min-h-60 flex-1 overflow-auto px-1.75"
       data-object-list
       onScroll={(event) => {
         return onScroll(event.currentTarget.scrollTop);
@@ -242,7 +242,7 @@ export const ExplorerPane = ({
   const listedObjects = sectionObjects(section, document, objectMap, resourceObjects, objects);
 
   return (
-    <aside className="flex h-full min-h-0 flex-col bg-sidebar" aria-label="Structure explorer">
+    <aside className="flex h-full min-h-0 flex-col overflow-y-auto bg-sidebar" aria-label="Structure explorer">
       <PaneHeading>
         <ListTree size={15} />
         <span>Explorer</span>
