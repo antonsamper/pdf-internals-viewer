@@ -640,6 +640,8 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
     name: 'renamed.pdf',
   });
   await expect(bookmarks.getByRole('textbox', { name: 'Note for 3 0 obj · properties' })).toHaveValue('Check inherited fonts');
+  // The panes shift when indexing ends, which can move a click off its target.
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   await bookmarks.getByRole('button', { name: /^Bytes 0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
   await bookmarks.getByRole('button', { name: 'Remove bookmark 3 0 obj · properties' }).click();
@@ -655,6 +657,8 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
     mimeType: 'application/pdf',
     name: 'minimal.pdf',
   });
+  // Bookmarks load before indexing ends, so a count of 0 earlier could pass before they load.
+  await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
 });
 
