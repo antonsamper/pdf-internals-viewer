@@ -416,7 +416,7 @@ export const PageTree = ({
   const rootLimit = state.limits.root ?? 50;
 
   return (
-    <nav className="min-h-0 flex-1 overflow-auto px-2 pb-3" aria-label="Page relationships">
+    <nav className="min-h-60 flex-1 overflow-auto px-2 pb-3" aria-label="Page relationships">
       <TreeIntro>Expand a page to explore its connections. Shared objects can appear on several paths.</TreeIntro>
       <ul>
         {document.pages.slice(0, rootLimit).map((id, index) => {

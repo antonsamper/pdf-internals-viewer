@@ -71,6 +71,7 @@ The welcome screen and About page show `public/brand/pdf-internals-logo.png` in 
 ## Layout
 
 - The workspace fills the viewport: header, three resizable panes (explorer, inspector, original bytes) that scroll independently, and a status bar.
+- The explorer's object list and page tree keep at least 240px of height. When the pane is too short for that, the whole pane scrolls and the list still scrolls on its own, since it renders only the rows in view.
 - At 900px and below, buttons switch between panes instead, and the header stays on one row with icon-only actions. Breakpoints are theme tokens in `src/styles/breakpoints.css`. They use the `w360`, `w400`, `w480`, `w600`, `w760` and `w900` tokens: `max-w900:` and `width < theme(--breakpoint-w900)` both match widths below 901px.
 - App components use only these breakpoints, not Tailwind's default `sm:` to `2xl:`; only the vendored shadcn files keep those. The object comparison puts the pinned and current columns side by side from 601px (`min-w600:`).
 - The mobile ranges have named variants, defined in the same file: `narrow:` for 900px and below, and `w360-w900:` for 361px to 900px. Use them instead of `max-w900:` and `min-w360:max-w900:`.
