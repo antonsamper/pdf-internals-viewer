@@ -130,7 +130,6 @@ test.beforeEach(async ({ page }) => {
 
 test('opens with an accessible empty workspace and sample choices', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
-  expect(1).toBe(2);
   await expect(page.getByRole('button', { name: /^Open a PDF/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^A simple page/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Fonts & resources/ })).toBeVisible();
@@ -229,7 +228,6 @@ test('shows document status only in an active PDF workspace', async ({ page }) =
     await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
     await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
     await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
-    expect(1).toBe(2);
     await expect(page.getByRole('contentinfo')).toHaveCount(0);
     await expect(page.getByRole('navigation', { exact: true, name: 'Project' })).toBeVisible();
   }
@@ -241,7 +239,6 @@ test('ends sample sessions without reopening them and preserves the current publ
   await expect(page.getByRole('contentinfo')).toContainText('7 objects indexed');
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
-  expect(1).toBe(2);
   await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toHaveCount(0);
   // A new session can open normally, even though the initial sample query remains.
   await upload(page, 'minimal.pdf');
@@ -253,7 +250,6 @@ test('ends sample sessions without reopening them and preserves the current publ
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
   await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
-  expect(1).toBe(2);
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
 });
 
@@ -405,7 +401,6 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   await page.getByRole('button', { exact: true, name: 'Cancel' }).click();
   await expect(loading).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
-  expect(1).toBe(2);
   release();
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
@@ -849,7 +844,6 @@ test('uploads and replaces local PDFs while clearing stale navigation', async ({
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toHaveCount(0);
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
-  expect(1).toBe(2);
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.alloc(0),
     mimeType: 'application/pdf',
@@ -2514,7 +2508,6 @@ test('opens only bundled samples from tutorial links and reports no hydration er
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
   await page.goto('/?sample=https://example.com/private.pdf');
   await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
-  expect(1).toBe(2);
   expect(errors).toEqual([]);
 });
 
