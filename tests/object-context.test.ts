@@ -5,7 +5,7 @@ import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 // @ts-expect-error shared JavaScript fixture generator
 import { minimalPdf, resourcesPdf, classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { objectRelationships, objectSummary, referencePaths } from '../src/lib/pdf/object-context';
+import { objectName, objectRelationships, objectSummary, referencePaths } from '../src/lib/pdf/object-context';
 const inspect = async function inspect(bytes: Uint8Array) {
   const document = await new PdfInspector().open(bytes);
   const objects = new Map(
@@ -15,6 +15,101 @@ const inspect = async function inspect(bytes: Uint8Array) {
   );
 
   return { document, objects };
+};
+
+const reference = function reference(id: string): PdfValue {
+  return { ref: id, text: `${id} R`, type: 'reference' };
+};
+
+const num = function num(value: number): PdfValue {
+  return { text: String(value), type: 'number', value };
+};
+
+const list = function list(items: PdfValue[]): PdfValue {
+  return { items, text: '', type: 'array' };
+};
+
+const dict = function dict(entries: [string, PdfValue][]): PdfValue {
+  return {
+    entries: entries.map(([key, value]) => {
+      return { key, value };
+    }),
+    text: '',
+    type: 'dictionary',
+  };
+};
+
+const record = function record(id: string, value: PdfValue, referencedBy: string[] = []): PdfObjectRecord {
+  return { id, kind: value.type, referencedBy, value } as PdfObjectRecord;
+};
+
+const byId = function byId(...records: PdfObjectRecord[]) {
+  return new Map(
+    records.map((object) => {
+      return [object.id, object];
+    })
+  );
+};
+
+const nestInDictionaries = function nestInDictionaries(value: PdfValue, levels: number) {
+  let result = value;
+
+  for (let i = 0; i < levels; i++) {
+    result = dict([['Next', result]]);
+  }
+
+  return result;
+};
+
+const summaryOf = async function summaryOf(bytes: Uint8Array, id: string) {
+  const { document, objects } = await inspect(bytes);
+  const object = objects.get(id)!;
+
+  return objectSummary(object, document.pages, objectRelationships(object, objects).incoming, objects);
+};
+
+const pageTree = function pageTree(count: number, page = '<< /Type /Page /Parent 2 0 R >>') {
+  const ids = Array.from({ length: count }, (_, i) => {
+    return 10 + i;
+  });
+
+  return [
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [
+      2,
+      `<< /Type /Pages /Kids [${ids
+        .map((id) => {
+          return `${id} 0 R`;
+        })
+        .join(' ')}] /Count ${count} >>`,
+    ],
+    ...ids.map((id) => {
+      return [id, page];
+    }),
+  ];
+};
+
+/** Only the last of `count` referencing objects links to the target. */
+const relationshipsWithReferrers = function relationshipsWithReferrers(count: number) {
+  const ids = Array.from({ length: count }, (_, i) => {
+    return `${i + 1} 0`;
+  });
+  const target = record('999 0', dict([]), ids);
+  const sources = ids.map((id, i) => {
+    return record(id, dict([['A', reference(i === count - 1 ? '999 0' : '998 0')]]));
+  });
+
+  return objectRelationships(target, byId(target, ...sources));
+};
+
+const contentStream = '<< /Length 2 >>\nstream\nBT\nendstream';
+
+const imageStream = function imageStream(id: number, size: string) {
+  return [id, `<< /Type /XObject /Subtype /Image ${size} /Length 1 >>\nstream\nx\nendstream`];
+};
+
+const sharedContentPdf = function sharedContentPdf(count: number, contents: string) {
+  return classicPdf([...pageTree(count, `<< /Type /Page /Parent 2 0 R /Contents ${contents} >>`), [3, contentStream]]).bytes;
 };
 
 describe('object explanations and labelled relationships', () => {
@@ -90,12 +185,276 @@ describe('object explanations and labelled relationships', () => {
 
     expect(wide.links).toHaveLength(200);
     expect(wide.incomplete).toBe(true);
-    let value = ref;
+    let value: PdfValue = ref;
 
     for (let i = 0; i < 40; i++) {
       value = { items: [value], text: '', type: 'array' };
     }
 
     expect(referencePaths({ ...object, value }).incomplete).toBe(true);
+  });
+});
+
+describe('reference paths', () => {
+  it('lists every outgoing reference with its path and reports a full walk as complete', async () => {
+    const { objects } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /Names << /Dests [3 0 R] >> >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [3, '<< /X 1 >>'],
+      ]).bytes
+    );
+
+    expect(referencePaths(objects.get('1 0')!)).toEqual({
+      incomplete: false,
+      links: [
+        { path: ['/Pages'], sourceId: '1 0', targetId: '2 0' },
+        { path: ['/Names', '/Dests', '[0]'], sourceId: '1 0', targetId: '3 0' },
+      ],
+    });
+  });
+  it('follows the entries of a stream dictionary', async () => {
+    const { objects } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [3, '<< /X 1 >>'],
+        [4, '<< /Length 3 /Resources 3 0 R >>\nstream\nabc\nendstream'],
+      ]).bytes
+    );
+
+    expect(referencePaths(objects.get('4 0')!).links).toEqual([{ path: ['/Resources'], sourceId: '4 0', targetId: '3 0' }]);
+  });
+  it('keeps a slash that is part of a decoded key name', async () => {
+    const { objects } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /A#2FB 3 0 R >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [3, '<< /X 1 >>'],
+      ]).bytes
+    );
+
+    expect(referencePaths(objects.get('1 0')!).links.at(-1)?.path).toEqual(['/A/B']);
+  });
+  it('walks 32 nested levels and stops below that', () => {
+    const atLimit = referencePaths(record('1 0', nestInDictionaries(reference('2 0'), 32)));
+    const pastLimit = referencePaths(record('1 0', nestInDictionaries(reference('2 0'), 33)));
+
+    expect(atLimit.incomplete).toBe(false);
+    expect(atLimit.links).toHaveLength(1);
+    expect(atLimit.links[0].path).toHaveLength(32);
+    expect(pastLimit).toEqual({ incomplete: true, links: [] });
+  });
+  it('walks 5,000 values and stops at the next one', () => {
+    const fill = Array.from({ length: 4998 }, (_, i) => {
+      return num(i);
+    });
+    const atLimit = referencePaths(record('1 0', list([...fill, reference('2 0')])));
+    const pastLimit = referencePaths(record('1 0', list([...fill, num(0), reference('2 0')])));
+
+    expect(atLimit).toEqual({ incomplete: false, links: [{ path: ['[4998]'], sourceId: '1 0', targetId: '2 0' }] });
+    expect(pastLimit).toEqual({ incomplete: true, links: [] });
+  });
+  it('stops a dictionary at 5,000 values or 200 paths and says so', () => {
+    const numbers = Array.from({ length: 5000 }, (_, i): [string, PdfValue] => {
+      return [`N${i}`, num(i)];
+    });
+    const references = Array.from({ length: 201 }, (_, i): [string, PdfValue] => {
+      return [`R${i}`, reference('2 0')];
+    });
+    const wide = referencePaths(record('1 0', dict(references)));
+
+    expect(referencePaths(record('1 0', dict(numbers))).incomplete).toBe(true);
+    expect(wide.incomplete).toBe(true);
+    expect(wide.links).toHaveLength(200);
+    expect(wide.links.at(-1)?.path).toEqual(['/R199']);
+  });
+});
+
+describe('object relationships', () => {
+  it('collects incoming paths from each referencing object', () => {
+    const target = record('9 0', dict([]), ['1 0', '2 0']);
+    const objects = byId(
+      target,
+      record(
+        '1 0',
+        dict([
+          ['A', reference('9 0')],
+          ['B', reference('8 0')],
+        ])
+      ),
+      record('2 0', list([reference('9 0')]))
+    );
+
+    expect(objectRelationships(target, objects)).toEqual({
+      incoming: [
+        { path: ['/A'], sourceId: '1 0', targetId: '9 0' },
+        { path: ['[0]'], sourceId: '2 0', targetId: '9 0' },
+      ],
+      incomplete: false,
+      outgoing: [],
+    });
+  });
+  it('marks the result incomplete when its own value is too deep to walk', () => {
+    const object = record('1 0', nestInDictionaries(reference('2 0'), 40));
+
+    expect(objectRelationships(object, byId(object)).incomplete).toBe(true);
+  });
+  it('marks the result incomplete when a referencing object is missing', () => {
+    const target = record('9 0', dict([]), ['1 0', '2 0']);
+    const objects = byId(target, record('2 0', dict([['A', reference('9 0')]])));
+    const relationships = objectRelationships(target, objects);
+
+    expect(relationships.incomplete).toBe(true);
+    expect(relationships.incoming).toEqual([{ path: ['/A'], sourceId: '2 0', targetId: '9 0' }]);
+  });
+  it('marks the result incomplete when a referencing object is too deep to walk', () => {
+    const target = record('9 0', dict([]), ['1 0']);
+    const source = record(
+      '1 0',
+      dict([
+        ['A', reference('9 0')],
+        ['Deep', nestInDictionaries(reference('9 0'), 40)],
+      ])
+    );
+    const relationships = objectRelationships(target, byId(target, source));
+
+    expect(relationships.incomplete).toBe(true);
+    expect(relationships.incoming).toEqual([{ path: ['/A'], sourceId: '1 0', targetId: '9 0' }]);
+  });
+  it('inspects the first 200 referencing objects and says when there are more', () => {
+    expect(relationshipsWithReferrers(200)).toEqual({
+      incoming: [{ path: ['/A'], sourceId: '200 0', targetId: '999 0' }],
+      incomplete: false,
+      outgoing: [],
+    });
+    expect(relationshipsWithReferrers(201)).toEqual({ incoming: [], incomplete: true, outgoing: [] });
+  });
+  it('keeps the first 200 incoming paths across referencing objects', () => {
+    const paths = Array.from({ length: 150 }, () => {
+      return reference('9 0');
+    });
+    const target = record('9 0', dict([]), ['1 0', '2 0']);
+    const relationships = objectRelationships(target, byId(target, record('1 0', list(paths)), record('2 0', list(paths))));
+
+    expect(relationships.incomplete).toBe(true);
+    expect(relationships.incoming).toHaveLength(200);
+    expect(relationships.incoming.at(-1)).toEqual({ path: ['[49]'], sourceId: '2 0', targetId: '9 0' });
+  });
+});
+
+describe('object names', () => {
+  it('names pages by position, other objects by kind and missing ones as unavailable', async () => {
+    const { document, objects } = await inspect(classicPdf(pageTree(2)).bytes);
+
+    expect(objectName('10 0', objects, document.pages)).toBe('Page 1');
+    expect(objectName('11 0', objects, document.pages)).toBe('Page 2');
+    expect(objectName('1 0', objects, document.pages)).toBe('Catalog');
+    expect(objectName('99 0', objects, document.pages)).toBe('Unavailable object');
+  });
+});
+
+describe('object summaries', () => {
+  it('describes pages by position and the page tree nodes above them', async () => {
+    const bytes = classicPdf(pageTree(3)).bytes;
+
+    expect(await summaryOf(bytes, '10 0')).toMatch(/^Page 1 of 3\. Its dictionary connects the page/);
+    expect(await summaryOf(bytes, '11 0')).toMatch(/^Page 2 of 3\./);
+    expect(await summaryOf(bytes, '1 0')).toMatch(/^The document’s main entry point\./);
+    expect(await summaryOf(bytes, '2 0')).toMatch(/^A branch of the page tree\./);
+  });
+  it('gives image size only when both dimensions are numbers', async () => {
+    const bytes = classicPdf([
+      ...pageTree(0),
+      imageStream(3, '/Width 2 /Height 3'),
+      imageStream(4, '/Width 2'),
+      imageStream(5, '/Height 3'),
+      imageStream(6, ''),
+    ]).bytes;
+
+    expect(await summaryOf(bytes, '3 0')).toMatch(/^An image resource with 2 × 3 pixels\. /);
+
+    for (const id of ['4 0', '5 0', '6 0']) {
+      expect(await summaryOf(bytes, id)).toMatch(/^An image resource\. A resource reference makes it available/);
+    }
+  });
+  it('describes form xobjects apart from interactive form fields', async () => {
+    const bytes = classicPdf([...pageTree(0), [3, '<< /Type /XObject /Subtype /Form /Length 1 >>\nstream\nq\nendstream']]).bytes;
+
+    expect(await summaryOf(bytes, '3 0')).toMatch(/^A reusable group of drawing instructions \(a form XObject\)\./);
+  });
+  it('names the font only when /BaseFont is a name', async () => {
+    const bytes = classicPdf([
+      ...pageTree(0),
+      [3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+      [4, '<< /Type /Font /Subtype /Type1 >>'],
+      [5, '<< /Type /Font /Subtype /Type1 /BaseFont (Helvetica) >>'],
+    ]).bytes;
+
+    expect(await summaryOf(bytes, '3 0')).toMatch(/^A font dictionary for Helvetica\. It describes how character codes/);
+    expect(await summaryOf(bytes, '4 0')).toMatch(/^A font dictionary\. It describes/);
+    expect(await summaryOf(bytes, '5 0')).toMatch(/^A font dictionary\. It describes/);
+  });
+  it('lists each page that uses a content stream once', async () => {
+    expect(await summaryOf(sharedContentPdf(1, '[3 0 R 3 0 R]'), '3 0')).toMatch(
+      /^A content stream referenced by Page 1\. Its decoded bytes/
+    );
+    expect(await summaryOf(sharedContentPdf(5, '3 0 R'), '3 0')).toMatch(
+      /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5\. Its decoded bytes/
+    );
+    expect(await summaryOf(sharedContentPdf(7, '3 0 R'), '3 0')).toMatch(
+      /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5 and 2 more pages\. /
+    );
+  });
+  it('describes a stream as generic unless a page uses it through /Contents', async () => {
+    const generic = /^A stream object: a dictionary of properties followed by data bytes\./;
+    const bytes = classicPdf([
+      ...pageTree(1, '<< /Type /Page /Parent 2 0 R /Thumb 3 0 R >>'),
+      [3, contentStream],
+      [4, contentStream],
+      [5, '<< /Contents 4 0 R >>'],
+      [6, contentStream],
+    ]).bytes;
+
+    expect(await summaryOf(bytes, '3 0')).toMatch(generic);
+    expect(await summaryOf(bytes, '4 0')).toMatch(generic);
+    expect(await summaryOf(bytes, '6 0')).toMatch(generic);
+  });
+  it('recognises a resource dictionary from any /Resources path', async () => {
+    const bytes = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R /Shared 3 0 R /Extra << /Resources 4 0 R >> >>'],
+      [2, '<< /Type /Pages /Kids [10 0 R] /Count 1 >>'],
+      [10, '<< /Type /Page /Parent 2 0 R /Resources 3 0 R >>'],
+      [3, '<< /ProcSet [/PDF] >>'],
+      [4, '<< /ProcSet [/PDF] >>'],
+    ]).bytes;
+
+    expect(await summaryOf(bytes, '3 0')).toMatch(/^A resource dictionary referenced through \/Resources\./);
+    expect(await summaryOf(bytes, '4 0')).toMatch(/^A resource dictionary referenced through \/Resources\./);
+  });
+  it('names the referencing object and its path for other objects', async () => {
+    const bytes = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R /Extra << /Inner 3 0 R >> >>'],
+      [2, '<< /Type /Pages /Kids [10 0 R] /Count 1 >>'],
+      [10, '<< /Type /Page /Parent 2 0 R /Resources 4 0 R /Annots [5 0 R] >>'],
+      [3, '<< /X 1 >>'],
+      [4, '[1 2]'],
+      [5, '<< /X 1 >>'],
+      [6, '7 0 R'],
+      [7, '<< /X 1 >>'],
+    ]).bytes;
+
+    expect(await summaryOf(bytes, '3 0')).toMatch(
+      /^This dictionary is referenced by Catalog through \/Extra → \/Inner\. Inspect its properties/
+    );
+    expect(await summaryOf(bytes, '4 0')).toMatch(/^This array is referenced by Page 1 through \/Resources\./);
+    expect(await summaryOf(bytes, '5 0')).toMatch(/^This dictionary is referenced by Page 1 through \/Annots → \[0\]\./);
+    expect(await summaryOf(bytes, '7 0')).toMatch(/^This dictionary is referenced by .+ through a direct reference\./);
+  });
+  it('says when nothing indexed explains an object', async () => {
+    const bytes = classicPdf([...pageTree(0), [3, '<< /X 1 >>'], [4, '[1 2]']]).bytes;
+
+    expect(await summaryOf(bytes, '3 0')).toMatch(/^An indirect dictionary object\. Its role could not be established/);
+    expect(await summaryOf(bytes, '4 0')).toMatch(/^An indirect array object\./);
   });
 });
