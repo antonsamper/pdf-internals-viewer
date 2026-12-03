@@ -16,6 +16,7 @@ describe('search result context', () => {
       match: 'Hello',
     });
   });
+
   it('shows byte values for binary searches, including a match at the start or end of a file', () => {
     const value = new Uint8Array([0, 255, 37, 80]);
 
@@ -30,6 +31,7 @@ describe('search result context', () => {
       match: '25 50',
     });
   });
+
   it('bounds large matches and surrounding content without losing their real byte coordinates', () => {
     const snippet = byteSearchSnippet(bytes('a'.repeat(100) + 'B'.repeat(200) + 'c'.repeat(100)), 100, 300);
 

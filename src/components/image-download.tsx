@@ -139,6 +139,7 @@ export const ImageDownload = ({
 
         if (request.current === token) {
           saveFile(file.blob, file.filename);
+
           setState((current) => {
             return { ...current, size: file.blob.size };
           });
@@ -177,6 +178,7 @@ export const ImageDownload = ({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- object identity is the trigger that invalidates in-flight requests.
     [object]
   );
+
   const { plan, unavailable } = downloadPlan(object);
 
   useEffect(() => {
@@ -227,6 +229,7 @@ export const ImageDownload = ({
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- effect reloads the thumbnail when any of these inputs change.
   }, [object, extractImage, showPreview, visible]);
+
   const previewError = unavailable ?? state.previewError;
   const downloadError = error ?? state.exportError;
 

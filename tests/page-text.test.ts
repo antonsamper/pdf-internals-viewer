@@ -157,6 +157,7 @@ describe('page text source mapping', () => {
     expect(results[0].bytes.length).toBeGreaterThan(10000);
     expect(selected(results[0].bytes, results[0].ranges)).toEqual(['A']);
   });
+
   it('maps a case-insensitive split word in a compressed MacRoman subset font', async () => {
     const { results } = await sources(
       'q BT /F1 1 Tf [(Lor) 17 (em) -91 ( ) -35 (ipsum)] TJ ET Q',
@@ -170,6 +171,7 @@ describe('page text source mapping', () => {
     expect(results[0].originalRanges).toBeUndefined();
     expect(results[0].incomplete).toBe(false);
   });
+
   it('maps a word split across TJ strings without highlighting kerning, delimiters or operators', async () => {
     const { results, bytes } = await sources('BT /F1 12 Tf [(Hel) -20 (lo)] TJ ET', 'Hello');
 
@@ -177,16 +179,19 @@ describe('page text source mapping', () => {
     expect(selected(results[0].bytes, results[0].ranges)).toEqual(['Hel', 'lo']);
     expect(selected(bytes, results[0].originalRanges!)).toEqual(['Hel', 'lo']);
   });
+
   it('finds a phrase with a spacing adjustment without selecting the adjustment bytes', async () => {
     const { results } = await sources('BT /F1 12 Tf [(Hello) -250 (world)] TJ ET', 'Hello world');
 
     expect(selected(results[0].bytes, results[0].ranges)).toEqual(['Hello', 'world']);
   });
+
   it('joins consecutive text-showing operators and handles octal escapes and hex strings', async () => {
     const { results } = await sources('BT /F1 12 Tf (H\\145l) Tj <6C6F> Tj ET', 'hello');
 
     expect(selected(results[0].bytes, results[0].ranges)).toEqual(['H\\145l', '6C6F']);
   });
+
   it('provides decoded ranges and only a containing-stream link for compressed or encrypted bytes', async () => {
     for (const [compressed, encrypted] of [
       [true, false],
@@ -198,6 +203,7 @@ describe('page text source mapping', () => {
       expect(results[0].originalRanges).toBeUndefined();
     }
   });
+
   it('resolves inherited fonts and maps supported ToUnicode strings, including a ligature', async () => {
     const cmap = '3 beginbfchar\n<0001> <0048>\n<0002> <0069>\n<0003> <00660069>\nendbfchar';
     const { results } = await sources(
@@ -210,6 +216,7 @@ describe('page text source mapping', () => {
 
     expect(selected(results[0].bytes, results[0].ranges)).toEqual(['000100020003']);
   });
+
   it('does not guess at custom encodings or unsupported CMaps', async () => {
     for (const font of ['<< /Subtype /Type1 /BaseFont /Symbol >>', '<< /Subtype /TrueType /Encoding << /Differences [65 /Z] >> >>']) {
       const { results } = await sources('BT /F1 12 Tf (Hello) Tj ET', 'Hello', false, font);
@@ -220,6 +227,7 @@ describe('page text source mapping', () => {
 
     expect(unicodeMap('/Parent usecmap 1 beginbfchar <00> <0041> endbfchar')).toBeUndefined();
   });
+
   it('does not guess code widths or reinterpret partial multibyte character codes', async () => {
     expect(unicodeMap('2 beginbfchar <01> <0041> <0102> <0042> endbfchar')).toBeUndefined();
     const cmap = '1 beginbfchar <0001> <0041> endbfchar';
@@ -227,6 +235,7 @@ describe('page text source mapping', () => {
 
     expect(results[0].ranges).toEqual([]);
   });
+
   it('maps sequential and explicit Unicode ranges, including ligatures and surrogate pairs', async () => {
     const map = unicodeMap(
       '1 beginbfchar <00> <0048> endbfchar 2 beginbfrange <01> <02> <0069> <03> <04> [<00660069> <D83DDE00>] endbfrange'
@@ -250,6 +259,7 @@ describe('page text source mapping', () => {
     expect(selected(results[0].bytes, results[0].ranges)).toEqual(['000100020003']);
     expect(selected(bytes, results[0].originalRanges!)).toEqual(['000100020003']);
   });
+
   it('rejects malformed, overflowing, oversized and variable-width Unicode ranges', () => {
     for (const cmap of [
       '1 beginbfrange <01> <02> [<0041>] endbfrange',
@@ -265,6 +275,7 @@ describe('page text source mapping', () => {
 
     expect(unicodeMap('1 beginbfrange <00> <01> <00FF> endbfrange')?.get('01')).toBe('Ā');
   });
+
   it('keeps repeated source occurrences separate and never joins across lines, text objects or unknown fonts', async () => {
     const { results } = await sources('BT /F1 12 Tf (Hello Hello) Tj ET', 'Hello');
 
@@ -276,12 +287,14 @@ describe('page text source mapping', () => {
       expect(joined[0].ranges).toEqual([]);
     }
   });
+
   it('stops at inline image data and treats malformed/truncated parsing as incomplete', async () => {
     const { results } = await sources('BT /F1 12 Tf (Hello) Tj ET BI /W 1 /H 1 ID random', 'Hello');
 
     expect(results[0].ranges).toHaveLength(1);
     expect(results[0].incomplete).toBe(true);
   });
+
   it('cancels without reading more streams and safely follows indirect Contents arrays with cycles', async () => {
     const { objects } = await sources('BT /F1 12 Tf (Hello) Tj ET', 'Hello');
     const page = objects.get('3 0')!;
@@ -301,6 +314,7 @@ describe('page text source mapping', () => {
     expect(result).toEqual([]);
     expect(pageContentIds(page, objects)).toEqual({ complete: true, ids: ['4 0'] });
   });
+
   it('decodes escaped parentheses, continued lines and odd hex nibbles with source offsets', () => {
     expect(
       stringBytes('(a\\(b\\)\\\r\nc)').map((byte) => {
@@ -312,6 +326,7 @@ describe('page text source mapping', () => {
       { end: 6, start: 5, value: 32 },
     ]);
   });
+
   it('caps a page at 100 text sources and reports the list as limited, not the fully read stream', async () => {
     const list = await streamPageSources([`BT /F1 12 Tf (${'Hi '.repeat(130)}) Tj ET`], 'Hi');
 
@@ -323,6 +338,7 @@ describe('page text source mapping', () => {
     ).toBe(true);
     expect(list.limited).toBe(true);
   });
+
   it('reports unread content streams past the source limit without marking read sources incomplete', async () => {
     const shown = 'BT /F1 12 Tf (Hello) Tj ET';
     const list = await streamPageSources(
@@ -353,6 +369,7 @@ describe('page text source mapping', () => {
       })
     ).toBe(false);
   });
+
   it('reads content streams listed after 500 other /Contents references', async () => {
     const list = await streamPageSources(['BT /F1 12 Tf (Hello) Tj ET'], 'Hello', 500);
 
@@ -363,6 +380,7 @@ describe('page text source mapping', () => {
     ).toEqual([['4 0', 1]]);
     expect(list.limited).toBe(false);
   });
+
   it('says when a page lists more /Contents references than it follows', () => {
     const stream = { id: '4 0', stream: { filters: [], length: 1 } } as PdfObjectRecord;
     const objects = new Map([['4 0', stream]]);
@@ -370,6 +388,7 @@ describe('page text source mapping', () => {
     expect(pageContentIds(contentsPage(9_999), objects)).toEqual({ complete: true, ids: ['4 0'] });
     expect(pageContentIds(contentsPage(10_000), objects)).toEqual({ complete: false, ids: [] });
   });
+
   it('says a page lists more /Contents references than it follows when the inspector cut its /Contents short', () => {
     const stream = { id: '4 0', stream: { filters: [], length: 1 } } as PdfObjectRecord;
     const page = contentsPage(0);
@@ -385,6 +404,7 @@ describe('page text source mapping', () => {
       ids: ['4 0'],
     });
   });
+
   it('does not report a page with exactly 100 sources as limited', async () => {
     const list = await streamPageSources(
       [
@@ -404,6 +424,7 @@ describe('page text source mapping', () => {
     ).toBe(false);
     expect(list.limited).toBe(false);
   });
+
   it('starts a new line for \' and " and maps the string operand of "', async () => {
     const quote = await sources("BT /F1 12 Tf 14 TL (Hel) Tj (lo) ' ET", 'Hello');
 

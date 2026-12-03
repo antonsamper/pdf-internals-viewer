@@ -516,6 +516,7 @@ export const pageContentIds = (page: PdfObjectRecord, objects: Map<string, PdfOb
       value.items.forEach((item) => {
         return collect(item, depth + 1);
       });
+
       if (value.omitted) {
         complete = false;
       }

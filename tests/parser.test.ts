@@ -58,6 +58,7 @@ describe('read-only PDF inspection', () => {
     expect(object(document, '4 0').referencedBy).toContain('3 0');
     expect(object(document, '3 0').references).toContain('4 0');
   });
+
   it('preserves stream boundaries when stream data contains fake object/end markers', async () => {
     const fixture = misleadingStreamPdf();
     const inspector = new PdfInspector();
@@ -70,6 +71,7 @@ describe('read-only PDF inspection', () => {
     });
     expect(inspector.readStream('4 0', 'raw').text).toBe(fixture.data);
   });
+
   it.each([false, true])('reads compressed objects and correct decoded/container coordinates, hybrid=%s', async (hybrid) => {
     const fixture = compressedPdf(hybrid);
     const inspector = new PdfInspector();
@@ -90,6 +92,7 @@ describe('read-only PDF inspection', () => {
       expect(record.source).toContain('<<');
     }
   });
+
   it('selects current incremental objects and respects free xref entries', async () => {
     const fixture = incrementalPdf();
     const document = await new PdfInspector().open(fixture.bytes);
@@ -108,6 +111,7 @@ describe('read-only PDF inspection', () => {
 
     expect(page.source).toContain('/Rotate 90');
   });
+
   it('decodes Flate streams while preserving source bytes and inherited resources', async () => {
     const fixture = resourcesPdf();
     const original = fixture.bytes.slice();
@@ -119,6 +123,7 @@ describe('read-only PDF inspection', () => {
     expect(object(document, '6 0').label).toContain('Image');
     expect(fixture.bytes).toEqual(original);
   });
+
   it('decodes chained ASCIIHex/Flate filters', async () => {
     const fixture = filteredPdf('asciihex-flate');
     const inspector = new PdfInspector();
@@ -126,18 +131,21 @@ describe('read-only PDF inspection', () => {
     await inspector.open(fixture.bytes);
     expect(inspector.readStream('4 0', 'decoded').text).toBe(fixture.content);
   });
+
   it('decodes ASCII85', async () => {
     const inspector = new PdfInspector();
 
     await inspector.open(filteredPdf('ascii85').bytes);
     expect(inspector.readStream('4 0', 'decoded').text).toBe('Hello world!');
   });
+
   it('applies PNG predictors after Flate decompression', async () => {
     const inspector = new PdfInspector();
 
     await inspector.open(filteredPdf('predictor').bytes);
     expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([10, 20, 30, 15, 25, 35]);
   });
+
   it('bounds Flate output before allocating a complete oversized stream', async () => {
     const inspector = new PdfInspector();
 
@@ -148,6 +156,7 @@ describe('read-only PDF inspection', () => {
     expect(result.bytes.length).toBe(0);
     expect(inspector.readStream('4 0', 'raw').bytes.length).toBeGreaterThan(0);
   });
+
   it('reports encrypted PDFs as locked, without returning unreadable semantic objects', async () => {
     const document = await new PdfInspector().open(encryptedPdf().bytes);
 
@@ -155,6 +164,7 @@ describe('read-only PDF inspection', () => {
     expect(document.objects).toHaveLength(0);
     expect(document.warnings.join(' ')).toContain('Encrypted');
   });
+
   it('retains recovered objects and labels invalid xref recovery', async () => {
     const fixture = minimalPdf();
     const bytes = fixture.bytes.slice(0, fixture.xref);
@@ -164,6 +174,7 @@ describe('read-only PDF inspection', () => {
     expect(document.warnings.join(' ')).toContain('Recovered');
     expect(document.objects).toHaveLength(5);
   });
+
   it.each([0, 999999])('does not invent null objects for invalid xref offset %s', async (offset) => {
     const fixture = minimalPdf();
     const target = Buffer.from(`${String(fixture.offsets.get(5)).padStart(10, '0')} 00000 n`);
@@ -181,6 +192,7 @@ describe('read-only PDF inspection', () => {
     expect(document.warnings.join(' ')).toContain('invalid cross-reference offset');
     expect(object(document, '2 0').warnings.join(' ')).toContain('5 0 R');
   });
+
   it('preserves explicitly defined null objects with valid source locations', async () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R /Extra 3 0 R >>'],
@@ -195,6 +207,7 @@ describe('read-only PDF inspection', () => {
       type: 'file',
     });
   });
+
   it('reports dangling references without recursively following cycles', async () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R /Missing 99 0 R >>'],

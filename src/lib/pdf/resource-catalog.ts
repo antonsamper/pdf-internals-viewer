@@ -35,6 +35,7 @@ export const resourceCatalog = function resourceCatalog(
   attachments.sort(([a], [b]) => {
     return Number(Boolean(objects.get(a)?.stream)) - Number(Boolean(objects.get(b)?.stream));
   });
+
   for (const [id, assets] of attachments) {
     const object = objects.get(id);
 

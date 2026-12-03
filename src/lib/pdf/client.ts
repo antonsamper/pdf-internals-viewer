@@ -33,6 +33,7 @@ export class PdfWorkerClient {
         pending.resolve(response);
       }
     });
+
     this.worker.addEventListener('error', (event) => {
       this.dispose(new Error(event.message || 'PDF parser worker failed.'));
     });

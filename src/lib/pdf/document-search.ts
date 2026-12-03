@@ -159,6 +159,7 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     list.sources.sort((a, b) => {
       return Number(Boolean(b.ranges.length)) - Number(Boolean(a.ranges.length));
     });
+
     found.push(pageTextResult(hit, page.id, pageSearch.pages.get(hit.objectNumber) ?? document.pages.indexOf(page.id) + 1, list));
   }
 
@@ -310,6 +311,7 @@ const searchBytes = async ({ bytes, isCurrent, scope, term }: SearchRequest): Pr
       await new Promise((resolve) => {
         return setTimeout(resolve, 0);
       });
+
       if (!isCurrent()) {
         return null;
       }

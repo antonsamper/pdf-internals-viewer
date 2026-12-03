@@ -119,6 +119,7 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- popstate listener subscribes once; setPath is a stable state setter.
   }, []);
+
   useEffect(() => {
     updateMetadata(path);
     const focusTarget =

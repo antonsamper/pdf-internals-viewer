@@ -127,6 +127,7 @@ export const searchPageText = async function searchPageText(
   });
   const abort = () => {
     download.abort();
+
     void engine.destroy().catch(() => {
       return undefined;
     });
@@ -180,6 +181,7 @@ export const searchPageText = async function searchPageText(
     return { hits: [...hits.values()], limited, pages };
   } finally {
     signal.removeEventListener('abort', abort);
+
     await engine.destroy().catch(() => {
       return undefined;
     });
