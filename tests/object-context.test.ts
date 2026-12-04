@@ -242,6 +242,25 @@ describe('reference paths', () => {
     expect(referencePaths(objects.get('1 0')!).links.at(-1)?.path).toEqual(['/A/B']);
   });
 
+  it('keeps a decoded leading slash apart from an ordinary key', async () => {
+    const { objects } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /#2FA 3 0 R /A 3 0 R >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [3, '<< /X 1 >>'],
+      ]).bytes
+    );
+    const paths = referencePaths(objects.get('1 0')!)
+      .links.filter((link) => {
+        return link.targetId === '3 0';
+      })
+      .map((link) => {
+        return link.path;
+      });
+
+    expect(paths).toEqual([['//A'], ['/A']]);
+  });
+
   it('walks 32 nested levels and stops below that', () => {
     const atLimit = referencePaths(record('1 0', nestInDictionaries(reference('2 0'), 32)));
     const pastLimit = referencePaths(record('1 0', nestInDictionaries(reference('2 0'), 33)));
