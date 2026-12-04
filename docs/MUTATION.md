@@ -42,14 +42,15 @@ In each run:
    - the Stryker, Vitest and TypeScript configs and `pnpm-workspace.yaml`
    - everything under `scripts/` except `mutation-baseline.mjs`, and everything under `public/samples/`
    - the files under `tests/` that aren't test files, and `src/index.css`
-   - the `src/lib` files the config leaves out of `mutate`
+   - the files the tests import that Stryker doesn't mutate, found by following imports from the test files, including the parser adapter that `prepare:deps` generates in `src/generated/`
    - the `type`, `exports` and `imports` fields and the `test:mutation` scripts in `package.json`, and the Node version
-   - the installed versions of the production dependencies, Vitest, Vite and Stryker, and of everything they depend on
-2. The workflow restores the newest result saved under that fingerprint in the current month from the Actions cache. A pull request or branch looks at its own saved results first, then at those from `main`. When a fingerprinted input has changed, or the month has turned, nothing matches and the run tests every mutant. Dependency updates outside the fingerprint, such as lint tools, keep the saved result.
+   - the installed versions of the packages the tests import, of Vitest, Vite and Stryker, and of everything they depend on
+2. The workflow restores the newest result saved under that fingerprint in the current month from the Actions cache. A pull request or branch looks at its own saved results first, then at those from `main`. When a fingerprinted input has changed, or the month has turned, nothing matches and the run tests every mutant. Updates to packages only the app or the tooling uses, such as UI libraries and lint tools, keep the saved result.
 3. `node scripts/mutation-baseline.mjs prune` marks tests as changed in the saved result: every test in a test file that changed, and every test that covered or killed a mutant in a source file that changed. Stryker on its own treats a test as unchanged while the lines from its start to the next test's start are unchanged, so it misses an edit to a helper at the top of a test file or to other code the test runs.
 4. Stryker records which tests run each mutant, but not which tests depend on a file with no mutants, such as a file of constants, or on code outside a file's functions, which runs when any test imports the file. When a file in the `mutate` scope changes and the edit doesn't sit inside a mutant within a function, `prune` marks every test as changed and the run comes close to a full one. That covers edits to constants, imports, re-exports and function signatures. It compares the files against the hashes saved with the result in `reports/stryker-incremental-sources.json`.
-5. Stryker runs with `--incremental`. It re-tests new mutants, mutants whose code changed, mutants killed by a test that changed, and surviving mutants that a new or changed test covers. It reuses every other result.
-6. When Stryker wrote a result, even one below the threshold, the workflow saves it to the cache with the source hashes. A run that crashes saves nothing.
+5. A static mutant runs while its module loads, so no test covers it and Stryker would reuse its result whenever its own code is unchanged. When it marks any test as changed, or finds a new test file, `prune` also removes the static mutants that weren't killed, so Stryker tests them again. Each one runs the whole suite, so this adds time to any run with changes.
+6. Stryker runs with `--incremental`. It re-tests new mutants, mutants whose code changed, mutants killed by a test that changed, and surviving mutants that a new or changed test covers. It reuses every other result.
+7. When Stryker ran and wrote a result, even one below the threshold, the workflow saves it to the cache with the source hashes. If Stryker didn't run or left the restored file untouched, nothing is saved. A partial result from an interrupted run is safe to save, because the mutants missing from it run next time.
 
 A change to a file most tests run, such as `src/lib/pdf/inspector.ts`, marks most tests as changed, so that run also comes close to a full one.
 

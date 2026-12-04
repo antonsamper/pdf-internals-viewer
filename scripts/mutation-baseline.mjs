@@ -1,8 +1,8 @@
 /** Prepare a saved Stryker incremental result so the next run re-tests every mutant a change could affect. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The packages that run the tests. Other dev tools, such as linters, can't change a result.
@@ -103,20 +103,7 @@ const staleTests = function staleTests(report, read) {
   return new Set([...mutantTests, ...testFileTests]);
 };
 
-/**
- * Stryker reuses a test's result while the lines from its start to the next test's start are unchanged, and a
- * mutant's result while its own code is unchanged. A helper above the first test, or a change elsewhere in the
- * code a test runs, slips past that. Removing a test from the saved result makes Stryker treat it as new, so it
- * re-tests every mutant the test covers.
- *
- * Removes every test in a test file that changed, and every test that covered or killed a mutant in a mutated
- * file that changed. `sources` holds the hash of every file in Stryker's `mutate` scope when the result was
- * saved. Every test is removed when `sources` is missing, or when a file without mutants changed, or a file
- * changed outside its functions. Returns the number of tests removed.
- */
-export const pruneBaseline = function pruneBaseline(report, sources, read = readSource) {
-  const everything = changesReachEveryTest(report, read, sources);
-  const stale = everything ? undefined : staleTests(report, read);
+const removeTests = function removeTests(report, stale) {
   let removed = 0;
 
   for (const testFile of Object.values(report.testFiles ?? {})) {
@@ -131,6 +118,48 @@ export const pruneBaseline = function pruneBaseline(report, sources, read = read
   return removed;
 };
 
+/**
+ * A static mutant runs while a module loads, so no test covers it and Stryker reuses its result unless its own
+ * code changes. Only a Killed result depends on a test it can check. Removing the others makes them new mutants.
+ */
+const removeUncoveredStaticMutants = function removeUncoveredStaticMutants(report) {
+  let removed = 0;
+
+  for (const file of Object.values(report.files ?? {})) {
+    const kept = file.mutants.filter((mutant) => {
+      return !mutant.static || mutant.status === 'Killed';
+    });
+
+    removed += file.mutants.length - kept.length;
+    file.mutants = kept;
+  }
+
+  return removed;
+};
+
+/**
+ * Stryker reuses a test's result while the lines from its start to the next test's start are unchanged, and a
+ * mutant's result while its own code is unchanged. A helper above the first test, or a change elsewhere in the
+ * code a test runs, slips past that. Removing a test from the saved result makes Stryker treat it as new, so it
+ * re-tests every mutant the test covers.
+ *
+ * Removes every test in a test file that changed, and every test that covered or killed a mutant in a mutated
+ * file that changed. `sources` holds the hash of every file in Stryker's `mutate` scope when the result was
+ * saved. Every test is removed when `sources` is missing, or when a file without mutants changed, or a file
+ * changed outside its functions. After any change, including a new test file in `testFiles`, static mutants
+ * that weren't killed are removed too. Returns how many tests and mutants were removed.
+ */
+export const pruneBaseline = function pruneBaseline(report, sources, read = readSource, testFiles = []) {
+  const everything = changesReachEveryTest(report, read, sources);
+  const tests = removeTests(report, everything ? undefined : staleTests(report, read));
+  const added = testFiles.some((file) => {
+    return !report.testFiles?.[file];
+  });
+  const mutants = tests > 0 || added ? removeUncoveredStaticMutants(report) : 0;
+
+  return { mutants, tests };
+};
+
 const strykerConfig = async function strykerConfig() {
   const { default: config } = await import(pathToFileURL(resolve('stryker.config.mjs')).href);
 
@@ -143,6 +172,9 @@ const trackedFiles = function trackedFiles(pathspecs) {
     .filter(Boolean)
     .toSorted();
 };
+
+const TEST_FILES = ':(glob)tests/**/*.test.ts';
+const SELF = 'scripts/mutation-baseline.mjs';
 
 /** The tracked files that Stryker's `mutate` patterns select. */
 export const mutateFiles = async function mutateFiles() {
@@ -212,31 +244,86 @@ const dependencyClosure = function dependencyClosure(names) {
   return [...new Set(versions.values())].toSorted();
 };
 
+const SPECIFIER = /(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g;
+
+const resolveLocal = function resolveLocal(file, specifier) {
+  const base = specifier.startsWith('@/') ? join('src', specifier.slice(2)) : join(dirname(file), specifier);
+
+  return ['', '.ts', '.mjs', '/index.ts']
+    .map((extension) => {
+      return `${base}${extension}`;
+    })
+    .find((candidate) => {
+      return existsSync(candidate) && !statSync(candidate).isDirectory();
+    });
+};
+
+const packageName = function packageName(specifier) {
+  const parts = specifier.split('/');
+
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+};
+
+/**
+ * The local files and installed packages that the tests load, following imports. Following them keeps edits to
+ * code only the app uses, and updates to packages only the app or other scripts use, from starting a full run.
+ */
+const importGraph = function importGraph(entries) {
+  const files = new Set();
+  const packages = new Set();
+  const queue = [...entries];
+
+  while (queue.length > 0) {
+    const file = queue.pop();
+
+    if (!files.has(file)) {
+      files.add(file);
+
+      for (const [, specifier] of readFileSync(file, 'utf8').matchAll(SPECIFIER)) {
+        const local = specifier.startsWith('.') || specifier.startsWith('@/') ? resolveLocal(file, specifier) : undefined;
+
+        // Installed packages count by version below, not by file.
+        if (local && !local.includes('node_modules')) {
+          queue.push(local);
+        } else if (!specifier.startsWith('.') && existsSync(join('node_modules', packageName(specifier), 'package.json'))) {
+          packages.add(packageName(specifier));
+        }
+      }
+    }
+  }
+
+  return { files: [...files], packages: [...packages] };
+};
+
 /** The inputs Stryker can't diff. Any change to these needs a full run. */
 export const fingerprintInputs = async function fingerprintInputs() {
-  const { mutate } = await strykerConfig();
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
-  const unmutated = mutate
-    .filter((pattern) => {
-      return pattern.startsWith('!');
-    })
-    .map((pattern) => {
-      return `:(glob)${pattern.slice(1)}`;
-    });
-  const files = trackedFiles([
+  const tests = trackedFiles([TEST_FILES]);
+  const diffed = new Set([...tests, ...(await mutateFiles())]);
+  // `prepare:deps` generates these on install, and the tested code imports them.
+  const generated = existsSync('src/generated')
+    ? readdirSync('src/generated').map((file) => {
+        return join('src/generated', file);
+      })
+    : [];
+  const graph = importGraph([...tests, ...generated]);
+  // Changes to how results are pruned apply from the next run and don't invalidate a saved result.
+  const imported = graph.files.filter((file) => {
+    return !diffed.has(file) && file !== SELF;
+  });
+  // Files the tests read at run time rather than import.
+  const read = trackedFiles([
     ':(glob)tsconfig*.json',
     'pnpm-workspace.yaml',
     'public/samples',
     'scripts',
-    // Changes to how results are pruned apply from the next run and don't invalidate a saved result.
-    ':(exclude)scripts/mutation-baseline.mjs',
+    `:(exclude)${SELF}`,
     'src/index.css',
     'stryker.config.mjs',
     'tests',
     ':(exclude,glob)tests/**/*.spec.ts',
     ':(exclude,glob)tests/**/*.test.ts',
     'vitest.config.ts',
-    ...unmutated,
   ]);
   const settings = {
     exports: manifest.exports,
@@ -246,7 +333,11 @@ export const fingerprintInputs = async function fingerprintInputs() {
     type: manifest.type,
   };
 
-  return { files, settings, versions: dependencyClosure([...Object.keys(manifest.dependencies ?? {}), ...TEST_TOOLS]) };
+  return {
+    files: [...new Set([...read, ...imported])].toSorted(),
+    settings,
+    versions: dependencyClosure([...graph.packages, ...TEST_TOOLS]),
+  };
 };
 
 export const fingerprint = async function fingerprint() {
@@ -279,10 +370,12 @@ const prune = function prune(reportFile, sourcesFile) {
     const total = Object.values(report.testFiles ?? {}).reduce((sum, { tests }) => {
       return sum + tests.length;
     }, 0);
-    const removed = pruneBaseline(report, readJson(sourcesFile));
+    const removed = pruneBaseline(report, readJson(sourcesFile), readSource, trackedFiles([TEST_FILES]));
 
     writeFileSync(reportFile, JSON.stringify(report));
-    console.log(`Marked ${removed} of ${total} saved tests as changed. Stryker re-tests every mutant they cover.`);
+    console.log(
+      `Marked ${removed.tests} of ${total} saved tests and ${removed.mutants} static mutants as changed. Stryker re-tests every mutant they cover, and those mutants.`
+    );
   } catch (error) {
     // Stryker stops on a file it can't read. Without one, it tests every mutant.
     rmSync(reportFile, { force: true, recursive: true });

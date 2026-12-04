@@ -62,7 +62,8 @@ jobs:
           if [ -f "$RESULT" ]; then echo "hash=$(sha256sum < "$RESULT")" >> "$GITHUB_OUTPUT"; fi
       - id: stryker
         run: pnpm run test:mutation --incremental
-      # Save only a result Stryker wrote, which a run that fails the threshold still does. A crash leaves the restored file.
+      # Save only a result Stryker wrote, which a run that fails the threshold still does. A partial result is safe:
+      # the mutants missing from it run next time.
       - id: result
         if: ${{ !cancelled() && (steps.stryker.outcome == 'success' || steps.stryker.outcome == 'failure') }}
         run: |

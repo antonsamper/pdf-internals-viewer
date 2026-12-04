@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { fingerprintInputs, mutateFiles, pruneBaseline } from '../scripts/mutation-baseline.mjs';
 
 type Location = { end: { column: number; line: number }; start: { column: number; line: number } };
-type Mutant = { coveredBy?: string[]; killedBy?: string[]; location: Location; static?: boolean };
+type Mutant = { coveredBy?: string[]; killedBy?: string[]; location: Location; static?: boolean; status?: string };
 type Report = {
   files: Record<string, { mutants: Mutant[]; source: string }>;
   testFiles: Record<string, { source?: string; tests: { id: string }[] }>;
@@ -79,6 +79,19 @@ const testIds = (saved: Report) => {
   });
 };
 
+const staticMutants = (): Mutant[] => {
+  return [
+    { location: lines(4, 4), static: true, status: 'Survived' },
+    { killedBy: ['3'], location: lines(4, 4), static: true, status: 'Killed' },
+  ];
+};
+
+const statuses = (saved: Report) => {
+  return saved.files['src/lib/b.ts'].mutants.map(({ status }) => {
+    return status;
+  });
+};
+
 const run = (args: string[]) => {
   return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
 };
@@ -89,47 +102,47 @@ describe('mutation baseline pruning', () => {
 
     saved.testFiles['tests/a.test.ts'].source = 'test\r\na';
 
-    expect(pruneBaseline(saved, sources, reader({ 'tests/a.test.ts': 'test\na' }))).toBe(0);
+    expect(pruneBaseline(saved, sources, reader({ 'tests/a.test.ts': 'test\na' })).tests).toBe(0);
     expect(testIds(saved)).toEqual(['1', '2', '3', '4']);
   });
 
   it('removes every test in a test file that changed', () => {
     const saved = report();
 
-    expect(pruneBaseline(saved, sources, reader({ 'tests/b.test.ts': 'test b, edited' }))).toBe(2);
+    expect(pruneBaseline(saved, sources, reader({ 'tests/b.test.ts': 'test b, edited' })).tests).toBe(2);
     expect(testIds(saved)).toEqual(['1', '2']);
   });
 
   it('removes the tests that covered or killed a mutant in a source file edited inside a function', () => {
     const saved = report();
 
-    expect(pruneBaseline(saved, sources, reader({ 'src/lib/b.ts': fn('return b + 1;') }))).toBe(2);
+    expect(pruneBaseline(saved, sources, reader({ 'src/lib/b.ts': fn('return b + 1;') })).tests).toBe(2);
     expect(testIds(saved)).toEqual(['1', '2']);
   });
 
   it('removes the tests that covered a deleted source file, or are in a test file saved without its source', () => {
     const deleted = report();
 
-    expect(pruneBaseline(deleted, sources, reader({ 'src/lib/a.ts': undefined }))).toBe(2);
+    expect(pruneBaseline(deleted, sources, reader({ 'src/lib/a.ts': undefined })).tests).toBe(2);
     expect(testIds(deleted)).toEqual(['3', '4']);
 
     const sourceless = report();
 
     delete sourceless.testFiles['tests/a.test.ts'].source;
 
-    expect(pruneBaseline(sourceless, sources, reader())).toBe(2);
+    expect(pruneBaseline(sourceless, sources, reader()).tests).toBe(2);
     expect(testIds(sourceless)).toEqual(['3', '4']);
   });
 
   it('removes every test when a source file changes outside its functions', () => {
     const constant = report();
 
-    expect(pruneBaseline(constant, sources, reader({ 'src/lib/b.ts': fn('return b;').replace('limit = 1', 'limit = 2') }))).toBe(4);
+    expect(pruneBaseline(constant, sources, reader({ 'src/lib/b.ts': fn('return b;').replace('limit = 1', 'limit = 2') })).tests).toBe(4);
     expect(testIds(constant)).toEqual([]);
 
     const signature = report();
 
-    expect(pruneBaseline(signature, sources, reader({ 'src/lib/b.ts': fn('return b;').replace('() =>', '(x) =>') }))).toBe(4);
+    expect(pruneBaseline(signature, sources, reader({ 'src/lib/b.ts': fn('return b;').replace('() =>', '(x) =>') })).tests).toBe(4);
   });
 
   it('removes every test when an edit sits inside a module-level mutant only', () => {
@@ -137,18 +150,42 @@ describe('mutation baseline pruning', () => {
 
     saved.files['src/lib/b.ts'].mutants = [{ location: lines(1, 3), static: true }];
 
-    expect(pruneBaseline(saved, sources, reader({ 'src/lib/b.ts': fn('return b + 1;') }))).toBe(4);
+    expect(pruneBaseline(saved, sources, reader({ 'src/lib/b.ts': fn('return b + 1;') })).tests).toBe(4);
   });
 
   it('removes every test when a source file without mutants changes', () => {
     const saved = report();
 
-    expect(pruneBaseline(saved, sources, reader({ 'src/lib/types.ts': 'types, edited' }))).toBe(4);
+    expect(pruneBaseline(saved, sources, reader({ 'src/lib/types.ts': 'types, edited' })).tests).toBe(4);
     expect(testIds(saved)).toEqual([]);
   });
 
+  it('removes static mutants that were not killed once anything changed, so they run again', () => {
+    const unchangedRun = report();
+
+    unchangedRun.files['src/lib/b.ts'].mutants.push(...staticMutants());
+
+    expect(pruneBaseline(unchangedRun, sources, reader(), ['tests/a.test.ts', 'tests/b.test.ts']).mutants).toBe(0);
+
+    const newTestFile = report();
+
+    newTestFile.files['src/lib/b.ts'].mutants.push(...staticMutants());
+
+    expect(pruneBaseline(newTestFile, sources, reader(), ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'])).toEqual({
+      mutants: 1,
+      tests: 0,
+    });
+    expect(statuses(newTestFile)).toEqual([undefined, undefined, 'Killed']);
+
+    const changedTest = report();
+
+    changedTest.files['src/lib/b.ts'].mutants.push(...staticMutants());
+
+    expect(pruneBaseline(changedTest, sources, reader({ 'tests/a.test.ts': 'test a, edited' })).mutants).toBe(1);
+  });
+
   it('removes every test when the source hashes were not saved', () => {
-    expect(pruneBaseline(report(), undefined, reader())).toBe(4);
+    expect(pruneBaseline(report(), undefined, reader()).tests).toBe(4);
   });
 });
 
@@ -183,10 +220,9 @@ describe.skipIf(process.env.STRYKER_MUTATOR_WORKER)('mutation baseline fingerpri
   it('covers the inputs Stryker cannot diff and leaves out the ones it can', async () => {
     const { files, versions } = await fingerprintInputs();
 
-    expect(files).toEqual(
-      expect.arrayContaining(['public/samples/minimal.pdf', 'scripts/fixtures/pdf-fixtures.mjs', 'src/index.css', 'src/lib/save-file.ts'])
-    );
+    expect(files).toEqual(expect.arrayContaining(['public/samples/minimal.pdf', 'scripts/fixtures/pdf-fixtures.mjs', 'src/index.css']));
     expect(files).not.toContain('scripts/mutation-baseline.mjs');
+    expect(files).not.toContain('src/lib/save-file.ts');
     expect(files).not.toContain('src/lib/pdf/inspector.ts');
     expect(files).not.toContain('tests/issues.test.ts');
     const names = versions.map((version: string) => {
