@@ -447,6 +447,20 @@ test('explains parsing failures and retains the reason after dismissing the bann
   await expect(explanation).toHaveCount(0);
 });
 
+test('says the inspection engine is unavailable when the parser worker cannot load', async ({ context, page }) => {
+  await context.route('**/*pdf.worker*', (route) => {
+    return route.fulfill({ body: '', status: 404 });
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+  const explanation = page.getByRole('region', { name: 'Why structure is unavailable' });
+
+  await expect(explanation.getByRole('heading', { name: 'PDF inspection engine unavailable' })).toBeVisible();
+  await expect(explanation).toContainText('does not establish a problem with your PDF');
+  await explanation.getByText('Technical details', { exact: true }).click();
+  await expect(explanation.locator('pre')).toHaveText('PDF parser worker failed.');
+});
+
 test('distinguishes confirmed encryption from an unknown parsing failure', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(encryptedPdf().bytes),
