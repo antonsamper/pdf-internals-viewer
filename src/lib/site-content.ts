@@ -122,8 +122,9 @@ export const structuredData = function structuredData(page: SitePage) {
 export const pageHead = function pageHead(page: SitePage) {
   const url = SITE_URL + page.path;
   const image = `${SITE_URL}/brand/pdf-internals-social.png`;
-  const imageAlt =
-    'PDF Internals logo, a detective inspecting the layers of a PDF, beside the tagline “Read-only PDF inspector that runs in your browser”';
+  const imageAlt = escapeHtml(
+    'PDF Internals logo, a detective inspecting the layers of a PDF, beside the text “Read-only PDF inspector that runs in your browser. Original bytes behind every object. Files stay on your device.”'
+  );
 
   return `<title>${escapeHtml(page.title)}</title>
 <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=8e7cb0ea" />
