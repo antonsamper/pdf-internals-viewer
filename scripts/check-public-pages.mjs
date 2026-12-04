@@ -65,12 +65,14 @@ assert.doesNotMatch(about, /Documents, bookmarks, and notes\s+stay in memory/)
 // The About page builds the contact address on click; keep it out of every shipped file so address harvesters can't read it.
 const contactAddress = ['hello', new URL(origin).hostname].join('@')
 
-for (const file of await readdir('dist', { recursive: true })) {
-  if (!/\.(html|js|mjs|css|json|xml|txt)$/.test(file)) {
+for (const entry of await readdir('dist', { recursive: true, withFileTypes: true })) {
+  if (!entry.isFile()) {
     continue
   }
 
-  assert.ok(!(await readFile(join('dist', file), 'utf8')).includes(contactAddress), `${file}: the contact address stays out of shipped files`)
+  const file = join(entry.parentPath, entry.name)
+
+  assert.ok(!(await readFile(file)).includes(contactAddress), `${file}: the contact address stays out of shipped files`)
 }
 
 console.log(`Verified ${urls.length} readable public pages, canonical metadata, structured data, internal links, sitemap and robots policy.`)
