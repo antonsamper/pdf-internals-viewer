@@ -33,8 +33,47 @@ const changedEntries = function changedEntries(entries, read) {
 };
 
 /**
- * Stryker only stores files that have mutants, and it records coverage per test, so it can't tell which tests
- * depend on a file without mutants or on module-level code, which runs when a test imports the file.
+ * The lines either side of the edits between two versions of a file, counting from 1 in the old version. Every
+ * change sits after line `after` and before line `before`.
+ */
+const editedRange = function editedRange(previous, current) {
+  const old = normalise(previous).split('\n');
+  const now = normalise(current).split('\n');
+  let prefix = 0;
+  let suffix = 0;
+
+  while (prefix < Math.min(old.length, now.length) && old[prefix] === now[prefix]) {
+    prefix += 1;
+  }
+
+  while (suffix < Math.min(old.length, now.length) - prefix && old.at(-1 - suffix) === now.at(-1 - suffix)) {
+    suffix += 1;
+  }
+
+  return { after: prefix, before: old.length - suffix + 1 };
+};
+
+/**
+ * A mutant that isn't static sits inside a function, and every test that runs that code covers it. An edit
+ * inside one such mutant therefore only reaches the tests that cover the file's mutants. An edit anywhere else,
+ * such as to module-level code, a constant, an import or a re-export, reaches every test that imports the file.
+ */
+const editStaysInFunctions = function editStaysInFunctions({ mutants, source }, current) {
+  // Deleting a file means editing the files that import it, and those edits are checked in turn.
+  if (current === undefined) {
+    return true;
+  }
+
+  const { after, before } = editedRange(source, current);
+
+  return mutants.some((mutant) => {
+    return !mutant.static && mutant.location.start.line <= after && mutant.location.end.line >= before;
+  });
+};
+
+/**
+ * Stryker only stores files that have mutants, and it records which tests run each mutant, so it can't tell
+ * which tests depend on a file without mutants or on code outside its functions.
  */
 const changesReachEveryTest = function changesReachEveryTest(report, read, sources) {
   if (!sources) {
@@ -42,13 +81,10 @@ const changesReachEveryTest = function changesReachEveryTest(report, read, sourc
   }
 
   return Object.entries(sources).some(([file, hash]) => {
-    if (sourceHash(read(file)) === hash) {
-      return false;
-    }
+    const current = read(file);
+    const entry = report.files?.[file];
 
-    return !report.files?.[file]?.mutants.every((mutant) => {
-      return !mutant.static;
-    });
+    return sourceHash(current) !== hash && !(entry && editStaysInFunctions(entry, current));
   });
 };
 
@@ -75,8 +111,8 @@ const staleTests = function staleTests(report, read) {
  *
  * Removes every test in a test file that changed, and every test that covered or killed a mutant in a mutated
  * file that changed. `sources` holds the hash of every file in Stryker's `mutate` scope when the result was
- * saved. When one changed that has no mutants or has module-level mutants, or `sources` is missing, every test
- * is removed. Returns the number of tests removed.
+ * saved. Every test is removed when `sources` is missing, or when a file without mutants changed, or a file
+ * changed outside its functions. Returns the number of tests removed.
  */
 export const pruneBaseline = function pruneBaseline(report, sources, read = readSource) {
   const everything = changesReachEveryTest(report, read, sources);

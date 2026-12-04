@@ -60,10 +60,11 @@ jobs:
         run: |
           node scripts/mutation-baseline.mjs prune "$RESULT" "$SOURCES"
           if [ -f "$RESULT" ]; then echo "hash=$(sha256sum < "$RESULT")" >> "$GITHUB_OUTPUT"; fi
-      - run: pnpm run test:mutation --incremental
+      - id: stryker
+        run: pnpm run test:mutation --incremental
       # Save only a result Stryker wrote, which a run that fails the threshold still does. A crash leaves the restored file.
       - id: result
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.stryker.outcome == 'success' || steps.stryker.outcome == 'failure') }}
         run: |
           if [ -f "$RESULT" ] && [ "$(sha256sum < "$RESULT")" != "$BEFORE" ]; then
             node scripts/mutation-baseline.mjs sources "$SOURCES"
