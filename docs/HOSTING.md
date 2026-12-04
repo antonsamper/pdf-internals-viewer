@@ -7,7 +7,11 @@ PDF Internals Viewer is a static site hosted on Cloudflare Pages at https://pdfi
 `pdfinternals.com` is registered at Namecheap, with its nameservers pointing at Cloudflare, so its DNS is managed in the same Cloudflare account as the Pages project. Two settings in the Cloudflare dashboard send every visitor to `https://pdfinternals.com`, keeping the path and query string:
 
 - `pdfinternals.com` and `www.pdfinternals.com` are both custom domains on the Pages project, and a Redirect Rule on the zone sends `www` to the root with a 301.
-- An account-level Bulk Redirect sends `pdf-internals-viewer.pages.dev` to `pdfinternals.com` with a 301. Pages has no setting that turns its `pages.dev` address off, and `_redirects` can only match paths, not hostnames.
+- An account-level Bulk Redirect sends `pdf-internals-viewer.pages.dev` to `pdfinternals.com` with a 301. Pages has no setting that turns its `pages.dev` address off, and `_redirects` can only match paths, not hostnames. The rule matches that exact host, with "Include subdomains" off, so a deployment's own `<hash>.pdf-internals-viewer.pages.dev` address still opens that deployment.
+
+Bookmarks, notes and the theme choice are kept in `localStorage`, which belongs to one origin, so anything saved on the `pages.dev` address before the redirect stays there and doesn't carry over.
+
+The zone's Browser Cache TTL is set to "Respect Existing Headers". Its default overrides the `max-age=0` that Pages sends for files without a content hash, such as `theme.js`, `favicon.png` and the sample PDFs, so browsers would keep an old copy for hours after a deploy.
 
 `SITE_URL` in `src/lib/site-content.ts` builds the canonical links, Open Graph URLs, structured data and sitemap from this domain. `public/robots.txt`, `scripts/check-public-pages.mjs` and the production check in `.github/workflows/ci.yml` repeat it, so change them together.
 
