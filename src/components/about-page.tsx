@@ -11,11 +11,7 @@ import { PROJECT_URL } from '@/components/site-links';
 import { PRIVACY_SUMMARY } from '@/lib/site-content';
 import { cn } from '@/lib/utils';
 
-// Stored shifted and decoded only on click, so the address can't be read from the HTML, the bundle or the source by eye or by
-// a harvester's pattern match. Anyone who runs the code still gets it.
-const ENCODED_CONTACT_ADDRESS = [
-  111, 108, 115, 115, 118, 71, 119, 107, 109, 112, 117, 123, 108, 121, 117, 104, 115, 122, 53, 106, 118, 116,
-];
+const CODES = [111, 108, 115, 115, 118, 71, 119, 107, 109, 112, 117, 123, 108, 121, 117, 104, 115, 122, 53, 106, 118, 116];
 
 const ContactEmail = function ContactEmail() {
   const [address, setAddress] = useState<string>();
@@ -33,7 +29,7 @@ const ContactEmail = function ContactEmail() {
     flushSync(() => {
       setAddress(
         String.fromCodePoint(
-          ...ENCODED_CONTACT_ADDRESS.map((code) => {
+          ...CODES.map((code) => {
             return code - 7;
           })
         )
