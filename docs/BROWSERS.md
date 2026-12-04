@@ -60,9 +60,9 @@ The Checks workflow in `.github/workflows/ci.yml` runs once for each pull reques
 
 The `Checks passed` job is the required status check for `main`. It fails if `secrets`, `changes`, `check` or any `browsers` entry fails or is cancelled, or if `check` or `browsers` skips when code changed. Add new required jobs to its `needs` list. `deploy` is not in it, because it runs only on `main` after those jobs pass.
 
-The `browsers` job in `.github/workflows/ci.yml` starts alongside the `check` job. It has two matrix entries per engine, each running half of the suite, and a failing entry does not cancel the others. Each entry:
+The `browsers` job in `.github/workflows/ci.yml` starts alongside the `check` job. It has two matrix entries per engine, each running half of the suite, and a failing entry does not cancel the others. Each entry runs in the official Playwright container image for Ubuntu 26.04 (`mcr.microsoft.com/playwright:v<version>-resolute`), which ships all three engines and the system packages they need, so the job downloads no browsers or Ubuntu packages. The `changes` job reads `<version>` from the `@playwright/test` entry in `pnpm-lock.yaml`, so the image follows every Playwright upgrade, and fails if the lockfile lists more than one version. An entry that runs longer than 20 minutes is cancelled. Each entry:
 
-1. installs dependencies and that engine with `pnpm exec playwright install --with-deps <engine>`;
+1. installs dependencies with `pnpm install --frozen-lockfile`;
 2. runs `pnpm run build`;
 3. runs its half of the suite for that engine with `--shard=<1 or 2>/2` and `PLAYWRIGHT_CLOUDFLARE=1`, against the built site in the local Pages runtime;
 4. on the first shard only, runs **Verify parser in native development workers**, a subset against the Vite development server:
