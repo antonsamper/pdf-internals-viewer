@@ -1,6 +1,7 @@
 import type { ParserRequest, ParserResponse, PdfDocumentInfo, StreamResult } from './types';
 
 import { DocumentReceiver } from './document-transfer';
+import { WORKER_FAILED } from './failure';
 import { OPERATION_TIMEOUT_MS } from './limits';
 
 /** One client per document. dispose() cancels parsing by terminating its worker. */
@@ -35,7 +36,7 @@ export class PdfWorkerClient {
     });
 
     this.worker.addEventListener('error', (event) => {
-      this.dispose(new Error(event.message || 'PDF parser worker failed.'));
+      this.dispose(new Error(event.message || WORKER_FAILED));
     });
   }
   private request(request: ParserRequest): Promise<ParserResponse> {
