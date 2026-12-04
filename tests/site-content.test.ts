@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import type { SitePage } from '../src/lib/site-content';
@@ -236,7 +236,7 @@ describe('pageHead', () => {
     expect(metaContent(head, 'og:url')).toBe('https://pdfinternals.com/privacy');
   });
 
-  it('shares the same title, description and logo on social cards', () => {
+  it('shares the same title, description and 2:1 image on social cards', () => {
     const page = sitePage('/guide')!;
     const head = pageHead(page);
 
@@ -244,10 +244,22 @@ describe('pageHead', () => {
     expect(metaContent(head, 'twitter:title')).toBe(page.title);
     expect(metaContent(head, 'og:description')).toBe(page.description);
     expect(metaContent(head, 'twitter:description')).toBe(page.description);
-    expect(metaContent(head, 'og:image')).toBe('https://pdfinternals.com/brand/pdf-internals-logo.png');
+    expect(metaContent(head, 'og:image')).toBe('https://pdfinternals.com/brand/pdf-internals-social.png');
+    expect(metaContent(head, 'og:image:width')).toBe('1280');
+    expect(metaContent(head, 'og:image:height')).toBe('640');
     expect(metaContent(head, 'twitter:image')).toBe(metaContent(head, 'og:image'));
+    expect(metaContent(head, 'og:image:alt')).toContain('Read-only PDF inspector that runs in your browser');
+    expect(metaContent(head, 'twitter:image:alt')).toBe(metaContent(head, 'og:image:alt'));
     expect(metaContent(head, 'og:site_name')).toBe('PDF Internals');
     expect(metaContent(head, 'twitter:card')).toBe('summary_large_image');
+  });
+
+  it('declares the social image at the size of the file it points to', () => {
+    const head = pageHead(sitePage('/')!);
+    const png = readFileSync(`public${new URL(metaContent(head, 'og:image')!).pathname}`);
+
+    expect(String(png.readUInt32BE(16))).toBe(metaContent(head, 'og:image:width'));
+    expect(String(png.readUInt32BE(20))).toBe(metaContent(head, 'og:image:height'));
   });
 
   it('marks guides and examples as articles and other pages as websites', () => {

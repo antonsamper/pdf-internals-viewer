@@ -121,7 +121,10 @@ export const structuredData = function structuredData(page: SitePage) {
 
 export const pageHead = function pageHead(page: SitePage) {
   const url = SITE_URL + page.path;
-  const image = `${SITE_URL}/brand/pdf-internals-logo.png`;
+  const image = `${SITE_URL}/brand/pdf-internals-social.png`;
+  const imageAlt = escapeHtml(
+    'PDF Internals logo, a detective inspecting the layers of a PDF, beside the text “Read-only PDF inspector that runs in your browser. Original bytes behind every object. Files stay on your device.”'
+  );
 
   return `<title>${escapeHtml(page.title)}</title>
 <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=8e7cb0ea" />
@@ -133,11 +136,14 @@ export const pageHead = function pageHead(page: SitePage) {
 <meta property="og:description" content="${escapeHtml(page.description)}" />
 <meta property="og:url" content="${url}" />
 <meta property="og:image" content="${image}" />
-<meta property="og:image:alt" content="PDF Internals — a detective exploring PDF structure" />
+<meta property="og:image:width" content="1280" />
+<meta property="og:image:height" content="640" />
+<meta property="og:image:alt" content="${imageAlt}" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${escapeHtml(page.title)}" />
 <meta name="twitter:description" content="${escapeHtml(page.description)}" />
 <meta name="twitter:image" content="${image}" />
+<meta name="twitter:image:alt" content="${imageAlt}" />
 <script type="application/ld+json" id="site-schema">${JSON.stringify(structuredData(page)).replaceAll('<', '\\u003c')}</script>`;
 };
 
