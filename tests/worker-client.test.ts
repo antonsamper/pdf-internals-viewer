@@ -6,6 +6,7 @@ import type { ParserRequest, ParserResponse } from '../src/lib/pdf/types';
 import { minimalPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfWorkerClient } from '../src/lib/pdf/client';
 import { DocumentTransfer } from '../src/lib/pdf/document-transfer';
+import { WORKER_FAILED, inspectionFailure } from '../src/lib/pdf/failure';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits';
 
@@ -30,6 +31,11 @@ class ControlledWorker {
   }
   terminate() {
     this.terminated = true;
+  }
+  fail(event: Partial<ErrorEvent>) {
+    for (const listener of this.listeners.error) {
+      listener(event as ErrorEvent);
+    }
   }
   respond(response: ParserResponse) {
     for (const listener of this.listeners.message) {
@@ -147,4 +153,80 @@ it('terminates the worker when an acknowledgement receives no response', async (
   await vi.advanceTimersByTimeAsync(OPERATION_TIMEOUT_MS);
   await rejected;
   expect(worker.terminated).toBe(true);
+});
+
+const ENGINE_UNAVAILABLE = 'PDF inspection engine unavailable';
+
+// Browsers fire a bare error event when a module worker fails to fetch, parse or link, and an
+// ErrorEvent with the exception's text when its top-level code throws. WebKit reports a missing
+// export as an ErrorEvent too.
+it.each([
+  ['a bare error event', {}, WORKER_FAILED],
+  ['an uncaught top-level error', { message: 'Uncaught Error: boom' }, 'Uncaught Error: boom'],
+  [
+    "WebKit's missing-export error",
+    { message: "SyntaxError: Importing binding name 'Boolean' is not found." },
+    "Importing binding name 'Boolean'",
+  ],
+])('reports %s from the worker as an unavailable engine', async (_, event, detail) => {
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const opening = client.open(new Uint8Array([1]), 'test.pdf');
+
+  ControlledWorker.instance.fail(event);
+  const message = await opening.then(
+    () => {
+      return '';
+    },
+    (error: Error) => {
+      return error.message;
+    }
+  );
+
+  expect(message).toContain(detail);
+  expect(inspectionFailure(message).title).toBe(ENGINE_UNAVAILABLE);
+  expect(ControlledWorker.instance.terminated).toBe(true);
+});
+
+it('reports a worker the browser refuses to construct as an unavailable engine', () => {
+  vi.stubGlobal(
+    'Worker',
+    vi.fn(function refuse() {
+      throw new DOMException("Failed to construct 'Worker': Script cannot be accessed from origin 'null'.", 'SecurityError');
+    })
+  );
+
+  let message = '';
+
+  try {
+    const client = new PdfWorkerClient();
+
+    client.dispose();
+  } catch (error) {
+    message = (error as Error).message;
+  }
+
+  expect(message).toContain("Failed to construct 'Worker'");
+  expect(inspectionFailure(message).title).toBe(ENGINE_UNAVAILABLE);
+});
+
+it('keeps a parser error that mentions a worker or module as a PDF error', async () => {
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const opening = client.open(new Uint8Array([1]), 'test.pdf');
+  const worker = ControlledWorker.instance;
+
+  worker.respond({ error: 'Page tree: Expected modules in /Kids.', requestId: worker.requests[0].requestId, type: 'error' });
+  const message = await opening.then(
+    () => {
+      return '';
+    },
+    (error: Error) => {
+      return error.message;
+    }
+  );
+
+  expect(message).toBe('Page tree: Expected modules in /Kids.');
+  expect(inspectionFailure(message).title).toBe('PDF structure could not be read');
+  client.dispose();
 });
