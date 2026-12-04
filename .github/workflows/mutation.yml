@@ -1,13 +1,19 @@
 name: Mutation testing
 on:
   schedule:
-    # Mondays 05:00 UTC. A full run takes too long to gate every pull request.
-    - cron: '0 5 * * 1'
+    # Daily 05:00 UTC. A run reuses the last saved result, and running daily keeps that result inside the cache's 7-day expiry.
+    - cron: '0 5 * * *'
   workflow_dispatch:
+    inputs:
+      full:
+        description: Test every mutant instead of reusing the last saved result
+        type: boolean
+        default: false
   # Changes to the mutation setup itself run it before they merge.
   pull_request:
     paths:
       - .github/workflows/mutation.yml
+      - scripts/mutation-baseline.mjs
       - stryker.config.mjs
       - vitest.config.ts
 permissions:
@@ -19,6 +25,9 @@ concurrency:
 jobs:
   stryker:
     runs-on: ubuntu-latest
+    env:
+      RESULT: reports/stryker-incremental.json
+      SOURCES: reports/stryker-incremental-sources.json
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +42,44 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run test:mutation
+      # A change to an input Stryker can't diff changes the fingerprint, so no saved result matches and every mutant runs.
+      # The month in the key also starts each month with a full run, so flaky kills and timeouts aren't reused for ever.
+      - id: baseline
+        run: |
+          fingerprint=$(node scripts/mutation-baseline.mjs fingerprint)
+          echo "key=stryker-incremental-$fingerprint-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.full }}
+        with:
+          path: |
+            ${{ env.RESULT }}
+            ${{ env.SOURCES }}
+          key: ${{ steps.baseline.outputs.key }}-${{ github.run_id }}
+          restore-keys: ${{ steps.baseline.outputs.key }}-
+      - id: prune
+        run: |
+          node scripts/mutation-baseline.mjs prune "$RESULT" "$SOURCES"
+          if [ -f "$RESULT" ]; then echo "hash=$(sha256sum < "$RESULT")" >> "$GITHUB_OUTPUT"; fi
+      - id: stryker
+        run: pnpm run test:mutation --incremental
+      # Save only a result Stryker wrote, which a run that fails the threshold still does. A partial result is safe:
+      # the mutants missing from it run next time.
+      - id: result
+        if: ${{ !cancelled() && (steps.stryker.outcome == 'success' || steps.stryker.outcome == 'failure') }}
+        run: |
+          if [ -f "$RESULT" ] && [ "$(sha256sum < "$RESULT")" != "$BEFORE" ]; then
+            node scripts/mutation-baseline.mjs sources "$SOURCES"
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          BEFORE: ${{ steps.prune.outputs.hash }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.result.outputs.save == 'true' }}
+        with:
+          path: |
+            ${{ env.RESULT }}
+            ${{ env.SOURCES }}
+          key: ${{ steps.baseline.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
