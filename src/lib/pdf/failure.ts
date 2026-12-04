@@ -1,3 +1,6 @@
+/** The client's message when its parser worker fails without a message of its own. */
+export const WORKER_FAILED = 'PDF parser worker failed.';
+
 export const inspectionFailure = function inspectionFailure(message?: string): {
   title: string;
   explanation: string;
