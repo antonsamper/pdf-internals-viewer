@@ -1,8 +1,32 @@
+/** The client's message when its parser worker fails without a message of its own. */
+export const WORKER_FAILED = 'PDF parser worker failed.';
+
+/**
+ * The client's message when its parser worker fails, followed by the browser's detail if there is one.
+ * Only the client builds it, so it never matches an error the parser reports about the PDF.
+ */
+export const workerFailure = function workerFailure(detail?: string): string {
+  return detail ? `${WORKER_FAILED} ${detail}` : WORKER_FAILED;
+};
+
+const isWorkerFailure = function isWorkerFailure(message: string): boolean {
+  return message === WORKER_FAILED || message.startsWith(`${WORKER_FAILED} `);
+};
+
 export const inspectionFailure = function inspectionFailure(message?: string): {
   title: string;
   explanation: string;
   suggestion: string;
 } {
+  if (message && isWorkerFailure(message)) {
+    return {
+      explanation:
+        'The background inspection engine could not start or stopped unexpectedly. This does not establish a problem with your PDF.',
+      suggestion: 'Reload the app and reopen the file. If this persists with the bundled samples too, report the technical details below.',
+      title: 'PDF inspection engine unavailable',
+    };
+  }
+
   if (message?.includes('exceeded 15 seconds')) {
     return {
       explanation: 'Reading the document exceeded the 15-second processing limit.',
@@ -16,15 +40,6 @@ export const inspectionFailure = function inspectionFailure(message?: string): {
       explanation: 'This document exceeds a processing or memory limit in the viewer.',
       suggestion: 'Try a smaller document. The technical details below identify the limit.',
       title: 'Inspection limit reached',
-    };
-  }
-
-  if (message && /worker|module|export named/i.test(message)) {
-    return {
-      explanation:
-        'The background inspection engine could not start or stopped unexpectedly. This does not establish a problem with your PDF.',
-      suggestion: 'Reload the app and reopen the file. If this persists with the bundled samples too, report the technical details below.',
-      title: 'PDF inspection engine unavailable',
     };
   }
 

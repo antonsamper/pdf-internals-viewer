@@ -38,7 +38,7 @@ export const referencePaths = function referencePaths(object: PdfObjectRecord) {
           break;
         }
 
-        walk(entry.value, [...path, `/${entry.key.replace(/^\//, '')}`], depth + 1);
+        walk(entry.value, [...path, `/${entry.key}`], depth + 1);
       }
     }
   };
@@ -79,8 +79,8 @@ export const objectRelationships = function objectRelationships(object: PdfObjec
       }
     }
 
-    if (incoming.length >= 200) {
-      incomplete = true;
+    // A full list is only incomplete once a further path turns up, so keep walking until one does.
+    if (incomplete && incoming.length >= 200) {
       break;
     }
   }
@@ -160,7 +160,9 @@ const streamSummary = function streamSummary(object: PdfObjectRecord, pages: str
     return 'A stream object: a dictionary of properties followed by data bytes. Raw stream shows stored bytes; Decoded reverses supported encodings. Its role depends on the references and dictionary below.';
   }
 
-  const unique = [...new Set(contentPages)];
+  const unique = [...new Set(contentPages)].toSorted((a, b) => {
+    return a - b;
+  });
 
   return `A content stream referenced by ${unique
     .slice(0, 5)

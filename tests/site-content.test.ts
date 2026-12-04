@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import type { SitePage } from '../src/lib/site-content';
@@ -96,35 +96,35 @@ describe('public page structured data', () => {
   it('describes the site, its author, the app and its source code', () => {
     expect(graph('/').slice(0, 4)).toEqual([
       {
-        '@id': 'https://pdf-internals-viewer.pages.dev/#website',
+        '@id': 'https://pdfinternals.com/#website',
         '@type': 'WebSite',
         name: 'PDF Internals',
-        url: 'https://pdf-internals-viewer.pages.dev/',
+        url: 'https://pdfinternals.com/',
       },
       {
-        '@id': 'https://pdf-internals-viewer.pages.dev/#author',
+        '@id': 'https://pdfinternals.com/#author',
         '@type': 'Person',
         name: 'Anton Samper',
         url: 'https://github.com/antonsamper',
       },
       {
-        '@id': 'https://pdf-internals-viewer.pages.dev/#application',
+        '@id': 'https://pdfinternals.com/#application',
         '@type': 'WebApplication',
         applicationCategory: 'DeveloperApplication',
-        author: { '@id': 'https://pdf-internals-viewer.pages.dev/#author' },
+        author: { '@id': 'https://pdfinternals.com/#author' },
         description: sitePage('/')!.description,
         isAccessibleForFree: true,
         name: 'PDF Internals',
         operatingSystem: 'Web browser',
-        url: 'https://pdf-internals-viewer.pages.dev/',
+        url: 'https://pdfinternals.com/',
       },
       {
-        '@id': 'https://pdf-internals-viewer.pages.dev/#source',
+        '@id': 'https://pdfinternals.com/#source',
         '@type': 'SoftwareSourceCode',
         codeRepository: 'https://github.com/antonsamper/pdf-internals-viewer',
         license: 'https://github.com/antonsamper/pdf-internals-viewer/blob/main/LICENSE',
         name: 'PDF Internals source code',
-        targetProduct: { '@id': 'https://pdf-internals-viewer.pages.dev/#application' },
+        targetProduct: { '@id': 'https://pdfinternals.com/#application' },
       },
     ]);
   });
@@ -232,11 +232,11 @@ describe('pageHead', () => {
 
     expect(head).toContain('<title>Privacy and Browser Storage · PDF Internals</title>');
     expect(metaContent(head, 'description')).toBe(sitePage('/privacy')!.description);
-    expect(head).toContain('<link rel="canonical" href="https://pdf-internals-viewer.pages.dev/privacy" />');
-    expect(metaContent(head, 'og:url')).toBe('https://pdf-internals-viewer.pages.dev/privacy');
+    expect(head).toContain('<link rel="canonical" href="https://pdfinternals.com/privacy" />');
+    expect(metaContent(head, 'og:url')).toBe('https://pdfinternals.com/privacy');
   });
 
-  it('shares the same title, description and logo on social cards', () => {
+  it('shares the same title, description and 2:1 image on social cards', () => {
     const page = sitePage('/guide')!;
     const head = pageHead(page);
 
@@ -244,10 +244,22 @@ describe('pageHead', () => {
     expect(metaContent(head, 'twitter:title')).toBe(page.title);
     expect(metaContent(head, 'og:description')).toBe(page.description);
     expect(metaContent(head, 'twitter:description')).toBe(page.description);
-    expect(metaContent(head, 'og:image')).toBe('https://pdf-internals-viewer.pages.dev/brand/pdf-internals-logo.png');
+    expect(metaContent(head, 'og:image')).toBe('https://pdfinternals.com/brand/pdf-internals-social.png');
+    expect(metaContent(head, 'og:image:width')).toBe('1280');
+    expect(metaContent(head, 'og:image:height')).toBe('640');
     expect(metaContent(head, 'twitter:image')).toBe(metaContent(head, 'og:image'));
+    expect(metaContent(head, 'og:image:alt')).toContain('Read-only PDF inspector that runs in your browser');
+    expect(metaContent(head, 'twitter:image:alt')).toBe(metaContent(head, 'og:image:alt'));
     expect(metaContent(head, 'og:site_name')).toBe('PDF Internals');
     expect(metaContent(head, 'twitter:card')).toBe('summary_large_image');
+  });
+
+  it('declares the social image at the size of the file it points to', () => {
+    const head = pageHead(sitePage('/')!);
+    const png = readFileSync(`public${new URL(metaContent(head, 'og:image')!).pathname}`);
+
+    expect(String(png.readUInt32BE(16))).toBe(metaContent(head, 'og:image:width'));
+    expect(String(png.readUInt32BE(20))).toBe(metaContent(head, 'og:image:height'));
   });
 
   it('marks guides and examples as articles and other pages as websites', () => {

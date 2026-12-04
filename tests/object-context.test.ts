@@ -242,6 +242,25 @@ describe('reference paths', () => {
     expect(referencePaths(objects.get('1 0')!).links.at(-1)?.path).toEqual(['/A/B']);
   });
 
+  it('keeps a decoded leading slash apart from an ordinary key', async () => {
+    const { objects } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /#2FA 3 0 R /A 3 0 R >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [3, '<< /X 1 >>'],
+      ]).bytes
+    );
+    const paths = referencePaths(objects.get('1 0')!)
+      .links.filter((link) => {
+        return link.targetId === '3 0';
+      })
+      .map((link) => {
+        return link.path;
+      });
+
+    expect(paths).toEqual([['//A'], ['/A']]);
+  });
+
   it('walks 32 nested levels and stops below that', () => {
     const atLimit = referencePaths(record('1 0', nestInDictionaries(reference('2 0'), 32)));
     const pastLimit = referencePaths(record('1 0', nestInDictionaries(reference('2 0'), 33)));
@@ -354,6 +373,45 @@ describe('object relationships', () => {
     expect(relationships.incoming).toHaveLength(200);
     expect(relationships.incoming.at(-1)).toEqual({ path: ['[49]'], sourceId: '2 0', targetId: '9 0' });
   });
+
+  it('lists exactly 200 incoming paths as complete', () => {
+    const ids = Array.from({ length: 200 }, (_, i) => {
+      return `${i + 1} 0`;
+    });
+    const target = record('999 0', dict([]), ids);
+    const sources = ids.map((id) => {
+      return record(id, dict([['A', reference('999 0')]]));
+    });
+    const fromEachObject = objectRelationships(target, byId(target, ...sources));
+    const paths = Array.from({ length: 200 }, () => {
+      return reference('9 0');
+    });
+    const single = record('9 0', dict([]), ['1 0']);
+    const fromOneObject = objectRelationships(single, byId(single, record('1 0', list(paths))));
+
+    expect(fromEachObject.incomplete).toBe(false);
+    expect(fromEachObject.incoming).toHaveLength(200);
+    expect(fromOneObject.incomplete).toBe(false);
+    expect(fromOneObject.incoming).toHaveLength(200);
+  });
+
+  it('marks a 201st incoming path as incomplete, even from a later object', () => {
+    const paths = Array.from({ length: 200 }, () => {
+      return reference('9 0');
+    });
+    const target = record('9 0', dict([]), ['1 0', '2 0', '3 0']);
+    const full = record('1 0', list(paths));
+    const unrelated = record('2 0', dict([['A', reference('8 0')]]));
+    const extra = record('3 0', dict([['A', reference('9 0')]]));
+    const dropped = objectRelationships(target, byId(target, full, unrelated, extra));
+    const onlyUnrelated = objectRelationships(record('9 0', dict([]), ['1 0', '2 0']), byId(target, full, unrelated));
+
+    expect(dropped.incomplete).toBe(true);
+    expect(dropped.incoming).toHaveLength(200);
+    expect(dropped.incoming.at(-1)).toEqual({ path: ['[199]'], sourceId: '1 0', targetId: '9 0' });
+    expect(onlyUnrelated.incomplete).toBe(false);
+    expect(onlyUnrelated.incoming).toHaveLength(200);
+  });
 });
 
 describe('object names', () => {
@@ -420,6 +478,20 @@ describe('object summaries', () => {
       /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5\. Its decoded bytes/
     );
     expect(await summaryOf(sharedContentPdf(7, '3 0 R'), '3 0')).toMatch(
+      /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5 and 2 more pages\. /
+    );
+  });
+
+  it('lists the pages that use a content stream in page order', async () => {
+    const [catalog, , ...kids] = pageTree(7, '<< /Type /Page /Parent 2 0 R /Contents 3 0 R >>');
+    const reversedKids = classicPdf([
+      catalog,
+      [2, '<< /Type /Pages /Kids [16 0 R 15 0 R 14 0 R 13 0 R 12 0 R 11 0 R 10 0 R] /Count 7 >>'],
+      ...kids,
+      [3, contentStream],
+    ]).bytes;
+
+    expect(await summaryOf(reversedKids, '3 0')).toMatch(
       /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5 and 2 more pages\. /
     );
   });

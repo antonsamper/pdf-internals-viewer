@@ -1,11 +1,12 @@
 import type { ParserRequest, ParserResponse, PdfDocumentInfo, StreamResult } from './types';
 
 import { DocumentReceiver } from './document-transfer';
+import { workerFailure } from './failure';
 import { OPERATION_TIMEOUT_MS } from './limits';
 
 /** One client per document. dispose() cancels parsing by terminating its worker. */
 export class PdfWorkerClient {
-  private worker = new Worker(new URL('../../workers/pdf.worker.ts', import.meta.url), { type: 'module' });
+  private worker: Worker;
   private requestId = 0;
   private disposed = false;
   private pending = new Map<
@@ -17,6 +18,12 @@ export class PdfWorkerClient {
     }
   >();
   constructor() {
+    try {
+      this.worker = new Worker(new URL('../../workers/pdf.worker.ts', import.meta.url), { type: 'module' });
+    } catch (error) {
+      throw new Error(workerFailure(error instanceof Error ? error.message : String(error)), { cause: error });
+    }
+
     this.worker.addEventListener('message', (event: MessageEvent<ParserResponse>) => {
       const response = event.data;
       const pending = this.pending.get(response.requestId);
@@ -35,7 +42,8 @@ export class PdfWorkerClient {
     });
 
     this.worker.addEventListener('error', (event) => {
-      this.dispose(new Error(event.message || 'PDF parser worker failed.'));
+      // Any error event means the worker itself failed: the parser posts the errors it catches.
+      this.dispose(new Error(workerFailure(event.message)));
     });
   }
   private request(request: ParserRequest): Promise<ParserResponse> {

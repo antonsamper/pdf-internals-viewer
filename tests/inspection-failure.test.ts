@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { inspectionFailure } from '../src/lib/pdf/failure';
+import { WORKER_FAILED, inspectionFailure, workerFailure } from '../src/lib/pdf/failure';
 
 describe('inspection failure hints', () => {
   it('explains timeouts and gives the actual processing limit', () => {
@@ -16,11 +16,12 @@ describe('inspection failure hints', () => {
     expect(inspectionFailure('Decoded stream exceeds the 32 MiB inspection limit.').title).toBe('Inspection limit reached');
   });
 
-  it('does not blame the PDF for a failed worker or module import', () => {
+  it('does not blame the PDF when the parser worker fails', () => {
     for (const message of [
-      'PDF parser worker failed.',
-      'Failed to fetch dynamically imported module',
-      "Module does not provide an export named 'Boolean'",
+      WORKER_FAILED,
+      workerFailure('Uncaught Error: boom'),
+      workerFailure("SyntaxError: Importing binding name 'Boolean' is not found."),
+      workerFailure("Failed to construct 'Worker': Script cannot be accessed from origin 'null'."),
     ]) {
       const result = inspectionFailure(message);
 
@@ -28,6 +29,23 @@ describe('inspection failure hints', () => {
       expect(result.explanation).toContain('does not establish a problem with your PDF');
       expect(result.suggestion).toContain('Reload');
     }
+  });
+
+  it('reads parser errors that mention a worker or module as PDF errors', () => {
+    for (const message of [
+      'Page tree: Expected modules in /Kids.',
+      'Worker dictionary has no /Type.',
+      'Object 5 0: Expected a dictionary after the modules.',
+      "Object 3 0: Unknown export named 'Boolean'.",
+      'Failed to fetch dynamically imported module',
+      'The PDF parser worker failed.',
+      'PDF parser worker failed',
+    ]) {
+      expect(inspectionFailure(message).title).toBe('PDF structure could not be read');
+    }
+
+    expect(inspectionFailure('Unsupported security handler module').title).toBe('Encryption could not be opened');
+    expect(inspectionFailure('Object walk in the workers subtree exceeds its budget.').title).toBe('Inspection limit reached');
   });
 
   it('only reports an encryption limitation when the parser reported one', () => {

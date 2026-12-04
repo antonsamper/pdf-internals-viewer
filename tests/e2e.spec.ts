@@ -447,6 +447,20 @@ test('explains parsing failures and retains the reason after dismissing the bann
   await expect(explanation).toHaveCount(0);
 });
 
+test('says the inspection engine is unavailable when the parser worker cannot load', async ({ context, page }) => {
+  await context.route('**/*pdf.worker*', (route) => {
+    return route.fulfill({ body: '', status: 404 });
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+  const explanation = page.getByRole('region', { name: 'Why structure is unavailable' });
+
+  await expect(explanation.getByRole('heading', { name: 'PDF inspection engine unavailable' })).toBeVisible();
+  await expect(explanation).toContainText('does not establish a problem with your PDF');
+  await explanation.getByText('Technical details', { exact: true }).click();
+  await expect(explanation.locator('pre')).toHaveText('PDF parser worker failed.');
+});
+
 test('distinguishes confirmed encryption from an unknown parsing failure', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(encryptedPdf().bytes),
@@ -1659,6 +1673,57 @@ test('keeps the explorer object list visible on a short mobile screen', async ({
   await expect(explorer.getByRole('region', { name: 'Bookmarks' })).toBeInViewport();
 });
 
+test('draws the explorer object rows in view after returning from the inspector on mobile', async ({ page }) => {
+  await page.setViewportSize({ height: 664, width: 390 });
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    ...Array.from({ length: 300 }, (_, index): [number, string] => {
+      return [index + 3, `<< /Marker (object ${index + 3}) >>`];
+    }),
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'many-objects.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('302 objects indexed');
+  const panes = page.getByRole('navigation', { exact: true, name: 'Workspace pane' });
+  const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+  const list = explorer.locator('[data-object-list]');
+
+  await panes.getByRole('button', { exact: true, name: 'Explorer' }).click();
+  await explorer.getByRole('button', { name: /All objects/ }).click();
+
+  await list.evaluate((element) => {
+    element.scrollTop = 8000;
+  });
+
+  await explorer.getByRole('button', { name: /^193 0/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /193 0\s+obj/ })).toBeVisible();
+  await panes.getByRole('button', { exact: true, name: 'Explorer' }).click();
+  // Checks the rows against the list's own box: rows outside it are still visible to Playwright, and
+  // scrolling one into view would redraw the list and hide the bug.
+  await expect
+    .poll(() => {
+      return list.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+
+        return Array.from(element.querySelectorAll('button'))
+          .filter((row) => {
+            const rowBox = row.getBoundingClientRect();
+
+            return rowBox.bottom > box.top && rowBox.top < box.bottom;
+          })
+          .map((row) => {
+            return row.querySelector('code')?.textContent;
+          });
+      });
+    })
+    .toContain('193 0');
+});
+
 test('links to the static limitations page without a modal and retains the document', async ({ page }) => {
   await expect(page.getByText('Early preview', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /View limitations/ })).toHaveCount(0);
@@ -2403,7 +2468,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
 
     expect(response?.status()).toBe(200);
     await expect(reader.getByRole('heading', { level: 1 })).toHaveText(heading!);
-    await expect(reader.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://pdf-internals-viewer.pages.dev${path}`);
+    await expect(reader.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://pdfinternals.com${path}`);
     await expect(reader.locator('main')).toContainText(
       path === '/privacy'
         ? 'Notes created while inspecting an encrypted PDF remain readable'
@@ -2499,7 +2564,7 @@ test('keeps document state and route metadata across public content navigation',
   await page.getByRole('link', { exact: true, name: 'User guide' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Start with a sample/);
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdf-internals-viewer.pages.dev/guide');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdfinternals.com/guide');
   await page
     .getByRole('link', {
       name: 'Understand objects and references such as 3 0 R',
@@ -2510,7 +2575,7 @@ test('keeps document state and route metadata across public content navigation',
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /An open-source, read-only PDF inspector/);
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdf-internals-viewer.pages.dev/');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdfinternals.com/');
 });
 
 test('opens only bundled samples from tutorial links and reports no hydration errors', async ({ page }) => {
@@ -2964,10 +3029,7 @@ test('preserves a PDF selection through the new overview pages and history', asy
   await navigation.getByRole('link', { exact: true, name: 'Who it’s for' }).click();
   await expect(page).toHaveURL(/\/who-its-for$/);
   await navigation.getByRole('link', { exact: true, name: 'Inspector vs viewer' }).click();
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
-    'href',
-    'https://pdf-internals-viewer.pages.dev/pdf-inspector-vs-viewer'
-  );
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdfinternals.com/pdf-inspector-vs-viewer');
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Who is PDF Internals for?');
   await page.goForward();

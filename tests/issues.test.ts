@@ -8,12 +8,41 @@ import { classicPdf, minimalPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { diagnosticIssue, documentIssues, issueSummary } from '../src/lib/pdf/issues';
 import { MAX_DANGLING_WARNINGS, MAX_DOCUMENT_DANGLING_WARNINGS } from '../src/lib/pdf/limits';
+import { omittedWarning } from '../src/lib/pdf/value-tree';
 
 describe('PDF diagnostics', () => {
   it('reports a clean parse without claiming validation', async () => {
     const document = await new PdfInspector().open(minimalPdf().bytes);
 
     expect(issueSummary(documentIssues(document))).toBe('No issues detected by these checks.');
+  });
+
+  it('keeps parser warnings that quote a PDF name containing a limit word apart from inspection limits', async () => {
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Limit >>'],
+      [4, '<< /Budget >>'],
+      [5, '<< /Unsupported >>'],
+    ]);
+    const issues = documentIssues(await new PdfInspector().open(fixture.bytes));
+
+    expect(
+      issues.map((item) => {
+        return [item.objectId, item.severity, item.evidence];
+      })
+    ).toEqual(
+      expect.arrayContaining([
+        ['3 0', 'warning', 'Missing value for key Limit'],
+        ['4 0', 'warning', 'Missing value for key Budget'],
+        ['5 0', 'warning', 'Missing value for key Unsupported'],
+      ])
+    );
+    expect(
+      issues.filter((item) => {
+        return item.severity === 'limitation';
+      })
+    ).toEqual([]);
   });
 
   it('retains recovery evidence', async () => {
@@ -147,10 +176,22 @@ describe('diagnostic classification', () => {
       'Inspection limited',
       LIMITED,
     ],
-    // No message of the viewer's own uses these words, but parser and engine errors reach the list unchanged.
-    ['Object walk exceeded its budget.', 'limitation', 'Inspection limited', LIMITED],
+    // No message of the viewer's own uses this form, but parser and engine errors reach the list unchanged.
     ['Password required.', 'limitation', 'Inspection limited', LIMITED],
-    ['The parser module failed to load.', 'limitation', 'Inspection limited', LIMITED],
+    // The viewer's and the parser's own limit messages, which may quote a name after their fixed wording.
+    ['Decoded inspection does not support /Limit. Raw stream bytes remain available.', 'limitation', 'Inspection limited', LIMITED],
+    ['Object 9 0: Unsupported inspection stream filter: /LZWDecode', 'limitation', 'Inspection limited', LIMITED],
+    ['Object 9 0: Decoded stream exceeds the 32 MiB inspection limit', 'limitation', 'Inspection limited', LIMITED],
+    ['Object 9 0: Document reached the 128 MiB total decoded-data limit', 'limitation', 'Inspection limited', LIMITED],
+    [omittedWarning(11, 'this object'), 'limitation', 'Inspection limited', LIMITED],
+    [
+      'Properties are too large to transfer from the parser. This passes an inspection limit; Source still shows the object.',
+      'limitation',
+      'Inspection limited',
+      LIMITED,
+    ],
+    ['Encryption error: Unsupported security handler: Limit', 'limitation', 'Inspection limited', LIMITED],
+    ['Encryption error: Unsupported encryption version: 7', 'limitation', 'Inspection limited', LIMITED],
     [
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
       'warning',
@@ -177,6 +218,28 @@ describe('diagnostic classification', () => {
       'Page tree could not be read',
       'The page list may be incomplete. Inspect the page-tree objects to investigate.',
     ],
+    // Parser errors that mention a worker or module keep the class their form gives them.
+    [
+      'Page tree: Expected modules in /Kids.',
+      'warning',
+      'Page tree could not be read',
+      'The page list may be incomplete. Inspect the page-tree objects to investigate.',
+    ],
+    [
+      'Object 4 0: Cross-reference target has a different object identity in WORKERS.',
+      'error',
+      'Invalid cross-reference target',
+      INVALID_TARGET,
+    ],
+    ['Object 7 0: Module container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
+    // Parser errors that quote a name containing a limit word keep the class their form gives them.
+    [
+      'Page tree: /Limit is not an array.',
+      'warning',
+      'Page tree could not be read',
+      'The page list may be incomplete. Inspect the page-tree objects to investigate.',
+    ],
+    ['Object 7 0: Budget container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
     ['Object 7 0 could not be resolved.', 'warning', 'Object unavailable', UNAVAILABLE],
     ['Object 7 0: Compressed object container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
     [
@@ -198,10 +261,24 @@ describe('diagnostic classification', () => {
 
   it.each([
     'Missing delimiter after the dictionary.',
+    'Object walk exceeded its budget.',
     'The budgeted walk ended early.',
     'A password is optional here.',
     'Page tree walk hit a cycle.',
     'Object 2 0: Page tree: /Kids is not an array.',
+    'The parser module failed to load.',
+    'Object 5 0: Expected a dictionary after the modules.',
+    'Unknown /Workers entry.',
+    'PDF parser worker failed',
+    'The PDF parser worker failed.',
+    'Missing value for key Limit',
+    'Object parse warning at offset 203: Missing value for key Budget',
+    'Failed to parse object 4 0: Missing value for key UNSUPPORTED',
+    'Unexpected keyword: limit',
+    'Unknown filter: Limit',
+    'Unknown /Limit entry.',
+    'Unknown /Budget entry.',
+    'Unknown /UnsupportedFeature entry.',
   ])('keeps %j as a parser warning', (evidence) => {
     expect(diagnosticIssue(evidence)).toEqual(expect.objectContaining({ severity: 'warning', title: 'Parser warning' }));
   });
@@ -264,6 +341,28 @@ describe('document issue list', () => {
       ['1 0', 'warning', 'Unresolved object reference'],
       ['2 0', 'limitation', 'Inspection limited'],
       ['2 0', 'warning', 'Unresolved object reference'],
+    ]);
+  });
+
+  it('keeps parser warnings that mention a worker or module apart from inspection limits', () => {
+    const issues = documentIssues(
+      documentWith(
+        ['Page tree: Expected modules in /Kids.', 'Object 4 0: Cross-reference target has a different object identity in workers.'],
+        {
+          '4 0': ['Worker dictionary has no /Type.', 'PDF parser worker failed.'],
+        }
+      )
+    );
+
+    expect(
+      issues.map((item) => {
+        return [item.objectId, item.severity, item.title];
+      })
+    ).toEqual([
+      [undefined, 'warning', 'Page tree could not be read'],
+      ['4 0', 'error', 'Invalid cross-reference target'],
+      ['4 0', 'warning', 'Parser warning'],
+      ['4 0', 'limitation', 'Inspection limited'],
     ]);
   });
 

@@ -2,7 +2,7 @@
 
 Explore PDF objects, references and streams alongside their original bytes, with an optional page preview. Inspection is read-only and runs locally in your browser.
 
-**[Open the app](https://pdf-internals-viewer.pages.dev)** · [User guide](https://pdf-internals-viewer.pages.dev/guide) · [Examples](https://pdf-internals-viewer.pages.dev/examples) · [Limitations](https://pdf-internals-viewer.pages.dev/limitations)
+**[Open the app](https://pdfinternals.com)** · [User guide](https://pdfinternals.com/guide) · [Examples](https://pdfinternals.com/examples) · [Limitations](https://pdfinternals.com/limitations)
 
 Questions and ideas: [Discussions](https://github.com/antonsamper/pdf-internals-viewer/discussions). Bugs: [issues](https://github.com/antonsamper/pdf-internals-viewer/issues).
 
