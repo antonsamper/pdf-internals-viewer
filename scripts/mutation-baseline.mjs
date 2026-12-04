@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The packages that run the tests. Other dev tools, such as linters, can't change a result.
@@ -33,8 +33,8 @@ const changedEntries = function changedEntries(entries, read) {
 };
 
 /**
- * The lines either side of the edits between two versions of a file, counting from 1 in the old version. Every
- * change sits after line `after` and before line `before`.
+ * The lines either side of the edits between two versions of a file, counting from 1 in the old version, and the
+ * removed and added lines. Every change sits after line `after` and before line `before`.
  */
 const editedRange = function editedRange(previous, current) {
   const old = normalise(previous).split('\n');
@@ -50,7 +50,11 @@ const editedRange = function editedRange(previous, current) {
     suffix += 1;
   }
 
-  return { after: prefix, before: old.length - suffix + 1 };
+  return {
+    after: prefix,
+    before: old.length - suffix + 1,
+    lines: [...old.slice(prefix, old.length - suffix), ...now.slice(prefix, now.length - suffix)],
+  };
 };
 
 /**
@@ -64,7 +68,17 @@ const editStaysInFunctions = function editStaysInFunctions({ mutants, source }, 
     return true;
   }
 
-  const { after, before } = editedRange(source, current);
+  const { after, before, lines } = editedRange(source, current);
+
+  // Oxfmt indents everything inside a function, so an unindented line is module-level code, even when the edit
+  // also starts and ends inside one, as when a function is split in two around a new top-level statement.
+  if (
+    lines.some((line) => {
+      return /^\S/.test(line);
+    })
+  ) {
+    return false;
+  }
 
   return mutants.some((mutant) => {
     return !mutant.static && mutant.location.start.line <= after && mutant.location.end.line >= before;
@@ -215,11 +229,9 @@ const packageDirectories = function packageDirectories(modules) {
  * Walks pnpm's layout, where a package's dependencies are links next to it in its own `node_modules`. `pnpm list`
  * marks repeated subtrees as deduped and leaves them out, so it can't list one package's full closure.
  */
-const dependencyClosure = function dependencyClosure(names) {
+const dependencyClosure = function dependencyClosure(directories) {
   const versions = new Map();
-  const queue = names.map((name) => {
-    return realpathSync(join('node_modules', name));
-  });
+  const queue = [...directories];
 
   while (queue.length > 0) {
     const directory = queue.pop();
@@ -244,31 +256,76 @@ const dependencyClosure = function dependencyClosure(names) {
   return [...new Set(versions.values())].toSorted();
 };
 
-const SPECIFIER = /(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g;
+// Import and export statements at the start of a line, including `import type` and `import 'x'`, and `import('x')`
+// or `require('x')` anywhere. Anchoring statements to a line keeps example code inside test strings out.
+const SPECIFIER =
+  /^\s*(?:import|export)(\s+type\b)?[^'";]*?\bfrom\s*['"]([^'"]+)['"]|^\s*import\s*['"]([^'"]+)['"]|\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]/gm;
+const EXTENSIONS = ['', '.ts', '.tsx', '.mts', '.mjs', '.js', '.json', '/index.ts', '/index.tsx', '/index.mjs', '/index.js'];
 
 const resolveLocal = function resolveLocal(file, specifier) {
-  const base = specifier.startsWith('@/') ? join('src', specifier.slice(2)) : join(dirname(file), specifier);
+  const path = specifier.replace(/\?.*$/, '');
+  const base = path.startsWith('@/') ? join('src', path.slice(2)) : join(dirname(file), path);
+  // TypeScript lets `./x.js` name `./x.ts`.
+  const bases = [base, base.replace(/\.js$/, '')];
 
-  return ['', '.ts', '.mjs', '/index.ts']
-    .map((extension) => {
-      return `${base}${extension}`;
+  return bases
+    .flatMap((candidate) => {
+      return EXTENSIONS.map((extension) => {
+        return `${candidate}${extension}`;
+      });
     })
     .find((candidate) => {
       return existsSync(candidate) && !statSync(candidate).isDirectory();
     });
 };
 
-const packageName = function packageName(specifier) {
-  const parts = specifier.split('/');
+// The package that a file inside `node_modules` belongs to, as pnpm stores it.
+const packageRoot = function packageRoot(file) {
+  const parts = realpathSync(file).split(sep);
+  const modules = parts.lastIndexOf('node_modules');
 
-  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  return parts.slice(0, modules + (parts[modules + 1].startsWith('@') ? 3 : 2)).join(sep);
+};
+
+const installedPackage = function installedPackage(specifier) {
+  if (!/^(@[\w.-]+\/)?[\w.-]/.test(specifier) || specifier.startsWith('node:')) {
+    return undefined;
+  }
+
+  const parts = specifier.split('/');
+  const directory = join('node_modules', ...parts.slice(0, specifier.startsWith('@') ? 2 : 1));
+
+  return existsSync(join(directory, 'package.json')) ? realpathSync(directory) : undefined;
+};
+
+// The local file or installed package directory an import loads, if any.
+const importTarget = function importTarget(file, specifier, typeOnly) {
+  if (!specifier.startsWith('.') && !specifier.startsWith('@/')) {
+    const installed = installedPackage(specifier);
+
+    return installed ? { package: installed } : undefined;
+  }
+
+  if (typeOnly) {
+    return undefined;
+  }
+
+  const local = resolveLocal(file, specifier);
+
+  if (!local) {
+    throw new Error(`Can't resolve '${specifier}' from ${file}. Teach resolveLocal about it.`);
+  }
+
+  // Installed packages count by version, not by file.
+  return local.split(sep).includes('node_modules') ? { package: packageRoot(local) } : { file: local };
 };
 
 /**
  * The local files and installed packages that the tests load, following imports. Following them keeps edits to
  * code only the app uses, and updates to packages only the app or other scripts use, from starting a full run.
+ * An import it can't resolve stops the run, so nothing the tests load can drop out of the fingerprint unnoticed.
  */
-const importGraph = function importGraph(entries) {
+export const importGraph = function importGraph(entries) {
   const files = new Set();
   const packages = new Set();
   const queue = [...entries];
@@ -279,14 +336,13 @@ const importGraph = function importGraph(entries) {
     if (!files.has(file)) {
       files.add(file);
 
-      for (const [, specifier] of readFileSync(file, 'utf8').matchAll(SPECIFIER)) {
-        const local = specifier.startsWith('.') || specifier.startsWith('@/') ? resolveLocal(file, specifier) : undefined;
+      for (const [, typeOnly, from, bare, call] of readFileSync(file, 'utf8').matchAll(SPECIFIER)) {
+        const target = importTarget(file, from ?? bare ?? call, Boolean(typeOnly));
 
-        // Installed packages count by version below, not by file.
-        if (local && !local.includes('node_modules')) {
-          queue.push(local);
-        } else if (!specifier.startsWith('.') && existsSync(join('node_modules', packageName(specifier), 'package.json'))) {
-          packages.add(packageName(specifier));
+        if (target?.package) {
+          packages.add(target.package);
+        } else if (target?.file) {
+          queue.push(target.file);
         }
       }
     }
@@ -306,7 +362,7 @@ export const fingerprintInputs = async function fingerprintInputs() {
         return join('src/generated', file);
       })
     : [];
-  const graph = importGraph([...tests, ...generated]);
+  const graph = importGraph([...tests, ...generated, 'stryker.config.mjs', 'vitest.config.ts']);
   // Changes to how results are pruned apply from the next run and don't invalidate a saved result.
   const imported = graph.files.filter((file) => {
     return !diffed.has(file) && file !== SELF;
@@ -336,7 +392,12 @@ export const fingerprintInputs = async function fingerprintInputs() {
   return {
     files: [...new Set([...read, ...imported])].toSorted(),
     settings,
-    versions: dependencyClosure([...graph.packages, ...TEST_TOOLS]),
+    versions: dependencyClosure([
+      ...graph.packages,
+      ...TEST_TOOLS.map((name) => {
+        return installedPackage(name);
+      }),
+    ]),
   };
 };
 

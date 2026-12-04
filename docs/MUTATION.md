@@ -42,9 +42,9 @@ In each run:
    - the Stryker, Vitest and TypeScript configs and `pnpm-workspace.yaml`
    - everything under `scripts/` except `mutation-baseline.mjs`, and everything under `public/samples/`
    - the files under `tests/` that aren't test files, and `src/index.css`
-   - the files the tests import that Stryker doesn't mutate, found by following imports from the test files, including the parser adapter that `prepare:deps` generates in `src/generated/`
+   - the files the tests import that Stryker doesn't mutate, found by following imports from the test files and the Stryker and Vitest configs, including the parser adapter that `prepare:deps` generates in `src/generated/`. An import the script can't resolve stops the run, so nothing drops out of the fingerprint unnoticed.
    - the `type`, `exports` and `imports` fields and the `test:mutation` scripts in `package.json`, and the Node version
-   - the installed versions of the packages the tests import, of Vitest, Vite and Stryker, and of everything they depend on
+   - the installed versions of the packages those files import, of Vitest, Vite and Stryker, and of everything they depend on
 2. The workflow restores the newest result saved under that fingerprint in the current month from the Actions cache. A pull request or branch looks at its own saved results first, then at those from `main`. When a fingerprinted input has changed, or the month has turned, nothing matches and the run tests every mutant. Updates to packages only the app or the tooling uses, such as UI libraries and lint tools, keep the saved result.
 3. `node scripts/mutation-baseline.mjs prune` marks tests as changed in the saved result: every test in a test file that changed, and every test that covered or killed a mutant in a source file that changed. Stryker on its own treats a test as unchanged while the lines from its start to the next test's start are unchanged, so it misses an edit to a helper at the top of a test file or to other code the test runs.
 4. Stryker records which tests run each mutant, but not which tests depend on a file with no mutants, such as a file of constants, or on code outside a file's functions, which runs when any test imports the file. When a file in the `mutate` scope changes and the edit doesn't sit inside a mutant within a function, `prune` marks every test as changed and the run comes close to a full one. That covers edits to constants, imports, re-exports and function signatures. It compares the files against the hashes saved with the result in `reports/stryker-incremental-sources.json`.
@@ -61,7 +61,7 @@ GitHub deletes a cache entry that hasn't been read for 7 days. The daily schedul
 Run the workflow from the Actions tab with "Test every mutant instead of reusing the last saved result" ticked, or with `gh workflow run mutation.yml -f full=true`. The run ignores the saved result and saves a fresh one. Force a full run:
 
 - before you change `thresholds.break`, so the score you set it from doesn't include timeouts measured on earlier runners or kills by a flaky test
-- after a change to something the tests read that the fingerprint doesn't list, such as a new fixture folder outside `tests/`, `scripts/` and `public/samples/`, or a new file outside `src/lib` that the tested code imports
+- after a change to a file the tests read from disk that the fingerprint doesn't list, such as a new fixture folder outside `tests/`, `scripts/` and `public/samples/`
 - when a reused result looks wrong, for example a mutant reported as killed that the tests no longer catch
 
 ## Configuration notes

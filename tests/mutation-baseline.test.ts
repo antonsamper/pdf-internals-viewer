@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM scripts have no declaration file.
-import { fingerprintInputs, mutateFiles, pruneBaseline } from '../scripts/mutation-baseline.mjs';
+import { fingerprintInputs, importGraph, mutateFiles, pruneBaseline } from '../scripts/mutation-baseline.mjs';
 
 type Location = { end: { column: number; line: number }; start: { column: number; line: number } };
 type Mutant = { coveredBy?: string[]; killedBy?: string[]; location: Location; static?: boolean; status?: string };
@@ -92,6 +92,16 @@ const statuses = (saved: Report) => {
   });
 };
 
+const project = (files: Record<string, string>) => {
+  const directory = mkdtempSync(join(tmpdir(), 'mutation-graph-'));
+
+  for (const [name, source] of Object.entries(files)) {
+    writeFileSync(join(directory, name), source);
+  }
+
+  return directory;
+};
+
 const run = (args: string[]) => {
   return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
 };
@@ -143,6 +153,13 @@ describe('mutation baseline pruning', () => {
     const signature = report();
 
     expect(pruneBaseline(signature, sources, reader({ 'src/lib/b.ts': fn('return b;').replace('() =>', '(x) =>') })).tests).toBe(4);
+  });
+
+  it('removes every test when an edit inside a function also adds module-level code', () => {
+    const saved = report();
+    const split = 'const run = () => {\n  prepare();\n};\nregister(run);\nconst more = () => {\n  return b;\n};\nexport const limit = 1;';
+
+    expect(pruneBaseline(saved, sources, reader({ 'src/lib/b.ts': split })).tests).toBe(4);
   });
 
   it('removes every test when an edit sits inside a module-level mutant only', () => {
@@ -212,6 +229,33 @@ describe('mutation baseline command', () => {
 
   it('rejects an unknown command', () => {
     expect(run(['prune']).status).toBe(2);
+  });
+});
+
+describe('mutation baseline import graph', () => {
+  it('follows value imports, including `.js` names for TypeScript files, and skips type-only ones', () => {
+    const directory = project({
+      'a.test.ts': ["import type { Gone } from './gone';", "import { b } from './b.js';", "export * from './c';"].join('\n'),
+      // Split so the fingerprint, which reads this file too, doesn't take it for an import.
+      'b.ts': ['const lazy = () => import', "('./d');"].join(''),
+      'c.mts': '',
+      'd.tsx': '',
+    });
+    const { files } = importGraph([join(directory, 'a.test.ts')]);
+
+    const names = files.map((file: string) => {
+      return file.slice(directory.length + 1);
+    });
+
+    expect(names.toSorted()).toEqual(['a.test.ts', 'b.ts', 'c.mts', 'd.tsx']);
+  });
+
+  it('stops on an import it cannot resolve', () => {
+    const directory = project({ 'a.test.ts': ['import { missing }', "from './missing';"].join(' ') });
+
+    expect(() => {
+      return importGraph([join(directory, 'a.test.ts')]);
+    }).toThrow("Can't resolve './missing'");
   });
 });
 
