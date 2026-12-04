@@ -57,11 +57,18 @@ const hash = (source: string) => {
   return createHash('sha256').update(source).digest('hex');
 };
 
-const sources = Object.fromEntries(
-  ['src/lib/a.ts', 'src/lib/b.ts', 'src/lib/types.ts'].map((file) => {
-    return [file, hash(unchanged[file])];
-  })
-);
+const hashes = (files: string[]) => {
+  return Object.fromEntries(
+    files.map((file) => {
+      return [file, hash(unchanged[file])];
+    })
+  );
+};
+
+const sources = {
+  mutate: hashes(['src/lib/a.ts', 'src/lib/b.ts', 'src/lib/types.ts']),
+  tests: hashes(['tests/a.test.ts', 'tests/b.test.ts']),
+};
 
 const reader = (changes: Record<string, string | undefined> = {}) => {
   const files = { ...unchanged, ...changes };
@@ -188,7 +195,13 @@ describe('mutation baseline pruning', () => {
 
     newTestFile.files['src/lib/b.ts'].mutants.push(...staticMutants());
 
-    expect(pruneBaseline(newTestFile, sources, reader(), ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'])).toEqual({
+    expect(
+      pruneBaseline(newTestFile, sources, reader({ 'tests/c.test.ts': 'test c' }), [
+        'tests/a.test.ts',
+        'tests/b.test.ts',
+        'tests/c.test.ts',
+      ])
+    ).toEqual({
       mutants: 1,
       tests: 0,
     });
@@ -199,6 +212,19 @@ describe('mutation baseline pruning', () => {
     changedTest.files['src/lib/b.ts'].mutants.push(...staticMutants());
 
     expect(pruneBaseline(changedTest, sources, reader({ 'tests/a.test.ts': 'test a, edited' })).mutants).toBe(1);
+
+    // Stryker leaves out test files whose tests cover no mutant, so only the saved hashes show this change.
+    const uncoveredTest = report();
+
+    uncoveredTest.files['src/lib/b.ts'].mutants.push(...staticMutants());
+    delete uncoveredTest.testFiles['tests/b.test.ts'];
+
+    expect(
+      pruneBaseline(uncoveredTest, sources, reader({ 'tests/b.test.ts': 'test b, edited' }), ['tests/a.test.ts', 'tests/b.test.ts'])
+    ).toEqual({
+      mutants: 1,
+      tests: 0,
+    });
   });
 
   it('removes every test when the source hashes were not saved', () => {

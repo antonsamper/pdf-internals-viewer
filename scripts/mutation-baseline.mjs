@@ -90,11 +90,11 @@ const editStaysInFunctions = function editStaysInFunctions({ mutants, source }, 
  * which tests depend on a file without mutants or on code outside its functions.
  */
 const changesReachEveryTest = function changesReachEveryTest(report, read, sources) {
-  if (!sources) {
+  if (!sources?.mutate) {
     return true;
   }
 
-  return Object.entries(sources).some(([file, hash]) => {
+  return Object.entries(sources.mutate).some(([file, hash]) => {
     const current = read(file);
     const entry = report.files?.[file];
 
@@ -158,18 +158,20 @@ const removeUncoveredStaticMutants = function removeUncoveredStaticMutants(repor
  * re-tests every mutant the test covers.
  *
  * Removes every test in a test file that changed, and every test that covered or killed a mutant in a mutated
- * file that changed. `sources` holds the hash of every file in Stryker's `mutate` scope when the result was
- * saved. Every test is removed when `sources` is missing, or when a file without mutants changed, or a file
- * changed outside its functions. After any change, including a new test file in `testFiles`, static mutants
- * that weren't killed are removed too. Returns how many tests and mutants were removed.
+ * file that changed. `sources` holds the hashes of the files in Stryker's `mutate` scope (`mutate`) and of the
+ * test files (`tests`) when the result was saved. Every test is removed when `sources` is missing, or when a
+ * file without mutants changed, or a file changed outside its functions. When any test is removed, or a file
+ * in `testFiles` is new or changed, static mutants that weren't killed are removed too. Returns how many tests
+ * and mutants were removed.
  */
 export const pruneBaseline = function pruneBaseline(report, sources, read = readSource, testFiles = []) {
   const everything = changesReachEveryTest(report, read, sources);
   const tests = removeTests(report, everything ? undefined : staleTests(report, read));
-  const added = testFiles.some((file) => {
-    return !report.testFiles?.[file];
+  // Stryker leaves test files whose tests cover no mutant out of the result, so compare with the saved hashes.
+  const testsChanged = testFiles.some((file) => {
+    return sourceHash(read(file)) !== sources?.tests?.[file];
   });
-  const mutants = tests > 0 || added ? removeUncoveredStaticMutants(report) : 0;
+  const mutants = tests > 0 || testsChanged ? removeUncoveredStaticMutants(report) : 0;
 
   return { mutants, tests };
 };
@@ -201,13 +203,17 @@ export const mutateFiles = async function mutateFiles() {
   );
 };
 
-/** Hashes every file in Stryker's `mutate` scope, for `pruneBaseline` to compare against on the next run. */
-export const sourceHashes = async function sourceHashes() {
+const hashes = function hashes(files) {
   return Object.fromEntries(
-    (await mutateFiles()).map((file) => {
+    files.map((file) => {
       return [file, sourceHash(readSource(file))];
     })
   );
+};
+
+/** Hashes the files in Stryker's `mutate` scope and the test files, for `pruneBaseline` to compare against. */
+export const sourceHashes = async function sourceHashes() {
+  return { mutate: hashes(await mutateFiles()), tests: hashes(trackedFiles([TEST_FILES])) };
 };
 
 const packageDirectories = function packageDirectories(modules) {
