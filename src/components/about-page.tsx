@@ -1,6 +1,8 @@
 import type { MouseEvent } from 'react';
 
 import { ArrowUpRight } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { BrandArtwork } from '@/components/brand-artwork';
 import { Lead } from '@/components/prose';
@@ -8,6 +10,41 @@ import { BackToWorkspace, ReadingPage } from '@/components/reading-page';
 import { PROJECT_URL } from '@/components/site-links';
 import { PRIVACY_SUMMARY } from '@/lib/site-content';
 import { cn } from '@/lib/utils';
+
+const CODES = [111, 108, 115, 115, 118, 71, 119, 107, 109, 112, 117, 123, 108, 121, 117, 104, 115, 122, 53, 106, 118, 116];
+
+const ContactEmail = function ContactEmail() {
+  const [address, setAddress] = useState<string>();
+  const link = useRef<HTMLAnchorElement>(null);
+
+  if (address) {
+    return (
+      <a ref={link} href={`mailto:${address}`}>
+        {address}
+      </a>
+    );
+  }
+
+  const reveal = () => {
+    flushSync(() => {
+      setAddress(
+        String.fromCodePoint(
+          ...CODES.map((code) => {
+            return code - 7;
+          })
+        )
+      );
+    });
+
+    link.current?.focus();
+  };
+
+  return (
+    <button className="text-foreground underline underline-offset-3 hover:underline-offset-4" type="button" onClick={reveal}>
+      Show email address
+    </button>
+  );
+};
 
 export const AboutPage = function AboutPage({ onFollowLink }: { onFollowLink: (event: MouseEvent<HTMLAnchorElement>) => boolean }) {
   return (
@@ -98,6 +135,9 @@ export const AboutPage = function AboutPage({ onFollowLink }: { onFollowLink: (e
           .
         </p>
         <p>Issues and discussions are public, so remove sensitive information from any examples you share.</p>
+        <p>
+          For anything you’d rather not share in public, use email instead: <ContactEmail />
+        </p>
       </section>
     </ReadingPage>
   );
