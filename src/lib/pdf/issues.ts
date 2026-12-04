@@ -1,4 +1,14 @@
 import type { PdfDocumentInfo } from './types';
+
+import { WORKER_FAILED } from './failure';
+
+const isInspectionLimit = function isInspectionLimit(evidence: string): boolean {
+  return (
+    evidence === WORKER_FAILED ||
+    /unsupported|does not support|\blimit\b|\bbudget\b|password is required|password required|exceeded 15 seconds/i.test(evidence)
+  );
+};
+
 /** Classify only known diagnostics. Unrecognised parser messages remain warnings. */
 export const diagnosticIssue = function diagnosticIssue(evidence: string, objectId?: string): PdfIssue {
   let severity: IssueSeverity = 'warning';
@@ -9,11 +19,7 @@ export const diagnosticIssue = function diagnosticIssue(evidence: string, object
     severity = 'info';
     title = 'Document unlocked locally';
     explanation = 'Properties are decrypted; source bytes and offsets still refer to the original encrypted file.';
-  } else if (
-    /unsupported|does not support|\blimit\b|\bbudget\b|password is required|password required|worker|module|exceeded 15 seconds/i.test(
-      evidence
-    )
-  ) {
+  } else if (isInspectionLimit(evidence)) {
     severity = 'limitation';
     title = 'Inspection limited';
     explanation = 'This part could not be checked by the viewer. This does not establish a defect in the PDF.';

@@ -150,7 +150,6 @@ describe('diagnostic classification', () => {
     // No message of the viewer's own uses these words, but parser and engine errors reach the list unchanged.
     ['Object walk exceeded its budget.', 'limitation', 'Inspection limited', LIMITED],
     ['Password required.', 'limitation', 'Inspection limited', LIMITED],
-    ['The parser module failed to load.', 'limitation', 'Inspection limited', LIMITED],
     [
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
       'warning',
@@ -177,6 +176,20 @@ describe('diagnostic classification', () => {
       'Page tree could not be read',
       'The page list may be incomplete. Inspect the page-tree objects to investigate.',
     ],
+    // Parser errors that mention a worker or module keep the class their form gives them.
+    [
+      'Page tree: Expected modules in /Kids.',
+      'warning',
+      'Page tree could not be read',
+      'The page list may be incomplete. Inspect the page-tree objects to investigate.',
+    ],
+    [
+      'Object 4 0: Cross-reference target has a different object identity in WORKERS.',
+      'error',
+      'Invalid cross-reference target',
+      INVALID_TARGET,
+    ],
+    ['Object 7 0: Module container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
     ['Object 7 0 could not be resolved.', 'warning', 'Object unavailable', UNAVAILABLE],
     ['Object 7 0: Compressed object container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
     [
@@ -202,6 +215,11 @@ describe('diagnostic classification', () => {
     'A password is optional here.',
     'Page tree walk hit a cycle.',
     'Object 2 0: Page tree: /Kids is not an array.',
+    'The parser module failed to load.',
+    'Object 5 0: Expected a dictionary after the modules.',
+    'Unknown /Workers entry.',
+    'PDF parser worker failed',
+    'The PDF parser worker failed.',
   ])('keeps %j as a parser warning', (evidence) => {
     expect(diagnosticIssue(evidence)).toEqual(expect.objectContaining({ severity: 'warning', title: 'Parser warning' }));
   });
@@ -264,6 +282,28 @@ describe('document issue list', () => {
       ['1 0', 'warning', 'Unresolved object reference'],
       ['2 0', 'limitation', 'Inspection limited'],
       ['2 0', 'warning', 'Unresolved object reference'],
+    ]);
+  });
+
+  it('keeps parser warnings that mention a worker or module apart from inspection limits', () => {
+    const issues = documentIssues(
+      documentWith(
+        ['Page tree: Expected modules in /Kids.', 'Object 4 0: Cross-reference target has a different object identity in workers.'],
+        {
+          '4 0': ['Worker dictionary has no /Type.', 'PDF parser worker failed.'],
+        }
+      )
+    );
+
+    expect(
+      issues.map((item) => {
+        return [item.objectId, item.severity, item.title];
+      })
+    ).toEqual([
+      [undefined, 'warning', 'Page tree could not be read'],
+      ['4 0', 'error', 'Invalid cross-reference target'],
+      ['4 0', 'warning', 'Parser warning'],
+      ['4 0', 'limitation', 'Inspection limited'],
     ]);
   });
 
