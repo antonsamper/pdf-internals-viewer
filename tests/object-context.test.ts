@@ -354,6 +354,45 @@ describe('object relationships', () => {
     expect(relationships.incoming).toHaveLength(200);
     expect(relationships.incoming.at(-1)).toEqual({ path: ['[49]'], sourceId: '2 0', targetId: '9 0' });
   });
+
+  it('lists exactly 200 incoming paths as complete', () => {
+    const ids = Array.from({ length: 200 }, (_, i) => {
+      return `${i + 1} 0`;
+    });
+    const target = record('999 0', dict([]), ids);
+    const sources = ids.map((id) => {
+      return record(id, dict([['A', reference('999 0')]]));
+    });
+    const fromEachObject = objectRelationships(target, byId(target, ...sources));
+    const paths = Array.from({ length: 200 }, () => {
+      return reference('9 0');
+    });
+    const single = record('9 0', dict([]), ['1 0']);
+    const fromOneObject = objectRelationships(single, byId(single, record('1 0', list(paths))));
+
+    expect(fromEachObject.incomplete).toBe(false);
+    expect(fromEachObject.incoming).toHaveLength(200);
+    expect(fromOneObject.incomplete).toBe(false);
+    expect(fromOneObject.incoming).toHaveLength(200);
+  });
+
+  it('marks a 201st incoming path as incomplete, even from a later object', () => {
+    const paths = Array.from({ length: 200 }, () => {
+      return reference('9 0');
+    });
+    const target = record('9 0', dict([]), ['1 0', '2 0', '3 0']);
+    const full = record('1 0', list(paths));
+    const unrelated = record('2 0', dict([['A', reference('8 0')]]));
+    const extra = record('3 0', dict([['A', reference('9 0')]]));
+    const dropped = objectRelationships(target, byId(target, full, unrelated, extra));
+    const onlyUnrelated = objectRelationships(record('9 0', dict([]), ['1 0', '2 0']), byId(target, full, unrelated));
+
+    expect(dropped.incomplete).toBe(true);
+    expect(dropped.incoming).toHaveLength(200);
+    expect(dropped.incoming.at(-1)).toEqual({ path: ['[199]'], sourceId: '1 0', targetId: '9 0' });
+    expect(onlyUnrelated.incomplete).toBe(false);
+    expect(onlyUnrelated.incoming).toHaveLength(200);
+  });
 });
 
 describe('object names', () => {
