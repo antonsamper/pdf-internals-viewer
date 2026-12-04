@@ -1,6 +1,15 @@
 # Cloudflare Pages hosting
 
-PDF Internals Viewer is a static site hosted on Cloudflare Pages at https://pdf-internals-viewer.pages.dev, in the Pages project `pdf-internals-viewer`. Everything runs in the visitor's browser: there is no backend, database or server-side code, and PDFs are never uploaded.
+PDF Internals Viewer is a static site hosted on Cloudflare Pages at https://pdfinternals.com, in the Pages project `pdf-internals-viewer`. Everything runs in the visitor's browser: there is no backend, database or server-side code, and PDFs are never uploaded.
+
+## Domain
+
+`pdfinternals.com` is registered at Namecheap, with its nameservers pointing at Cloudflare, so its DNS is managed in the same Cloudflare account as the Pages project. Two settings in the Cloudflare dashboard send every visitor to `https://pdfinternals.com`, keeping the path and query string:
+
+- `pdfinternals.com` and `www.pdfinternals.com` are both custom domains on the Pages project, and a Redirect Rule on the zone sends `www` to the root with a 301.
+- An account-level Bulk Redirect sends `pdf-internals-viewer.pages.dev` to `pdfinternals.com` with a 301. Pages has no setting that turns its `pages.dev` address off, and `_redirects` can only match paths, not hostnames.
+
+`SITE_URL` in `src/lib/site-content.ts` builds the canonical links, Open Graph URLs, structured data and sitemap from this domain. `public/robots.txt`, `scripts/check-public-pages.mjs` and the production check in `.github/workflows/ci.yml` repeat it, so change them together.
 
 ## Deployment
 
