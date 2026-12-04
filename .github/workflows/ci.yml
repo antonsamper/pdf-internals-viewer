@@ -100,13 +100,14 @@ jobs:
       - run: pnpm run build
       - run: pnpm run check:pages-assets
   browsers:
-    needs: [changes, check]
+    needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,11 +123,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
       - run: pnpm run build
-      - run: pnpm run test:e2e --browser=${{ matrix.browser }}
+      - run: pnpm run test:e2e --browser=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
         env:
           PLAYWRIGHT_CLOUDFLARE: '1'
+      # Runs once per engine, not once per shard.
       - name: Verify parser in native development workers
+        if: matrix.shard == 1
         run: pnpm run test:e2e --browser=${{ matrix.browser }} --grep 'follows page references|uploads and replaces|distinguishes compressed'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-${{ matrix.browser }}-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+          overwrite: true
   # The one required status check: it passes when every job above passed or
   # was skipped for a documentation-only change.
   passed:

@@ -8,9 +8,13 @@ const localBaseURL = cloudflarePreview ? 'http://127.0.0.1:8787' : `http://127.0
 
 export default defineConfig({
   expect: { timeout: 12000 },
+  // The retry exists to record a trace, so a test that passes only on retry still fails CI.
+  failOnFlakyTests: Boolean(process.env.CI),
   // Tests use isolated browser contexts, so cases in the same file can run together.
   fullyParallel: true,
   reporter: 'list',
+  // A trace slows every test, so CI records one only when it retries a failure.
+  retries: process.env.CI ? 1 : 0,
   testDir: './tests',
   testMatch: 'e2e.spec.ts',
   timeout: 45000,
@@ -18,7 +22,7 @@ export default defineConfig({
     baseURL: externalBaseURL ?? localBaseURL,
     ...devices['Desktop Chrome'],
     screenshot: 'only-on-failure',
-    trace: 'retain-on-failure',
+    trace: 'on-first-retry',
     viewport: { height: 1000, width: 1440 },
   },
   webServer: externalBaseURL
