@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 
 import { Braces, ChevronRight, FileCode2, FileWarning, Files, FolderOpen, Layers, LayoutDashboard, ListTree, Zap } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 
 import type { PageTreeState } from '@/components/page-tree';
 import type { SessionBookmark } from '@/components/session-bookmarks';
@@ -165,9 +166,20 @@ const ObjectList = ({
   onScroll: (top: number) => void;
 }) => {
   const listStart = Math.max(0, Math.floor(scrollTop / OBJECT_ROW_HEIGHT) - 5);
+  const listRef = useRef<HTMLDivElement>(null);
+  const mountScrollTop = useRef(scrollTop);
+
+  // The rows drawn follow the stored offset, but a remounted list starts at the top, for example when the
+  // explorer pane comes back on mobile. Scroll it to the stored offset so the drawn rows are the ones in view.
+  useLayoutEffect(() => {
+    if (listRef.current) {
+      listRef.current.scrollTop = mountScrollTop.current;
+    }
+  }, []);
 
   return (
     <div
+      ref={listRef}
       className="min-h-60 flex-1 overflow-auto px-1.75"
       data-object-list
       onScroll={(event) => {
