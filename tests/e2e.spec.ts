@@ -640,6 +640,8 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
     name: 'renamed.pdf',
   });
   await expect(bookmarks.getByRole('textbox', { name: 'Note for 3 0 obj · properties' })).toHaveValue('Check inherited fonts');
+  // The panes shift when indexing ends, which can move a click off its target.
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   await bookmarks.getByRole('button', { name: /^Bytes 0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
   await bookmarks.getByRole('button', { name: 'Remove bookmark 3 0 obj · properties' }).click();
@@ -655,6 +657,8 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
     mimeType: 'application/pdf',
     name: 'minimal.pdf',
   });
+  // Bookmarks load before indexing ends, so a count of 0 earlier could pass before they load.
+  await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
 });
 
@@ -1630,6 +1634,29 @@ test('uses pane navigation at mobile widths without horizontal page overflow', a
     fullPage: true,
     path: screenshotPath('mobile.png'),
   });
+});
+
+test('keeps the explorer object list visible on a short mobile screen', async ({ page }) => {
+  await page.setViewportSize({ height: 664, width: 390 });
+  await openMinimal(page);
+  await page
+    .getByRole('navigation', { exact: true, name: 'Workspace pane' })
+    .getByRole('button', { exact: true, name: 'Explorer' })
+    .click();
+  const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+
+  await explorer.getByRole('button', { name: /All objects/ }).click();
+  expect(
+    await explorer.locator('[data-object-list]').evaluate((list) => {
+      return list.clientHeight;
+    })
+  ).toBeGreaterThanOrEqual(200);
+  await explorer.getByRole('button', { name: /^1 0/ }).scrollIntoViewIfNeeded();
+  await expect(explorer.getByRole('button', { name: /^1 0/ })).toBeInViewport();
+  await explorer.getByRole('button', { name: /^Pages/ }).click();
+  await expect(explorer.getByRole('navigation', { name: 'Page relationships' }).getByText('Page 1')).toBeVisible();
+  await explorer.getByRole('region', { name: 'Bookmarks' }).scrollIntoViewIfNeeded();
+  await expect(explorer.getByRole('region', { name: 'Bookmarks' })).toBeInViewport();
 });
 
 test('links to the static limitations page without a modal and retains the document', async ({ page }) => {
