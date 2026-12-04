@@ -38,11 +38,24 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The browsers job's container image must match the installed Playwright,
+      # or Playwright cannot find the browsers the image ships.
+      - name: Read Playwright version
+        id: playwright
+        run: |
+          versions=$(sed -n "s/^  '@playwright\/test@\([0-9][^']*\)':$/\1/p" pnpm-lock.yaml | sort -u)
+          if [ -z "$versions" ] || [ "$(wc -l <<< "$versions")" -ne 1 ]; then
+            echo "::error::Expected one @playwright/test version in pnpm-lock.yaml, found: ${versions:-none}"
+            exit 1
+          fi
+          echo "Playwright: $versions"
+          echo "version=$versions" >> "$GITHUB_OUTPUT"
       # Documentation-only changes skip the build, tests and deploy. Any file
       # outside these patterns, or a diff that cannot be computed, runs everything.
       # On main the diff starts at the last successful run, so a merge whose run
@@ -103,6 +116,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    # The image ships the browsers and their system packages, so jobs don't
+    # depend on the Ubuntu package mirror. Firefox needs a user that owns HOME.
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.changes.outputs.playwright }}-resolute
+      options: --user 1001
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +139,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
       - run: pnpm run build
       - run: pnpm run test:e2e --browser=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
         env:
