@@ -1,6 +1,6 @@
 # Cloudflare Pages hosting
 
-PDF Internals Viewer is a static site hosted on Cloudflare Pages at https://pdf-internals-viewer.pages.dev, in the Pages project `pdf-internals-viewer`. Everything runs in the visitor's browser: there is no backend, database or server-side code, and PDFs are never uploaded.
+PDF Internals Viewer is a static site hosted on Cloudflare Pages at https://pdfinternals.com, in the Pages project `pdf-internals-viewer`. Everything runs in the visitor's browser: there is no backend, database or server-side code, and PDFs are never uploaded.
 
 ## Deployment
 

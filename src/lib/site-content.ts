@@ -148,7 +148,7 @@ export const pageHead = function pageHead(page: SitePage) {
 };
 
 /** Public identity and route inventory shared by the build and client navigation. */
-export const SITE_URL = 'https://pdf-internals-viewer.pages.dev';
+export const SITE_URL = 'https://pdfinternals.com';
 export const PROJECT_URL = 'https://github.com/antonsamper/pdf-internals-viewer';
 export const PRIVACY_SUMMARY =
   'PDF processing and page rendering happen on your device. The app does not upload or save your PDF. Bookmarks and notes are saved in this browser and restored when you reopen the same PDF. Passwords are not saved.';

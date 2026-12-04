@@ -2468,7 +2468,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
 
     expect(response?.status()).toBe(200);
     await expect(reader.getByRole('heading', { level: 1 })).toHaveText(heading!);
-    await expect(reader.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://pdf-internals-viewer.pages.dev${path}`);
+    await expect(reader.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://pdfinternals.com${path}`);
     await expect(reader.locator('main')).toContainText(
       path === '/privacy'
         ? 'Notes created while inspecting an encrypted PDF remain readable'
@@ -2564,7 +2564,7 @@ test('keeps document state and route metadata across public content navigation',
   await page.getByRole('link', { exact: true, name: 'User guide' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Start with a sample/);
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdf-internals-viewer.pages.dev/guide');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdfinternals.com/guide');
   await page
     .getByRole('link', {
       name: 'Understand objects and references such as 3 0 R',
@@ -2575,7 +2575,7 @@ test('keeps document state and route metadata across public content navigation',
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /An open-source, read-only PDF inspector/);
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdf-internals-viewer.pages.dev/');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdfinternals.com/');
 });
 
 test('opens only bundled samples from tutorial links and reports no hydration errors', async ({ page }) => {
@@ -3029,10 +3029,7 @@ test('preserves a PDF selection through the new overview pages and history', asy
   await navigation.getByRole('link', { exact: true, name: 'Who it’s for' }).click();
   await expect(page).toHaveURL(/\/who-its-for$/);
   await navigation.getByRole('link', { exact: true, name: 'Inspector vs viewer' }).click();
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
-    'href',
-    'https://pdf-internals-viewer.pages.dev/pdf-inspector-vs-viewer'
-  );
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://pdfinternals.com/pdf-inspector-vs-viewer');
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Who is PDF Internals for?');
   await page.goForward();
