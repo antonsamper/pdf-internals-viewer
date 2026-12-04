@@ -66,7 +66,10 @@ assert.doesNotMatch(about, /Documents, bookmarks, and notes\s+stay in memory/)
 const contactAddress = ['hello', new URL(origin).hostname].join('@')
 
 for (const file of await readdir('dist', { recursive: true })) {
-  if (!/\.(html|js|mjs|css|json|xml|txt)$/.test(file)) {continue}
+  if (!/\.(html|js|mjs|css|json|xml|txt)$/.test(file)) {
+    continue
+  }
+
   assert.ok(!(await readFile(join('dist', file), 'utf8')).includes(contactAddress), `${file}: the contact address stays out of shipped files`)
 }
 

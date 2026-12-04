@@ -26,8 +26,9 @@ const ContactEmail = function ContactEmail() {
 
   const reveal = () => {
     flushSync(() => {
-      return setAddress(`hello@${new URL(SITE_URL).hostname}`);
+      setAddress(`hello@${new URL(SITE_URL).hostname}`);
     });
+
     link.current?.focus();
   };
 
