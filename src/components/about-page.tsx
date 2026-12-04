@@ -8,10 +8,15 @@ import { BrandArtwork } from '@/components/brand-artwork';
 import { Lead } from '@/components/prose';
 import { BackToWorkspace, ReadingPage } from '@/components/reading-page';
 import { PROJECT_URL } from '@/components/site-links';
-import { PRIVACY_SUMMARY, SITE_URL } from '@/lib/site-content';
+import { PRIVACY_SUMMARY } from '@/lib/site-content';
 import { cn } from '@/lib/utils';
 
-// Built only on click, so the whole address never appears in the HTML, the bundle or the repository, where address harvesters look.
+// Stored shifted and decoded only on click, so the address can't be read from the HTML, the bundle or the source by eye or by
+// a harvester's pattern match. Anyone who runs the code still gets it.
+const ENCODED_CONTACT_ADDRESS = [
+  111, 108, 115, 115, 118, 71, 119, 107, 109, 112, 117, 123, 108, 121, 117, 104, 115, 122, 53, 106, 118, 116,
+];
+
 const ContactEmail = function ContactEmail() {
   const [address, setAddress] = useState<string>();
   const link = useRef<HTMLAnchorElement>(null);
@@ -26,7 +31,13 @@ const ContactEmail = function ContactEmail() {
 
   const reveal = () => {
     flushSync(() => {
-      setAddress(`hello@${new URL(SITE_URL).hostname}`);
+      setAddress(
+        String.fromCodePoint(
+          ...ENCODED_CONTACT_ADDRESS.map((code) => {
+            return code - 7;
+          })
+        )
+      );
     });
 
     link.current?.focus();
