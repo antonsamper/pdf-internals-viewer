@@ -1,13 +1,19 @@
 name: Mutation testing
 on:
   schedule:
-    # Mondays 05:00 UTC. A full run takes too long to gate every pull request.
-    - cron: '0 5 * * 1'
+    # Daily 05:00 UTC. A run reuses the last saved result, and running daily keeps that result inside the cache's 7-day expiry.
+    - cron: '0 5 * * *'
   workflow_dispatch:
+    inputs:
+      full:
+        description: Test every mutant instead of reusing the last saved result
+        type: boolean
+        default: false
   # Changes to the mutation setup itself run it before they merge.
   pull_request:
     paths:
       - .github/workflows/mutation.yml
+      - scripts/mutation-baseline.mjs
       - stryker.config.mjs
       - vitest.config.ts
 permissions:
@@ -33,7 +39,23 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run test:mutation
+      # A change to an input Stryker can't diff changes the fingerprint, so no saved result matches and every mutant runs.
+      - id: inputs
+        run: echo "fingerprint=$(node scripts/mutation-baseline.mjs fingerprint)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.full }}
+        with:
+          path: reports/stryker-incremental.json
+          key: stryker-incremental-${{ steps.inputs.outputs.fingerprint }}-${{ github.run_id }}
+          restore-keys: stryker-incremental-${{ steps.inputs.outputs.fingerprint }}-
+      - run: node scripts/mutation-baseline.mjs prune reports/stryker-incremental.json
+      - run: pnpm run test:mutation --incremental
+      # A run that fails the threshold still has valid results to reuse.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && hashFiles('reports/stryker-incremental.json') != '' }}
+        with:
+          path: reports/stryker-incremental.json
+          key: stryker-incremental-${{ steps.inputs.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
