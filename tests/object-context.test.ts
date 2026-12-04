@@ -482,6 +482,20 @@ describe('object summaries', () => {
     );
   });
 
+  it('lists the pages that use a content stream in page order', async () => {
+    const [catalog, , ...kids] = pageTree(7, '<< /Type /Page /Parent 2 0 R /Contents 3 0 R >>');
+    const reversedKids = classicPdf([
+      catalog,
+      [2, '<< /Type /Pages /Kids [16 0 R 15 0 R 14 0 R 13 0 R 12 0 R 11 0 R 10 0 R] /Count 7 >>'],
+      ...kids,
+      [3, contentStream],
+    ]).bytes;
+
+    expect(await summaryOf(reversedKids, '3 0')).toMatch(
+      /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5 and 2 more pages\. /
+    );
+  });
+
   it('describes a stream as generic unless a page uses it through /Contents', async () => {
     const generic = /^A stream object: a dictionary of properties followed by data bytes\./;
     const bytes = classicPdf([
