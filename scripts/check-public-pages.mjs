@@ -1,6 +1,6 @@
 /** Verify the deployed HTML contract, independently of client rendering. */
 import assert from 'node:assert/strict'
-import { readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const origin = 'https://pdfinternals.com'
@@ -62,4 +62,12 @@ const about = await readFile('dist/about.html', 'utf8')
 
 assert.ok(about.includes('Bookmarks and notes are saved in this browser'))
 assert.doesNotMatch(about, /Documents, bookmarks, and notes\s+stay in memory/)
+// The About page builds the contact address on click; keep it out of every shipped file so address harvesters can't read it.
+const contactAddress = ['hello', new URL(origin).hostname].join('@')
+
+for (const file of await readdir('dist', { recursive: true })) {
+  if (!/\.(html|js|mjs|css|json|xml|txt)$/.test(file)) {continue}
+  assert.ok(!(await readFile(join('dist', file), 'utf8')).includes(contactAddress), `${file}: the contact address stays out of shipped files`)
+}
+
 console.log(`Verified ${urls.length} readable public pages, canonical metadata, structured data, internal links, sitemap and robots policy.`)
