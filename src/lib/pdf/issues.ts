@@ -2,11 +2,13 @@ import type { PdfDocumentInfo } from './types';
 
 import { WORKER_FAILED } from './failure';
 
+// Diagnostics quote names from the PDF, often without their slash ("Missing value for key Limit"), so a lone word
+// such as "limit" or "unsupported" may come from the file. Only the viewer's and the parser's own wording counts.
+const INSPECTION_LIMIT =
+  /\binspection limit\b|\bdecoded-data limit\b|\bexceeded its budget\b|\bdoes not support\b|\binvalid or unsupported\b|\bunsupported (?:encryption|security handler|inspection stream filter)\b|\bpassword (?:is )?required\b|\bexceeded 15 seconds\b/i;
+
 const isInspectionLimit = function isInspectionLimit(evidence: string): boolean {
-  return (
-    evidence === WORKER_FAILED ||
-    /unsupported|does not support|\blimit\b|\bbudget\b|password is required|password required|exceeded 15 seconds/i.test(evidence)
-  );
+  return evidence === WORKER_FAILED || INSPECTION_LIMIT.test(evidence);
 };
 
 /** Classify only known diagnostics. Unrecognised parser messages remain warnings. */
