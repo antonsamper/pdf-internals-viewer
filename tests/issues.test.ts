@@ -176,8 +176,7 @@ describe('diagnostic classification', () => {
       'Inspection limited',
       LIMITED,
     ],
-    // No message of the viewer's own uses these words, but parser and engine errors reach the list unchanged.
-    ['Object walk exceeded its budget.', 'limitation', 'Inspection limited', LIMITED],
+    // No message of the viewer's own uses this form, but parser and engine errors reach the list unchanged.
     ['Password required.', 'limitation', 'Inspection limited', LIMITED],
     // The viewer's and the parser's own limit messages, which may quote a name after their fixed wording.
     ['Decoded inspection does not support /Limit. Raw stream bytes remain available.', 'limitation', 'Inspection limited', LIMITED],
@@ -262,6 +261,7 @@ describe('diagnostic classification', () => {
 
   it.each([
     'Missing delimiter after the dictionary.',
+    'Object walk exceeded its budget.',
     'The budgeted walk ended early.',
     'A password is optional here.',
     'Page tree walk hit a cycle.',
