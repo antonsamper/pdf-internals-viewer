@@ -1659,6 +1659,57 @@ test('keeps the explorer object list visible on a short mobile screen', async ({
   await expect(explorer.getByRole('region', { name: 'Bookmarks' })).toBeInViewport();
 });
 
+test('draws the explorer object rows in view after returning from the inspector on mobile', async ({ page }) => {
+  await page.setViewportSize({ height: 664, width: 390 });
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    ...Array.from({ length: 300 }, (_, index): [number, string] => {
+      return [index + 3, `<< /Marker (object ${index + 3}) >>`];
+    }),
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'many-objects.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('302 objects indexed');
+  const panes = page.getByRole('navigation', { exact: true, name: 'Workspace pane' });
+  const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+  const list = explorer.locator('[data-object-list]');
+
+  await panes.getByRole('button', { exact: true, name: 'Explorer' }).click();
+  await explorer.getByRole('button', { name: /All objects/ }).click();
+
+  await list.evaluate((element) => {
+    element.scrollTop = 8000;
+  });
+
+  await explorer.getByRole('button', { name: /^193 0/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /193 0\s+obj/ })).toBeVisible();
+  await panes.getByRole('button', { exact: true, name: 'Explorer' }).click();
+  // Checks the rows against the list's own box: rows outside it are still visible to Playwright, and
+  // scrolling one into view would redraw the list and hide the bug.
+  await expect
+    .poll(() => {
+      return list.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+
+        return Array.from(element.querySelectorAll('button'))
+          .filter((row) => {
+            const rowBox = row.getBoundingClientRect();
+
+            return rowBox.bottom > box.top && rowBox.top < box.bottom;
+          })
+          .map((row) => {
+            return row.querySelector('code')?.textContent;
+          });
+      });
+    })
+    .toContain('193 0');
+});
+
 test('links to the static limitations page without a modal and retains the document', async ({ page }) => {
   await expect(page.getByText('Early preview', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /View limitations/ })).toHaveCount(0);
