@@ -38,7 +38,7 @@ export const referencePaths = function referencePaths(object: PdfObjectRecord) {
           break;
         }
 
-        walk(entry.value, [...path, `/${entry.key.replace(/^\//, '')}`], depth + 1);
+        walk(entry.value, [...path, `/${entry.key}`], depth + 1);
       }
     }
   };
