@@ -30,7 +30,7 @@ test-results/
 # Stryker mutation testing sandboxes and reports
 .stryker-tmp/
 reports/mutation/
-reports/stryker-incremental.json
+reports/stryker-incremental*.json
 
 # Cloudflare local state and credentials
 .wrangler/

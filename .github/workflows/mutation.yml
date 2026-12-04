@@ -25,6 +25,9 @@ concurrency:
 jobs:
   stryker:
     runs-on: ubuntu-latest
+    env:
+      RESULT: reports/stryker-incremental.json
+      SOURCES: reports/stryker-incremental-sources.json
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,22 +43,41 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       # A change to an input Stryker can't diff changes the fingerprint, so no saved result matches and every mutant runs.
-      - id: inputs
-        run: echo "fingerprint=$(node scripts/mutation-baseline.mjs fingerprint)" >> "$GITHUB_OUTPUT"
+      # The month in the key also starts each month with a full run, so flaky kills and timeouts aren't reused for ever.
+      - id: baseline
+        run: |
+          fingerprint=$(node scripts/mutation-baseline.mjs fingerprint)
+          echo "key=stryker-incremental-$fingerprint-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !inputs.full }}
         with:
-          path: reports/stryker-incremental.json
-          key: stryker-incremental-${{ steps.inputs.outputs.fingerprint }}-${{ github.run_id }}
-          restore-keys: stryker-incremental-${{ steps.inputs.outputs.fingerprint }}-
-      - run: node scripts/mutation-baseline.mjs prune reports/stryker-incremental.json
+          path: |
+            ${{ env.RESULT }}
+            ${{ env.SOURCES }}
+          key: ${{ steps.baseline.outputs.key }}-${{ github.run_id }}
+          restore-keys: ${{ steps.baseline.outputs.key }}-
+      - id: prune
+        run: |
+          node scripts/mutation-baseline.mjs prune "$RESULT" "$SOURCES"
+          if [ -f "$RESULT" ]; then echo "hash=$(sha256sum < "$RESULT")" >> "$GITHUB_OUTPUT"; fi
       - run: pnpm run test:mutation --incremental
-      # A run that fails the threshold still has valid results to reuse.
+      # Save only a result Stryker wrote, which a run that fails the threshold still does. A crash leaves the restored file.
+      - id: result
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$RESULT" ] && [ "$(sha256sum < "$RESULT")" != "$BEFORE" ]; then
+            node scripts/mutation-baseline.mjs sources "$SOURCES"
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          BEFORE: ${{ steps.prune.outputs.hash }}
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && hashFiles('reports/stryker-incremental.json') != '' }}
+        if: ${{ !cancelled() && steps.result.outputs.save == 'true' }}
         with:
-          path: reports/stryker-incremental.json
-          key: stryker-incremental-${{ steps.inputs.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.RESULT }}
+            ${{ env.SOURCES }}
+          key: ${{ steps.baseline.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

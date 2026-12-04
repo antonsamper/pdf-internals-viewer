@@ -16,7 +16,7 @@ pnpm run test:mutation --mutate src/lib/pdf/issues.ts
 
 The threshold applies to whatever was mutated, so a single weak file exits with an error even when the full run would pass.
 
-To reuse the result of your last local run, add `--incremental`. Stryker keeps it in `reports/stryker-incremental.json` (gitignored). Run `node scripts/mutation-baseline.mjs prune reports/stryker-incremental.json` first to mark changed tests the way CI does (see [Incremental runs](#incremental-runs)).
+To reuse the result of your last local run, add `--incremental`. Stryker keeps it in `reports/stryker-incremental.json` (gitignored). Stryker alone misses some changes that CI catches, as [Incremental runs](#incremental-runs) explains, so add `--force` when in doubt.
 
 ## Scope
 
@@ -38,13 +38,20 @@ A CI run starts from the result the last run saved and tests only the mutants a 
 
 In each run:
 
-1. `node scripts/mutation-baseline.mjs fingerprint` hashes the inputs Stryker can't diff: the Stryker, Vitest and TypeScript configs, everything under `scripts/` and `public/samples/`, the files under `tests/` that aren't test files, `src/index.css`, the `src/lib` files the config leaves out of `mutate`, and the installed versions of the production dependencies, Vitest and Stryker, including everything they depend on.
-2. The workflow restores the newest result saved under that fingerprint from the Actions cache. A pull request or branch looks at its own saved results first, then at those from `main`. When any fingerprinted input has changed, nothing matches and the run tests every mutant. Dependency updates outside the fingerprint, such as lint tools, keep the saved result.
+1. `node scripts/mutation-baseline.mjs fingerprint` hashes the inputs Stryker can't diff:
+   - the Stryker, Vitest and TypeScript configs and `pnpm-workspace.yaml`
+   - everything under `scripts/` except `mutation-baseline.mjs`, and everything under `public/samples/`
+   - the files under `tests/` that aren't test files, and `src/index.css`
+   - the `src/lib` files the config leaves out of `mutate`
+   - the `type`, `exports` and `imports` fields and the `test:mutation` scripts in `package.json`, and the Node version
+   - the installed versions of the production dependencies, Vitest, Vite and Stryker, and of everything they depend on
+2. The workflow restores the newest result saved under that fingerprint in the current month from the Actions cache. A pull request or branch looks at its own saved results first, then at those from `main`. When a fingerprinted input has changed, or the month has turned, nothing matches and the run tests every mutant. Dependency updates outside the fingerprint, such as lint tools, keep the saved result.
 3. `node scripts/mutation-baseline.mjs prune` marks tests as changed in the saved result: every test in a test file that changed, and every test that covered or killed a mutant in a source file that changed. Stryker on its own treats a test as unchanged while the lines from its start to the next test's start are unchanged, so it misses an edit to a helper at the top of a test file or to other code the test runs.
-4. Stryker runs with `--incremental`. It re-tests new mutants, mutants whose code changed, mutants killed by a test that changed, and surviving mutants that a new or changed test covers. It reuses every other result.
-5. The workflow saves the new result to the cache, even when the score falls below the threshold.
+4. Stryker records which tests cover each mutant, but not which tests depend on a file with no mutants, such as a file of constants, or on module-level code, which runs when any test imports the file. When a file in the `mutate` scope like that changes, `prune` marks every test as changed and the run comes close to a full one. It compares the files against the hashes saved with the result in `reports/stryker-incremental-sources.json`.
+5. Stryker runs with `--incremental`. It re-tests new mutants, mutants whose code changed, mutants killed by a test that changed, and surviving mutants that a new or changed test covers. It reuses every other result.
+6. When Stryker wrote a result, even one below the threshold, the workflow saves it to the cache with the source hashes. A run that crashes saves nothing.
 
-A change to a file most tests run, such as `src/lib/pdf/inspector.ts`, marks most tests as changed, so that run comes close to a full one.
+A change to a file most tests run, such as `src/lib/pdf/inspector.ts`, marks most tests as changed, so that run also comes close to a full one.
 
 GitHub deletes a cache entry that hasn't been read for 7 days. The daily schedule keeps the saved result in use. If it lapses, the next run tests every mutant and saves a new result.
 
@@ -52,8 +59,8 @@ GitHub deletes a cache entry that hasn't been read for 7 days. The daily schedul
 
 Run the workflow from the Actions tab with "Test every mutant instead of reusing the last saved result" ticked, or with `gh workflow run mutation.yml -f full=true`. The run ignores the saved result and saves a fresh one. Force a full run:
 
-- before you change `thresholds.break`, so the score you set it from doesn't include timeouts measured on earlier runners
-- after a change to something the tests read that the fingerprint doesn't list, such as a new fixture folder outside `tests/`, `scripts/` and `public/samples/`
+- before you change `thresholds.break`, so the score you set it from doesn't include timeouts measured on earlier runners or kills by a flaky test
+- after a change to something the tests read that the fingerprint doesn't list, such as a new fixture folder outside `tests/`, `scripts/` and `public/samples/`, or a new file outside `src/lib` that the tested code imports
 - when a reused result looks wrong, for example a mutant reported as killed that the tests no longer catch
 
 ## Configuration notes

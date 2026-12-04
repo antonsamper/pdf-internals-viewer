@@ -1,9 +1,12 @@
 /** Prepare a saved Stryker incremental result so the next run re-tests every mutant a change could affect. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// The packages that run the tests. Other dev tools, such as linters, can't change a result.
+const TEST_TOOLS = ['@stryker-mutator/core', '@stryker-mutator/vitest-runner', 'vite', 'vitest'];
 
 const normalise = function normalise(source) {
   return source.replace(/\r\n/g, '\n');
@@ -13,7 +16,11 @@ const readSource = function readSource(file) {
   return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 };
 
-const changedFiles = function changedFiles(entries, read) {
+const sourceHash = function sourceHash(source) {
+  return source === undefined ? undefined : createHash('sha256').update(normalise(source)).digest('hex');
+};
+
+const changedEntries = function changedEntries(entries, read) {
   return Object.entries(entries ?? {})
     .filter(([file, { source }]) => {
       const current = read(file);
@@ -25,13 +32,33 @@ const changedFiles = function changedFiles(entries, read) {
     });
 };
 
+/**
+ * Stryker only stores files that have mutants, and it records coverage per test, so it can't tell which tests
+ * depend on a file without mutants or on module-level code, which runs when a test imports the file.
+ */
+const changesReachEveryTest = function changesReachEveryTest(report, read, sources) {
+  if (!sources) {
+    return true;
+  }
+
+  return Object.entries(sources).some(([file, hash]) => {
+    if (sourceHash(read(file)) === hash) {
+      return false;
+    }
+
+    return !report.files?.[file]?.mutants.every((mutant) => {
+      return !mutant.static;
+    });
+  });
+};
+
 const staleTests = function staleTests(report, read) {
-  const mutantTests = changedFiles(report.files, read).flatMap(({ mutants }) => {
+  const mutantTests = changedEntries(report.files, read).flatMap(({ mutants }) => {
     return mutants.flatMap((mutant) => {
       return [...(mutant.coveredBy ?? []), ...(mutant.killedBy ?? [])];
     });
   });
-  const testFileTests = changedFiles(report.testFiles, read).flatMap(({ tests }) => {
+  const testFileTests = changedEntries(report.testFiles, read).flatMap(({ tests }) => {
     return tests.map((test) => {
       return test.id;
     });
@@ -47,15 +74,18 @@ const staleTests = function staleTests(report, read) {
  * re-tests every mutant the test covers.
  *
  * Removes every test in a test file that changed, and every test that covered or killed a mutant in a mutated
- * file that changed. Returns the number of tests removed.
+ * file that changed. `sources` holds the hash of every file in Stryker's `mutate` scope when the result was
+ * saved. When one changed that has no mutants or has module-level mutants, or `sources` is missing, every test
+ * is removed. Returns the number of tests removed.
  */
-export const pruneBaseline = function pruneBaseline(report, read = readSource) {
-  const stale = staleTests(report, read);
+export const pruneBaseline = function pruneBaseline(report, sources, read = readSource) {
+  const everything = changesReachEveryTest(report, read, sources);
+  const stale = everything ? undefined : staleTests(report, read);
   let removed = 0;
 
   for (const testFile of Object.values(report.testFiles ?? {})) {
     const kept = testFile.tests.filter((test) => {
-      return !stale.has(test.id);
+      return stale && !stale.has(test.id);
     });
 
     removed += testFile.tests.length - kept.length;
@@ -65,48 +95,104 @@ export const pruneBaseline = function pruneBaseline(report, read = readSource) {
   return removed;
 };
 
-const dependencyVersions = function dependencyVersions(tree, into) {
-  for (const [name, dependency] of Object.entries({ ...tree.dependencies, ...tree.devDependencies })) {
-    into.add(`${name}@${dependency.version}`);
-    dependencyVersions(dependency, into);
-  }
+const strykerConfig = async function strykerConfig() {
+  const { default: config } = await import(pathToFileURL(resolve('stryker.config.mjs')).href);
 
-  return into;
+  return config;
 };
 
-// The production dependencies and the test tooling, with everything they pull in. Other dev tools can't change a result.
-const installedVersions = function installedVersions() {
-  const versions = new Set();
+const trackedFiles = function trackedFiles(pathspecs) {
+  return execFileSync('git', ['ls-files', '-z', '--', ...pathspecs], { encoding: 'utf8' })
+    .split('\0')
+    .filter(Boolean)
+    .toSorted();
+};
 
-  for (const filter of [['--prod'], ['vitest', '@stryker-mutator/core', '@stryker-mutator/vitest-runner']]) {
-    const args = ['list', '--depth', 'Infinity', '--json', ...filter];
+/** The tracked files that Stryker's `mutate` patterns select. */
+export const mutateFiles = async function mutateFiles() {
+  const { mutate } = await strykerConfig();
 
-    for (const tree of JSON.parse(execFileSync('pnpm', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))) {
-      dependencyVersions(tree, versions);
-    }
-  }
+  return trackedFiles(
+    mutate.map((pattern) => {
+      return pattern.startsWith('!') ? `:(exclude,glob)${pattern.slice(1)}` : `:(glob)${pattern}`;
+    })
+  );
+};
 
-  return [...versions].toSorted();
+/** Hashes every file in Stryker's `mutate` scope, for `pruneBaseline` to compare against on the next run. */
+export const sourceHashes = async function sourceHashes() {
+  return Object.fromEntries(
+    (await mutateFiles()).map((file) => {
+      return [file, sourceHash(readSource(file))];
+    })
+  );
+};
+
+const packageDirectories = function packageDirectories(modules) {
+  return readdirSync(modules)
+    .filter((entry) => {
+      return !entry.startsWith('.');
+    })
+    .flatMap((entry) => {
+      return entry.startsWith('@')
+        ? readdirSync(join(modules, entry)).map((scoped) => {
+            return join(modules, entry, scoped);
+          })
+        : [join(modules, entry)];
+    })
+    .filter(existsSync);
 };
 
 /**
- * Hashes the inputs Stryker can't diff: its own and Vitest's configuration, the files tests read or import that
- * aren't mutated, and the versions of the packages the tests run. Any change to these needs a full run.
+ * Walks pnpm's layout, where a package's dependencies are links next to it in its own `node_modules`. `pnpm list`
+ * marks repeated subtrees as deduped and leaves them out, so it can't list one package's full closure.
  */
-export const fingerprint = async function fingerprint() {
-  const { default: config } = await import(pathToFileURL(resolve('stryker.config.mjs')).href);
-  const unmutated = config.mutate
+const dependencyClosure = function dependencyClosure(names) {
+  const versions = new Map();
+  const queue = names.map((name) => {
+    return realpathSync(join('node_modules', name));
+  });
+
+  while (queue.length > 0) {
+    const directory = queue.pop();
+
+    if (!versions.has(directory)) {
+      const { name, version } = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
+      const modules = resolve(directory, name.startsWith('@') ? '../..' : '..');
+
+      versions.set(directory, `${name}@${version}`);
+
+      // A linked package outside pnpm's store has no sibling dependencies to follow.
+      if (basename(modules) === 'node_modules') {
+        queue.push(
+          ...packageDirectories(modules).map((dependency) => {
+            return realpathSync(dependency);
+          })
+        );
+      }
+    }
+  }
+
+  return [...new Set(versions.values())].toSorted();
+};
+
+/** The inputs Stryker can't diff. Any change to these needs a full run. */
+export const fingerprintInputs = async function fingerprintInputs() {
+  const { mutate } = await strykerConfig();
+  const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+  const unmutated = mutate
     .filter((pattern) => {
       return pattern.startsWith('!');
     })
     .map((pattern) => {
       return `:(glob)${pattern.slice(1)}`;
     });
-  const pathspecs = [
+  const files = trackedFiles([
     ':(glob)tsconfig*.json',
     'pnpm-workspace.yaml',
     'public/samples',
     'scripts',
+    // Changes to how results are pruned apply from the next run and don't invalidate a saved result.
     ':(exclude)scripts/mutation-baseline.mjs',
     'src/index.css',
     'stryker.config.mjs',
@@ -115,54 +201,70 @@ export const fingerprint = async function fingerprint() {
     ':(exclude,glob)tests/**/*.test.ts',
     'vitest.config.ts',
     ...unmutated,
-  ];
-  const files = execFileSync('git', ['ls-files', '-z', '--', ...pathspecs], { encoding: 'utf8' })
-    .split('\0')
-    .filter(Boolean)
-    .toSorted();
+  ]);
+  const settings = {
+    exports: manifest.exports,
+    imports: manifest.imports,
+    node: process.version,
+    scripts: [manifest.scripts['test:mutation'], manifest.scripts['pretest:mutation']],
+    type: manifest.type,
+  };
 
+  return { files, settings, versions: dependencyClosure([...Object.keys(manifest.dependencies ?? {}), ...TEST_TOOLS]) };
+};
+
+export const fingerprint = async function fingerprint() {
+  const { files, settings, versions } = await fingerprintInputs();
   const hash = createHash('sha256');
 
   for (const file of files) {
     hash.update(`${file}\0`).update(readFileSync(file)).update('\0');
   }
 
-  hash.update(installedVersions().join('\n'));
+  hash.update(JSON.stringify(settings)).update(versions.join('\n'));
 
   return hash.digest('hex').slice(0, 16);
 };
 
+const readJson = function readJson(file) {
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
+};
+
+const prune = function prune(reportFile, sourcesFile) {
+  try {
+    const report = readJson(reportFile);
+
+    if (!report) {
+      console.log(`No saved result at ${reportFile}, so Stryker tests every mutant.`);
+
+      return;
+    }
+
+    const total = Object.values(report.testFiles ?? {}).reduce((sum, { tests }) => {
+      return sum + tests.length;
+    }, 0);
+    const removed = pruneBaseline(report, readJson(sourcesFile));
+
+    writeFileSync(reportFile, JSON.stringify(report));
+    console.log(`Marked ${removed} of ${total} saved tests as changed. Stryker re-tests every mutant they cover.`);
+  } catch (error) {
+    // Stryker stops on a file it can't read. Without one, it tests every mutant.
+    rmSync(reportFile, { force: true, recursive: true });
+    console.log(`Couldn't use the saved result at ${reportFile}, so Stryker tests every mutant: ${error.message}`);
+  }
+};
+
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [command, file] = process.argv.slice(2);
+  const [command, first, second] = process.argv.slice(2);
 
   if (command === 'fingerprint') {
     console.log(await fingerprint());
-  } else if (command === 'prune' && file) {
-    let report;
-
-    try {
-      report = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
-    } catch (error) {
-      // Stryker stops on an unreadable file. Without one, it tests every mutant.
-      rmSync(file);
-      console.log(`Couldn't read the saved result at ${file}: ${error.message}`);
-    }
-
-    if (!report) {
-      console.log(`No saved result at ${file}, so Stryker tests every mutant.`);
-    }
-
-    if (report) {
-      const total = Object.values(report.testFiles ?? {}).reduce((sum, { tests }) => {
-        return sum + tests.length;
-      }, 0);
-      const removed = pruneBaseline(report);
-
-      writeFileSync(file, JSON.stringify(report));
-      console.log(`Marked ${removed} of ${total} saved tests as changed. Stryker re-tests every mutant they cover.`);
-    }
+  } else if (command === 'prune' && first && second) {
+    prune(first, second);
+  } else if (command === 'sources' && first) {
+    writeFileSync(first, JSON.stringify(await sourceHashes()));
   } else {
-    console.error('Usage: mutation-baseline.mjs fingerprint | prune <incremental file>');
+    console.error('Usage: mutation-baseline.mjs fingerprint | prune <result> <sources> | sources <sources>');
     process.exit(2);
   }
 }
