@@ -34,7 +34,7 @@ The `Mutation testing` workflow runs daily at 05:00 UTC, on demand from the Acti
 
 ## Incremental runs
 
-A CI run starts from the result the last run saved and tests only the mutants a change could affect. A full run takes about 75 minutes on a GitHub runner, and a run with nothing to re-test takes RUNTIME_PLACEHOLDER.
+A CI run starts from the result the last run saved and tests only the mutants a change could affect. A full run takes about an hour on a GitHub runner, and a run with nothing to re-test takes under 2 minutes.
 
 In each run:
 
