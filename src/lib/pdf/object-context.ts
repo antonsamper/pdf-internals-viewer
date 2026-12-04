@@ -79,8 +79,8 @@ export const objectRelationships = function objectRelationships(object: PdfObjec
       }
     }
 
-    if (incoming.length >= 200) {
-      incomplete = true;
+    // A full list is only incomplete once a further path turns up, so keep walking until one does.
+    if (incomplete && incoming.length >= 200) {
       break;
     }
   }
