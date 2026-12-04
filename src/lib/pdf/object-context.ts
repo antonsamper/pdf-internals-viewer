@@ -160,7 +160,9 @@ const streamSummary = function streamSummary(object: PdfObjectRecord, pages: str
     return 'A stream object: a dictionary of properties followed by data bytes. Raw stream shows stored bytes; Decoded reverses supported encodings. Its role depends on the references and dictionary below.';
   }
 
-  const unique = [...new Set(contentPages)];
+  const unique = [...new Set(contentPages)].toSorted((a, b) => {
+    return a - b;
+  });
 
   return `A content stream referenced by ${unique
     .slice(0, 5)
