@@ -291,6 +291,8 @@ describe.skipIf(process.env.STRYKER_MUTATOR_WORKER)('mutation baseline fingerpri
     const { files, versions } = await fingerprintInputs();
 
     expect(files).toEqual(expect.arrayContaining(['public/samples/minimal.pdf', 'scripts/fixtures/pdf-fixtures.mjs', 'src/index.css']));
+    expect(files).toContain('scripts/check-title.mjs');
+    expect(files).not.toContain('scripts/check-public-pages.mjs');
     expect(files).not.toContain('scripts/mutation-baseline.mjs');
     expect(files).not.toContain('src/lib/save-file.ts');
     expect(files).not.toContain('src/lib/pdf/inspector.ts');

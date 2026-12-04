@@ -40,7 +40,7 @@ In each run:
 
 1. `node scripts/mutation-baseline.mjs fingerprint` hashes the inputs Stryker can't diff:
    - the Stryker, Vitest and TypeScript configs and `pnpm-workspace.yaml`
-   - everything under `scripts/` except `mutation-baseline.mjs`, and everything under `public/samples/`
+   - everything under `scripts/fixtures/` and `public/samples/`, which tests read from disk
    - the files under `tests/` that aren't test files, and `src/index.css`
    - the files the tests import that Stryker doesn't mutate, found by following imports from the test files and the Stryker and Vitest configs, including the parser adapter that `prepare:deps` generates in `src/generated/`. An import the script can't resolve stops the run, so nothing drops out of the fingerprint unnoticed.
    - the `type`, `exports` and `imports` fields and the `test:mutation` scripts in `package.json`, and the Node version
@@ -61,7 +61,7 @@ GitHub deletes a cache entry that hasn't been read for 7 days. The daily schedul
 Run the workflow from the Actions tab with "Test every mutant instead of reusing the last saved result" ticked, or with `gh workflow run mutation.yml -f full=true`. The run ignores the saved result and saves a fresh one. Force a full run:
 
 - before you change `thresholds.break`, so the score you set it from doesn't include timeouts measured on earlier runners or kills by a flaky test
-- after a change to a file the tests read from disk that the fingerprint doesn't list, such as a new fixture folder outside `tests/`, `scripts/` and `public/samples/`
+- after a change to a file the tests read from disk that the fingerprint doesn't list, such as a new fixture folder outside `tests/`, `scripts/fixtures/` and `public/samples/`
 - when a reused result looks wrong, for example a mutant reported as killed that the tests no longer catch
 
 ## Configuration notes
