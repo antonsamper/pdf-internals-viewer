@@ -81,7 +81,8 @@ const inPlaceTarget = (event: MouseEvent<HTMLElement>) => {
 export const replaceSampleParam = (id?: string) => {
   const url = new URL(window.location.href);
 
-  if (id) {
+  // A sample can finish loading after the reader has moved to a public page; only the workspace URL names it.
+  if (id && url.pathname === '/') {
     url.searchParams.set('sample', id);
   } else {
     url.searchParams.delete('sample');
