@@ -77,6 +77,22 @@ const inPlaceTarget = (event: MouseEvent<HTMLElement>) => {
   return next && { next, url };
 };
 
+/** Points `?sample=` at the open sample, or removes it, without adding a history entry. */
+export const replaceSampleParam = (id?: string) => {
+  const url = new URL(window.location.href);
+
+  // A sample can finish loading after the reader has moved to a public page; only the workspace URL names it.
+  if (id && url.pathname === '/') {
+    url.searchParams.set('sample', id);
+  } else {
+    url.searchParams.delete('sample');
+  }
+
+  if (url.href !== window.location.href) {
+    window.history.replaceState(window.history.state, '', url);
+  }
+};
+
 // Keep the PDF workspace mounted while visiting public content.
 export const useSiteRoute = (initialPath: SitePath = '/') => {
   const goHome = () => {

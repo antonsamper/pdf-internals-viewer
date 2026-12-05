@@ -6,6 +6,8 @@ import type { PdfDocumentInfo } from '@/lib/pdf/types';
 import { PdfWorkerClient } from '@/lib/pdf/client';
 import { diagnosticIssue, documentIssues } from '@/lib/pdf/issues';
 import { MAX_INPUT_BYTES } from '@/lib/pdf/limits';
+import { ALL_SAMPLES } from '@/lib/site-content';
+import { replaceSampleParam } from '@/lib/site-route';
 
 import { EMPTY } from './types';
 
@@ -109,9 +111,10 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
     return client.current.readStream(id, 'decoded', 'image');
   }, []);
 
-  const open = async (file: File) => {
+  const open = async (file: File, sampleId?: string) => {
     goHome();
     closeAll();
+    replaceSampleParam(sampleId);
     const token = requestId.current;
 
     if (file.size > MAX_INPUT_BYTES) {
@@ -209,7 +212,13 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
   };
 
   const sample = async (file: string) => {
+    const id = ALL_SAMPLES.find((item) => {
+      return item.file === file;
+    })?.id;
+
     closeAll();
+    // Name the sample while it downloads, and after a failed download, so a reload tries it again.
+    replaceSampleParam(id);
     const token = requestId.current;
 
     setBusy(true);
@@ -226,7 +235,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
         return;
       }
 
-      await open(new File([data], file, { type: 'application/pdf' }));
+      await open(new File([data], file, { type: 'application/pdf' }), id);
     } catch (reason) {
       if (token === requestId.current) {
         setError(reason instanceof Error ? reason.message : 'Could not open sample.');
