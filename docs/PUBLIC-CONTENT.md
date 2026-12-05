@@ -28,7 +28,7 @@ Guides and examples show a "Reviewed" date and a `dateModified` value. Change th
 
 ## Samples
 
-`/?sample=<id>` opens a bundled sample. Only IDs in `SAMPLES` or `EXAMPLE_SAMPLES` are accepted, and local files, notes and passwords never go into a URL. On the workspace URL, the parameter follows the open document: opening a sample sets it, and closing the document or opening a local file removes it. These updates replace the current history entry instead of adding one.
+`/?sample=<id>` opens a bundled sample. Only IDs in `SAMPLES` or `EXAMPLE_SAMPLES` are accepted, and local files, notes and passwords never go into a URL. On the workspace URL, the parameter names the last sample opened: it is set as the sample starts loading and stays if the download fails, so a reload tries again. Opening another sample replaces it, and closing the document or opening a local file removes it. These updates replace the current history entry instead of adding one.
 
 The thirteen sample PDFs in `public/samples/` are original fixtures, defined in `scripts/fixtures/pdf-fixtures.mjs` (three starters) and `scripts/fixtures/example-fixtures.mjs` (ten examples). Regenerate them with `node scripts/fixtures/generate-samples.mjs`; `tests/example-fixtures.test.ts` checks the object relationships the examples rely on. The example font is regenerated with `python3 scripts/fixtures/generate-example-font.py` (fonttools 4.63.0).
 

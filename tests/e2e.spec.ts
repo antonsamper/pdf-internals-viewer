@@ -442,9 +442,11 @@ test('shows an error and clears the loading state when a sample fails to load', 
   await page.getByRole('button', { name: /^A simple page/ }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'The sample could not be loaded. Try opening a local PDF.' })).toBeVisible();
   await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
-  await page.goto('/?sample=minimal');
+  // The URL keeps naming the failed sample so a reload tries it again.
+  await expect(page).toHaveURL(/\/\?sample=minimal$/);
+  await page.reload();
   await expect(page.getByRole('alert').filter({ hasText: 'The sample could not be loaded. Try opening a local PDF.' })).toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/\?sample=minimal$/);
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
 });

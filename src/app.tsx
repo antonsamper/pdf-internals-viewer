@@ -27,7 +27,7 @@ import { WorkspaceInspector } from '@/components/workspace/workspace-inspector';
 import { WorkspaceLayout } from '@/components/workspace/workspace-layout';
 import { WorkspaceToolbar } from '@/components/workspace/workspace-toolbar';
 import { sitePage } from '@/lib/site-content';
-import { useSiteRoute } from '@/lib/site-route';
+import { replaceSampleParam, useSiteRoute } from '@/lib/site-route';
 
 const NO_ACTIONS = { actions: [], notes: [], total: 0 };
 const useNarrow = () => {
@@ -165,6 +165,7 @@ const PdfWorkspace = ({
 
   const endSession = () => {
     closeAll();
+    replaceSampleParam();
     // Unmount the document owner so React's previous render, memoised graphs
     // and event-handler closures cannot retain a closed PDF until another update.
     onSessionEnd();

@@ -66,7 +66,6 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
     setBusy(false);
     setError(null);
     setInspectionError(null);
-    replaceSampleParam();
   }, []);
 
   const readStream = useCallback(async (id: string, mode: 'raw' | 'decoded') => {
@@ -213,7 +212,13 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
   };
 
   const sample = async (file: string) => {
+    const id = ALL_SAMPLES.find((item) => {
+      return item.file === file;
+    })?.id;
+
     closeAll();
+    // Name the sample while it downloads, and after a failed download, so a reload tries it again.
+    replaceSampleParam(id);
     const token = requestId.current;
 
     setBusy(true);
@@ -229,10 +234,6 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
       if (token !== requestId.current) {
         return;
       }
-
-      const id = ALL_SAMPLES.find((item) => {
-        return item.file === file;
-      })?.id;
 
       await open(new File([data], file, { type: 'application/pdf' }), id);
     } catch (reason) {
