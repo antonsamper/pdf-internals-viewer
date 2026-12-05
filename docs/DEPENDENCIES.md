@@ -24,6 +24,7 @@ Use pnpm 10.33.4 (pinned in `package.json`) with Node.js 22.18 or later. `pnpm-l
 - `ignoreScripts: false` and `enablePrePostScripts: true` keep the project's own hooks running even when a user's global config disables scripts. The hooks generate the parser adapter and run the notice checks after each build. Dependency install scripts stay blocked, except the two packages allowed below.
 - `strictDepBuilds: true` and `allowBuilds` allow install scripts only for Wrangler's esbuild 0.28.2 and workerd 1.20261110.1. Any other dependency that wants to run one fails the install until it is reviewed.
 - `minimumReleaseAgeExclude` exempts `lucide-react@1.72.0` from the minimum release age.
+- `overrides` keeps four dev-only packages on patched versions: cross-spawn, minimatch and qs under Stryker, and ws under Wrangler's Miniflare. Each override names its parent's major version, or Miniflare's exact version because it is a prerelease, so it stops applying when that parent upgrades. Run `pnpm audit` after such an upgrade, and remove the override if nothing is flagged.
 
 ## Preparation scripts
 
