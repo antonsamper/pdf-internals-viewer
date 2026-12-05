@@ -10,3 +10,9 @@ allowBuilds:
   'esbuild@0.28.2': true
   'workerd@1.20261110.1': true
 
+# Patched versions of dev-only packages whose parents resolve to vulnerable ones. See docs/DEPENDENCIES.md.
+overrides:
+  'execa@9>cross-spawn': ^7.1.2
+  'typed-rest-client@2>qs': ^6.17.1
+  '@stryker-mutator/core@10>minimatch': ^11.0.10
+  'miniflare@5.20261110.1-beta>ws': ^8.23.0
