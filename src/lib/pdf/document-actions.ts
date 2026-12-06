@@ -121,6 +121,8 @@ const MAX_STEPS = 500_000;
 const MAX_SCRIPT_TEXT = 4096;
 const MAX_TARGET_TEXT = 1000;
 const MAX_LABEL_TEXT = 120;
+/** Longer destination names aren't matched. Parsed strings keep their bytes only up to 4,096 bytes, and real names are short. */
+const MAX_NAME_LENGTH = 1024;
 
 const CATALOG_TRIGGERS: Record<string, string> = {
   DP: 'After the document is printed',
@@ -989,6 +991,9 @@ interface DestinationNode {
   depth: number;
 }
 
+/** The parser decodes `#xx` escapes in a name as UTF-8, so bytes that aren't UTF-8 all become this character. */
+const UNDECODED = '\uFFFD';
+
 /** The catalogue's `/Dests` dictionary, which names destinations with PDF names. */
 const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog: PdfObjectRecord) => {
   const entry = property(catalog.value, 'Dests');
@@ -1009,7 +1014,10 @@ const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog:
   }
 
   for (const { key, value } of dests.value.entries) {
-    if (!index.dictionary.has(key)) {
+    if (key.includes(UNDECODED)) {
+      index.complete = false;
+      addNote(walk, `${DESTINATIONS_LABEL}: the catalogue's /Dests has a name with bytes that don't decode. It is skipped.`);
+    } else if (!index.dictionary.has(key)) {
       index.dictionary.set(key, value);
     }
   }
@@ -1032,6 +1040,9 @@ const addDestinationPairs = (walk: Walk, index: DestinationIndex, items: PdfValu
     if (key?.type !== 'string') {
       index.complete = false;
       addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has a key that is not a string. It is skipped.`);
+    } else if (key.value.length > MAX_NAME_LENGTH) {
+      index.complete = false;
+      addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has a key longer than ${MAX_NAME_LENGTH} characters. It is skipped.`);
     } else if (index.tree.has(stringKey(key))) {
       addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} repeats a key listed earlier. The first entry is used.`);
     } else {
@@ -1100,6 +1111,19 @@ const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, valu
   return kids.items;
 };
 
+/** Pushes kids in reverse so the first is read first, skipping any already queued. */
+const queueKids = (stack: DestinationNode[], queued: Set<unknown>, kids: PdfValue[], depth: number) => {
+  for (let kid = kids.length - 1; kid >= 0; kid--) {
+    const value = kids[kid];
+    const identity = value.type === 'reference' ? value.ref : value;
+
+    if (!queued.has(identity)) {
+      queued.add(identity);
+      stack.push({ depth, value });
+    }
+  }
+};
+
 /**
  * The catalogue's `/Names /Dests` tree, which names destinations with strings.
  * It has its own visit budget, so a large tree can't shorten the action list.
@@ -1118,6 +1142,8 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
   const tree = names && property(names, 'Dests');
   const stack: DestinationNode[] = tree ? [{ depth: 0, value: tree }] : [];
   const seen = new Set<object>();
+  // A reference listed many times is queued once, so repeats can't use up the node budget.
+  const queued = new Set<unknown>();
 
   for (let visits = 0; stack.length; visits++) {
     if (visits + stack.length > MAX_WALK) {
@@ -1127,11 +1153,8 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
     }
 
     const item = stack.pop()!;
-    const kids = visitDestinationNode(walk, index, item, seen);
 
-    for (let kid = kids.length - 1; kid >= 0; kid--) {
-      stack.push({ depth: item.depth + 1, value: kids[kid] });
-    }
+    queueKids(stack, queued, visitDestinationNode(walk, index, item, seen), item.depth + 1);
   }
 };
 
@@ -1184,16 +1207,47 @@ const namedValuePage = (walk: Walk, found: PdfValue): DestinationResult => {
   return { note: destination.note ?? `The named destination${wrapped ? "'s /D" : ''} is a ${kind}, not a destination array.` };
 };
 
+type NamedDestination = Extract<PdfValue, { type: 'string' | 'name' }>;
+
+const isAscii = (text: string) => {
+  return !/[^\p{ASCII}]/u.test(text);
+};
+
+/** Why a name can't be matched exactly, or nothing when it can. */
+const unmatchable = (name: NamedDestination) => {
+  if (name.value.length > MAX_NAME_LENGTH) {
+    return `The name is longer than ${MAX_NAME_LENGTH} characters, so it is not looked up.`;
+  }
+
+  if (name.type === 'name' && name.value.includes(UNDECODED)) {
+    return "The name has bytes that don't decode, so it can't be matched exactly and its page is not resolved.";
+  }
+
+  return undefined;
+};
+
 /**
- * A named destination's page. Strings are keys in `/Names /Dests` and names are keys in the catalogue's `/Dests`.
- * Each falls back to the other source, as readers do.
+ * The value a name leads to. A string is first a key in `/Names /Dests` and a name a key in the catalogue's `/Dests`.
+ * Each falls back to the other source, as readers do, only when the two keys are certain to have the same bytes.
  */
-const namedPage = (walk: Walk, name: Extract<PdfValue, { type: 'string' | 'name' }>): DestinationResult => {
+const lookupName = (index: DestinationIndex, name: NamedDestination) => {
+  if (name.type === 'string') {
+    return index.tree.get(stringKey(name)) ?? (name.bytes === undefined ? index.dictionary.get(name.value) : undefined);
+  }
+
+  return index.dictionary.get(name.value) ?? (isAscii(name.value) ? index.tree.get(name.value) : undefined);
+};
+
+/** A named destination's page. */
+const namedPage = (walk: Walk, name: NamedDestination): DestinationResult => {
+  const unmatched = unmatchable(name);
+
+  if (unmatched) {
+    return { note: unmatched };
+  }
+
   const index = destinationIndex(walk);
-  const found =
-    name.type === 'string'
-      ? (index.tree.get(stringKey(name)) ?? index.dictionary.get(name.value))
-      : (index.dictionary.get(name.value) ?? index.tree.get(name.value));
+  const found = lookupName(index, name);
 
   if (!found) {
     return {

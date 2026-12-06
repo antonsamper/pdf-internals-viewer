@@ -82,12 +82,18 @@ export type DocumentTransferItem =
 export const TRANSFER_BATCH_CHARACTERS = 128 * 1024;
 const TRANSFER_BATCH_ITEMS = 128;
 const MAX_SHARED_SCALARS = 100000;
+/** Strings that decode alike can still differ in bytes, and a name-tree key compares bytes. */
+const sameBytes = (existing: PdfValue, value: PdfValue) => {
+  return value.type !== 'string' || (existing.type === 'string' && existing.bytes === value.bytes);
+};
+
 const sameScalar = function sameScalar(existing: PdfValue, value: PdfValue): boolean {
   return (
     existing.type === value.type &&
     (value.type === 'null' ||
       ('ref' in value && 'ref' in existing && value.ref === existing.ref) ||
-      ('value' in value && 'value' in existing && Object.is(value.value, existing.value)))
+      ('value' in value && 'value' in existing && Object.is(value.value, existing.value))) &&
+    sameBytes(existing, value)
   );
 };
 
@@ -201,7 +207,7 @@ export class DocumentReceiver {
   }
   private shareScalar(value: PdfValue): PdfValue {
     // Preserve any future/extended fields rather than silently merging them.
-    if (Object.keys(value).length !== (value.type === 'null' ? 2 : 3)) {
+    if (Object.keys(value).length !== (value.type === 'null' ? 2 : value.type === 'string' && value.bytes !== undefined ? 4 : 3)) {
       return value;
     }
 

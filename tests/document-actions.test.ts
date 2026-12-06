@@ -692,9 +692,13 @@ const links = async (catalog: string, destinations: string[], more: [number, str
   };
 };
 
-/** A /Names /Dests root whose /Kids list one leaf, holding (a), the given number of times. */
-const wideTree = (kids: number) => {
-  return links(`/Names << /Dests << /Kids [${'6 0 R '.repeat(kids)}] >> >>`, ['(a)'], [[6, '<< /Names [(a) [4 0 R /Fit]] >>']]);
+/** A /Names /Dests root whose /Kids list `empty` inline leaves, then the leaf that holds (a). */
+const wideTree = (empty: number) => {
+  return links(
+    `/Names << /Dests << /Kids [${'<< /Names [] >> '.repeat(empty)} 6 0 R] >> >>`,
+    ['(a)'],
+    [[6, '<< /Names [(a) [4 0 R /Fit]] >>']]
+  );
 };
 
 describe('go-to destination pages', () => {
@@ -814,7 +818,6 @@ describe('go-to destination pages', () => {
       'Named destinations: /Names in 6 0 obj has an odd number of items. The last key has no destination and is skipped.',
       'Named destinations: /Names in 6 0 obj has a key that is not a string. It is skipped.',
       'Named destinations: /Kids in 7 0 obj is not an array.',
-      'Named destinations: 6 0 obj is reached more than once, so the walk stops there.',
       'Named destinations: a tree node is not a dictionary.',
     ]);
     expect(report.rows).toEqual([
@@ -865,13 +868,52 @@ describe('go-to destination pages', () => {
   });
 
   it('stops a /Names /Dests tree with more than 10000 nodes', async () => {
-    const wide = await wideTree(10_000);
+    const wide = await wideTree(9999);
 
     expect(wide.notes).toEqual(['Named destinations: more than 10000 tree nodes. Later names are not read.']);
     expect(wide.rows[0][1]).toEqual([
       "The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved.",
     ]);
-    expect((await wideTree(9999)).rows).toEqual([[2, []]]);
+    expect((await wideTree(9998)).rows).toEqual([[2, []]]);
+  });
+
+  it('queues a /Kids reference listed many times once', async () => {
+    const report = await links(
+      `/Names << /Dests << /Kids [${'6 0 R '.repeat(20_000)}] >> >>`,
+      ['(a)'],
+      [[6, '<< /Names [(a) [4 0 R /Fit]] >>']]
+    );
+
+    expect(report).toEqual({ notes: [], rows: [[2, []]] });
+  });
+
+  it('does not match names that the parser could not decode exactly, or names that are too long', async () => {
+    const long = 'x'.repeat(1025);
+    const report = await links(
+      `/Dests << /caf#E9 [4 0 R /Fit] /ok [4 0 R /Fit] >> /Names << /Dests << /Names [(${long}) [4 0 R /Fit] (é) [4 0 R /Fit]] >> >>`,
+      ['/caf#E8', `(${long})`, '/ok', '<FEFF00E9>', '(\\351)']
+    );
+
+    expect(report.rows).toEqual([
+      [undefined, ["The name has bytes that don't decode, so it can't be matched exactly and its page is not resolved."]],
+      [undefined, ['The name is longer than 1024 characters, so it is not looked up.']],
+      [2, []],
+      [
+        undefined,
+        ["The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved."],
+      ],
+      [2, []],
+    ]);
+    expect(report.notes).toEqual([
+      "Named destinations: the catalogue's /Dests has a name with bytes that don't decode. It is skipped.",
+      'Named destinations: /Names in a tree node written inline has a key longer than 1024 characters. It is skipped.',
+    ]);
+  });
+
+  it('stops at a /Names /Dests node that lists the root again', async () => {
+    const report = await links('/Names << /Dests 5 0 R >>', ['(a)'], [[5, '<< /Kids [5 0 R] /Names [(a) [4 0 R /Fit]] >>']]);
+
+    expect(report).toEqual({ notes: ['Named destinations: 5 0 obj is reached more than once, so the walk stops there.'], rows: [[2, []]] });
   });
 
   it('keeps a /Dests name that starts with a slash apart from the same name without it', async () => {
