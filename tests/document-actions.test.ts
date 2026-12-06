@@ -818,6 +818,7 @@ describe('go-to destination pages', () => {
       'Named destinations: /Names in 6 0 obj has an odd number of items. The last key has no destination and is skipped.',
       'Named destinations: /Names in 6 0 obj has a key that is not a string. It is skipped.',
       'Named destinations: /Kids in 7 0 obj is not an array.',
+      'Named destinations: 6 0 obj is listed in /Kids more than once, so it is read once.',
       'Named destinations: a tree node is not a dictionary.',
     ]);
     expect(report.rows).toEqual([
@@ -884,7 +885,10 @@ describe('go-to destination pages', () => {
       [[6, '<< /Names [(a) [4 0 R /Fit]] >>']]
     );
 
-    expect(report).toEqual({ notes: [], rows: [[2, []]] });
+    expect(report).toEqual({
+      notes: ['Named destinations: 6 0 obj is listed in /Kids more than once, so it is read once.'],
+      rows: [[2, []]],
+    });
   });
 
   it('does not match names that the parser could not decode exactly, or names that are too long', async () => {

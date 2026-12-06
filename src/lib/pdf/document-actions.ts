@@ -1111,13 +1111,17 @@ const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, valu
   return kids.items;
 };
 
-/** Pushes kids in reverse so the first is read first, skipping any already queued. */
-const queueKids = (stack: DestinationNode[], queued: Set<unknown>, kids: PdfValue[], depth: number) => {
+/** Pushes kids in reverse so the first is read first. A kid already queued is noted and skipped. */
+const queueKids = (walk: Walk, stack: DestinationNode[], queued: Set<unknown>, kids: PdfValue[], depth: number) => {
   for (let kid = kids.length - 1; kid >= 0; kid--) {
     const value = kids[kid];
     const identity = value.type === 'reference' ? value.ref : value;
 
-    if (!queued.has(identity)) {
+    if (queued.has(identity)) {
+      const node = value.type === 'reference' ? `${value.ref} obj` : 'a tree node';
+
+      addNote(walk, `${DESTINATIONS_LABEL}: ${node} is listed in /Kids more than once, so it is read once.`);
+    } else {
       queued.add(identity);
       stack.push({ depth, value });
     }
@@ -1154,7 +1158,7 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
 
     const item = stack.pop()!;
 
-    queueKids(stack, queued, visitDestinationNode(walk, index, item, seen), item.depth + 1);
+    queueKids(walk, stack, queued, visitDestinationNode(walk, index, item, seen), item.depth + 1);
   }
 };
 
