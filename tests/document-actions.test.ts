@@ -659,3 +659,190 @@ describe('documentActions', () => {
     expect(report.notes).toContain('Page 1 (3 0 obj): /Annots: 1 item past the inspection limit is not read.');
   }, 30_000);
 });
+
+const link = (destination: string, type = 'GoTo') => {
+  return `<< /Subtype /Link /A << /S /${type} /D ${destination} >> >>`;
+};
+
+/** Two pages, 3 0 and 4 0. Page 1 holds a link for each destination, in order. */
+const links = async (catalog: string, destinations: string[], more: [number, string][] = []) => {
+  const bytes = classicPdf([
+    [1, `<< /Type /Catalog /Pages 2 0 R ${catalog} >>`],
+    [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'],
+    [
+      3,
+      page(
+        `/Annots [${destinations
+          .map((destination) => {
+            return link(destination);
+          })
+          .join(' ')}]`
+      ),
+    ],
+    [4, page()],
+    ...more,
+  ]).bytes as Uint8Array;
+  const report = await inspect(bytes);
+
+  return {
+    notes: report.notes,
+    rows: report.actions.map((action) => {
+      return [action.target?.page?.number, action.notes];
+    }),
+  };
+};
+
+describe('go-to destination pages', () => {
+  it('resolves an explicit destination array to its page', async () => {
+    const report = await inspect(minimal('', `/Annots [${link('[3 0 R /Fit]')}]`));
+
+    expect(report.actions[0].target).toEqual({ label: 'Destination', page: { id: '3 0', number: 1 }, text: '[ 3 0 R /Fit ]' });
+    expect(report.actions[0].notes).toEqual([]);
+    expect((await links('', ['[4 0 R /XYZ 0 792 0]'])).rows).toEqual([[2, []]]);
+  });
+
+  it('resolves an /OpenAction destination array', async () => {
+    const [open] = (await inspect(minimal('/OpenAction [3 0 R /Fit]'))).actions;
+
+    expect(open.target?.page).toEqual({ id: '3 0', number: 1 });
+  });
+
+  it('looks names up in the /Names /Dests tree, through /Kids, references and /D dictionaries', async () => {
+    const report = await links(
+      '/Names << /Dests 5 0 R >>',
+      ['(a)', '(b)', '(c)', '<FEFF0063>'],
+      [
+        [5, '<< /Kids [6 0 R 7 0 R] >>'],
+        [6, '<< /Limits [(a) (b)] /Names [(a) [3 0 R /Fit] (b) 8 0 R] >>'],
+        [7, '<< /Limits [(c) (c)] /Names [(c) << /D [4 0 R /XYZ 0 0 0] >> (c) [3 0 R /Fit]] >>'],
+        [8, '[4 0 R /Fit]'],
+      ]
+    );
+
+    expect(report).toEqual({
+      notes: [],
+      rows: [
+        [1, []],
+        [2, []],
+        [2, []],
+        [2, []],
+      ],
+    });
+  });
+
+  it('looks names up in the catalogue /Dests dictionary, and each kind of key falls back to the other source', async () => {
+    const report = await links('/Dests << /Intro [4 0 R /Fit] /a [4 0 R /Fit] >> /Names << /Dests << /Names [(a) [3 0 R /Fit]] >> >>', [
+      '/Intro',
+      '(Intro)',
+      '/a',
+      '(a)',
+      '/Chap#20One',
+    ]);
+
+    expect(report.rows.slice(0, 4)).toEqual([
+      [2, []],
+      [2, []],
+      [2, []],
+      [1, []],
+    ]);
+    expect(report.rows[4]).toEqual([
+      undefined,
+      ["The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved."],
+    ]);
+    expect(report.notes).toEqual([]);
+  });
+
+  it('notes a destination that leads to no page', async () => {
+    const report = await links(
+      '/Dests << /Number 5 /Wrapped << /X 1 >> /Missing 99 0 R >>',
+      ['[4 /Fit]', '[99 0 R /Fit]', '[2 0 R /Fit]', '[]', '12', '/Number', '/Wrapped', '/Missing'],
+      []
+    );
+
+    expect(report.rows).toEqual([
+      [undefined, ['The destination starts with a number, not a page reference, so its page is not resolved.']],
+      [undefined, ["The destination's page 99 0 R is not one of the pages read from the page tree."]],
+      [undefined, ["The destination's page 2 0 R is not one of the pages read from the page tree."]],
+      [undefined, ['The destination array is empty, so it names no page.']],
+      [undefined, ['The destination is a number, not an array, name or string.']],
+      [undefined, ['The named destination is a number, not a destination array.']],
+      [undefined, ["The named destination's /D is a missing value, not a destination array."]],
+      [undefined, ['99 0 R could not be resolved.']],
+    ]);
+    expect(report.notes).toEqual([]);
+  });
+
+  it('notes problems in the named destination sources and says a name may be in the unread part', async () => {
+    const report = await links(
+      '/Dests 5 0 R /Names << /Dests << /Kids [6 0 R 7 0 R 8 0 R 9 0 R] >> >>',
+      ['(a)', '(b)', '(nowhere)'],
+      [
+        [5, '(not a dictionary)'],
+        [6, '<< /Names [(a) [3 0 R /Fit] /b [4 0 R /Fit] (b)] >>'],
+        [7, '<< /Kids 10 0 R >>'],
+        [8, '<< /Kids [6 0 R] >>'],
+        [9, '(not a node)'],
+        [10, '(not an array)'],
+      ]
+    );
+
+    expect(report.notes).toEqual([
+      "Named destinations: the catalogue's /Dests is not a dictionary.",
+      'Named destinations: /Names in 6 0 obj has an odd number of items. The last key has no destination and is skipped.',
+      'Named destinations: /Names in 6 0 obj has a key that is not a string. It is skipped.',
+      'Named destinations: /Kids in 7 0 obj is not an array.',
+      'Named destinations: 6 0 obj is reached more than once, so the walk stops there.',
+      'Named destinations: a tree node is not a dictionary.',
+    ]);
+    expect(report.rows).toEqual([
+      [1, []],
+      [
+        undefined,
+        ["The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved."],
+      ],
+      [
+        undefined,
+        ["The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved."],
+      ],
+    ]);
+  });
+
+  it('reads the named destinations only when an action uses one', async () => {
+    const explicit = await links('/Dests 5 0 R', ['[4 0 R /Fit]'], [[5, '(not a dictionary)']]);
+
+    expect(explicit).toEqual({ notes: [], rows: [[2, []]] });
+  });
+
+  it('stops a /Names /Dests tree that is too deep', async () => {
+    const depth = 40;
+    const nodes = Array.from({ length: depth }, (_, level): [number, string] => {
+      return [10 + level, level === depth - 1 ? '<< /Names [(deep) [4 0 R /Fit]] >>' : `<< /Kids [${11 + level} 0 R] >>`];
+    });
+    const report = await links('/Names << /Dests 10 0 R >>', ['(deep)'], nodes);
+
+    expect(report.notes).toEqual(['Named destinations: the tree is more than 32 levels deep, so the /Kids of 41 0 obj are not read.']);
+    expect(report.rows[0][0]).toBeUndefined();
+  });
+
+  it('leaves remote and embedded go-to destinations unresolved', async () => {
+    const report = await inspect(
+      minimal('', `/Annots [<< /Subtype /Link /A << /S /GoToR /F (other.pdf) /D [0 /Fit] >> >> ${link('[3 0 R /Fit]', 'GoToE')}]`)
+    );
+
+    expect(
+      report.actions.map((action) => {
+        return [action.target?.page, action.notes];
+      })
+    ).toEqual([
+      [undefined, []],
+      [undefined, ['The /F entry is missing or could not be read.']],
+    ]);
+  });
+
+  it('resolves the go-to pages in the actions sample', async () => {
+    const report = await inspect(actionsPdf().bytes);
+
+    expect(report.actions[3].target?.page).toEqual({ id: '4 0', number: 2 });
+    expect(report.actions[9].target).toEqual({ label: 'Destination', page: { id: '3 0', number: 1 }, text: 'chapter-one' });
+  });
+});

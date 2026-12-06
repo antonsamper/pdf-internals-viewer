@@ -336,6 +336,10 @@ test('lists document actions without running them, with notes and an empty state
   await expect(panel).toContainText('The action dictionary has no /S action type.');
   await expect(panel).toContainText('annotation 3 30 0 R could not be resolved.');
   await expect(panel).toContainText('event.rc = true;');
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Outline item (Chapter one)' })).toContainText(
+    'Leads to: page 1 (resolved from the destination)'
+  );
+  await expect(panel.getByRole('button', { exact: true, name: 'Inspect page 2 (4 0 obj)' })).toBeVisible();
   await panel.getByRole('button', { exact: true, name: 'Show decoded script' }).first().click();
   await expect(panel.getByLabel('Decoded script from 14 0 obj')).toContainText('app.alert("Sample script text.');
   await expect(panel).toContainText('Decoded stream text from 14 0 obj, read as one character per byte. Not run.');

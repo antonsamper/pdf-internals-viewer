@@ -196,6 +196,12 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
           its own row, named after its key. <strong>Inspect holder</strong> opens the tree node that lists it. A node written inline has no
           object of its own, so the button opens the object that contains it.
         </li>
+        <li>
+          A <code>/GoTo</code> action, or an <code>/OpenAction</code> destination, also shows the page it leads to. Many files give the
+          destination a name instead of a page, often an opaque ID, so the name is looked up in <code>/Names /Dests</code> or the
+          catalogue’s <code>/Dests</code>. The page number is worked out from the page tree, not stored in the file. Use it to check that a
+          table of contents goes where its labels say. <strong>Inspect page</strong> opens the page object.
+        </li>
         <li>An action that is malformed or points to a missing object stays in the list with a note.</li>
       </ol>
       <h2>Search for what Actions leaves out</h2>

@@ -158,6 +158,12 @@ const ActionTarget = ({ target, readStream, onNavigate }: { target: PdfActionTar
         {target.truncated && <span className="text-muted-foreground"> (truncated)</span>}
       </p>
       {target.detail && <p className="[overflow-wrap:anywhere]">{target.detail}</p>}
+      {target.page && (
+        <p>
+          <span className="text-muted-foreground">Leads to:</span> page {target.page.number}{' '}
+          <span className="text-muted-foreground">(resolved from the destination)</span>
+        </p>
+      )}
     </>
   );
 };
@@ -204,6 +210,15 @@ const ActionLinks = ({ action, onNavigate }: { action: PdfAction; onNavigate: Na
           }}
         >
           Inspect action {action.actionId} obj
+        </InspectButton>
+      )}
+      {action.target?.page && (
+        <InspectButton
+          onClick={() => {
+            return onNavigate(action.target!.page!.id);
+          }}
+        >
+          Inspect page {action.target.page.number} ({action.target.page.id} obj)
         </InspectButton>
       )}
     </div>
@@ -279,6 +294,10 @@ const Coverage = ({ recovered }: { recovered: boolean }) => {
       </IssueNote>
       <IssueNote>
         Nothing is run. Targets and scripts are decoded values; check the holder’s Source or Original bytes for the stored syntax.
+      </IssueNote>
+      <IssueNote>
+        A go-to page is resolved from the destination and the page tree, through <code>/Names /Dests</code> or the catalogue’s{' '}
+        <code>/Dests</code> for a named destination. The file doesn’t store the number.
       </IssueNote>
       {recovered && <IssueNote>Structure was recovered. The inspected object set may be incomplete.</IssueNote>}
     </div>

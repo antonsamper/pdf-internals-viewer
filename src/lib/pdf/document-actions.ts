@@ -21,6 +21,14 @@ export interface PdfActionTarget {
   /** Set when `text` was cut short for display. */
   truncated?: boolean;
   streamId?: string;
+  /** The page a go-to destination leads to, looked up in the page tree. The file doesn't store the number. */
+  page?: PdfDestinationPage;
+}
+
+export interface PdfDestinationPage {
+  /** 1-based position in the page tree. */
+  number: number;
+  id: string;
 }
 
 export interface PdfAction {
@@ -79,6 +87,19 @@ interface Walk {
   steps: number;
   /** Sources the document has that the walk never started because it was full. */
   unread: string[];
+  /** Page object ids and their 1-based numbers. */
+  pageNumbers: Map<string, number>;
+  catalog?: PdfObjectRecord;
+  /** Built on the first named destination, so a document without one never reads the trees. */
+  destinations?: DestinationIndex;
+}
+interface DestinationIndex {
+  /** `/Names /Dests` entries by key. The first entry for a key wins. */
+  tree: Map<string, PdfValue>;
+  /** Entries of the catalogue's `/Dests` dictionary by name. */
+  dictionary: Map<string, PdfValue>;
+  /** False when part of either source couldn't be read, so a name that isn't found may be in the unread part. */
+  complete: boolean;
 }
 /** The action objects and `/Next` arrays above an action, and how many actions deep it is. */
 interface Chain {
@@ -356,7 +377,8 @@ const blankAction = (origin: Origin, key: string, actionId?: string): PdfAction 
 };
 
 /** The `/S` type, its target and the notes for a well-formed action dictionary. */
-const describe = (action: PdfAction, value: PdfValue, objects: Objects) => {
+const describe = (walk: Walk, action: PdfAction, value: PdfValue) => {
+  const objects = walk.objects;
   const type = resolve(property(value, 'S'), objects).value;
 
   if (type?.type !== 'name') {
@@ -390,10 +412,15 @@ const readValue = (walk: Walk, action: PdfAction, value: PdfValue, origin: Origi
   if (origin.allowDestination && value.type === 'array') {
     action.destination = true;
     action.target = labelled('Destination', value.text);
+    addDestinationPage(walk, action, value);
   } else if (!isDictionary(value)) {
     action.notes.push(unexpected(value, origin.allowDestination));
   } else {
-    describe(action, value, walk.objects);
+    describe(walk, action, value);
+    if (action.type === 'GoTo') {
+      addDestinationPage(walk, action, property(value, 'D'));
+    }
+
     readNext(walk, action, value, { depth: chain.depth + 1, ids: action.actionId ? [...chain.ids, action.actionId] : chain.ids });
   }
 };
@@ -821,30 +848,34 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
 };
 
 const SCRIPTS_LABEL = 'Document-level scripts';
+const DESTINATIONS_LABEL = 'Named destinations';
 
-/** A name-tree node's `/Kids` or `/Names` array, noting an entry that is there but isn't an array. */
-const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string): PdfValue[] => {
+/**
+ * A name-tree node's `/Kids` or `/Names` array, noting an entry that is there but isn't an array.
+ * `complete` is false when the entry couldn't be read or the inspector cut the array short.
+ */
+const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string, tree: string) => {
   const entry = property(node, key);
 
   if (!entry) {
-    return [];
+    return { complete: true, items: [] };
   }
 
   const resolved = resolve(entry, walk.objects);
 
   if (resolved.value?.type !== 'array') {
-    addNote(walk, `${SCRIPTS_LABEL}: /${key} in ${label} ${resolved.note ? `could not be read. ${resolved.note}` : 'is not an array.'}`);
+    addNote(walk, `${tree}: /${key} in ${label} ${resolved.note ? `could not be read. ${resolved.note}` : 'is not an array.'}`);
 
-    return [];
+    return { complete: false, items: [] };
   }
 
-  const omitted = omittedNote(resolved.value, `${SCRIPTS_LABEL}: /${key} in ${label}`);
+  const omitted = omittedNote(resolved.value, `${tree}: /${key} in ${label}`);
 
   if (omitted) {
     addNote(walk, omitted);
   }
 
-  return resolved.value.items;
+  return { complete: !omitted, items: resolved.value.items };
 };
 
 /**
@@ -909,8 +940,8 @@ const visitScriptNode = (walk: Walk, node: PdfValue, id: string | undefined, pla
     addNote(walk, `${SCRIPTS_LABEL}: ${label} has neither /Names nor /Kids.`);
   }
 
-  addScripts(walk, nodeArray(walk, node, 'Names', label), place, holderId, label);
-  const kids = nodeArray(walk, node, 'Kids', label);
+  addScripts(walk, nodeArray(walk, node, 'Names', label, SCRIPTS_LABEL).items, place, holderId, label);
+  const kids = nodeArray(walk, node, 'Kids', label, SCRIPTS_LABEL).items;
 
   if (kids.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
     addNote(walk, `${SCRIPTS_LABEL}: the tree is more than ${MAX_NAME_TREE_DEPTH} levels deep, so the /Kids of ${label} are not listed.`);
@@ -949,6 +980,245 @@ const addDocumentScripts = (walk: Walk, catalog: PdfObjectRecord) => {
   );
 };
 
+interface DestinationResult {
+  page?: PdfDestinationPage;
+  note?: string;
+}
+interface DestinationNode {
+  value: PdfValue;
+  depth: number;
+}
+
+/** The catalogue's `/Dests` dictionary, which names destinations with PDF names. */
+const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog: PdfObjectRecord) => {
+  const entry = property(catalog.value, 'Dests');
+
+  if (!entry) {
+    return;
+  }
+
+  const dests = resolve(entry, walk.objects);
+
+  if (dests.value?.type !== 'dictionary' && dests.value?.type !== 'stream') {
+    index.complete = false;
+
+    return addNote(
+      walk,
+      `${DESTINATIONS_LABEL}: the catalogue's /Dests ${dests.note ? `could not be read. ${dests.note}` : 'is not a dictionary.'}`
+    );
+  }
+
+  for (const { key, value } of dests.value.entries) {
+    const name = key.replace(/^\//, '');
+
+    if (!index.dictionary.has(name)) {
+      index.dictionary.set(name, value);
+    }
+  }
+};
+
+/** A leaf's `/Names` array holds key and destination pairs. Keys must be strings. */
+const addDestinationPairs = (walk: Walk, index: DestinationIndex, items: PdfValue[], label: string) => {
+  if (items.length % 2) {
+    addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has an odd number of items. The last key has no destination and is skipped.`);
+  }
+
+  for (let item = 0; item + 1 < items.length; item += 2) {
+    const key = resolve(items[item], walk.objects).value;
+
+    if (key?.type !== 'string') {
+      index.complete = false;
+      addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has a key that is not a string. It is skipped.`);
+    } else if (!index.tree.has(key.value)) {
+      index.tree.set(key.value, items[item + 1]);
+    }
+  }
+};
+
+/** A tree node to read, or nothing when it isn't a dictionary or was already read. */
+const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, seen: Set<PdfValue>) => {
+  const node = resolve(value, walk.objects);
+
+  if (!node.value || !isDictionary(node.value)) {
+    index.complete = false;
+    addNote(walk, `${DESTINATIONS_LABEL}: ${node.note ?? 'a tree node is not a dictionary.'}`);
+
+    return undefined;
+  }
+
+  if (seen.has(node.value)) {
+    addNote(
+      walk,
+      `${DESTINATIONS_LABEL}: ${node.id ? `${node.id} obj` : 'a tree node'} is reached more than once, so the walk stops there.`
+    );
+
+    return undefined;
+  }
+
+  seen.add(node.value);
+
+  return { id: node.id, value: node.value };
+};
+
+/** One node of the `/Names /Dests` tree: its pairs, then its `/Kids` unless the tree is too deep. */
+const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, value }: DestinationNode, seen: Set<PdfValue>) => {
+  const node = destinationNode(walk, index, value, seen);
+
+  if (!node) {
+    return [];
+  }
+
+  const label = node.id ? `${node.id} obj` : 'a tree node written inline';
+  const names = nodeArray(walk, node.value, 'Names', label, DESTINATIONS_LABEL);
+  const kids = nodeArray(walk, node.value, 'Kids', label, DESTINATIONS_LABEL);
+
+  index.complete &&= names.complete && kids.complete;
+  addDestinationPairs(walk, index, names.items, label);
+
+  if (kids.items.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
+    index.complete = false;
+    addNote(
+      walk,
+      `${DESTINATIONS_LABEL}: the tree is more than ${MAX_NAME_TREE_DEPTH} levels deep, so the /Kids of ${label} are not read.`
+    );
+
+    return [];
+  }
+
+  return kids.items;
+};
+
+/**
+ * The catalogue's `/Names /Dests` tree, which names destinations with strings.
+ * It has its own visit budget, so a large tree can't shorten the action list.
+ */
+const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfObjectRecord) => {
+  const entry = property(catalog.value, 'Names');
+  const names = resolve(entry, walk.objects).value;
+
+  // The script walk notes a /Names that can't be read.
+  if (entry && (!names || !isDictionary(names))) {
+    index.complete = false;
+
+    return;
+  }
+
+  const tree = names && property(names, 'Dests');
+  const stack: DestinationNode[] = tree ? [{ depth: 0, value: tree }] : [];
+  const seen = new Set<PdfValue>();
+
+  for (let visits = 0; stack.length; visits++) {
+    if (visits + stack.length > MAX_WALK) {
+      index.complete = false;
+
+      return addNote(walk, `${DESTINATIONS_LABEL}: more than ${MAX_WALK} tree nodes. Later names are not read.`);
+    }
+
+    const item = stack.pop()!;
+    const kids = visitDestinationNode(walk, index, item, seen);
+
+    for (let kid = kids.length - 1; kid >= 0; kid--) {
+      stack.push({ depth: item.depth + 1, value: kids[kid] });
+    }
+  }
+};
+
+/** The named destinations, read on first use. */
+const destinationIndex = (walk: Walk) => {
+  if (!walk.destinations) {
+    const index: DestinationIndex = { complete: !!walk.catalog, dictionary: new Map(), tree: new Map() };
+
+    walk.destinations = index;
+    if (walk.catalog) {
+      readDestinationDictionary(walk, index, walk.catalog);
+      readDestinationTree(walk, index, walk.catalog);
+    }
+  }
+
+  return walk.destinations;
+};
+
+/** The page an explicit destination array starts with. */
+const explicitPage = (walk: Walk, items: PdfValue[]): DestinationResult => {
+  const [first] = items;
+
+  if (first?.type !== 'reference') {
+    return {
+      note: first
+        ? `The destination starts with a ${first.type}, not a page reference, so its page is not resolved.`
+        : 'The destination array is empty, so it names no page.',
+    };
+  }
+
+  const number = walk.pageNumbers.get(first.ref);
+
+  return number
+    ? { page: { id: first.ref, number } }
+    : { note: `The destination's page ${first.ref} R is not one of the pages read from the page tree.` };
+};
+
+/** The page of a named destination's value: a destination array, or a dictionary whose `/D` holds one. */
+const namedValuePage = (walk: Walk, found: PdfValue): DestinationResult => {
+  const value = resolve(found, walk.objects);
+  const wrapped = !!value.value && isDictionary(value.value);
+  const destination = wrapped ? resolve(property(value.value!, 'D'), walk.objects) : value;
+
+  if (destination.value?.type === 'array') {
+    return explicitPage(walk, destination.value.items);
+  }
+
+  const kind = destination.value?.type ?? 'missing value';
+
+  return { note: destination.note ?? `The named destination${wrapped ? "'s /D" : ''} is a ${kind}, not a destination array.` };
+};
+
+/**
+ * A named destination's page. Strings are keys in `/Names /Dests` and names are keys in the catalogue's `/Dests`.
+ * Each falls back to the other source, as readers do.
+ */
+const namedPage = (walk: Walk, name: string, isName: boolean): DestinationResult => {
+  const index = destinationIndex(walk);
+  const [preferred, other] = isName ? [index.dictionary, index.tree] : [index.tree, index.dictionary];
+  const found = preferred.get(name) ?? other.get(name);
+
+  if (!found) {
+    return {
+      note: index.complete
+        ? "The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved."
+        : "The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved.",
+    };
+  }
+
+  return namedValuePage(walk, found);
+};
+
+/** Adds the page a go-to destination leads to, or a note saying why it can't be found. */
+const addDestinationPage = (walk: Walk, action: PdfAction, value: PdfValue | undefined) => {
+  const destination = resolve(value, walk.objects).value;
+
+  if (!action.target || !destination) {
+    return;
+  }
+
+  let result: DestinationResult;
+
+  if (destination.type === 'array') {
+    result = explicitPage(walk, destination.items);
+  } else if (destination.type === 'string' || destination.type === 'name') {
+    result = namedPage(walk, destination.value, destination.type === 'name');
+  } else {
+    result = { note: `The destination is a ${destination.type}, not an array, name or string.` };
+  }
+
+  if (result.page) {
+    action.target.page = result.page;
+  }
+
+  if (result.note) {
+    action.notes.push(result.note);
+  }
+};
+
 /** The catalogue as a dictionary, or a note saying why catalogue, form and outline actions can't be read. */
 const readCatalog = (walk: Walk, document: PdfDocumentInfo) => {
   const catalog = document.catalogId ? walk.objects.get(document.catalogId) : undefined;
@@ -967,6 +1237,7 @@ const readCatalog = (walk: Walk, document: PdfDocumentInfo) => {
 const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
   const catalog = readCatalog(walk, document);
 
+  walk.catalog = catalog;
   if (catalog) {
     addCatalog(walk, catalog);
   }
@@ -989,9 +1260,32 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
   }
 };
 
+/** Page ids by 1-based number. A page listed twice keeps its first number. */
+const pageNumbers = (pages: string[]) => {
+  const numbers = new Map<string, number>();
+
+  pages.forEach((id, index) => {
+    if (!numbers.has(id)) {
+      numbers.set(id, index + 1);
+    }
+  });
+
+  return numbers;
+};
+
 /** Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline. Nothing is run. */
 export const documentActions = function documentActions(document: PdfDocumentInfo, objects: Objects): PdfActionReport {
-  const walk: Walk = { hiddenNotes: 0, noted: new Set(), notes: [], objects, rows: new Map(), steps: 0, total: 0, unread: [] };
+  const walk: Walk = {
+    hiddenNotes: 0,
+    noted: new Set(),
+    notes: [],
+    objects,
+    pageNumbers: pageNumbers(document.pages),
+    rows: new Map(),
+    steps: 0,
+    total: 0,
+    unread: [],
+  };
 
   try {
     walkSources(walk, document);
