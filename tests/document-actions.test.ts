@@ -54,17 +54,17 @@ describe('documentActions', () => {
     });
 
     expect(rows).toEqual([
-      ['Document opens', '/OpenAction', '1 0', 'JavaScript'],
+      ['When the document opens', '/OpenAction', '1 0', 'JavaScript'],
       ['Before the document closes', '/AA /WC', '1 0', 'SubmitForm'],
-      ['Document opens', '/Names /JavaScript', '20 0', 'JavaScript'],
-      ['Page opens', '/AA /O', '3 0', 'GoTo'],
-      ['Link clicked', '/A', '10 0', 'URI'],
-      ['Link clicked', '/A', '3 0', 'Launch'],
-      ['Link clicked', '/A', '11 0', undefined],
-      ['Keystroke or selection change', '/AA /K', '13 0', 'JavaScript'],
-      ['Field value is validated', '/AA /V', '13 0', 'ImportData'],
-      ['Outline item selected', '/A', '17 0', 'GoTo'],
-      ['Outline item selected', '/A', '18 0', undefined],
+      ['When the document opens', '/Names /JavaScript', '20 0', 'JavaScript'],
+      ['When the page opens', '/AA /O', '3 0', 'GoTo'],
+      ['When the link is clicked', '/A', '10 0', 'URI'],
+      ['When the link is clicked', '/A', '3 0', 'Launch'],
+      ['When the link is clicked', '/A', '11 0', undefined],
+      ['When a keystroke or selection changes it', '/AA /K', '13 0', 'JavaScript'],
+      ['When the field value is validated', '/AA /V', '13 0', 'ImportData'],
+      ['When the outline item is selected', '/A', '17 0', 'GoTo'],
+      ['When the outline item is selected', '/A', '18 0', undefined],
     ]);
     expect(report.actions[2].context).toBe('Document-level script (init)');
     expect(report.actions[3].context).toBe('Page 1');
@@ -169,7 +169,7 @@ describe('documentActions', () => {
       })
     ).toEqual([
       ['Additional actions', ['Expected an action dictionary, found a string.']],
-      ['Event /Zz', ['The /URI entry is missing or could not be read.']],
+      ['When the /Zz event fires', ['The /URI entry is missing or could not be read.']],
     ]);
   });
 
@@ -208,7 +208,7 @@ describe('documentActions', () => {
       actionId: '6 0',
       holderId: '1 0',
       target: { label: 'Destination', text: '[ 3 0 R /Fit ]' },
-      trigger: 'Document opens',
+      trigger: 'When the document opens',
       type: 'GoTo',
     });
   });
@@ -286,8 +286,8 @@ describe('documentActions', () => {
         return [action.trigger, action.type, action.sensitive, action.target];
       })
     ).toEqual([
-      ['Document opens', '__proto__', undefined, undefined],
-      ['Event /__proto__', 'URI', undefined, { label: 'URI', text: 'x' }],
+      ['When the document opens', '__proto__', undefined, undefined],
+      ['When the /__proto__ event fires', 'URI', undefined, { label: 'URI', text: 'x' }],
     ]);
     expect(report.actions[0].next[0]).toMatchObject({ sensitive: undefined, target: undefined, type: 'constructor' });
   });
@@ -362,10 +362,10 @@ describe('documentActions', () => {
         return [action.trigger, action.entry, action.context, action.holderId, action.actionId, action.sensitive];
       })
     ).toEqual([
-      ['Document opens', '/Names /JavaScript', 'Document-level script (first)', '6 0', '8 0', 'Runs a script'],
-      ['Document opens', '/Names /JavaScript', 'Document-level script (second)', '6 0', undefined, 'Runs a script'],
+      ['When the document opens', '/Names /JavaScript', 'Document-level script (first)', '6 0', '8 0', 'Runs a script'],
+      ['When the document opens', '/Names /JavaScript', 'Document-level script (second)', '6 0', undefined, 'Runs a script'],
       // A direct leaf has no object of its own, so the row links to the nearest object above it.
-      ['Document opens', '/Names /JavaScript', 'Document-level script (third)', '7 0', undefined, 'Runs a script'],
+      ['When the document opens', '/Names /JavaScript', 'Document-level script (third)', '7 0', undefined, 'Runs a script'],
     ]);
     const [first, second, third] = report.actions;
 
@@ -626,7 +626,7 @@ describe('documentActions', () => {
       report?.actions.map((action) => {
         return [action.trigger, action.context, action.type];
       })
-    ).toEqual([['Page opens', 'Page 1', 'GoTo']]);
+    ).toEqual([['When the page opens', 'Page 1', 'GoTo']]);
     expect(report?.notes).toEqual([
       'The list stops after 500000 steps. Later actions are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
@@ -692,6 +692,11 @@ const links = async (catalog: string, destinations: string[], more: [number, str
   };
 };
 
+/** A /Names /Dests root whose /Kids list one leaf, holding (a), the given number of times. */
+const wideTree = (kids: number) => {
+  return links(`/Names << /Dests << /Kids [${'6 0 R '.repeat(kids)}] >> >>`, ['(a)'], [[6, '<< /Names [(a) [4 0 R /Fit]] >>']]);
+};
+
 describe('go-to destination pages', () => {
   it('resolves an explicit destination array to its page', async () => {
     const report = await inspect(minimal('', `/Annots [${link('[3 0 R /Fit]')}]`));
@@ -710,11 +715,11 @@ describe('go-to destination pages', () => {
   it('looks names up in the /Names /Dests tree, through /Kids, references and /D dictionaries', async () => {
     const report = await links(
       '/Names << /Dests 5 0 R >>',
-      ['(a)', '(b)', '(c)', '<FEFF0063>'],
+      ['(a)', '(b)', '(c)'],
       [
         [5, '<< /Kids [6 0 R 7 0 R] >>'],
         [6, '<< /Limits [(a) (b)] /Names [(a) [3 0 R /Fit] (b) 8 0 R] >>'],
-        [7, '<< /Limits [(c) (c)] /Names [(c) << /D [4 0 R /XYZ 0 0 0] >> (c) [3 0 R /Fit]] >>'],
+        [7, '<< /Limits [(c) (c)] /Names [(c) << /D [4 0 R /XYZ 0 0 0] >>] >>'],
         [8, '[4 0 R /Fit]'],
       ]
     );
@@ -725,9 +730,27 @@ describe('go-to destination pages', () => {
         [1, []],
         [2, []],
         [2, []],
-        [2, []],
       ],
     });
+  });
+
+  it('matches keys by their bytes, so keys that decode to the same text stay apart, and keeps the first of a repeated key', async () => {
+    const report = await links('/Names << /Dests << /Names [(A) [3 0 R /Fit] <FEFF0041> [4 0 R /Fit] (A) [4 0 R /Fit]] >> >>', [
+      '(A)',
+      '<FEFF0041>',
+      '<41>',
+      '<41AD>',
+    ]);
+
+    expect(report.rows).toEqual([
+      [1, []],
+      [2, []],
+      [1, []],
+      [undefined, ["The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved."]],
+    ]);
+    expect(report.notes).toEqual([
+      'Named destinations: /Names in a tree node written inline repeats a key listed earlier. The first entry is used.',
+    ]);
   });
 
   it('looks names up in the catalogue /Dests dictionary, and each kind of key falls back to the other source', async () => {
@@ -804,6 +827,59 @@ describe('go-to destination pages', () => {
         undefined,
         ["The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved."],
       ],
+    ]);
+  });
+
+  it.each([
+    ['the catalogue /Dests is not a dictionary', '/Dests 5 0 R', [[5, '(x)']]],
+    ['a key is not a string', '/Names << /Dests << /Names [/k [3 0 R /Fit]] >> >>', []],
+    ['/Kids is not an array', '/Names << /Dests << /Kids 5 0 R >> >>', [[5, '(x)']]],
+    ['a tree node is not a dictionary', '/Names << /Dests << /Kids [5 0 R] >> >>', [[5, '(x)']]],
+    ['the catalogue /Names is not a dictionary', '/Names 5 0 R', [[5, '(x)']]],
+  ] as [string, string, [number, string][]][])('says a missing name may be in the unread part when %s', async (_, catalog, more) => {
+    const report = await links(catalog, ['(nowhere)'], more);
+
+    expect(report.rows).toEqual([
+      [
+        undefined,
+        ["The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved."],
+      ],
+    ]);
+  });
+
+  it('reads a /Names array shared by several nodes once', async () => {
+    const report = await links(
+      '/Names << /Dests << /Kids [6 0 R 7 0 R] >> >>',
+      ['(a)'],
+      [
+        [6, '<< /Names 8 0 R >>'],
+        [7, '<< /Names 8 0 R >>'],
+        [8, '[(a) [4 0 R /Fit]]'],
+      ]
+    );
+
+    expect(report).toEqual({
+      notes: ['Named destinations: /Names in 7 0 obj is an array already read, so it is skipped.'],
+      rows: [[2, []]],
+    });
+  });
+
+  it('stops a /Names /Dests tree with more than 10000 nodes', async () => {
+    const wide = await wideTree(10_000);
+
+    expect(wide.notes).toEqual(['Named destinations: more than 10000 tree nodes. Later names are not read.']);
+    expect(wide.rows[0][1]).toEqual([
+      "The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved.",
+    ]);
+    expect((await wideTree(9999)).rows).toEqual([[2, []]]);
+  });
+
+  it('keeps a /Dests name that starts with a slash apart from the same name without it', async () => {
+    const report = await links('/Dests << /#2Fsec [4 0 R /Fit] /sec [3 0 R /Fit] >>', ['/#2Fsec', '/sec']);
+
+    expect(report.rows).toEqual([
+      [2, []],
+      [1, []],
     ]);
   });
 

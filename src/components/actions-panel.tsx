@@ -151,19 +151,25 @@ const ActionTarget = ({ target, readStream, onNavigate }: { target: PdfActionTar
     );
   }
 
+  const value = (
+    <>
+      <code>{target.text}</code>
+      {target.truncated && <span className="text-muted-foreground"> (truncated)</span>}
+    </>
+  );
+
   return (
     <>
-      <p className="mt-2 [overflow-wrap:anywhere]">
-        <span className="text-muted-foreground">{target.label}:</span> <code>{target.text}</code>
-        {target.truncated && <span className="text-muted-foreground"> (truncated)</span>}
-      </p>
-      {target.detail && <p className="[overflow-wrap:anywhere]">{target.detail}</p>}
-      {target.page && (
-        <p>
-          <span className="text-muted-foreground">Leads to:</span> page {target.page.number}{' '}
-          <span className="text-muted-foreground">(resolved from the destination)</span>
+      {target.page ? (
+        <p className="mt-2 [overflow-wrap:anywhere]">
+          Goes to page {target.page.number} <span className="text-muted-foreground">(resolved) · {target.label.toLowerCase()}</span> {value}
+        </p>
+      ) : (
+        <p className="mt-2 [overflow-wrap:anywhere]">
+          <span className="text-muted-foreground">{target.label}:</span> {value}
         </p>
       )}
+      {target.detail && <p className="[overflow-wrap:anywhere]">{target.detail}</p>}
     </>
   );
 };
@@ -262,14 +268,17 @@ const ActionItem = ({
         <ActionType action={action} />
         <Heading className="font-[550]">{action.trigger}</Heading>
       </div>
-      <p className="[overflow-wrap:anywhere] text-muted-foreground">
+      <p className="mt-1.5 [overflow-wrap:anywhere] text-muted-foreground">
         {action.context} · <code>{action.entry}</code>
       </p>
       {action.target && <ActionTarget target={action.target} readStream={readStream} onNavigate={onNavigate} />}
       <ActionNotes notes={action.notes} />
       <ActionLinks action={action} onNavigate={onNavigate} />
       {action.next.length > 0 && (
-        <ol className="mt-3 ml-1.5 border-l pl-3.5" aria-label={`Actions after ${action.trigger.toLowerCase()}`}>
+        <ol
+          className="mt-3 ml-1.5 border-l pl-3.5"
+          aria-label={`Actions run after ${action.type ? `this /${action.type} action` : 'this action'}`}
+        >
           {action.next.map((next) => {
             return <ActionItem key={next.key} action={next} chained readStream={readStream} onNavigate={onNavigate} />;
           })}
@@ -286,7 +295,8 @@ const Coverage = ({ recovered }: { recovered: boolean }) => {
       <IssueNote>
         Read from the catalogue’s <code>/OpenAction</code> and <code>/AA</code>, its <code>/Names /JavaScript</code> tree, page{' '}
         <code>/AA</code>, annotation <code>/A</code> and <code>/AA</code>, form field <code>/A</code> and <code>/AA</code> and outline item{' '}
-        <code>/A</code> entries, with their <code>/Next</code> chains.
+        <code>/A</code> entries, with their <code>/Next</code> chains. A link or outline item that holds a <code>/Dest</code> instead of an
+        action isn’t listed.
       </IssueNote>
       <IssueNote>
         XFA form scripts and actions inside other objects are not listed. A note below says when this document has an XFA form. Search Keys

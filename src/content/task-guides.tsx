@@ -197,10 +197,12 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
           object of its own, so the button opens the object that contains it.
         </li>
         <li>
-          A <code>/GoTo</code> action, or an <code>/OpenAction</code> destination, also shows the page it leads to. Many files give the
-          destination a name instead of a page, often an opaque ID, so the name is looked up in <code>/Names /Dests</code> or the
-          catalogue’s <code>/Dests</code>. The page number is worked out from the page tree, not stored in the file. Use it to check that a
-          table of contents goes where its labels say. <strong>Inspect page</strong> opens the page object.
+          A <code>/GoTo</code> action, or an <code>/OpenAction</code> destination, also shows the page it goes to, such as{' '}
+          <strong>Goes to page 8 (resolved)</strong>. Many files give the destination a name instead of a page, often an opaque ID, so the
+          name is looked up in <code>/Names /Dests</code> or the catalogue’s <code>/Dests</code>, matching its bytes exactly. The page
+          number is worked out from the page tree, not stored in the file. Use it to check that a table of contents built from go-to actions
+          goes where its labels say. A link or bookmark that holds a <code>/Dest</code> entry instead of an action isn’t listed.{' '}
+          <strong>Inspect page</strong> opens the page object.
         </li>
         <li>An action that is malformed or points to a missing object stays in the list with a note.</li>
       </ol>
@@ -229,10 +231,10 @@ endobj
 endobj`}</code>
       </pre>
       <p>
-        Actions shows this as one row: <strong>Document opens</strong>, <code>/S /JavaScript</code>, with the script in stream 9. To trace
-        it by hand, start at object 1, follow <code>/OpenAction 8 0 R</code>, then <code>/JS 9 0 R</code> to inspect the script stream.
-        Record the references and bookmark the relevant objects. Finding the word “JavaScript” alone gives less context than tracing this
-        relationship.
+        Actions shows this as one row: <strong>When the document opens</strong>, <code>/S /JavaScript</code>, with the script in stream 9.
+        To trace it by hand, start at object 1, follow <code>/OpenAction 8 0 R</code>, then <code>/JS 9 0 R</code> to inspect the script
+        stream. Record the references and bookmark the relevant objects. Finding the word “JavaScript” alone gives less context than tracing
+        this relationship.
       </p>
       <h2>Check embedded files and known strings</h2>
       <p>

@@ -34,10 +34,26 @@ const hexText = (bytes: Uint8Array) => {
   return `<${hex}${bytes.length > MAX_STRING_PREVIEW ? '…' : ''}>`;
 };
 
+// windows-1252 as the Encoding Standard defines it gives every byte its own character.
+const byteDecoder = new TextDecoder('windows-1252');
+
+/** The bytes as text, kept only when decoding changed them and the string is short enough to be a key. */
+const keyBytes = (object: ObjectOfType<'string'>, text: string) => {
+  if (object.bytes.length > MAX_STRING_PREVIEW) {
+    return {};
+  }
+
+  const bytes = byteDecoder.decode(object.bytes);
+
+  return bytes === text ? {} : { bytes };
+};
+
 const stringValue = (object: ObjectOfType<'string'>): PdfValue => {
   const text = object.asString();
 
   return {
+    // Decoding drops some bytes and reads a byte order mark, so two different keys can share one decoded value.
+    ...keyBytes(object, text),
     text: object.format === 'hex' ? hexText(object.bytes) : `(${text.slice(0, MAX_STRING_PREVIEW)})`,
     type: 'string',
     value: text,

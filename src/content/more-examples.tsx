@@ -335,9 +335,9 @@ export const ActionExample = function ActionExample() {
       </p>
       <h2>1. Locate the opening action</h2>
       <p>
-        Choose <strong>Actions</strong> in the explorer. One row lists the opening action: <strong>Document opens</strong>, type{' '}
-        <code>/S /GoTo</code>, a destination of <code>[ 3 0 R /Fit ]</code>, held by the catalogue, object <strong>1 0 R</strong>. To find
-        it by hand, choose <strong>Document catalogue</strong> and follow <code>/OpenAction 6 0 R</code>.
+        Choose <strong>Actions</strong> in the explorer. One row lists the opening action: <strong>When the document opens</strong>, type{' '}
+        <code>/S /GoTo</code>, going to page 1 through the destination <code>[ 3 0 R /Fit ]</code>, held by the catalogue, object{' '}
+        <strong>1 0 R</strong>. To find it by hand, choose <strong>Document catalogue</strong> and follow <code>/OpenAction 6 0 R</code>.
       </p>
       <Preview
         sample="opening-action"

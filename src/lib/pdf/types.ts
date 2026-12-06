@@ -9,7 +9,15 @@ export type PdfValue =
   | { type: 'null'; text: string }
   | { type: 'boolean'; value: boolean; text: string }
   | { type: 'number'; value: number; text: string }
-  | { type: 'name' | 'string' | 'raw'; value: string; text: string }
+  | { type: 'name'; value: string; text: string }
+  | { type: 'raw'; value: string; text: string }
+  | {
+      type: 'string';
+      value: string;
+      text: string;
+      /** The bytes, one character each, when decoding changed them. Set for strings up to 4,096 bytes, so keys compare by bytes. */
+      bytes?: string;
+    }
   | { type: 'reference'; ref: string; text: string }
   | {
       type: 'array';

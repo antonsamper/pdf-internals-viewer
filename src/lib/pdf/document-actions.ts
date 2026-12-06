@@ -34,7 +34,7 @@ export interface PdfDestinationPage {
 export interface PdfAction {
   /** Unique within the report. */
   key: string;
-  /** The event that runs the action, such as "Document opens". */
+  /** The event that runs the action, such as "When the document opens". */
   trigger: string;
   /** The dictionary key path the action was read from, such as `/AA /O`. */
   entry: string;
@@ -129,23 +129,23 @@ const CATALOG_TRIGGERS: Record<string, string> = {
   WP: 'Before the document is printed',
   WS: 'Before the document is saved',
 };
-const PAGE_TRIGGERS: Record<string, string> = { C: 'Page closes', O: 'Page opens' };
+const PAGE_TRIGGERS: Record<string, string> = { C: 'When the page closes', O: 'When the page opens' };
 // A widget annotation and its form field often share one dictionary, so the two sets are read together.
 const ANNOTATION_TRIGGERS: Record<string, string> = {
-  Bl: 'Loses input focus',
-  C: 'Field value is recalculated',
-  D: 'Mouse button pressed',
-  E: 'Pointer enters',
-  F: 'Field value is formatted',
-  Fo: 'Receives input focus',
-  K: 'Keystroke or selection change',
-  PC: 'Containing page closes',
-  PI: 'Containing page is no longer visible',
-  PO: 'Containing page opens',
-  PV: 'Containing page becomes visible',
-  U: 'Mouse button released',
-  V: 'Field value is validated',
-  X: 'Pointer exits',
+  Bl: 'When it loses input focus',
+  C: 'When the field value is recalculated',
+  D: 'When the mouse button is pressed',
+  E: 'When the pointer enters',
+  F: 'When the field value is formatted',
+  Fo: 'When it receives input focus',
+  K: 'When a keystroke or selection changes it',
+  PC: 'When its page closes',
+  PI: 'When its page is no longer visible',
+  PO: 'When its page opens',
+  PV: 'When its page becomes visible',
+  U: 'When the mouse button is released',
+  V: 'When the field value is validated',
+  X: 'When the pointer exits',
 };
 
 /** Looks up a PDF name in a table without reaching inherited keys such as `__proto__`. */
@@ -566,7 +566,7 @@ const addAdditional = (
 
     const name = shortLabel(key);
 
-    addAction(walk, value, { ...origin, entry: `/AA /${name}`, trigger: lookup(triggers, key) ?? `Event /${name}` }, place);
+    addAction(walk, value, { ...origin, entry: `/AA /${name}`, trigger: lookup(triggers, key) ?? `When the /${name} event fires` }, place);
   }
 };
 
@@ -602,7 +602,7 @@ const addCatalog = (walk: Walk, catalog: PdfObjectRecord) => {
   addAction(
     walk,
     property(catalog.value, 'OpenAction'),
-    { ...origin, allowDestination: true, entry: '/OpenAction', trigger: 'Document opens' },
+    { ...origin, allowDestination: true, entry: '/OpenAction', trigger: 'When the document opens' },
     catalog.id
   );
   addAdditional(walk, catalog.value, origin, catalog.id, CATALOG_TRIGGERS);
@@ -623,14 +623,14 @@ const subtypeOf = (value: PdfValue, objects: Objects) => {
 
 const activationTrigger = (subtype: string | undefined) => {
   if (subtype === 'Link') {
-    return 'Link clicked';
+    return 'When the link is clicked';
   }
 
   if (subtype === 'Widget') {
-    return 'Widget activated';
+    return 'When the widget is activated';
   }
 
-  return 'Annotation activated';
+  return 'When the annotation is activated';
 };
 
 const fieldName = (value: PdfValue, objects: Objects) => {
@@ -835,7 +835,7 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
       context: title ? `Outline item (${title})` : 'Outline item',
       entry: '/A',
       holderId: id,
-      trigger: 'Outline item selected',
+      trigger: 'When the outline item is selected',
     };
 
     addAction(walk, property(value, 'A'), origin, place);
@@ -907,7 +907,7 @@ const addScript = (walk: Walk, key: PdfValue, value: PdfValue, place: string, ho
     context: label ? `Document-level script (${label})` : 'Document-level script',
     entry: '/Names /JavaScript',
     holderId,
-    trigger: 'Document opens',
+    trigger: 'When the document opens',
   };
   const action = addAction(walk, value, origin, place);
 
@@ -1009,12 +1009,15 @@ const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog:
   }
 
   for (const { key, value } of dests.value.entries) {
-    const name = key.replace(/^\//, '');
-
-    if (!index.dictionary.has(name)) {
-      index.dictionary.set(name, value);
+    if (!index.dictionary.has(key)) {
+      index.dictionary.set(key, value);
     }
   }
+};
+
+/** A string's key in `/Names /Dests`: its bytes, so two keys that decode alike stay apart. */
+const stringKey = (value: Extract<PdfValue, { type: 'string' }>) => {
+  return value.bytes ?? value.value;
 };
 
 /** A leaf's `/Names` array holds key and destination pairs. Keys must be strings. */
@@ -1029,14 +1032,16 @@ const addDestinationPairs = (walk: Walk, index: DestinationIndex, items: PdfValu
     if (key?.type !== 'string') {
       index.complete = false;
       addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has a key that is not a string. It is skipped.`);
-    } else if (!index.tree.has(key.value)) {
-      index.tree.set(key.value, items[item + 1]);
+    } else if (index.tree.has(stringKey(key))) {
+      addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} repeats a key listed earlier. The first entry is used.`);
+    } else {
+      index.tree.set(stringKey(key), items[item + 1]);
     }
   }
 };
 
 /** A tree node to read, or nothing when it isn't a dictionary or was already read. */
-const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, seen: Set<PdfValue>) => {
+const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, seen: Set<object>) => {
   const node = resolve(value, walk.objects);
 
   if (!node.value || !isDictionary(node.value)) {
@@ -1061,7 +1066,7 @@ const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, s
 };
 
 /** One node of the `/Names /Dests` tree: its pairs, then its `/Kids` unless the tree is too deep. */
-const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, value }: DestinationNode, seen: Set<PdfValue>) => {
+const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, value }: DestinationNode, seen: Set<object>) => {
   const node = destinationNode(walk, index, value, seen);
 
   if (!node) {
@@ -1073,7 +1078,14 @@ const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, valu
   const kids = nodeArray(walk, node.value, 'Kids', label, DESTINATIONS_LABEL);
 
   index.complete &&= names.complete && kids.complete;
-  addDestinationPairs(walk, index, names.items, label);
+
+  // Many nodes can share one /Names array. Reading it once keeps a small file from costing billions of lookups.
+  if (seen.has(names.items)) {
+    addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} is an array already read, so it is skipped.`);
+  } else {
+    seen.add(names.items);
+    addDestinationPairs(walk, index, names.items, label);
+  }
 
   if (kids.items.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
     index.complete = false;
@@ -1105,7 +1117,7 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
 
   const tree = names && property(names, 'Dests');
   const stack: DestinationNode[] = tree ? [{ depth: 0, value: tree }] : [];
-  const seen = new Set<PdfValue>();
+  const seen = new Set<object>();
 
   for (let visits = 0; stack.length; visits++) {
     if (visits + stack.length > MAX_WALK) {
@@ -1176,10 +1188,12 @@ const namedValuePage = (walk: Walk, found: PdfValue): DestinationResult => {
  * A named destination's page. Strings are keys in `/Names /Dests` and names are keys in the catalogue's `/Dests`.
  * Each falls back to the other source, as readers do.
  */
-const namedPage = (walk: Walk, name: string, isName: boolean): DestinationResult => {
+const namedPage = (walk: Walk, name: Extract<PdfValue, { type: 'string' | 'name' }>): DestinationResult => {
   const index = destinationIndex(walk);
-  const [preferred, other] = isName ? [index.dictionary, index.tree] : [index.tree, index.dictionary];
-  const found = preferred.get(name) ?? other.get(name);
+  const found =
+    name.type === 'string'
+      ? (index.tree.get(stringKey(name)) ?? index.dictionary.get(name.value))
+      : (index.dictionary.get(name.value) ?? index.tree.get(name.value));
 
   if (!found) {
     return {
@@ -1205,7 +1219,7 @@ const addDestinationPage = (walk: Walk, action: PdfAction, value: PdfValue | und
   if (destination.type === 'array') {
     result = explicitPage(walk, destination.items);
   } else if (destination.type === 'string' || destination.type === 'name') {
-    result = namedPage(walk, destination.value, destination.type === 'name');
+    result = namedPage(walk, destination);
   } else {
     result = { note: `The destination is a ${destination.type}, not an array, name or string.` };
   }
@@ -1260,17 +1274,13 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
   }
 };
 
-/** Page ids by 1-based number. A page listed twice keeps its first number. */
+/** 1-based page numbers by page id. */
 const pageNumbers = (pages: string[]) => {
-  const numbers = new Map<string, number>();
-
-  pages.forEach((id, index) => {
-    if (!numbers.has(id)) {
-      numbers.set(id, index + 1);
-    }
-  });
-
-  return numbers;
+  return new Map(
+    pages.map((id, index) => {
+      return [id, index + 1];
+    })
+  );
 };
 
 /** Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline. Nothing is run. */
