@@ -83,7 +83,7 @@ const Mascot = () => {
       {/* Moves with `translate` over the track's full height, instead of animating `top`. */}
       <span className="absolute inset-0 block home-descend">
         <span className="absolute top-0 left-0 block -translate-1/2">
-          <BrandIcon className="block size-14 max-w-none home-bob drop-shadow-mascot max-w600:size-10" />
+          <BrandIcon className="block size-14 max-w-none drop-shadow-mascot max-w600:size-10" />
         </span>
       </span>
     </span>

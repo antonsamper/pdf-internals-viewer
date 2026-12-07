@@ -25,7 +25,7 @@ const FeatureRow = ({ entry, feature: [title, text, href] }: { entry: number; fe
     <li className="home-reveal border-b border-border">
       <a
         className={cn(
-          'group grid grid-cols-[150px_minmax(0,220px)_minmax(0,1fr)_auto] items-baseline gap-6 px-3 py-4',
+          'group grid grid-cols-[150px_minmax(0,220px)_minmax(0,1fr)_auto] items-baseline gap-6 py-4 pr-5 pl-3',
           'transition-colors hover:bg-byte-selection',
           'max-w760:grid-cols-[minmax(0,1fr)_auto] max-w760:gap-x-4 max-w760:gap-y-1'
         )}
@@ -38,7 +38,7 @@ const FeatureRow = ({ entry, feature: [title, text, href] }: { entry: number; fe
         <span className="font-sans text-reading font-[550] text-foreground">{title}</span>
         <span className="font-sans text-reading text-muted-foreground max-w760:col-span-2 max-w760:row-start-2">{text}</span>
         <ArrowRight
-          className="text-muted-foreground transition-transform group-hover:translate-x-1 group-hover:text-foreground"
+          className="self-center text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
           size={15}
           aria-hidden="true"
         />

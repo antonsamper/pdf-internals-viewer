@@ -198,6 +198,21 @@ test('follows home page links in place and returns to the home page', async ({ p
   await expect(page.getByRole('heading', { level: 1, name: 'A closer look at PDF.' })).toBeVisible();
 });
 
+test('points out each part of the home page screenshot from its pin or note', async ({ page }) => {
+  const home = page.locator('[data-welcome]');
+  const pin = home.getByRole('button', { name: 'Point out: Each instruction, explained in plain English.' });
+  const note = home.getByRole('button', { exact: true, name: 'Each instruction, explained in plain English.' });
+
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await expect(note).toHaveAttribute('aria-pressed', 'true');
+  await home.getByRole('button', { exact: true, name: 'The bytes behind the match, highlighted.' }).click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'false');
+  await note.click();
+  await note.click();
+  await expect(note).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('shows the home page sticker and the matching About logo in each theme', async ({ page }) => {
   await expect
     .poll(() => {

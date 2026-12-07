@@ -26,11 +26,13 @@ export const ArrowLink = ({ children, className, ...props }: ComponentProps<'a'>
 /** A pill-shaped call to action: a link when it has `href`, otherwise a button. */
 export const CallToAction = ({
   children,
+  className: extraClassName,
   href,
   onClick,
   primary = false,
 }: {
   children: ReactNode;
+  className?: string;
   href?: string;
   onClick?: () => void;
   primary?: boolean;
@@ -41,7 +43,8 @@ export const CallToAction = ({
     'rounded-full border transition-colors',
     primary
       ? 'border-transparent bg-primary text-primary-foreground hover:bg-(--brand-red-hover)'
-      : 'border-border text-foreground hover:bg-muted'
+      : 'border-border text-foreground hover:bg-muted',
+    extraClassName
   );
 
   return href ? (

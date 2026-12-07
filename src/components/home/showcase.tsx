@@ -1,12 +1,27 @@
+import { useState } from 'react';
+
 import { cn } from '@/lib/utils';
 
 import { asset } from './asset';
 import { Marker, SectionTitle } from './home-parts';
 
+// Each pin sits by a part of the screenshot; `area` is that part, as a share of the image.
 const PINS = [
-  { note: 'Search the words on the page.', position: 'top-[8.5%] left-[72%]' },
-  { note: 'Each instruction, explained in plain English.', position: 'top-[80%] left-[23.5%]' },
-  { note: 'The bytes behind the match, highlighted.', position: 'top-[50%] left-[98%]' },
+  {
+    area: 'top-[6%] left-[57%] h-[36.5%] w-[39.5%]',
+    note: 'Search the words on the page.',
+    position: 'top-[8.5%] left-[72%]',
+  },
+  {
+    area: 'top-[44%] left-[20%] h-[53%] w-[42%]',
+    note: 'Each instruction, explained in plain English.',
+    position: 'top-[80%] left-[23.5%]',
+  },
+  {
+    area: 'top-[41%] left-[63%] h-[53%] w-[26%]',
+    note: 'The bytes behind the match, highlighted.',
+    position: 'top-[50%] left-[98%]',
+  },
 ];
 
 const PinNumber = ({ children, className }: { children: number; className?: string }) => {
@@ -25,7 +40,80 @@ const PinNumber = ({ children, className }: { children: number; className?: stri
   );
 };
 
+/** Dims the screenshot around the part a pin points at. */
+const Spotlight = ({ area }: { area?: string }) => {
+  return (
+    <span
+      className={cn(
+        'pointer-events-none absolute',
+        'rounded-md ring-2 ring-primary',
+        // A spread shadow dims everything outside the box; the frame clips it.
+        'shadow-[0_0_0_9999px_rgb(25_12_40/55%)]',
+        'transition-[top,left,width,height,opacity] duration-300 ease-out',
+        area ?? 'inset-0 opacity-0'
+      )}
+      aria-hidden="true"
+    />
+  );
+};
+
+const PinButton = ({ active, index, onSelect }: { active: boolean; index: number; onSelect: () => void }) => {
+  const pin = PINS[index];
+
+  return (
+    <button
+      className={cn(
+        'absolute grid size-8 -translate-1/2 place-items-center',
+        'font-mono text-small text-primary-foreground',
+        'rounded-full bg-primary transition-[scale]',
+        'hover:scale-110',
+        'max-w600:size-6',
+        !active && 'home-pulse',
+        active && 'scale-110',
+        pin.position
+      )}
+      type="button"
+      aria-label={`Point out: ${pin.note}`}
+      aria-pressed={active}
+      onClick={onSelect}
+    >
+      {index + 1}
+    </button>
+  );
+};
+
+const PinNote = ({ active, index, onSelect }: { active: boolean; index: number; onSelect: () => void }) => {
+  return (
+    <li className="home-reveal">
+      <button
+        className={cn(
+          'flex min-h-11 w-full gap-3 p-3 text-left',
+          'text-reading leading-[1.6] text-foreground',
+          'rounded-lg border border-transparent transition-colors',
+          'hover:bg-background',
+          active && 'border-border bg-background shadow-raised'
+        )}
+        type="button"
+        aria-pressed={active}
+        onClick={onSelect}
+      >
+        <PinNumber>{index + 1}</PinNumber>
+        {PINS[index].note}
+      </button>
+    </li>
+  );
+};
+
 export const Showcase = () => {
+  const [active, setActive] = useState<number | null>(null);
+  const select = (index: number) => {
+    return () => {
+      setActive((current) => {
+        return current === index ? null : index;
+      });
+    };
+  };
+
   return (
     <section className="relative overflow-clip bg-sidebar px-6 py-32 max-w760:py-20" aria-labelledby="home-showcase-title">
       <div className="mx-auto max-w-300">
@@ -39,7 +127,7 @@ export const Showcase = () => {
           </p>
         </div>
         <div className="relative mt-16 home-reveal">
-          <div className="overflow-hidden rounded-xl border border-border bg-background shadow-screenshot">
+          <div className="relative overflow-hidden rounded-xl border border-border bg-background shadow-screenshot">
             <img
               className="block h-auto w-full"
               src={asset('home/search-popover.png')}
@@ -49,26 +137,15 @@ export const Showcase = () => {
               loading="lazy"
               decoding="async"
             />
+            <Spotlight area={active === null ? undefined : PINS[active].area} />
           </div>
           {PINS.map((pin, index) => {
-            return (
-              <PinNumber
-                key={pin.note}
-                className={cn('absolute size-8 -translate-1/2 home-pulse text-small max-w600:size-6', pin.position)}
-              >
-                {index + 1}
-              </PinNumber>
-            );
+            return <PinButton key={pin.note} active={active === index} index={index} onSelect={select(index)} />;
           })}
         </div>
-        <ol className="mt-10 grid grid-cols-3 gap-8 max-w760:grid-cols-1">
+        <ol className="mt-8 grid grid-cols-3 gap-4 max-w760:grid-cols-1 max-w760:gap-2">
           {PINS.map((pin, index) => {
-            return (
-              <li key={pin.note} className="flex home-reveal gap-3 text-reading leading-[1.6] text-muted-foreground">
-                <PinNumber>{index + 1}</PinNumber>
-                {pin.note}
-              </li>
-            );
+            return <PinNote key={pin.note} active={active === index} index={index} onSelect={select(index)} />;
           })}
         </ol>
       </div>

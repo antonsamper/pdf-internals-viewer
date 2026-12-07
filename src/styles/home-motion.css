@@ -85,15 +85,6 @@
     transform: none;
   }
 }
-@keyframes home-bob {
-  0%,
-  100% {
-    transform: translateY(0) rotate(-6deg);
-  }
-  50% {
-    transform: translateY(-5px) rotate(5deg);
-  }
-}
 @keyframes home-reveal {
   from {
     opacity: 0;
@@ -148,11 +139,6 @@
 @utility home-stick {
   @media (prefers-reduced-motion: no-preference) {
     animation: home-stick 0.9s cubic-bezier(0.2, 0.9, 0.2, 1.1) 1.7s both;
-  }
-}
-@utility home-bob {
-  @media (prefers-reduced-motion: no-preference) {
-    animation: home-bob 1.6s ease-in-out infinite;
   }
 }
 @utility home-reveal {

@@ -100,7 +100,7 @@ const LogoSticker = () => {
 /** The sample invoice as a rendered page, with an x-ray band that shows the instruction behind each line as it passes. */
 const XRayPage = () => {
   return (
-    <div className="relative mx-auto w-full max-w-110 home-fade [--home-delay:300ms]">
+    <div className="relative mx-auto w-full max-w-110 home-fade [--home-delay:300ms] narrow:hidden">
       {/* The rendered page stays white with the sample's own text colour (0.12 0.16 0.24) in both themes. */}
       <div className="relative aspect-[612/792] overflow-hidden rounded-[3px] bg-white text-[rgb(31_41_61)] shadow-page">
         {PAGE_LINES.map((line) => {
@@ -147,7 +147,7 @@ const SampleChip = ({ sample, onSample }: { sample: (typeof SAMPLES)[number]; on
         'text-small text-foreground',
         'rounded-full border border-border bg-muted/40 transition-colors',
         'hover:bg-muted',
-        'narrow:h-11'
+        'narrow:h-11 narrow:w-full narrow:px-4'
       )}
       type="button"
       title={sample.detail}
@@ -164,12 +164,13 @@ const SampleChip = ({ sample, onSample }: { sample: (typeof SAMPLES)[number]; on
 const OpenActions = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSample: (file: string) => void }) => {
   return (
     <div className="home-rise [--home-delay:440ms]">
-      <div className="mt-10 flex flex-wrap gap-3">
-        <CallToAction primary onClick={onOpenFile}>
+      <div className="mt-10 flex flex-wrap gap-3 narrow:flex-col">
+        <CallToAction className="narrow:justify-center" primary onClick={onOpenFile}>
           <FilePlus2 size={16} aria-hidden="true" />
           Open a PDF<span className="ml-3 text-detail opacity-90">⌘ O</span>
         </CallToAction>
         <CallToAction
+          className="narrow:justify-center"
           onClick={() => {
             onSample('find-text-source.pdf');
           }}
@@ -180,7 +181,7 @@ const OpenActions = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
       <p className="mt-4 text-detail text-muted-foreground">
         or drop a file anywhere · up to {MAX_INPUT_BYTES / 1024 / 1024} MiB · processed locally, read-only
       </p>
-      <div className="mt-8 flex flex-wrap items-center gap-2" role="group" aria-label="Sample PDFs">
+      <div className="mt-8 flex flex-wrap items-center gap-2 narrow:flex-col narrow:items-stretch" role="group" aria-label="Sample PDFs">
         <span className="mr-1 font-mono text-small text-muted-foreground" aria-hidden="true">
           % samples
         </span>
