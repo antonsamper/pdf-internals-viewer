@@ -130,7 +130,7 @@ export const Showcase = () => {
           <div className="relative overflow-hidden rounded-xl border border-border bg-background shadow-screenshot">
             <img
               className="block h-auto w-full"
-              src={asset('home/search-popover.png')}
+              src={asset('home/search-popover.webp')}
               alt="The inspector after a page text search for “reference” in the sample invoice, with the matching bytes highlighted."
               width={2880}
               height={1800}
@@ -158,7 +158,7 @@ const QUESTIONS = [
     alt: 'The Actions panel for a PDF that opens on page 1, with the action, its holder and the page it leads to.',
     height: 610,
     href: '/guides/investigate-suspicious-features',
-    image: 'home/actions.png',
+    image: 'home/actions.webp',
     label: '% /OpenAction',
     link: 'Investigate suspicious features',
     text: 'See what runs when the document opens, which page a link leads to, and read scripts as text. Nothing is ever run.',
@@ -168,7 +168,7 @@ const QUESTIONS = [
     alt: 'The resource browser, listing a PDF’s fonts, images, attachments and forms with a filter.',
     height: 1532,
     href: '/guides/find-pdf-fonts-images',
-    image: 'home/resources.png',
+    image: 'home/resources.webp',
     label: '% /Resources',
     link: 'Find fonts, images and attachments',
     text: 'Every font, image, form and attachment in one list, with the pages each is available to. Save the files you need.',

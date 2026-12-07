@@ -67,7 +67,7 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 
 ## Brand artwork
 
-The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pdf-internals-logo-dark.png` in dark mode, at their full aspect ratio. The home page's hero is plum in both themes, so its logo sticker always uses the dark logo, the die-cut version with a white border, as a 600px copy in `public/home/logo-sticker.png`. Headers use the square mascot `pdf-internals-icon.png`, and `public/favicon.png` is the favicon. Link previews use the 1280×640 `pdf-internals-social.png`, the same image as the GitHub repo's social preview.
+The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pdf-internals-logo-dark.png` in dark mode, at their full aspect ratio. The home page's hero is plum in both themes, so its logo sticker always uses the dark logo, the die-cut version with a white border, as a 600px lossless WebP copy in `public/home/logo-sticker.webp`. Headers use the square mascot `pdf-internals-icon.png`, and `public/favicon.png` is the favicon. Link previews use the 1280×640 `pdf-internals-social.png`, the same image as the GitHub repo's social preview.
 
 ## Layout
 
@@ -100,7 +100,7 @@ The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pd
 - At 900px and below the hero drops the x-ray page and its sticker, its buttons fill the width and the sample cards stack in one column.
 - The site links sit at the end of the home page and scroll with it. On public pages they stay pinned below the page.
 - The numbered pins on the inspector screenshot and the notes below it are buttons. Choosing one dims the screenshot around the part it describes; choosing it again clears it.
-- Screenshots of the inspector live in `public/home/`. They are light-mode captures, shown in a bordered frame in both themes, and load lazily with their width and height set.
+- Screenshots of the inspector live in `public/home/` as lossless WebP files. They are light-mode captures, shown in a bordered frame in both themes, and load lazily with their width and height set.
 - All motion is CSS, from the `home-*` utilities in `src/styles/home-motion.css`, so the prerendered page animates before the app loads. Each utility animates only under `prefers-reduced-motion: no-preference`; with reduced motion the element keeps its resting state, such as the x-ray band's fixed position. Scroll reveals use scroll-driven animations and stay visible in browsers without them. An element sets `--home-delay` to start later.
 
 ## Writing Tailwind classes

@@ -90,7 +90,7 @@ const LogoSticker = () => {
       href="/about"
       aria-label="About PDF Internals"
     >
-      <img className="block h-auto w-full" src={asset('home/logo-sticker.png')} alt="" width={600} height={400} loading="lazy" />
+      <img className="block h-auto w-full" src={asset('home/logo-sticker.webp')} alt="" width={600} height={400} loading="lazy" />
     </a>
   );
 };
