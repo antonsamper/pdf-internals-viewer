@@ -45,15 +45,16 @@ export const FeaturesPage = function FeaturesPage() {
         </dd>
       </dl>
       <p>
-        See <a href="/guide">how to inspect a PDF in your browser</a> and <a href="/examples/broken-xref">what a PDF error looks like</a>.
+        See <a href="/guide">how to inspect a PDF in your browser</a>, <a href="/examples/broken-xref">what a PDF error looks like</a> and
+        the <a href="/limitations">file size and encryption limits</a>.
       </p>
 
       <h2>Explore the structure</h2>
       <dl>
         <dt>Explorer sections</dt>
         <dd>
-          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Each section lists the objects it
-          covers, and selecting one opens it in the inspector.
+          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources and All objects
+          list their objects; select one to open it in the inspector.
         </dd>
         <dt>Page tree</dt>
         <dd>
@@ -93,11 +94,11 @@ export const FeaturesPage = function FeaturesPage() {
           reference to open its object, or expand it inline to keep the surrounding dictionary in view.
         </dd>
         <dt>Effective page resources</dt>
-        <dd>The resources a page actually uses, including those inherited from the page tree, with where each one came from.</dd>
+        <dd>The resources available to a page, including those inherited from the page tree, with where each one came from.</dd>
         <dt>Source</dt>
         <dd>
-          The object as written in the file. Objects stored inside a compressed object stream show their decoded container and offset
-          instead.
+          The object’s syntax, labelled by where it came from: the original file, a decoded object stream, or values reconstructed by the
+          parser when the exact syntax is unavailable.
         </dd>
         <dt>Object summaries and warnings</dt>
         <dd>A plain-language description of what each object is, plus warnings such as unresolved references.</dd>
@@ -122,7 +123,8 @@ export const FeaturesPage = function FeaturesPage() {
         <dd>When several pages share a content stream, choose which page’s resources the instruction links resolve against.</dd>
       </dl>
       <p>
-        See <a href="/guides/decode-pdf-streams">how to inspect and decode PDF streams</a>.
+        See <a href="/guides/decode-pdf-streams">how to inspect and decode PDF streams</a> and the{' '}
+        <a href="/limitations">decoding limits</a>.
       </p>
 
       <h2>Check the original bytes</h2>
@@ -171,15 +173,14 @@ export const FeaturesPage = function FeaturesPage() {
       <p>
         Step through results with the previous and next buttons or the arrow keys. See{' '}
         <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
-        <a href="/examples/incorrect-text">why copied text can differ from the page</a>.
+        <a href="/examples/incorrect-text">why copied text can differ from the page</a>. The{' '}
+        <a href="/limitations">page text search limits</a> explain when a match can’t be mapped to bytes.
       </p>
 
       <h2>Preview pages</h2>
       <dl>
         <dt>Page preview</dt>
-        <dd>
-          Render any page locally with PDFium, page by page, at 50% to 200% zoom. Selecting a page object opens the preview at that page.
-        </dd>
+        <dd>Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected.</dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>
       </dl>
@@ -204,14 +205,15 @@ export const FeaturesPage = function FeaturesPage() {
       </dl>
       <p>
         See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}
-        <a href="/examples/large-pdf">why a one-page PDF is so large</a>.
+        <a href="/examples/large-pdf">why a one-page PDF is so large</a>. The <a href="/limitations">export limits</a> say which fonts,
+        images and attachments can be saved.
       </p>
 
       <h2>Review actions and issues</h2>
       <dl>
         <dt>Actions</dt>
         <dd>
-          Every action in the catalogue, document-level scripts, pages, annotations, form fields and the outline, with what triggers it,
+          Actions from the catalogue, document-level scripts, pages, annotations, form fields and the outline, with what triggers each one,
           such as When the document opens. Scripts, launch actions and form submissions are flagged.
         </dd>
         <dt>Go-to targets</dt>
@@ -226,7 +228,8 @@ export const FeaturesPage = function FeaturesPage() {
       </dl>
       <p>
         See <a href="/guides/investigate-suspicious-features">how to investigate suspicious features</a> and{' '}
-        <a href="/examples/opening-action">an automatic opening action</a>. An empty list doesn’t prove a PDF is safe.
+        <a href="/examples/opening-action">an automatic opening action</a>. The <a href="/limitations">action limits</a> list what the
+        Actions panel doesn’t read. An empty list doesn’t prove a PDF is safe.
       </p>
 
       <h2>Bookmark and compare</h2>
@@ -244,7 +247,8 @@ export const FeaturesPage = function FeaturesPage() {
       </dl>
       <p>
         See <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
-        <a href="/examples/repeated-logo">why the same logo is stored several times</a>.
+        <a href="/examples/repeated-logo">why the same logo is stored several times</a>. Comparison checks dictionary keys and values, not
+        stream bytes; see the <a href="/limitations">comparison limits</a>.
       </p>
 
       <h2>Privacy</h2>
