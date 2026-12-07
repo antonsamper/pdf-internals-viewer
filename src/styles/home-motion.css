@@ -150,7 +150,7 @@
     }
   }
 }
-/* The descent list names its scroll timeline so the mascot inside can follow it down. */
+/* The descent list names its scroll timeline so the mascot and the line inside share it and move together. */
 @utility home-descent {
   view-timeline-name: --home-descent;
 }
@@ -163,14 +163,15 @@
     }
   }
 }
+/* Same timeline and range as `home-descend`, so the line ends where the mascot is. */
 @utility home-line {
   transform-origin: top;
 
   @media (prefers-reduced-motion: no-preference) {
     @supports (animation-timeline: view()) {
       animation: home-grow linear both;
-      animation-timeline: view();
-      animation-range: entry 20% exit 60%;
+      animation-timeline: --home-descent;
+      animation-range: cover 30% cover 75%;
     }
   }
 }
