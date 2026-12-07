@@ -176,10 +176,10 @@ const QUESTIONS = [
   },
 ];
 
-/** A panel screenshot in a window frame. A tall one is cut at a fixed height and fades out. */
+/** A panel screenshot in a window frame. A tall one is cut at a fixed height and fades into the frame's white, the screenshot's own background. */
 const PanelShot = ({ question }: { question: (typeof QUESTIONS)[number] }) => {
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-background shadow-screenshot">
+    <div className="overflow-hidden rounded-xl border border-border bg-white shadow-screenshot">
       <img
         className={cn(
           'block h-auto w-full object-cover object-top',

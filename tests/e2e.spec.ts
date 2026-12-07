@@ -188,11 +188,26 @@ test('fits the home page on a phone in light and dark mode', async ({ page }) =>
 test('follows home page links in place and returns to the home page', async ({ page }) => {
   const home = page.locator('[data-welcome]');
 
-  await home.getByRole('link', { exact: true, name: 'every feature' }).click();
+  const featuresLink = home.getByRole('link', { exact: true, name: 'every feature' });
+
+  await featuresLink.scrollIntoViewIfNeeded();
+  const scrolled = await home.evaluate((main) => {
+    return main.scrollTop;
+  });
+
+  expect(scrolled).toBeGreaterThan(1000);
+  await featuresLink.click();
   await expect(page).toHaveURL(/\/features$/);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeAttached();
+  await expect
+    .poll(() => {
+      return home.evaluate((main) => {
+        return main.scrollTop;
+      });
+    })
+    .toBe(scrolled);
   await home.getByRole('link', { name: 'About PDF Internals' }).click();
   await expect(page).toHaveURL(/\/about$/);
   await expect(page.getByRole('heading', { level: 1, name: 'A closer look at PDF.' })).toBeVisible();
