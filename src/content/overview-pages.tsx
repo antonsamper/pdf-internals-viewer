@@ -67,8 +67,8 @@ export const AudiencePage = function AudiencePage() {
       <h2>Is this the right tool for your task?</h2>
       <p>
         If you need to read, print, annotate or edit a document, a PDF viewer or editor is usually the appropriate starting point. PDF
-        Internals is a read-only inspection workspace. See <a href="/pdf-inspector-vs-viewer">when to use a PDF inspector or viewer</a> and
-        the <a href="/limitations">supported features and limitations</a>.
+        Internals is a read-only inspection workspace. See <a href="/pdf-inspector-vs-viewer">when to use a PDF inspector or viewer</a>, the{' '}
+        <a href="/features">full list of features</a> and the <a href="/limitations">limitations</a>.
       </p>
       <ArticleActions>
         <a href="/?sample=minimal">Explore a simple sample PDF →</a>
@@ -160,7 +160,7 @@ export const InspectorVsViewerPage = function InspectorVsViewerPage() {
       </p>
       <p>
         The preview renderer and structural parser are independent. A page may render even when some structures cannot be decoded or
-        inspected. Read <a href="/limitations">supported features and limitations</a> when interpreting partial results.
+        inspected. Read the <a href="/limitations">limitations</a> when interpreting partial results.
       </p>
 
       <h2>Can an inspector fix a broken PDF?</h2>

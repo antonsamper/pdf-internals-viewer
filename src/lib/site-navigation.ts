@@ -36,6 +36,7 @@ export const CONTENT_GROUPS: ReadonlyArray<{
   {
     items: [
       ['/about', 'About'],
+      ['/features', 'Features'],
       ['/who-its-for', 'Who it’s for'],
       ['/pdf-inspector-vs-viewer', 'Inspector vs viewer'],
     ],
@@ -72,13 +73,13 @@ export const CONTENT_GROUPS: ReadonlyArray<{
   {
     items: [
       ['/privacy', 'Privacy'],
-      ['/limitations', 'Supported features and limitations'],
+      ['/limitations', 'Limitations'],
     ],
     label: 'Reference',
   },
 ];
 const RELATED: Partial<Record<SitePath, readonly SitePath[]>> = {
-  '/about': ['/who-its-for', '/pdf-inspector-vs-viewer', '/guide'],
+  '/about': ['/features', '/who-its-for', '/guide'],
   '/examples': ['/guide', '/who-its-for', '/pdf-inspector-vs-viewer'],
   '/examples/broken-xref': ['/guides/inspect-pdf-objects', '/guides/search-bookmark-compare', '/limitations'],
   '/examples/embedded-font': ['/guides/find-pdf-fonts-images', '/examples/incorrect-text', '/limitations'],
@@ -90,6 +91,7 @@ const RELATED: Partial<Record<SitePath, readonly SitePath[]>> = {
   '/examples/opening-action': ['/guides/investigate-suspicious-features', '/examples/hidden-attachment', '/limitations'],
   '/examples/page-rotation': ['/guides/inspect-pdf-objects', '/examples/inherited-resources', '/guides/decode-pdf-streams'],
   '/examples/repeated-logo': ['/guides/search-bookmark-compare', '/examples/large-pdf', '/guides/find-pdf-fonts-images'],
+  '/features': ['/guide', '/limitations', '/who-its-for'],
   '/guide': ['/guides/inspect-pdf-objects', '/examples/large-pdf', '/examples/incorrect-text'],
   '/guides/decode-pdf-streams': ['/guides/inspect-pdf-objects', '/examples/incorrect-text', '/limitations'],
   '/guides/find-pdf-attachments': ['/examples/hidden-attachment', '/guides/investigate-suspicious-features', '/limitations'],
@@ -97,7 +99,7 @@ const RELATED: Partial<Record<SitePath, readonly SitePath[]>> = {
   '/guides/inspect-pdf-objects': ['/guides/decode-pdf-streams', '/examples/inherited-resources', '/guides/find-pdf-fonts-images'],
   '/guides/investigate-suspicious-features': ['/examples/opening-action', '/examples/hidden-attachment', '/limitations'],
   '/guides/search-bookmark-compare': ['/examples/find-text-source', '/guides/inspect-pdf-objects', '/privacy'],
-  '/limitations': ['/privacy', '/guide', '/guides/investigate-suspicious-features'],
+  '/limitations': ['/features', '/privacy', '/guide'],
   '/pdf-inspector-vs-viewer': ['/examples/incorrect-text', '/guides/inspect-pdf-objects', '/limitations'],
   '/privacy': ['/limitations', '/guides/search-bookmark-compare', '/guide'],
   '/who-its-for': ['/pdf-inspector-vs-viewer', '/guide', '/examples'],

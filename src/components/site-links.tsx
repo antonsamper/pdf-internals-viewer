@@ -26,6 +26,9 @@ export const SiteLinks = function SiteLinks({ onFollowLink }: { onFollowLink?: (
           <a href={`${import.meta.env.BASE_URL}about`} onClick={onFollowLink}>
             About
           </a>
+          <a href="/features" onClick={onFollowLink}>
+            Features
+          </a>
           <a href="/guide" onClick={onFollowLink}>
             Guide
           </a>

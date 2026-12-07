@@ -1773,7 +1773,7 @@ test('links to the static limitations page without a modal and retains the docum
   await expect(
     page.getByRole('heading', {
       exact: true,
-      name: 'Supported features and limitations',
+      name: 'Limitations',
     })
   ).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2486,6 +2486,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
   const reader = await context.newPage();
 
   for (const [path, heading] of [
+    ['/features', 'What PDF Internals can do'],
     ['/who-its-for', 'Who is PDF Internals for?'],
     ['/pdf-inspector-vs-viewer', 'Why use a PDF inspector instead of a PDF viewer?'],
     ['/guide', 'How to inspect a PDF in your browser'],
@@ -2507,7 +2508,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
     ['/examples/opening-action', 'PDF actions: types and an automatic opening example'],
     ['/examples/broken-xref', 'What does a PDF error look like?'],
     ['/privacy', 'Your PDFs and browser storage'],
-    ['/limitations', 'Supported features and limitations'],
+    ['/limitations', 'Limitations'],
   ]) {
     const response = await reader.goto(path);
 
@@ -2588,7 +2589,7 @@ test('opens each public page at the top when following links from the bottom', a
       .getByRole('complementary', { name: 'Related reading' })
       .getByRole('link', {
         exact: true,
-        name: 'Supported features and limitations',
+        name: 'Limitations',
       })
       .click();
     await expect(page).toHaveURL(/\/limitations$/);

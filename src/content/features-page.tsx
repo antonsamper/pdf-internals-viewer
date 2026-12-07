@@ -1,0 +1,266 @@
+import { ArticleActions, Lead } from '@/components/prose';
+import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_INPUT_BYTES, MAX_OBJECTS } from '@/lib/pdf/limits';
+import { ALL_SAMPLES, PRIVACY_SUMMARY } from '@/lib/site-content';
+
+const MiB = 1024 * 1024;
+
+export const FeaturesPage = function FeaturesPage() {
+  return (
+    <>
+      <Lead>
+        PDF Internals opens a PDF in your browser and shows the objects, references, streams and bytes that make it work. This page lists
+        everything the inspector can do, with a link to the guide or example that shows each part in use.
+      </Lead>
+      <p>
+        Every feature is read-only: nothing here edits, repairs or saves the file. For the limits on each feature, see the{' '}
+        <a href="/limitations">limitations</a>.
+      </p>
+
+      <h2>Open a PDF</h2>
+      <dl>
+        <dt>Local files</dt>
+        <dd>
+          Choose a file with Open PDF or <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>O</kbd>, or drop it anywhere on the window. Files up to{' '}
+          {MAX_INPUT_BYTES / MiB} MiB and {MAX_OBJECTS.toLocaleString('en-US')} objects are indexed in a background worker.
+        </dd>
+        <dt>Sample PDFs</dt>
+        <dd>
+          {ALL_SAMPLES.length} bundled sample files, from <a href="/?sample=minimal">a simple page</a> to a broken cross-reference table.
+          Each guide and example links to the sample it uses.
+        </dd>
+        <dt>Encrypted PDFs</dt>
+        <dd>
+          Files with an empty opening password unlock automatically. For other files, enter the opening or owner password; it stays in
+          memory and is cleared when you close the document. Original bytes stay available while a file is locked.
+        </dd>
+        <dt>Damaged files</dt>
+        <dd>
+          When the parser has to recover a damaged cross-reference table, the status bar says Recovered structure and Issues reports it.
+          When a file can’t be parsed at all, its original bytes can still be inspected.
+        </dd>
+        <dt>Document overview</dt>
+        <dd>
+          PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference format and the encryption
+          status, with shortcuts to the catalogue, the first page and the page preview.
+        </dd>
+      </dl>
+      <p>
+        See <a href="/guide">how to inspect a PDF in your browser</a> and <a href="/examples/broken-xref">what a PDF error looks like</a>.
+      </p>
+
+      <h2>Explore the structure</h2>
+      <dl>
+        <dt>Explorer sections</dt>
+        <dd>
+          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Each section lists the objects it
+          covers, and selecting one opens it in the inspector.
+        </dd>
+        <dt>Page tree</dt>
+        <dd>
+          Expand a page to see its content streams, resources and annotations. Resources inherited from a parent page node are labelled as
+          inherited, and shared references are marked.
+        </dd>
+        <dt>File structure</dt>
+        <dd>The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes.</dd>
+        <dt>Exploration trail</dt>
+        <dd>
+          A clickable breadcrumb of the route you took, such as a page, its <code>/Resources</code>, its <code>/Font</code> and the font
+          object.
+        </dd>
+        <dt>Back and Forward</dt>
+        <dd>Retrace objects, inspector tabs, sections and selected byte ranges. Each step restores its scroll position.</dd>
+        <dt>Layout</dt>
+        <dd>
+          Three resizable panes on desktop: Explorer, Inspector and Original bytes. On a small screen, tabs switch between them. Light and
+          dark themes follow your device until you choose one.
+        </dd>
+      </dl>
+      <p>
+        See <a href="/guides/inspect-pdf-objects">objects and references</a> and{' '}
+        <a href="/examples/inherited-resources">where a page’s resources came from</a>.
+      </p>
+
+      <h2>Inspect objects and references</h2>
+      <dl>
+        <dt>Properties</dt>
+        <dd>
+          The parsed value of each object as a tree. Common keys such as <code>/MediaBox</code> have a short explanation, and long arrays
+          load in batches.
+        </dd>
+        <dt>References and Referenced by</dt>
+        <dd>
+          Outgoing and incoming references, each with the key path that holds it, such as <code>/Resources → /Font</code>. Follow a
+          reference to open its object, or expand it inline to keep the surrounding dictionary in view.
+        </dd>
+        <dt>Effective page resources</dt>
+        <dd>The resources a page actually uses, including those inherited from the page tree, with where each one came from.</dd>
+        <dt>Source</dt>
+        <dd>
+          The object as written in the file. Objects stored inside a compressed object stream show their decoded container and offset
+          instead.
+        </dd>
+        <dt>Object summaries and warnings</dt>
+        <dd>A plain-language description of what each object is, plus warnings such as unresolved references.</dd>
+      </dl>
+      <p>
+        See <a href="/guides/inspect-pdf-objects">what 3 0 R means</a> and <a href="/examples/page-rotation">why a page is rotated</a>.
+      </p>
+
+      <h2>Read streams and drawing instructions</h2>
+      <dl>
+        <dt>Raw stream and Decoded</dt>
+        <dd>
+          The stored bytes and the decoded bytes of every stream, with its filter chain. The inspector decodes Flate, ASCIIHex and ASCII85,
+          including chains of them, up to {MAX_DECODED_BYTES / MiB} MiB per stream. Other filters keep the raw view.
+        </dd>
+        <dt>Readable instructions</dt>
+        <dd>
+          Page content streams and Form XObjects are shown as a list of drawing instructions, each with a one-line explanation and its
+          decoded offset. Font and image names link to their objects. Switch to Decoded byte text for the plain decoded stream.
+        </dd>
+        <dt>Resource context</dt>
+        <dd>When several pages share a content stream, choose which page’s resources the instruction links resolve against.</dd>
+      </dl>
+      <p>
+        See <a href="/guides/decode-pdf-streams">how to inspect and decode PDF streams</a>.
+      </p>
+
+      <h2>Check the original bytes</h2>
+      <dl>
+        <dt>Hex view</dt>
+        <dd>
+          The whole file as offsets, hexadecimal and text. The selected object’s byte range is highlighted when its location is known, and
+          clicking a byte opens the object that contains it.
+        </dd>
+        <dt>Go to offset</dt>
+        <dd>
+          Jump to a decimal offset, or a hexadecimal one starting with <code>0x</code>. Offsets can be shown in either base.
+        </dd>
+        <dt>Copy bytes</dt>
+        <dd>Copy the selected bytes as hexadecimal.</dd>
+        <dt>Keyboard navigation</dt>
+        <dd>Move through the grid with the arrow keys, Home and End, and press Enter to inspect the object under the cursor.</dd>
+      </dl>
+      <p>
+        See <a href="/guide">the keyboard shortcuts</a> and <a href="/examples/find-text-source">finding the source bytes behind text</a>.
+      </p>
+
+      <h2>Search</h2>
+      <p>
+        Press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> to focus search, then choose a mode:
+      </p>
+      <dl>
+        <dt>Objects</dt>
+        <dd>Object numbers, labels and types.</dd>
+        <dt>Keys</dt>
+        <dd>
+          Dictionary key names, such as <code>MediaBox</code> or <code>JavaScript</code>.
+        </dd>
+        <dt>Page text</dt>
+        <dd>
+          Words as they appear on the page, grouped by page. Where the font and stream allow it, each match maps back to the bytes that draw
+          it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream.
+        </dd>
+        <dt>File text</dt>
+        <dd>The original file bytes, read as Latin-1 text.</dd>
+        <dt>File hex</dt>
+        <dd>A sequence of hexadecimal byte values.</dd>
+        <dt>Decoded streams</dt>
+        <dd>Text in the first {MAX_DISPLAY_BYTES / 1024} KiB of each decoded stream.</dd>
+      </dl>
+      <p>
+        Step through results with the previous and next buttons or the arrow keys. See{' '}
+        <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
+        <a href="/examples/incorrect-text">why copied text can differ from the page</a>.
+      </p>
+
+      <h2>Preview pages</h2>
+      <dl>
+        <dt>Page preview</dt>
+        <dd>
+          Render any page locally with PDFium, page by page, at 50% to 200% zoom. Selecting a page object opens the preview at that page.
+        </dd>
+        <dt>Search highlights</dt>
+        <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>
+      </dl>
+      <p>
+        The preview renderer is separate from the parser, so a page can render even when the inspector can’t decode some of its streams. See{' '}
+        <a href="/pdf-inspector-vs-viewer">when to use an inspector or a viewer</a>.
+      </p>
+
+      <h2>Find fonts, images and attachments</h2>
+      <dl>
+        <dt>Resource browser</dt>
+        <dd>
+          Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
+          base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows.
+        </dd>
+        <dt>Download font</dt>
+        <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
+        <dt>Download image</dt>
+        <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
+        <dt>Download attachment</dt>
+        <dd>Save the decoded contents of an embedded file.</dd>
+      </dl>
+      <p>
+        See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}
+        <a href="/examples/large-pdf">why a one-page PDF is so large</a>.
+      </p>
+
+      <h2>Review actions and issues</h2>
+      <dl>
+        <dt>Actions</dt>
+        <dd>
+          Every action in the catalogue, document-level scripts, pages, annotations, form fields and the outline, with what triggers it,
+          such as When the document opens. Scripts, launch actions and form submissions are flagged.
+        </dd>
+        <dt>Go-to targets</dt>
+        <dd>Go-to actions show the page they lead to, including named destinations, with a link to the page object.</dd>
+        <dt>Show decoded script</dt>
+        <dd>Read a script as text. Nothing is run.</dd>
+        <dt>Issues</dt>
+        <dd>
+          Parser errors, warnings and inspection limits, each with a link to the affected object or to the file structure, plus a list of
+          what the inspector does not check.
+        </dd>
+      </dl>
+      <p>
+        See <a href="/guides/investigate-suspicious-features">how to investigate suspicious features</a> and{' '}
+        <a href="/examples/opening-action">an automatic opening action</a>. An empty list doesn’t prove a PDF is safe.
+      </p>
+
+      <h2>Bookmark and compare</h2>
+      <dl>
+        <dt>Bookmarks and notes</dt>
+        <dd>
+          Bookmark an object or a byte range and add a note. Selecting a bookmark returns to the same object, tab and selection. Bookmarks
+          are restored when you reopen the same PDF, even under another name.
+        </dd>
+        <dt>Pin to compare</dt>
+        <dd>
+          Pin one object and select another to compare their dictionaries side by side, key by key. Show differences only hides the keys
+          that match.
+        </dd>
+      </dl>
+      <p>
+        See <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
+        <a href="/examples/repeated-logo">why the same logo is stored several times</a>.
+      </p>
+
+      <h2>Privacy</h2>
+      <p>
+        {PRIVACY_SUMMARY} Read <a href="/privacy">privacy and browser storage</a> for what the site loads and what it stores.
+      </p>
+
+      <h2>What it doesn’t do</h2>
+      <p>
+        PDF Internals doesn’t edit, repair or save PDFs, validate signatures, show older revisions of an object or run OCR. The{' '}
+        <a href="/limitations">limitations</a> list file sizes, decoding support and the cases where results are partial.
+      </p>
+      <ArticleActions>
+        <a href="/?sample=minimal">Explore a simple sample PDF →</a>
+        <a href="/">Open the inspector →</a>
+      </ArticleActions>
+    </>
+  );
+};

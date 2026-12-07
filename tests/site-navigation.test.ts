@@ -69,7 +69,7 @@ describe('navigationLabel', () => {
   it('uses the navigation label for the breadcrumb of a linked page', () => {
     expect(navigationLabel('/guide')).toBe('Getting started');
     expect(navigationLabel('/examples/opening-action')).toBe('PDF actions and OpenAction');
-    expect(navigationLabel('/limitations')).toBe('Supported features and limitations');
+    expect(navigationLabel('/limitations')).toBe('Limitations');
   });
 
   it('matches each linked page to its own label', () => {
@@ -102,11 +102,7 @@ describe('contentType', () => {
 
 describe('relatedPages', () => {
   it('returns the related pages in order with their headings', () => {
-    expect(headings('/about')).toEqual([
-      'Who is PDF Internals for?',
-      'Why use a PDF inspector instead of a PDF viewer?',
-      'How to inspect a PDF in your browser',
-    ]);
+    expect(headings('/about')).toEqual(['What PDF Internals can do', 'Who is PDF Internals for?', 'How to inspect a PDF in your browser']);
     expect(
       relatedPages('/guides/search-bookmark-compare').map((page) => {
         return page.path;
