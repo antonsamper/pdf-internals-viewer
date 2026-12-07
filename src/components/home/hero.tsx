@@ -137,26 +137,26 @@ const XRayPage = () => {
   );
 };
 
-const SampleChip = ({ sample, onSample }: { sample: (typeof SAMPLES)[number]; onSample: (file: string) => void }) => {
+const SampleCard = ({ sample, onSample }: { sample: (typeof SAMPLES)[number]; onSample: (file: string) => void }) => {
   const Icon = SAMPLE_ICONS[sample.id];
 
   return (
     <button
       className={cn(
-        'inline-flex h-9 items-center gap-2 px-3',
-        'text-small text-foreground',
-        'rounded-full border border-border bg-muted/40 transition-colors',
-        'hover:bg-muted',
-        'narrow:h-11 narrow:w-full narrow:px-4'
+        'flex items-start gap-2.5 p-3 text-left',
+        'rounded-lg border border-border bg-muted/40 transition-colors',
+        'hover:bg-muted'
       )}
       type="button"
-      title={sample.detail}
       onClick={() => {
         onSample(sample.file);
       }}
     >
-      <Icon className="text-ring" size={15} strokeWidth={1.75} aria-hidden="true" />
-      {sample.name}
+      <Icon className="mt-0.5 shrink-0 text-ring" size={15} strokeWidth={1.75} aria-hidden="true" />
+      <span>
+        <span className="block text-small font-medium text-foreground">{sample.name}</span>
+        <span className="mt-0.5 block text-detail leading-[1.5] text-muted-foreground">{sample.detail}</span>
+      </span>
     </button>
   );
 };
@@ -181,12 +181,12 @@ const OpenActions = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
       <p className="mt-4 text-detail text-muted-foreground">
         or drop a file anywhere · up to {MAX_INPUT_BYTES / 1024 / 1024} MiB · processed locally, read-only
       </p>
-      <div className="mt-8 flex flex-wrap items-center gap-2 narrow:flex-col narrow:items-stretch" role="group" aria-label="Sample PDFs">
-        <span className="mr-1 font-mono text-small text-muted-foreground" aria-hidden="true">
-          % samples
-        </span>
+      <h2 id="home-samples" className="mt-8 mb-2.5 font-mono text-small font-normal text-muted-foreground">
+        % samples
+      </h2>
+      <div className="grid grid-cols-3 gap-2 narrow:grid-cols-1" role="group" aria-labelledby="home-samples">
         {SAMPLES.map((sample) => {
-          return <SampleChip key={sample.file} sample={sample} onSample={onSample} />;
+          return <SampleCard key={sample.file} sample={sample} onSample={onSample} />;
         })}
       </div>
     </div>
