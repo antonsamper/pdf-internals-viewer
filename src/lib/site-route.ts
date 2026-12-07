@@ -157,10 +157,12 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
 
     focusTarget?.focus({ preventScroll: true });
 
-    const homeScroll: unknown = window.history.state?.homeScroll;
+    const { homeScroll, ...state } = window.history.state ?? {};
 
+    // The saved position is used once, so a reload after returning starts at the top.
     if (path === '/' && focusTarget?.matches('[data-welcome]') && typeof homeScroll === 'number') {
       focusTarget.scrollTop = homeScroll;
+      window.history.replaceState(state, '');
     }
   }, [path]);
 
