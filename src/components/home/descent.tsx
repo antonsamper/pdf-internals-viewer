@@ -29,7 +29,7 @@ const LAYERS = [
       <p className="font-mono text-small leading-[1.9] text-muted-foreground">
         3 0 obj{'\n'}
         {'<<'} /Type /Page /Parent <span className="text-reference">2 0 R</span> /MediaBox [0 0 612 792] /Resources {'<<'} /Font {'<<'} /F1{' '}
-        <span className="text-reference">5 0 R</span> {'>>'} {'>>'} /Contents{' '}
+        <span className="text-reference">5 0 R</span> {'>>  >>'} /Contents{' '}
         <span className="rounded-[3px] bg-secondary px-1 text-reference">4 0 R</span> {'>>'}
       </p>
     ),

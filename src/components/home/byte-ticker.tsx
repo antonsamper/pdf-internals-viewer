@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 const HEADER_BYTES =
   '25 50 44 46 2D 31 2E 37 0A 25 E2 E3 CF D3 0A 31 20 30 20 6F 62 6A 0A 3C 3C 20 2F 54 79 70 65 20 2F 43 61 74 61 6C 6F 67 20 2F 50 61 67 65 73 20 32 20 30 20 52 20 3E 3E 0A 65 6E 64 6F 62 6A';
 const HEADER_TEXT =
-  '%PDF-1.7  1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj  2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj  3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj';
+  '%PDF-1.7  1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj  2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj  3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >>  >> /Contents 4 0 R >> endobj';
 
 /** Two copies of the text side by side, so moving the row left by half of its width loops without a jump. */
 const TickerRow = ({ className, motion, text }: { className: string; motion: string; text: string }) => {
