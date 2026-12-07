@@ -135,7 +135,7 @@ const NavigationGroups = function NavigationGroups({
 
 /**
  * Section navigation: a sticky sidebar from 900px up, a disclosure above the article below that.
- * `standalone` keeps the sidebar below the sticky header of a page that scrolls with the document.
+ * `standalone` keeps the sidebar the same distance below the sticky header of a page that scrolls with the document.
  */
 export const ContentNavigation = function ContentNavigation({
   path,
@@ -151,7 +151,8 @@ export const ContentNavigation = function ContentNavigation({
       <aside
         className={cn(
           'sticky max-h-[calc(100dvh-160px)] overflow-y-auto pr-3 pb-4 narrow:hidden',
-          standalone ? 'top-(--header-height)' : 'top-0'
+          // In the app shell the scrolling main's top padding holds the sidebar 48px down; a document scroll has no such padding.
+          standalone ? 'top-[calc(var(--header-height)+--spacing(12))]' : 'top-0'
         )}
       >
         <NavigationGroups path={path} onFollowLink={onFollowLink} />
