@@ -48,7 +48,7 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 
 ## Radii, shadows and spacing
 
-- Radii come from the theme where one matches: `rounded-xs` (2px), `rounded-sm` (6px), `rounded-md` (8px) and `rounded-lg` (10px). The home page's larger cards and screenshots use `rounded-xl` (14px) and `rounded-2xl` (18px). The 4px and 5px corners of small controls and rows, and a few one-off shapes such as the drop overlay, keep arbitrary values.
+- Radii come from the theme where one matches: `rounded-xs` (2px), `rounded-sm` (6px), `rounded-md` (8px) and `rounded-lg` (10px). The home page's larger cards and screenshots use `rounded-xl` (14px). The 4px and 5px corners of small controls and rows, and a few one-off shapes such as the drop overlay, keep arbitrary values.
 - Floating surfaces use the shadow tokens: `shadow-popover` for the search results popover, `shadow-menu` for the search scope menu and `shadow-nav-menu` for the public pages' mobile menu. The home page uses `shadow-page` for the rendered sample page, `shadow-screenshot` for the inspector screenshot and `shadow-raised` for the paper layer and hovered cards, and `drop-shadow-sticker` and `drop-shadow-mascot` for its cut-out artwork. Add a token to `src/index.css` and to the `shadow` theme scale in `src/lib/utils.ts` for a new floating surface instead of writing `shadow-[…]`. Inset rings, the header's red rule, the footer's top shadow and the glows of the drop overlay and the home page's scan line stay arbitrary.
 - Spacing and sizing use the spacing scale. A step is 0.25rem, 4px at the browser's default font size: `px-3.75` is 15px and `h-10.5` is 42px. Don't write `px-[15px]`; any whole number of pixels has a step. Steps follow the visitor's font-size setting, while the type scale stays in pixels.
 - A size that has to match a pixel value elsewhere stays in pixels, or shares one constant with it: the virtualised explorer rows and hex rows take their height from the constant their script positions them with, and the hex ASCII cells match the pixel widths of the hex grid columns. Bracketed values also stay for `calc()`, `min()`, `max()` and CSS variables.
@@ -63,7 +63,7 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 - `--destructive` is for invalid controls only.
 - The home page is the one exception to the red and peach rules. Red marks its screenshot pins and spotlight, the hero's callout dots, caret and scan line. Peach is the hover on the feature index, whose rows are styled as cross-reference entries. The app itself keeps the rules above.
 - Document and reading surfaces stay white. Saturated colour is never used for large surfaces.
-- Use a colour's utility where the theme has one (`text-reference`, `bg-byte-selection`), not `text-(--reference)`. Colours without a utility, such as `--brand-red-ink` and the local `--issue-*` and `--sample-*` colours, are written as `text-(--brand-red-ink)` or `bg-(--issue-soft)`.
+- Use a colour's utility where the theme has one (`text-reference`, `bg-byte-selection`), not `text-(--reference)`. Colours without a utility, such as `--brand-red-ink` and the local `--issue-*` colours, are written as `text-(--brand-red-ink)` or `bg-(--issue-soft)`.
 
 ## Brand artwork
 

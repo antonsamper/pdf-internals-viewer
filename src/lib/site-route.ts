@@ -159,9 +159,12 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
 
     const { homeScroll, ...state } = window.history.state ?? {};
 
-    // The saved position is used once, so a reload after returning starts at the top.
-    if (path === '/' && focusTarget?.matches('[data-welcome]') && typeof homeScroll === 'number') {
-      focusTarget.scrollTop = homeScroll;
+    // The saved position is used once, even when a document covers the home page, so a reload starts at the top.
+    if (path === '/' && typeof homeScroll === 'number') {
+      if (focusTarget?.matches('[data-welcome]')) {
+        focusTarget.scrollTop = homeScroll;
+      }
+
       window.history.replaceState(state, '');
     }
   }, [path]);

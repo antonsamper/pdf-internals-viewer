@@ -100,7 +100,7 @@ export const Descent = () => {
             Follow a word from the page to its bytes.
           </SectionTitle>
         </div>
-        <ol className="relative mt-20 flex flex-col gap-14 pl-16 home-descent max-w600:pl-10">
+        <div className="relative mt-20 home-descent">
           <Mascot />
           <span
             className={cn(
@@ -111,25 +111,27 @@ export const Descent = () => {
             )}
             aria-hidden="true"
           />
-          {LAYERS.map((layer, index) => {
-            return (
-              <li key={layer.label} className="relative home-reveal">
-                <StepNumber>{String(index + 1).padStart(2, '0')}</StepNumber>
-                <Marker className="mb-3 text-muted-foreground">{layer.label}</Marker>
-                <div
-                  className={cn(
-                    'p-6 whitespace-pre-wrap',
-                    'rounded-xl border border-border',
-                    layer.paper ? 'bg-white shadow-raised' : 'bg-muted/40'
-                  )}
-                >
-                  {layer.body}
-                </div>
-                <p className="mt-3 max-w-150 text-reading leading-[1.7] text-muted-foreground">{layer.caption}</p>
-              </li>
-            );
-          })}
-        </ol>
+          <ol className="flex flex-col gap-14 pl-16 max-w600:pl-10">
+            {LAYERS.map((layer, index) => {
+              return (
+                <li key={layer.label} className="relative home-reveal">
+                  <StepNumber>{String(index + 1).padStart(2, '0')}</StepNumber>
+                  <Marker className="mb-3 text-muted-foreground">{layer.label}</Marker>
+                  <div
+                    className={cn(
+                      'p-6 whitespace-pre-wrap',
+                      'rounded-xl border border-border',
+                      layer.paper ? 'bg-white shadow-raised' : 'bg-muted/40'
+                    )}
+                  >
+                    {layer.body}
+                  </div>
+                  <p className="mt-3 max-w-150 text-reading leading-[1.7] text-muted-foreground">{layer.caption}</p>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
         <p className="mt-14 home-reveal pl-16 max-w600:pl-10">
           <ArrowLink href="/examples/find-text-source">Walk through it with the sample</ArrowLink>
         </p>

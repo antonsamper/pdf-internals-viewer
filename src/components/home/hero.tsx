@@ -67,7 +67,6 @@ const Callout = ({ className, detail, label }: { className: string; detail: stri
         'absolute flex home-rise items-center gap-2 px-3 py-2',
         'font-mono text-small',
         'rounded-md border border-border bg-muted/90 shadow-lg backdrop-blur-sm',
-        'max-w600:hidden',
         className
       )}
       aria-hidden="true"
@@ -86,13 +85,12 @@ const LogoSticker = () => {
       className={cn(
         'absolute -bottom-12 -left-20 block w-[clamp(170px,19vw,270px)] home-stick',
         '-rotate-8 drop-shadow-sticker',
-        'transition-[scale,rotate] duration-300 hover:scale-105 hover:-rotate-5',
-        'max-w600:-bottom-8 max-w600:-left-2 max-w600:w-36'
+        'transition-[scale,rotate] duration-300 hover:scale-105 hover:-rotate-5'
       )}
       href="/about"
       aria-label="About PDF Internals"
     >
-      <img className="block h-auto w-full" src={asset('home/logo-sticker.png')} alt="" width={600} height={400} />
+      <img className="block h-auto w-full" src={asset('home/logo-sticker.png')} alt="" width={600} height={400} loading="lazy" />
     </a>
   );
 };

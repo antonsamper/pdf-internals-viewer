@@ -214,14 +214,13 @@ test('follows home page links in place and returns to the home page', async ({ p
   });
 
   await page.reload();
-  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeAttached();
-  await expect
-    .poll(() => {
-      return home.evaluate((main) => {
-        return main.scrollTop;
-      });
+  // The route effect focuses the home page in the same step that would restore a saved position.
+  await expect(home).toBeFocused();
+  expect(
+    await home.evaluate((main) => {
+      return main.scrollTop;
     })
-    .toBe(0);
+  ).toBe(0);
   await home.getByRole('link', { name: 'About PDF Internals' }).click();
   await expect(page).toHaveURL(/\/about$/);
   await expect(page.getByRole('heading', { level: 1, name: 'A closer look at PDF.' })).toBeVisible();
