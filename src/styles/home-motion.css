@@ -1,0 +1,197 @@
+/* Motion for the home page, all in CSS so the prerendered page moves before the app loads.
+   Each utility animates only when the visitor allows motion; otherwise the element keeps its
+   resting state. Scroll reveals need scroll-driven animations and stay visible without them.
+   An element sets `--home-delay` to start later. */
+@keyframes home-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes home-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes home-scan {
+  from {
+    clip-path: inset(-22% 0 100% 0);
+  }
+  to {
+    clip-path: inset(100% 0 -22% 0);
+  }
+}
+@keyframes home-scanline {
+  from {
+    top: 0%;
+  }
+  to {
+    top: 100%;
+  }
+}
+@keyframes home-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes home-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+}
+@keyframes home-caret {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes home-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+/* Relative to the sticker's resting `rotate`, so the hover tilt still applies afterwards. */
+@keyframes home-stick {
+  0% {
+    opacity: 0;
+    transform: translate(40px, -60px) rotate(-20deg) scale(1.5);
+  }
+  60% {
+    opacity: 1;
+    transform: rotate(3deg) scale(0.96);
+  }
+  80% {
+    transform: rotate(-1deg) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes home-descend {
+  from {
+    top: 0%;
+  }
+  to {
+    top: 100%;
+  }
+}
+@keyframes home-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-6deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(5deg);
+  }
+}
+@keyframes home-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(40px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility home-rise {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-rise 0.9s cubic-bezier(0.2, 0.7, 0.1, 1) var(--home-delay, 0s) both;
+  }
+}
+@utility home-fade {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-fade 1.2s ease var(--home-delay, 0s) both;
+  }
+}
+@utility home-xray {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-scan 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  }
+}
+@utility home-scanline {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-scanline 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  }
+}
+@utility home-marquee {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-marquee 60s linear infinite;
+  }
+}
+@utility home-marquee-reverse {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-marquee 75s linear infinite reverse;
+  }
+}
+@utility home-pulse {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-pulse 2.4s ease-out infinite;
+  }
+}
+@utility home-caret {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-caret 1s steps(1) infinite;
+  }
+}
+@utility home-stick {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-stick 0.9s cubic-bezier(0.2, 0.9, 0.2, 1.1) 1.7s both;
+  }
+}
+@utility home-bob {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: home-bob 1.6s ease-in-out infinite;
+  }
+}
+@utility home-reveal {
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      animation: home-reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 5% cover 30%;
+    }
+  }
+}
+/* The descent list names its scroll timeline so the mascot inside can follow it down. */
+@utility home-descent {
+  view-timeline-name: --home-descent;
+}
+@utility home-descend {
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      animation: home-descend linear both;
+      animation-timeline: --home-descent;
+      animation-range: cover 30% cover 75%;
+    }
+  }
+}
+@utility home-line {
+  transform-origin: top;
+
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      animation: home-grow linear both;
+      animation-timeline: view();
+      animation-range: entry 20% exit 60%;
+    }
+  }
+}

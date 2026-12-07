@@ -156,7 +156,7 @@ export const SITE_PAGES = [
   {
     description:
       'An open-source, read-only PDF inspector for developers. Explore objects, references, streams, and original bytes locally in your browser without uploading your PDF.',
-    heading: 'Look inside a PDF.',
+    heading: 'See the PDF behind the page',
     path: '/',
     title: 'PDF Internals — Inspect PDF Objects, Streams & Hex',
   },

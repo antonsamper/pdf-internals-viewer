@@ -6,7 +6,7 @@ Every engine uses Playwright's Desktop Chrome device settings with a 1440 × 100
 
 ## What the suite covers
 
-- Opening documents: the empty workspace and starter samples, drag and drop, uploading and replacing files, cancelling a slow open, parse failures, and encrypted PDFs with and without a password.
+- Opening documents: the home page, its starter samples and the invoice sample, drag and drop, uploading and replacing files, cancelling a slow open, parse failures, and encrypted PDFs with and without a password.
 - Navigation: following references, Back and Forward history across sections and exact byte ranges, and restoring inspector tabs, hex-pane positions and list scroll positions.
 - Inspection: raw and decoded streams, `TJ` explanations, compressed-object provenance, hex offsets and keyboard controls, exploration trails, cyclic references, the page tree, the Issues panel and the Actions panel.
 - Search: key, hex and page-text search, result stepping, preview highlights that follow rotation and zoom, and the results popover at several widths.

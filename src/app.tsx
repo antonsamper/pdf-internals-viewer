@@ -4,10 +4,10 @@ import type { Selection } from '@/components/workspace/types';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { SitePath } from '@/lib/site-content';
 
+import { HomePage } from '@/components/home/home-page';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { BytePane } from '@/components/workspace/byte-pane';
 import { DropOverlay } from '@/components/workspace/drop-overlay';
-import { EmptyWorkspace } from '@/components/workspace/empty-workspace';
 import { ErrorBanner } from '@/components/workspace/error-banner';
 import { ExplorerPane } from '@/components/workspace/explorer-pane';
 import { SearchResultsPanel } from '@/components/workspace/search-results-panel';
@@ -303,7 +303,7 @@ const PdfWorkspace = ({
         <WorkspaceContent
           about={about}
           empty={
-            <EmptyWorkspace
+            <HomePage
               onFollowLink={followLink}
               onOpenFile={openFile}
               onSample={(file) => {
