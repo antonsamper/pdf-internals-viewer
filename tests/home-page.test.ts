@@ -15,10 +15,20 @@ const streamStart = fileText.indexOf('stream\n') + 'stream\n'.length;
 const decoded = inflateSync(file.subarray(streamStart, fileText.indexOf('\nendstream', streamStart)));
 const decodedText = decoded.toString('latin1');
 
-/** The text a reader sees, with tags removed and entities decoded. */
+/** The text a reader sees, with tags removed and entities decoded. React escapes `<` in text, so every `<` opens a tag. */
 const text = (element: Parameters<typeof renderToStaticMarkup>[0]) => {
-  return renderToStaticMarkup(element)
-    .replace(/<[^>]+>/g, '')
+  let inTag = false;
+  let visible = '';
+
+  for (const character of renderToStaticMarkup(element)) {
+    if (character === '<' || character === '>') {
+      inTag = character === '<';
+    } else if (!inTag) {
+      visible += character;
+    }
+  }
+
+  return visible
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"')
