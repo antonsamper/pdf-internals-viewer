@@ -7,7 +7,7 @@ const origin = 'https://pdfinternals.com'
 const sitemap = await readFile('dist/sitemap.xml', 'utf8')
 const urls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => { return new URL(url) })
 
-assert.equal(urls.length, 24, 'Publish home, About, two overview articles, guide, six tutorials, eleven example pages, privacy, and limitations')
+assert.equal(urls.length, 25, 'Publish home, About, features, two overview articles, guide, six tutorials, eleven example pages, privacy, and limitations')
 const routes = new Set(urls.map(url => { return url.pathname }))
 
 for (const url of urls) {

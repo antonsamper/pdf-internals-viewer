@@ -168,6 +168,13 @@ export const SITE_PAGES = [
   },
   {
     description:
+      'Everything PDF Internals can do: objects and references, decoded streams, original bytes, page text search, fonts, images, attachments, actions, bookmarks and comparison.',
+    heading: 'What PDF Internals can do',
+    path: '/features',
+    title: 'PDF Inspector Features · PDF Internals',
+  },
+  {
+    description:
       'Explore how PDF developers, extraction engineers, QA teams and learners can use a local PDF inspector to investigate objects, fonts, streams and original bytes.',
     heading: 'Who is PDF Internals for?',
     path: '/who-its-for',
@@ -310,9 +317,9 @@ export const SITE_PAGES = [
   {
     description:
       'PDF Internals file limits, stream decoding support, encrypted PDF behaviour, export restrictions, browser coverage, and limits on preserving exact file syntax.',
-    heading: 'Supported features and limitations',
+    heading: 'Limitations',
     path: '/limitations',
-    title: 'Supported Features and Limitations · PDF Internals',
+    title: 'Limitations · PDF Internals',
   },
 ] as const;
 export type SitePath = (typeof SITE_PAGES)[number]['path'];

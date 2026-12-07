@@ -17,7 +17,7 @@ export const Prose = function Prose({ children, className }: { children: ReactNo
         '[&_h3]:mt-6 [&_h3]:mb-2.5 [&_h3]:text-reading [&_h3]:font-semibold',
         '[&_p:not([class])]:mb-3.5 [&_p:not([class])]:text-reading [&_p:not([class])]:leading-[1.85]',
         '[&_p:not([class])]:text-muted-foreground',
-        '[&_dl]:text-reading [&_dl]:leading-[1.85] [&_dl]:text-muted-foreground',
+        '[&_dl]:mb-3.5 [&_dl]:text-reading [&_dl]:leading-[1.85] [&_dl]:text-muted-foreground',
         '[&_dd]:m-0 [&_dt]:mt-3 [&_dt]:font-semibold [&_dt]:text-foreground',
         '[&_ol]:mt-4 [&_ol]:mb-6 [&_ol]:list-decimal [&_ol]:pl-6',
         '[&_ol]:text-reading [&_ol]:leading-[1.85] [&_ol]:text-muted-foreground',

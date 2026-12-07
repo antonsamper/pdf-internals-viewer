@@ -24,6 +24,7 @@ import { navigationLabel } from '@/lib/site-navigation';
 import { cn } from '@/lib/utils';
 
 import { Examples, LargePdfExample, IncorrectTextExample } from './examples';
+import { FeaturesPage } from './features-page';
 import {
   FontExample,
   AttachmentExample,
@@ -151,7 +152,8 @@ const Guide = function Guide() {
         <dd>Resize adjacent panes. Use left/right for the desktop columns and up/down for the comparison and inspector sections.</dd>
       </dl>
       <p>
-        See <a href="/privacy">privacy and browser storage</a> or <a href="/limitations">supported features and limits</a> for details.
+        See <a href="/features">everything the inspector can do</a>, <a href="/privacy">privacy and browser storage</a> or the{' '}
+        <a href="/limitations">limitations</a> for details.
       </p>
     </>
   );
@@ -659,6 +661,7 @@ const PAGE_CONTENT: Record<ArticlePath, ComponentType> = {
   '/examples/opening-action': ActionExample,
   '/examples/page-rotation': RotationExample,
   '/examples/repeated-logo': LogoExample,
+  '/features': FeaturesPage,
   '/guide': Guide,
   '/guides/decode-pdf-streams': StreamsGuide,
   '/guides/find-pdf-attachments': AttachmentsGuide,

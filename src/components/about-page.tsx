@@ -110,9 +110,13 @@ export const AboutPage = function AboutPage({ onFollowLink }: { onFollowLink: (e
           <a href="/guide" onClick={onFollowLink}>
             workspace guide
           </a>{' '}
-          to explore objects, decode streams, and find resources using the bundled sample PDFs. Read the{' '}
+          to explore objects, decode streams, and find resources using the bundled sample PDFs. See{' '}
+          <a href="/features" onClick={onFollowLink}>
+            everything PDF Internals can do
+          </a>{' '}
+          and its{' '}
           <a href="/limitations" onClick={onFollowLink}>
-            supported features and limitations
+            limitations
           </a>
           .
         </p>
