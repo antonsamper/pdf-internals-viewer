@@ -128,15 +128,17 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
 
-test('opens with an accessible empty workspace and sample choices', async ({ page }) => {
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+test('opens on the home page with the open, invoice and sample choices', async ({ page }) => {
+  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Open a PDF/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open invoice example' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^A simple page/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Fonts & resources/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Compressed objects/ })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
   await expect(page.getByRole('navigation', { exact: true, name: 'Project' })).toBeVisible();
   await mkdir(resolve('.context'), { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.screenshot({
     animations: 'disabled',
     fullPage: true,
@@ -144,24 +146,127 @@ test('opens with an accessible empty workspace and sample choices', async ({ pag
   });
 });
 
-test('uses the matching logo on the welcome and About pages in each theme', async ({ page }) => {
-  for (const path of ['/', '/about']) {
-    await page.goto(path);
-    for (const mode of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: mode });
-      const visibleLogo = page.locator(`[data-brand-artwork=${mode}]`);
+test('opens the invoice from the home page and its closing button opens the file picker', async ({ page }) => {
+  const chooser = page.waitForEvent('filechooser');
 
-      await expect(visibleLogo).toBeVisible();
-      await expect(page.locator(`[data-brand-artwork=${mode === 'light' ? 'dark' : 'light'}]`)).toBeHidden();
-      await expect
-        .poll(() => {
-          return visibleLogo.evaluate((image: HTMLImageElement) => {
-            return image.complete && image.naturalWidth > 0;
-          });
-        })
-        .toBe(true);
-      await expect(visibleLogo).toHaveAttribute('src', `/brand/pdf-internals-logo${mode === 'dark' ? '-dark' : ''}.png`);
-    }
+  await page.getByRole('button', { name: 'Choose a PDF' }).click();
+  await chooser;
+  await page.getByRole('button', { name: 'Open invoice example' }).click();
+  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+  await expect(page).toHaveURL(/\?sample=find-text-source$/);
+});
+
+test('animates the home page only while motion is allowed', async ({ page }) => {
+  const running = () => {
+    return page.evaluate(() => {
+      return document.getAnimations().filter((animation) => {
+        return animation instanceof CSSAnimation && animation.animationName.startsWith('home-') && animation.playState === 'running';
+      }).length;
+    });
+  };
+
+  await expect.poll(running).toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
+  expect(await running()).toBe(0);
+});
+
+test('fits the home page on a phone in light and dark mode', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  for (const mode of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: mode });
+    await expect(page.getByRole('button', { name: /^Open a PDF/ })).toBeInViewport();
+    expect(
+      await page.locator('[data-welcome]').evaluate((main) => {
+        return main.scrollWidth > main.clientWidth || document.documentElement.scrollWidth > innerWidth;
+      })
+    ).toBe(false);
+  }
+});
+
+test('follows home page links in place and returns to the home page', async ({ page }) => {
+  const home = page.locator('[data-welcome]');
+
+  const featuresLink = home.getByRole('link', { exact: true, name: 'every feature' });
+
+  await featuresLink.scrollIntoViewIfNeeded();
+  const scrolled = await home.evaluate((main) => {
+    return main.scrollTop;
+  });
+
+  expect(scrolled).toBeGreaterThan(1000);
+  await featuresLink.click();
+  await expect(page).toHaveURL(/\/features$/);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeAttached();
+  await expect
+    .poll(() => {
+      return home.evaluate((main) => {
+        return main.scrollTop;
+      });
+    })
+    .toBe(scrolled);
+
+  await home.evaluate((main) => {
+    main.scrollTop = 0;
+  });
+
+  await page.reload();
+  // The route effect focuses the home page in the same step that would restore a saved position.
+  await expect(home).toBeFocused();
+  expect(
+    await home.evaluate((main) => {
+      return main.scrollTop;
+    })
+  ).toBe(0);
+  await home.getByRole('link', { name: 'About PDF Internals' }).click();
+  await expect(page).toHaveURL(/\/about$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'A closer look at PDF.' })).toBeVisible();
+});
+
+test('points out each part of the home page screenshot from its pin or note', async ({ page }) => {
+  const home = page.locator('[data-welcome]');
+  const pin = home.getByRole('button', { name: 'Point out: Each instruction, explained in plain English.' });
+  const note = home.getByRole('button', { exact: true, name: 'Each instruction, explained in plain English.' });
+
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await expect(note).toHaveAttribute('aria-pressed', 'true');
+  await home.getByRole('button', { exact: true, name: 'The bytes behind the match, highlighted.' }).click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'false');
+  await note.click();
+  await note.click();
+  await expect(note).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('shows the home page sticker and the matching About logo in each theme', async ({ page }) => {
+  await expect
+    .poll(() => {
+      return page
+        .getByRole('link', { name: 'About PDF Internals' })
+        .locator('img')
+        .evaluate((image: HTMLImageElement) => {
+          return image.complete && image.naturalWidth > 0;
+        });
+    })
+    .toBe(true);
+  await page.goto('/about');
+  for (const mode of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: mode });
+    const visibleLogo = page.locator(`[data-brand-artwork=${mode}]`);
+
+    await expect(visibleLogo).toBeVisible();
+    await expect(page.locator(`[data-brand-artwork=${mode === 'light' ? 'dark' : 'light'}]`)).toBeHidden();
+    await expect
+      .poll(() => {
+        return visibleLogo.evaluate((image: HTMLImageElement) => {
+          return image.complete && image.naturalWidth > 0;
+        });
+      })
+      .toBe(true);
+    await expect(visibleLogo).toHaveAttribute('src', `/brand/pdf-internals-logo${mode === 'dark' ? '-dark' : ''}.png`);
   }
 });
 
@@ -227,7 +332,7 @@ test('shows document status only in an active PDF workspace', async ({ page }) =
     await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
     await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
     await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-    await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
     await expect(page.getByRole('contentinfo')).toHaveCount(0);
     await expect(page.getByRole('navigation', { exact: true, name: 'Project' })).toBeVisible();
   }
@@ -238,7 +343,7 @@ test('ends sample sessions without reopening them and preserves the current publ
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
   await expect(page.getByRole('contentinfo')).toContainText('7 objects indexed');
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
   await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toHaveCount(0);
   await upload(page, 'minimal.pdf');
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
@@ -248,7 +353,7 @@ test('ends sample sessions without reopening them and preserves the current publ
   await expect(page).toHaveURL(/\/guide$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
   await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
 });
 
@@ -271,11 +376,11 @@ test('keeps the sample query in step with the open document without adding histo
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page).toHaveURL(/\/\?sample=minimal$/);
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
   expect(await historyLength()).toBe(entries);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
 });
 
@@ -432,7 +537,7 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   });
   await page.getByRole('button', { exact: true, name: 'Cancel' }).click();
   await expect(loading).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
   release();
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
@@ -898,7 +1003,7 @@ test('uploads and replaces local PDFs while clearing stale navigation', async ({
   await expect(page.getByRole('button', { exact: true, name: 'Back' })).toBeDisabled();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toHaveCount(0);
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.alloc(0),
     mimeType: 'application/pdf',
@@ -2645,7 +2750,7 @@ test('opens only bundled samples from tutorial links and reports no hydration er
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
   await page.goto('/?sample=https://example.com/private.pdf');
-  await expect(page.getByRole('heading', { name: 'Look inside a PDF.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -2661,7 +2766,7 @@ test('prerenders home and About for readers without JavaScript', async ({ browse
   const reader = await context.newPage();
 
   await reader.goto('/');
-  await expect(reader.getByRole('heading', { level: 1 })).toHaveText('Look inside a PDF.');
+  await expect(reader.getByRole('heading', { level: 1 })).toHaveText('See the PDF behind the page');
   await expect(reader.getByRole('contentinfo')).toHaveCount(0);
   await reader.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { exact: true, name: 'About' }).click();
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');

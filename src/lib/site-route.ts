@@ -93,6 +93,18 @@ export const replaceSampleParam = (id?: string) => {
   }
 };
 
+/**
+ * Saves how far the home page is scrolled on its history entry before another page replaces it.
+ * The home page scrolls inside its own element, which is remounted, so the browser can't restore it.
+ */
+const rememberHomeScroll = () => {
+  const home = document.querySelector<HTMLElement>('[data-welcome]');
+
+  if (home && window.location.pathname === '/') {
+    window.history.replaceState({ ...window.history.state, homeScroll: home.scrollTop }, '');
+  }
+};
+
 // Keep the PDF workspace mounted while visiting public content.
 export const useSiteRoute = (initialPath: SitePath = '/') => {
   const goHome = () => {
@@ -113,6 +125,7 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
 
     event.preventDefault();
     if (target.url.pathname !== window.location.pathname) {
+      rememberHomeScroll();
       window.history.pushState(null, '', target.url);
     }
 
@@ -142,7 +155,18 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
       document.querySelector<HTMLElement>(path !== '/' ? '[data-reading-page]' : '[data-welcome]') ??
       document.querySelector<HTMLElement>('[data-app-identity]');
 
-    focusTarget?.focus();
+    focusTarget?.focus({ preventScroll: true });
+
+    const { homeScroll, ...state } = window.history.state ?? {};
+
+    // The saved position is used once, even when a document covers the home page, so a reload starts at the top.
+    if (path === '/' && typeof homeScroll === 'number') {
+      if (focusTarget?.matches('[data-welcome]')) {
+        focusTarget.scrollTop = homeScroll;
+      }
+
+      window.history.replaceState(state, '');
+    }
   }, [path]);
 
   return { about: path === '/about', followLink, goHome, path };

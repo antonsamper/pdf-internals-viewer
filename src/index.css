@@ -4,6 +4,7 @@
 @import '@fontsource-variable/geist';
 @import './styles/breakpoints.css';
 @import './styles/surfaces.css';
+@import './styles/home-motion.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -24,8 +25,6 @@
   --text-body--line-height: 1.5;
   --text-reading: 14px;
   --text-reading--line-height: 1.5;
-  --text-intro: 15px;
-  --text-intro--line-height: 1.5;
   --text-subheading: 16px;
   --text-subheading--line-height: 1.5;
   --text-heading: 18px;
@@ -39,6 +38,13 @@
   --shadow-popover: 0 12px 40px rgb(25 12 40 / 18%), 0 2px 8px rgb(25 12 40 / 8%);
   --shadow-menu: 0 8px 24px rgb(25 12 40 / 16%);
   --shadow-nav-menu: 0 8px 24px #0003;
+  /* The home page's rendered page, screenshot and raised cards. */
+  --shadow-page: 0 40px 80px -30px rgb(0 0 0 / 60%);
+  --shadow-screenshot: 0 50px 100px -40px rgb(40 26 60 / 45%);
+  --shadow-raised: 0 30px 60px -30px rgb(40 26 60 / 40%);
+  /* The home page's logo sticker and mascot, which aren't rectangles. */
+  --drop-shadow-sticker: 0 18px 24px rgb(0 0 0 / 45%);
+  --drop-shadow-mascot: 0 6px 10px rgb(40 26 60 / 35%);
 }
 
 @theme inline {

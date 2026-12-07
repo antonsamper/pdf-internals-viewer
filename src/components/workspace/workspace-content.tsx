@@ -14,7 +14,7 @@ import { StatusBar } from './status-bar';
 
 type FollowLink = (event: MouseEvent<HTMLElement>) => boolean;
 
-/** The page body: About, a public article, the open workspace, or the welcome screen. */
+/** The page body: About, a public article, the open workspace, or the home page. */
 export const WorkspaceContent = ({
   about,
   empty,
@@ -41,7 +41,7 @@ export const WorkspaceContent = ({
   return showWorkspace ? workspace : empty;
 };
 
-/** Site links on public pages and the welcome screen; the status bar beside a document. */
+/** Site links on public pages and the status bar beside a document. The home page scrolls its own site links. */
 export const WorkspaceFooter = ({
   busy,
   byteCount,
@@ -59,8 +59,12 @@ export const WorkspaceFooter = ({
 }) => {
   const hasWorkspace = byteCount > 0 || busy;
 
-  if (path !== '/' || !hasWorkspace) {
+  if (path !== '/') {
     return <SiteLinks onFollowLink={onFollowLink} />;
+  }
+
+  if (!hasWorkspace) {
+    return null;
   }
 
   return <StatusBar busy={busy} byteCount={byteCount} document={document} objectCount={objectCount} onFollowLink={onFollowLink} />;

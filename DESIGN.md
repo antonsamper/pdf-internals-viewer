@@ -7,6 +7,7 @@ Components are styled with Tailwind utilities, shadcn variants on Base UI and th
 - `src/index.css` holds the tokens (colours, radii, the type scale, the popover and menu shadows, the `font-mono` family, the `reference`, `pdf-string`, `byte-selection`, `preview-highlight` and `brand-*` colour utilities, dark-mode mappings, the `--header-height` shared by the header and what has to clear it) and a `base` layer with the page reset: full-height `html`, `body` and `#root`, a `scroll-padding-top` of the header height plus 16px on `html`, the `text-body` size on `body`, selection colours, thin scrollbars, pointer cursors on buttons, `text-small` monospace on `code` and `pre`, the focus outline on `button`, `a` and `select`, and the reduced-motion rule.
 - `src/styles/breakpoints.css` defines the breakpoint tokens. See Layout.
 - `src/styles/surfaces.css` defines the `surface-dark` utility, which gives an element the plum header colours in both themes by redefining the colour tokens, so everything inside follows it.
+- `src/styles/home-motion.css` defines the home page's keyframes and the `home-*` utilities that run them. See Home page.
 - `src/styles/shadcn.css` is the vendored shadcn stylesheet. Don't edit it.
 - The CSS layers are Tailwind's own: `properties`, `theme`, `base`, `components` and `utilities`, in that order. Global element rules go in the `base` layer, below the utilities, so a utility or a shadcn variant overrides them without `!`. Tailwind's preflight, also in `base`, gives form controls `font: inherit`. Don't add a layer above the utilities or an unlayered element rule.
 - No selector may restyle a shadcn component from outside. Change its variant or pass utilities to it.
@@ -36,7 +37,6 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 | `text-nav`        | 12.8px | Header links                                                                                 |
 | `text-body`       | 13px   | Body text and the controls                                                                   |
 | `text-reading`    | 14px   | Article text, site navigation, the search field on mobile                                    |
-| `text-intro`      | 15px   | The welcome screen's introduction                                                            |
 | `text-subheading` | 16px   | Article and failure headings, the search field on iOS, where a smaller field zooms the page  |
 | `text-heading`    | 18px   | Object titles and article lead paragraphs                                                    |
 | `text-title`      | 21px   | Pane titles                                                                                  |
@@ -44,12 +44,12 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 - Every size has a 1.5 line height, the page default, apart from `text-nav`, which keeps the `text-sm` line height. Reading text and notes set a looser `leading-*` next to the size, from 1.6 to 1.85.
 - A size sets its own line height, so it doesn't take a line height inherited from its container. Inside a container with another line height, give the sized element its own `leading-*`. An element that follows the text around it in more than one kind of container, such as `ReferenceButton`, the dictionary rows in a tab panel or the severity pills, uses `leading-[inherit]`. It copies the container's line height only while the element's size has no breakpoint variant: a `narrow:text-*` on the same element falls back to the size's own line height, so give that element an explicit `leading-*` instead.
 - Tailwind's `text-xs` and `text-sm` stay in the shadcn components and the panels that use them, with their own line heights: 16px and 20px. The scale is in pixels apart from `text-nav`; text that should follow the visitor's browser font size, such as figure captions, uses `text-sm`.
-- Don't add `text-[Npx]`. Add a size to the scale and to the `font-size` group in `src/lib/utils.ts`. The fluid display headings (the article title, the welcome screen and the drop overlay) keep arbitrary `text-[clamp(…)]` sizes, and the status bar's links use `text-[length:inherit]` to match the text around them.
+- Don't add `text-[Npx]`. Add a size to the scale and to the `font-size` group in `src/lib/utils.ts`. The fluid display sizes (the article title, the home page's headings, hero text and rendered sample page, and the drop overlay) keep arbitrary `text-[clamp(…)]` sizes, and the status bar's links use `text-[length:inherit]` to match the text around them.
 
 ## Radii, shadows and spacing
 
-- Radii come from the theme where one matches: `rounded-xs` (2px), `rounded-sm` (6px), `rounded-md` (8px) and `rounded-lg` (10px). The 4px and 5px corners of small controls and rows, and a few one-off shapes such as the drop overlay, keep arbitrary values.
-- Floating surfaces use the shadow tokens: `shadow-popover` for the search results popover, `shadow-menu` for the search scope menu and `shadow-nav-menu` for the public pages' mobile menu. Add a token to `src/index.css` and to the `shadow` theme scale in `src/lib/utils.ts` for a new floating surface instead of writing `shadow-[…]`. Inset rings, the header's red rule, the footer's top shadow and the drop overlay's glow stay arbitrary.
+- Radii come from the theme where one matches: `rounded-xs` (2px), `rounded-sm` (6px), `rounded-md` (8px) and `rounded-lg` (10px). The home page's larger cards and screenshots use `rounded-xl` (14px). The 4px and 5px corners of small controls and rows, and a few one-off shapes such as the drop overlay, keep arbitrary values.
+- Floating surfaces use the shadow tokens: `shadow-popover` for the search results popover, `shadow-menu` for the search scope menu and `shadow-nav-menu` for the public pages' mobile menu. The home page uses `shadow-page` for the rendered sample page, `shadow-screenshot` for the inspector screenshot and `shadow-raised` for the paper layer and hovered cards, and `drop-shadow-sticker` and `drop-shadow-mascot` for its cut-out artwork. Add a token to `src/index.css` and to the `shadow` theme scale in `src/lib/utils.ts` for a new floating surface instead of writing `shadow-[…]`. Inset rings, the header's red rule, the footer's top shadow and the glows of the drop overlay and the home page's scan line stay arbitrary.
 - Spacing and sizing use the spacing scale. A step is 0.25rem, 4px at the browser's default font size: `px-3.75` is 15px and `h-10.5` is 42px. Don't write `px-[15px]`; any whole number of pixels has a step. Steps follow the visitor's font-size setting, while the type scale stays in pixels.
 - A size that has to match a pixel value elsewhere stays in pixels, or shares one constant with it: the virtualised explorer rows and hex rows take their height from the constant their script positions them with, and the hex ASCII cells match the pixel widths of the hex grid columns. Bracketed values also stay for `calc()`, `min()`, `max()` and CSS variables.
 
@@ -61,12 +61,13 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 - Green (`--pdf-string`) is for PDF string syntax.
 - Yellow (`--preview-highlight`) marks search matches over the rendered page preview. The page stays white in both themes, so the colour does too.
 - `--destructive` is for invalid controls only.
+- The home page is the one exception to the red and peach rules. Red marks its screenshot pins and spotlight, the hero's callout dots, caret and scan line. Peach is the hover on the feature index, whose rows are styled as cross-reference entries. The app itself keeps the rules above.
 - Document and reading surfaces stay white. Saturated colour is never used for large surfaces.
-- Use a colour's utility where the theme has one (`text-reference`, `bg-byte-selection`), not `text-(--reference)`. Colours without a utility, such as `--brand-red-ink` and the local `--issue-*` and `--sample-*` colours, are written as `text-(--brand-red-ink)` or `bg-(--issue-soft)`.
+- Use a colour's utility where the theme has one (`text-reference`, `bg-byte-selection`), not `text-(--reference)`. Colours without a utility, such as `--brand-red-ink` and the local `--issue-*` colours, are written as `text-(--brand-red-ink)` or `bg-(--issue-soft)`.
 
 ## Brand artwork
 
-The welcome screen and About page show `public/brand/pdf-internals-logo.png` in light mode and `pdf-internals-logo-dark.png` in dark mode, at their full aspect ratio. Headers use the square mascot `pdf-internals-icon.png`, and `public/favicon.png` is the favicon. Link previews use the 1280×640 `pdf-internals-social.png`, the same image as the GitHub repo's social preview.
+The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pdf-internals-logo-dark.png` in dark mode, at their full aspect ratio. The home page's hero is plum in both themes, so its logo sticker always uses the dark logo, the die-cut version with a white border, as a 600px lossless WebP copy in `public/home/logo-sticker.webp`. Headers use the square mascot `pdf-internals-icon.png`, and `public/favicon.png` is the favicon. Link previews use the 1280×640 `pdf-internals-social.png`, the same image as the GitHub repo's social preview.
 
 ## Layout
 
@@ -90,6 +91,17 @@ The welcome screen and About page show `public/brand/pdf-internals-logo.png` in 
 - The byte grid keeps offsets, hex and ASCII in fixed-width columns, and selected bytes use the peach selection colours.
 - Notices use neutral surfaces with an icon and short explanatory text.
 - Transitions and animations respect reduced-motion preferences.
+
+## Home page
+
+- The home page is the app's view while no document is open, in `src/components/home/`. It is prerendered and then hydrated like the rest of the app. The hero keeps the Open a PDF button, the Open invoice example sample, the drop hint and the three starter samples above the fold. Each sample is a card with its name and one line on what it shows, so a visitor can pick one without opening it. Dropping a file works anywhere, because the app shell handles it.
+- Every example on it is real output from `find-text-source.pdf`: the rendered page, its instructions, the page object and the first bytes of the file. The byte rows in the descent come from the decoded content stream and are labelled as decoded. The offsets in the feature index's cross-reference entries are decorative and don't come from a file.
+- The hero and the closing section use `surface-dark`. The rendered sample page and the paper layer stay white with the sample's own text colours in both themes, like the preview.
+- At 900px and below the hero drops the x-ray page and its sticker, its buttons fill the width and the sample cards stack in one column.
+- The site links sit at the end of the home page and scroll with it. On public pages they stay pinned below the page.
+- The numbered pins on the inspector screenshot and the notes below it are buttons. Choosing one dims the screenshot around the part it describes; choosing it again clears it.
+- Screenshots of the inspector live in `public/home/` as lossless WebP files. They are light-mode captures, shown in a bordered frame in both themes, and load lazily with their width and height set.
+- All motion is CSS, from the `home-*` utilities in `src/styles/home-motion.css`, so the prerendered page animates before the app loads. Each utility animates only under `prefers-reduced-motion: no-preference`; with reduced motion the element keeps its resting state, such as the x-ray band's fixed position. Scroll reveals use scroll-driven animations and stay visible in browsers without them. An element sets `--home-delay` to start later.
 
 ## Writing Tailwind classes
 
