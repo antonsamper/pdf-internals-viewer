@@ -78,7 +78,7 @@ The welcome screen and About page show `public/brand/pdf-internals-logo.png` in 
 - Named variants come after every built-in variant in the CSS, so a `narrow:` class beats a class on the same property whose variants add no selector specificity: smaller breakpoints, `md:`, `pointer-coarse:` and shadcn's `data-open:`-style variants. `narrow:gap-3` beats `max-w600:gap-2`, for example. `hover:`, `dark:`, `aria-*:` and `data-[…]:` still win through specificity. When a smaller breakpoint has to win, bound the range (`min-w600:narrow:max-w-[25vw]`) or stack it under the named variant that sets the property (`narrow:max-w480:block`, or `w360-w900:max-w480:` against a `w360-w900:` class).
 - Search fits on one row on mobile, dropping to two rows at 360px and below. Touch targets are at least 44px.
 - Public pages use a white reading layout with a section sidebar that becomes an expandable menu on narrow screens. Their footer shows only when no document is open.
-- The header stays at the top on every public page. About and the pages reached from it scroll inside the app shell. Static pages opened directly have no app JavaScript and scroll the document instead, so their header is sticky, the sidebar sticks below it, and the `html` scroll padding keeps anchors and focused links from landing under it.
+- The header stays at the top on every public page. About and the pages reached from it scroll inside the app shell. Static pages opened directly have no app JavaScript and scroll the document instead, so their header is sticky, the sidebar sticks below it with the same 48px gap as in the app shell, and the `html` scroll padding keeps anchors and focused links from landing under it.
 
 ## Components
 
