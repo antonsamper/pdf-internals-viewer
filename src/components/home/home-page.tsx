@@ -1,5 +1,7 @@
 import type { MouseEvent } from 'react';
 
+import { SiteLinks } from '@/components/site-links';
+
 import { ByteTicker } from './byte-ticker';
 import { EndOfFile, Privacy } from './closing';
 import { Descent } from './descent';
@@ -35,6 +37,7 @@ export const HomePage = ({
         <Privacy />
         <EndOfFile onOpenFile={onOpenFile} />
       </div>
+      <SiteLinks onFollowLink={onFollowLink} />
     </main>
   );
 };
