@@ -3493,12 +3493,15 @@ test('keeps the site header in view while scrolling public pages, direct or foll
     const banner = (await header.boundingBox())!;
 
     expect(banner.y).toBe(0);
-    // The section sidebar sticks below the header instead of sliding under it.
+    // The section sidebar sticks at the reading page's top padding below the header, whichever element scrolls.
     if (width > 900) {
       const sidebar = page.getByRole('navigation', { name: 'Content navigation' });
+      const padding = await page.locator('main[data-reading-page]').evaluate((main) => {
+        return parseFloat(getComputedStyle(main).paddingTop);
+      });
 
       await expect(sidebar).toBeInViewport();
-      expect((await sidebar.boundingBox())!.y).toBeGreaterThanOrEqual(banner.height);
+      expect((await sidebar.boundingBox())!.y).toBeCloseTo(banner.height + padding, 0);
     }
   };
 
