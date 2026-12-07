@@ -131,7 +131,7 @@ test.beforeEach(async ({ page }) => {
 test('opens on the home page with the open, invoice and sample choices', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Open a PDF/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open this invoice' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open invoice example' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^A simple page/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Fonts & resources/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Compressed objects/ })).toBeVisible();
@@ -151,7 +151,7 @@ test('opens the invoice from the home page and its closing button opens the file
 
   await page.getByRole('button', { name: 'Choose a PDF' }).click();
   await chooser;
-  await page.getByRole('button', { name: 'Open this invoice' }).click();
+  await page.getByRole('button', { name: 'Open invoice example' }).click();
   await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
   await expect(page).toHaveURL(/\?sample=find-text-source$/);
 });

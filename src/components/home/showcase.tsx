@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { cn } from '@/lib/utils';
 
 import { asset } from './asset';
-import { Marker, SectionTitle } from './home-parts';
+import { ArrowLink, Marker, SectionTitle } from './home-parts';
 
 // Each pin sits by a part of the screenshot; `area` is that part, as a share of the image.
 const PINS = [
@@ -155,64 +155,80 @@ export const Showcase = () => {
 
 const QUESTIONS = [
   {
+    alt: 'The Actions panel for a PDF that opens on page 1, with the action, its holder and the page it leads to.',
     height: 610,
     href: '/guides/investigate-suspicious-features',
     image: 'home/actions.png',
     label: '% /OpenAction',
+    link: 'Investigate suspicious features',
     text: 'See what runs when the document opens, which page a link leads to, and read scripts as text. Nothing is ever run.',
     title: 'What does this PDF do?',
   },
   {
+    alt: 'The resource browser, listing a PDF’s fonts, images, attachments and forms with a filter.',
     height: 1532,
     href: '/guides/find-pdf-fonts-images',
     image: 'home/resources.png',
     label: '% /Resources',
+    link: 'Find fonts, images and attachments',
     text: 'Every font, image, form and attachment in one list, with the pages each is available to. Save the files you need.',
     title: 'What is it made of?',
   },
 ];
 
-const QuestionCard = ({ question }: { question: (typeof QUESTIONS)[number] }) => {
+/** A panel screenshot in a window frame. A tall one is cut at a fixed height and fades out. */
+const PanelShot = ({ question }: { question: (typeof QUESTIONS)[number] }) => {
   return (
-    <a
-      className={cn(
-        'group flex flex-col overflow-hidden',
-        'rounded-2xl border border-border bg-sidebar',
-        'transition-[translate,box-shadow] duration-300',
-        'hover:-translate-y-1 hover:shadow-raised',
-        'home-reveal'
-      )}
-      href={question.href}
-    >
-      <div className="p-8 pb-0">
+    <div className="overflow-hidden rounded-xl border border-border bg-background shadow-screenshot">
+      <img
+        className={cn(
+          'block h-auto w-full object-cover object-top',
+          question.height > 1000 && 'max-h-100 [mask-image:linear-gradient(to_bottom,black_75%,transparent)]'
+        )}
+        src={asset(question.image)}
+        alt={question.alt}
+        width={1238}
+        height={question.height}
+        loading="lazy"
+        decoding="async"
+      />
+    </div>
+  );
+};
+
+const QuestionRow = ({ question, reverse }: { question: (typeof QUESTIONS)[number]; reverse: boolean }) => {
+  return (
+    <li className="grid home-reveal grid-cols-2 items-center gap-16 narrow:grid-cols-1 narrow:gap-8">
+      <div className={cn(reverse && 'order-last narrow:order-none')}>
         <Marker>{question.label}</Marker>
-        <h3 className="mt-3 text-[clamp(22px,2.4vw,28px)] leading-[1.1] font-[600] tracking-[-0.035em] text-foreground">
+        <h3 className="mt-3 text-[clamp(24px,2.6vw,32px)] leading-[1.1] font-[600] tracking-[-0.035em] text-foreground">
           {question.title}
         </h3>
-        <p className="mt-3 text-reading leading-[1.7] text-muted-foreground">{question.text}</p>
+        <p className="mt-4 max-w-120 text-reading leading-[1.7] text-muted-foreground">{question.text}</p>
+        <ArrowLink className="mt-6" href={question.href}>
+          {question.link}
+        </ArrowLink>
       </div>
-      <div className="relative mt-8 ml-8 h-75 overflow-hidden rounded-tl-xl border-t border-l border-border bg-background">
-        <img
-          className="block w-full object-cover object-top-left transition-transform duration-500 group-hover:scale-[1.03]"
-          src={asset(question.image)}
-          alt=""
-          width={1238}
-          height={question.height}
-          loading="lazy"
-          decoding="async"
-        />
-      </div>
-    </a>
+      <PanelShot question={question} />
+    </li>
   );
 };
 
 export const Questions = () => {
   return (
-    <section className="bg-background px-6 py-32 max-w760:py-20" aria-label="What a PDF does and what it is made of">
-      <div className="mx-auto grid max-w-300 grid-cols-2 gap-10 narrow:grid-cols-1">
-        {QUESTIONS.map((question) => {
-          return <QuestionCard key={question.title} question={question} />;
-        })}
+    <section className="bg-background px-6 py-32 max-w760:py-20" aria-labelledby="home-questions-title">
+      <div className="mx-auto max-w-250">
+        <div className="max-w-170 home-reveal">
+          <Marker>% before you trust a file</Marker>
+          <SectionTitle id="home-questions-title" className="mt-4">
+            Know what a PDF does and what’s inside it.
+          </SectionTitle>
+        </div>
+        <ul className="mt-20 flex flex-col gap-28 max-w760:mt-14 max-w760:gap-20">
+          {QUESTIONS.map((question, index) => {
+            return <QuestionRow key={question.title} question={question} reverse={index % 2 === 1} />;
+          })}
+        </ul>
       </div>
     </section>
   );

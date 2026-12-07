@@ -175,7 +175,7 @@ const OpenActions = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
             onSample('find-text-source.pdf');
           }}
         >
-          Open this invoice
+          Open invoice example
         </CallToAction>
       </div>
       <p className="mt-4 text-detail text-muted-foreground">

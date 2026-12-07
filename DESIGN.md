@@ -61,6 +61,7 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 - Green (`--pdf-string`) is for PDF string syntax.
 - Yellow (`--preview-highlight`) marks search matches over the rendered page preview. The page stays white in both themes, so the colour does too.
 - `--destructive` is for invalid controls only.
+- The home page is the one exception to the red and peach rules. Red marks its screenshot pins and spotlight, the hero's callout dots, caret and scan line. Peach is the hover on the feature index, whose rows are styled as cross-reference entries. The app itself keeps the rules above.
 - Document and reading surfaces stay white. Saturated colour is never used for large surfaces.
 - Use a colour's utility where the theme has one (`text-reference`, `bg-byte-selection`), not `text-(--reference)`. Colours without a utility, such as `--brand-red-ink` and the local `--issue-*` and `--sample-*` colours, are written as `text-(--brand-red-ink)` or `bg-(--issue-soft)`.
 
@@ -93,7 +94,7 @@ The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pd
 
 ## Home page
 
-- The home page is the app's view while no document is open, in `src/components/home/`. It is prerendered and then hydrated like the rest of the app. The hero keeps the Open a PDF button, the Open this invoice sample, the drop hint and the three starter samples above the fold. Dropping a file works anywhere, because the app shell handles it.
+- The home page is the app's view while no document is open, in `src/components/home/`. It is prerendered and then hydrated like the rest of the app. The hero keeps the Open a PDF button, the Open invoice example sample, the drop hint and the three starter samples above the fold. Dropping a file works anywhere, because the app shell handles it.
 - Every example on it is real output from `find-text-source.pdf`: the rendered page, its instructions, the page object and the first bytes of the file. The byte rows in the descent come from the decoded content stream and are labelled as decoded. The offsets in the feature index's cross-reference entries are decorative and don't come from a file.
 - The hero and the closing section use `surface-dark`. The rendered sample page and the paper layer stay white with the sample's own text colours in both themes, like the preview.
 - At 900px and below the hero drops the x-ray page and its sticker, and its buttons and samples fill the width.
