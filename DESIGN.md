@@ -66,7 +66,7 @@ Font sizes come from the type scale in `src/index.css`, named by what each size 
 
 ## Brand artwork
 
-The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pdf-internals-logo-dark.png` in dark mode, at their full aspect ratio. The home page's hero is plum in both themes, so its logo sticker is always `pdf-internals-logo-dark.png`, the die-cut version with a white border. Headers use the square mascot `pdf-internals-icon.png`, and `public/favicon.png` is the favicon. Link previews use the 1280×640 `pdf-internals-social.png`, the same image as the GitHub repo's social preview.
+The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pdf-internals-logo-dark.png` in dark mode, at their full aspect ratio. The home page's hero is plum in both themes, so its logo sticker always uses the dark logo, the die-cut version with a white border, as a 600px copy in `public/home/logo-sticker.png`. Headers use the square mascot `pdf-internals-icon.png`, and `public/favicon.png` is the favicon. Link previews use the 1280×640 `pdf-internals-social.png`, the same image as the GitHub repo's social preview.
 
 ## Layout
 

@@ -28,12 +28,13 @@
     clip-path: inset(100% 0 -22% 0);
   }
 }
-@keyframes home-scanline {
+/* Moves an element down by its own height: a full-height track carries the item at its top. */
+@keyframes home-travel {
   from {
-    top: 0%;
+    translate: 0 0;
   }
   to {
-    top: 100%;
+    translate: 0 100%;
   }
 }
 @keyframes home-marquee {
@@ -84,14 +85,6 @@
     transform: none;
   }
 }
-@keyframes home-descend {
-  from {
-    top: 0%;
-  }
-  to {
-    top: 100%;
-  }
-}
 @keyframes home-bob {
   0%,
   100% {
@@ -129,7 +122,7 @@
 }
 @utility home-scanline {
   @media (prefers-reduced-motion: no-preference) {
-    animation: home-scanline 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+    animation: home-travel 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
   }
 }
 @utility home-marquee {
@@ -178,7 +171,7 @@
 @utility home-descend {
   @media (prefers-reduced-motion: no-preference) {
     @supports (animation-timeline: view()) {
-      animation: home-descend linear both;
+      animation: home-travel linear both;
       animation-timeline: --home-descent;
       animation-range: cover 30% cover 75%;
     }

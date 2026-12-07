@@ -6,9 +6,10 @@ const HEADER_BYTES =
 const HEADER_TEXT =
   '%PDF-1.7  1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj  2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj  3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj';
 
-const TickerRow = ({ className, text }: { className: string; text: string }) => {
+/** Two copies of the text side by side, so moving the row left by half of its width loops without a jump. */
+const TickerRow = ({ className, motion, text }: { className: string; motion: string; text: string }) => {
   return (
-    <div className="flex w-max">
+    <div className={cn('flex w-max', motion)}>
       {[0, 1].map((copy) => {
         return (
           <p key={copy} className={cn('pr-12 font-mono whitespace-nowrap', className)}>
@@ -23,12 +24,8 @@ const TickerRow = ({ className, text }: { className: string; text: string }) => 
 export const ByteTicker = () => {
   return (
     <div className="overflow-hidden border-b border-border bg-background py-6" aria-hidden="true">
-      <div className="home-marquee">
-        <TickerRow className="text-heading tracking-[0.14em] text-muted-foreground/70" text={HEADER_BYTES} />
-      </div>
-      <div className="mt-2 home-marquee-reverse">
-        <TickerRow className="text-small tracking-[0.06em] text-brand-purple/80" text={HEADER_TEXT} />
-      </div>
+      <TickerRow className="text-heading tracking-[0.14em] text-muted-foreground/70" motion="home-marquee" text={HEADER_BYTES} />
+      <TickerRow className="mt-2 text-small tracking-[0.06em] text-brand-purple/80" motion="home-marquee-reverse" text={HEADER_TEXT} />
     </div>
   );
 };

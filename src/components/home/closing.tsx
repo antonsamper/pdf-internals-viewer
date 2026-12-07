@@ -9,7 +9,10 @@ export const Privacy = () => {
         className={cn('mx-auto grid max-w-250 grid-cols-[auto_minmax(0,1fr)] items-center gap-16', 'max-w760:grid-cols-1 max-w760:gap-6')}
       >
         <p
-          className="home-reveal font-mono text-[clamp(96px,14vw,180px)] leading-[0.8] font-[500] tracking-[-0.06em] text-brand-purple"
+          className={cn(
+            'font-mono text-[clamp(96px,14vw,180px)] leading-[0.8] font-[500] tracking-[-0.06em] text-brand-purple',
+            'home-reveal'
+          )}
           aria-hidden="true"
         >
           0
@@ -33,7 +36,7 @@ export const Privacy = () => {
 export const EndOfFile = ({ onOpenFile }: { onOpenFile: () => void }) => {
   return (
     <section
-      className="relative overflow-hidden px-6 pt-28 pb-24 surface-dark max-w760:pt-20 max-w760:pb-16"
+      className="relative overflow-clip px-6 pt-28 pb-24 surface-dark max-w760:pt-20 max-w760:pb-16"
       aria-labelledby="home-end-title"
     >
       <p

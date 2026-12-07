@@ -1,6 +1,6 @@
+import { BrandIcon } from '@/components/brand-artwork';
 import { cn } from '@/lib/utils';
 
-import { asset } from './asset';
 import { ArrowLink, Marker, SectionTitle } from './home-parts';
 
 const Selected = ({ children }: { children: string }) => {
@@ -80,14 +80,11 @@ const StepNumber = ({ children }: { children: string }) => {
 const Mascot = () => {
   return (
     <span className="pointer-events-none absolute top-3 bottom-3 left-5 z-10 w-0 max-w600:left-3" aria-hidden="true">
-      <span className="absolute top-0 left-0 block -translate-1/2 home-descend">
-        <img
-          className="block size-14 max-w-none home-bob drop-shadow-mascot max-w600:size-10"
-          src={asset('brand/pdf-internals-icon.png')}
-          alt=""
-          width={128}
-          height={128}
-        />
+      {/* Moves with `translate` over the track's full height, instead of animating `top`. */}
+      <span className="absolute inset-0 block home-descend">
+        <span className="absolute top-0 left-0 block -translate-1/2">
+          <BrandIcon className="block size-14 max-w-none home-bob drop-shadow-mascot max-w600:size-10" />
+        </span>
       </span>
     </span>
   );
@@ -106,7 +103,12 @@ export const Descent = () => {
         <ol className="relative mt-20 flex flex-col gap-14 pl-16 home-descent max-w600:pl-10">
           <Mascot />
           <span
-            className="absolute top-3 bottom-3 left-4.75 w-px home-line bg-[linear-gradient(var(--brand-purple),var(--brand-red))] max-w600:left-2.75"
+            className={cn(
+              'absolute top-3 bottom-3 left-4.75 w-px',
+              'bg-[linear-gradient(var(--brand-purple),var(--brand-red))]',
+              'max-w600:left-2.75',
+              'home-line'
+            )}
             aria-hidden="true"
           />
           {LAYERS.map((layer, index) => {

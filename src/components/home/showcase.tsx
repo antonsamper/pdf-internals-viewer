@@ -27,7 +27,7 @@ const PinNumber = ({ children, className }: { children: number; className?: stri
 
 export const Showcase = () => {
   return (
-    <section className="relative overflow-hidden bg-sidebar px-6 py-32 max-w760:py-20" aria-labelledby="home-showcase-title">
+    <section className="relative overflow-clip bg-sidebar px-6 py-32 max-w760:py-20" aria-labelledby="home-showcase-title">
       <div className="mx-auto max-w-300">
         <div className="mx-auto max-w-180 home-reveal text-center">
           <Marker>% three panes, one selection</Marker>

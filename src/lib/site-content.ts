@@ -330,21 +330,18 @@ export const SAMPLES = [
     file: 'minimal.pdf',
     id: 'minimal',
     name: 'A simple page',
-    tone: 'purple',
   },
   {
     detail: 'Explore page resources and their references',
     file: 'resources.pdf',
     id: 'resources',
     name: 'Fonts & resources',
-    tone: 'red',
   },
   {
     detail: 'Find objects packed into a compressed stream',
     file: 'compressed.pdf',
     id: 'compressed',
     name: 'Compressed objects',
-    tone: 'orange',
   },
 ] as const;
 /** Walkthrough samples are allowlisted, without expanding the starter sample list. */

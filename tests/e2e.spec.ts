@@ -185,6 +185,19 @@ test('fits the home page on a phone in light and dark mode', async ({ page }) =>
   }
 });
 
+test('follows home page links in place and returns to the home page', async ({ page }) => {
+  const home = page.locator('[data-welcome]');
+
+  await home.getByRole('link', { exact: true, name: 'every feature' }).click();
+  await expect(page).toHaveURL(/\/features$/);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
+  await home.getByRole('link', { name: 'About PDF Internals' }).click();
+  await expect(page).toHaveURL(/\/about$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'A closer look at PDF.' })).toBeVisible();
+});
+
 test('shows the home page sticker and the matching About logo in each theme', async ({ page }) => {
   await expect
     .poll(() => {

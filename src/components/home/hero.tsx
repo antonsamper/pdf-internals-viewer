@@ -49,7 +49,7 @@ const InstructionLine = ({ code, top }: { code: string; top: string }) => {
     <p className={cn('absolute left-[6%] font-mono text-[clamp(7px,0.72vw,10px)] whitespace-nowrap text-foreground', top)}>
       {code.split(SPLIT_STRINGS).map((part, index) => {
         return SPLIT_STRINGS.test(part) ? (
-          <span key={index} className="rounded-[2px] bg-byte-selection text-byte-selection-foreground">
+          <span key={index} className="rounded-xs bg-byte-selection text-byte-selection-foreground">
             {part}
           </span>
         ) : (
@@ -92,7 +92,7 @@ const LogoSticker = () => {
       href="/about"
       aria-label="About PDF Internals"
     >
-      <img className="block h-auto w-full" src={asset('brand/pdf-internals-logo-dark.png')} alt="" width={1535} height={1024} />
+      <img className="block h-auto w-full" src={asset('home/logo-sticker.png')} alt="" width={600} height={400} />
     </a>
   );
 };
@@ -124,13 +124,10 @@ const XRayPage = () => {
             % 4 0 obj · decoded content stream
           </p>
         </div>
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-x-0 top-[34%] h-px',
-            'bg-primary shadow-[0_0_18px_2px_color-mix(in_srgb,var(--primary)_70%,transparent)]',
-            'home-scanline'
-          )}
-        />
+        {/* A full-height track, so the line moves with `translate` instead of `top`. */}
+        <div className="pointer-events-none absolute inset-0 translate-y-[34%] home-scanline">
+          <div className="h-px bg-primary shadow-[0_0_18px_2px_color-mix(in_srgb,var(--primary)_70%,transparent)]" />
+        </div>
       </div>
       <Callout className="top-[3%] -left-12 [--home-delay:900ms]" label="3 0 obj" detail="/Type /Page" />
       <Callout className="top-[52%] -right-12 flex-row-reverse [--home-delay:1200ms]" label="4 0 R" detail="/Contents" />
@@ -217,12 +214,20 @@ export const Hero = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
           <Marker className="home-rise text-ring">%PDF-1.7 · read-only inspector</Marker>
           <h1 id="home-title" className="mt-5 text-[clamp(40px,5.6vw,78px)] leading-[0.98] font-[600] tracking-[-0.055em]">
             <span className="block home-rise [--home-delay:80ms]">See the PDF</span>{' '}
-            <span className="block home-rise whitespace-nowrap [--home-delay:180ms]">
-              behind <span className="font-mono text-[0.82em] font-normal tracking-[-0.04em] text-(--brand-orange)">the page</span>
-              <span className="ml-1 inline-block h-[0.8em] w-[0.08em] translate-y-[0.08em] home-caret bg-primary" aria-hidden="true" />
+            <span className="block home-rise [--home-delay:180ms]">
+              behind{' '}
+              <span className="whitespace-nowrap">
+                <span className="font-mono text-[0.82em] font-normal tracking-[-0.04em] text-(--brand-orange)">the page</span>
+                <span className="ml-1 inline-block h-[0.8em] w-[0.08em] translate-y-[0.08em] home-caret bg-primary" aria-hidden="true" />
+              </span>
             </span>
           </h1>
-          <p className="mt-8 max-w-125 home-rise text-[clamp(16px,1.5vw,19px)] leading-[1.6] text-muted-foreground [--home-delay:320ms]">
+          <p
+            className={cn(
+              'mt-8 max-w-125 text-[clamp(16px,1.5vw,19px)] leading-[1.6] text-muted-foreground',
+              'home-rise [--home-delay:320ms]'
+            )}
+          >
             Every page is drawn by a short list of instructions, stored in objects that point at each other. PDF Internals lays all of it
             out and links it together, in your browser. The file never leaves your device.
           </p>
