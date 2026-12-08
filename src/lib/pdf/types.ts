@@ -74,10 +74,12 @@ export interface PdfDocumentInfo {
   xrefConflicts?: XRefConflicts;
 }
 export interface XRefConflicts {
-  /** Ids of the objects used, from the table entries, up to the warning limit. */
+  /** Ids of the objects used, up to the warning limit. */
   ids: string[];
   /** All conflicts, listed or not. */
   count: number;
+  /** Conflicts where the table offset can't hold an object, so the stream entry is used. */
+  streamCount: number;
 }
 export interface StreamResult {
   objectId: string;

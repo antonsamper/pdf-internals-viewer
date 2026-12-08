@@ -47,7 +47,7 @@ describe('hybrid-reference xref precedence', () => {
 
     expect(document.xrefFormat).toBe('hybrid');
     expect(document.pages).toEqual(SCRIPTED);
-    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'] });
+    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0 });
     expect(conflictWarnings(document.warnings)).toEqual([
       `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset ${fixture.catalogs.scripted} and the stream to offset ${fixture.catalogs.plain}. The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.`,
     ]);
@@ -132,11 +132,17 @@ describe('hybrid-reference xref precedence', () => {
     expect(conflictWarnings(document.warnings)).toEqual([]);
   });
 
-  it('keeps the /XRefStm entry when the table entry points outside the objects, without a warning', async () => {
-    const { document } = await open({ stream: 'plain', table: 'broken' });
+  it('uses the /XRefStm entry when no object can start at the table offset, and warns', async () => {
+    const { actions, document, fixture } = await open({ stream: 'plain', table: 'broken' });
 
     expect(document.pages).toEqual(PLAIN);
-    expect(document.xrefConflicts).toBeUndefined();
+    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 1 });
+    expect(conflictWarnings(document.warnings)).toEqual([
+      `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 0 and the stream to offset ${fixture.catalogs.plain}. No object can start at the table offset, so the stream entry is used. PDFium rebuilds the cross-references for such a file instead, and may show a different object.`,
+    ]);
+    expect(actions.notes).toEqual([
+      'The xref table and the /XRefStm cross-reference stream give different objects for object number 1. No object can start at the table offsets, so Actions are read from the objects in the stream. PDFium rebuilds the cross-references for such a file instead, and may run different actions.',
+    ]);
   });
 
   it('treats a table offset that points at whitespace before the object as the same entry', async () => {
@@ -176,7 +182,7 @@ describe('hybrid-reference xref precedence across incremental updates', () => {
     const { document, fixture } = await open({ stream: 'plain', table: 'plain', update: { stream: 'plain', table: 'scripted' } });
 
     expect(document.pages).toEqual(SCRIPTED);
-    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'] });
+    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0 });
     expect(conflictWarnings(document.warnings)[0]).toContain(
       `The table points to offset ${fixture.copies.scripted} and the stream to offset ${fixture.copies.plain}.`
     );
@@ -202,6 +208,7 @@ const conflict = (objectNumber: number): XRefConflict => {
     objectNumber,
     stream: { generation: 0, offset: 100, type: 'uncompressed' },
     table: { generation: 2, offset: 200, type: 'uncompressed' },
+    used: 'table',
   };
 };
 
@@ -213,7 +220,7 @@ describe('xrefConflictReport', () => {
   it('names the generation of a table entry and the object it gives', () => {
     const report = xrefConflictReport([conflict(5)]);
 
-    expect(report.summary).toEqual({ count: 1, ids: ['5 2'] });
+    expect(report.summary).toEqual({ count: 1, ids: ['5 2'], streamCount: 0 });
     expect(report.warnings[0]).toContain('Object 5 2: ');
     expect(report.warnings[0]).toContain('The table points to offset 200, generation 2 and the stream to offset 100.');
   });
@@ -226,7 +233,7 @@ describe('xrefConflictReport', () => {
 
     expect(report.warnings).toHaveLength(MAX_XREF_CONFLICT_WARNINGS + 1);
     expect(report.warnings.at(-1)).toBe(
-      'Cross-reference conflicts not listed: 1,234 more object numbers have different objects in the xref table and the /XRefStm cross-reference stream. The table entries are used.'
+      'Cross-reference conflicts not listed: 1,234 more object numbers have different objects in the xref table and the /XRefStm cross-reference stream. The table entries are used unless no object can start at their offset.'
     );
     expect(report.summary?.count).toBe(MAX_XREF_CONFLICT_WARNINGS + 1234);
     expect(report.summary?.ids).toHaveLength(MAX_XREF_CONFLICT_WARNINGS);
@@ -240,6 +247,19 @@ describe('xrefConflictReport', () => {
     ).warnings.at(-1);
 
     expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'Conflicting cross-reference entries' });
+  });
+
+  it('says when some conflicts use the table and others the stream', () => {
+    const summary = xrefConflictReport([conflict(1), { ...conflict(2), used: 'stream' }]).summary;
+    const notes = documentActions(
+      { catalogId: undefined, pages: [], xrefConflicts: summary } as unknown as Parameters<typeof documentActions>[0],
+      new Map()
+    ).notes;
+
+    expect(summary).toEqual({ count: 2, ids: ['1 2', '2 0'], streamCount: 1 });
+    expect(notes[0]).toContain(
+      'Actions are read from the table where an object can start at its offset, as PDFium does, and from the stream otherwise.'
+    );
   });
 
   it('joins a short list of object numbers in the Actions note', () => {

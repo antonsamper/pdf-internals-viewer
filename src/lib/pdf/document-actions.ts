@@ -1345,14 +1345,29 @@ const numberList = (ids: string[], count: number) => {
 };
 
 /** Names the objects whose stream version readers may use instead, since any of them could hold an action. */
-const conflictNote = ({ count, ids }: XRefConflicts) => {
+const conflictSource = (count: number, streamCount: number) => {
+  if (!streamCount) {
+    return 'Actions are read from the objects in the table, as PDFium does. A reader that uses the stream may run different actions.';
+  }
+
+  if (streamCount === count) {
+    return (
+      'No object can start at the table offsets, so Actions are read from the objects in the stream. ' +
+      'PDFium rebuilds the cross-references for such a file instead, and may run different actions.'
+    );
+  }
+
+  return (
+    'Actions are read from the table where an object can start at its offset, as PDFium does, and from the stream otherwise. ' +
+    'Issues names the source for each number. A reader that uses the other entry may run different actions.'
+  );
+};
+
+const conflictNote = ({ count, ids, streamCount }: XRefConflicts) => {
   const numbers = numberList(ids, count);
   const subject = count === 1 ? `object number ${numbers}` : `object numbers ${numbers}`;
 
-  return (
-    `The xref table and the /XRefStm cross-reference stream give different objects for ${subject}. ` +
-    'Actions are read from the objects in the table, as PDFium does. A reader that uses the stream may run different actions.'
-  );
+  return `The xref table and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(count, streamCount)}`;
 };
 
 /** 1-based page numbers by page id. */

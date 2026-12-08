@@ -94,15 +94,18 @@ function inspectionSameXRefEntry(a, b, bytes) {
   if (a.type === 'compressed') return a.streamObjNum === b.streamObjNum && a.indexInStream === b.indexInStream;
   return a.generation === b.generation && inspectionObjectStart(bytes, a.offset) === inspectionObjectStart(bytes, b.offset);
 }
-/** Adds a section's stream entry unless a newer section set the number or the section's table has it in use. */
+/**
+ * Adds a section's stream entry unless a newer section set the number or the section's table has it in use.
+ * A table entry whose offset can't hold an object doesn't hide the stream entry, but a disagreement is still recorded.
+ */
 function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes) {
   if (combined.has(objNum)) return;
   const tableEntry = tableEntries.get(objNum);
-  // A table entry that points outside the file can't be read by any reader, so it doesn't hide a usable stream entry.
-  if (tableEntry?.type === 'uncompressed' && tableEntry.offset > 0 && tableEntry.offset < bytes.length) {
+  if (tableEntry?.type === 'uncompressed') {
+    const usable = tableEntry.offset > 0 && tableEntry.offset < bytes.length;
+    if (entry.type !== 'free' && !inspectionSameXRefEntry(tableEntry, entry, bytes)) inspectionXRefConflicts.push({ objectNumber: objNum, table: tableEntry, stream: entry, used: usable ? 'table' : 'stream' });
     // The table loop that follows adds the table entry.
-    if (entry.type !== 'free' && !inspectionSameXRefEntry(tableEntry, entry, bytes)) inspectionXRefConflicts.push({ objectNumber: objNum, table: tableEntry, stream: entry });
-    return;
+    if (usable) return;
   }
   combined.set(objNum, entry);
 }
@@ -207,8 +210,8 @@ for (const [shape, replacement] of [
   browserSource = browserSource.replace(shape, replacement);
 }
 
-// In a hybrid-reference section, an in-use xref table entry wins over the /XRefStm entry for the same number, as in PDFium
-// and pdf.js. The engine let the stream win, so a file could show the inspector one catalogue and readers another.
+// In a hybrid-reference section, an in-use xref table entry wins over the /XRefStm entry for the same number, as in
+// PDFium. The engine let the stream win, so a file could show the inspector one catalogue and readers another.
 // The stream still supplies numbers the table omits or marks free, the normal hybrid layout, and a newer section still
 // overrides an older one. Two in-use entries that disagree are recorded so the viewer can warn about them.
 for (const [shape, replacement] of [
@@ -241,7 +244,7 @@ export class InspectionScanner { constructor(bytes:Uint8Array); position:number 
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
-export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry }
+export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};

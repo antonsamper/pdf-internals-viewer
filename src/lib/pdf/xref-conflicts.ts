@@ -16,16 +16,29 @@ const entryText = (entry: XRefEntry) => {
   return `offset ${entry.offset}${entry.generation ? `, generation ${entry.generation}` : ''}`;
 };
 
-/** The table entry is in use whenever the parser records a conflict, so it always names the object that was used. */
-const conflictId = ({ objectNumber, table }: XRefConflict) => {
-  return `${objectNumber} ${table.type === 'uncompressed' ? table.generation : 0}`;
+const entryGeneration = (entry: XRefEntry) => {
+  return entry.type === 'compressed' ? 0 : entry.generation;
+};
+
+const conflictId = ({ objectNumber, stream, table, used }: XRefConflict) => {
+  return `${objectNumber} ${entryGeneration(used === 'table' ? table : stream)}`;
+};
+
+const usedText = (used: XRefConflict['used']) => {
+  if (used === 'table') {
+    return 'The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.';
+  }
+
+  return (
+    'No object can start at the table offset, so the stream entry is used. ' +
+    'PDFium rebuilds the cross-references for such a file instead, and may show a different object.'
+  );
 };
 
 const conflictWarning = (conflict: XRefConflict) => {
   return (
     `Object ${conflictId(conflict)}: the xref table and the /XRefStm cross-reference stream give different objects for this number. ` +
-    `The table points to ${entryText(conflict.table)} and the stream to ${entryText(conflict.stream)}. ` +
-    'The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.'
+    `The table points to ${entryText(conflict.table)} and the stream to ${entryText(conflict.stream)}. ${usedText(conflict.used)}`
   );
 };
 
@@ -45,9 +58,13 @@ export const xrefConflictReport = function xrefConflictReport(conflicts: XRefCon
   if (unlisted) {
     warnings.push(
       `Cross-reference conflicts not listed: ${unlisted.toLocaleString('en-US')} more object numbers have different objects ` +
-        'in the xref table and the /XRefStm cross-reference stream. The table entries are used.'
+        'in the xref table and the /XRefStm cross-reference stream. The table entries are used unless no object can start at their offset.'
     );
   }
 
-  return { summary: { count: conflicts.length, ids: listed.map(conflictId) }, warnings };
+  const streamCount = conflicts.filter((conflict) => {
+    return conflict.used === 'stream';
+  }).length;
+
+  return { summary: { count: conflicts.length, ids: listed.map(conflictId), streamCount }, warnings };
 };
