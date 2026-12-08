@@ -91,13 +91,13 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
       # The browsers job's container image must match the installed Playwright,
       # or Playwright cannot find the browsers the image ships. The version
-      # comes from the pull request, so it may hold only version characters,
-      # which keeps workflow commands out of the log and the image name.
+      # comes from the pull request, so it may hold only characters valid in an
+      # image tag, which keeps workflow commands out of the log and the image name.
       - name: Read Playwright version
         id: playwright
         if: steps.diff.outputs.code != 'false'
         run: |
-          versions=$(sed -n "s/^  '@playwright\/test@\([0-9][0-9A-Za-z.+-]*\)':$/\1/p" pnpm-lock.yaml | sort -u)
+          versions=$(sed -n "s/^  '@playwright\/test@\([0-9][0-9A-Za-z.-]*\)':$/\1/p" pnpm-lock.yaml | sort -u)
           if [ -z "$versions" ] || [ "$(wc -l <<< "$versions")" -ne 1 ]; then
             echo "::error::Expected one @playwright/test version in pnpm-lock.yaml, found: ${versions:-none}"
             exit 1
