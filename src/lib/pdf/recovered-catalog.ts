@@ -1,8 +1,8 @@
 import type { RecoveryRoot } from 'pdf-internals-viewer/inspection';
 
-import { inspectionMaxRecoveryTrailers } from 'pdf-internals-viewer/inspection';
-
 import type { RecoveredCatalog } from './types';
+
+import { MAX_RECOVERY_TRAILERS } from './limits.ts';
 
 const trailerName = ({ kind, offset }: { kind: 'trailer' | 'stream'; offset: number }) => {
   return kind === 'stream' ? `the cross-reference stream at offset ${offset}` : `the trailer at offset ${offset}`;
@@ -34,7 +34,7 @@ export const recoveredCatalogFallback = function recoveredCatalogFallback(
   }
 
   const reason = recovered.rejected ? rejectedText(recovered.rejected) : 'No readable trailer names a /Root.';
-  const limited = recovered.limited ? ` Only the last ${inspectionMaxRecoveryTrailers.toLocaleString('en-US')} trailers were checked.` : '';
+  const limited = recovered.limited ? ` Only the last ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers were checked.` : '';
   const id = catalogId ?? 'no object';
   const used = {
     pages: `The file has no catalogue either, so ${reader} reads ${id} obj, the first page tree found by scanning the file.`,

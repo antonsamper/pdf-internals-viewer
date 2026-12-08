@@ -1,3 +1,4 @@
+import { inspectionMaxRecoveryTrailers } from 'pdf-internals-viewer/inspection';
 import { describe, expect, it } from 'vitest';
 
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
@@ -9,6 +10,7 @@ import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { diagnosticIssue, documentIssues } from '../src/lib/pdf/issues';
+import { MAX_RECOVERY_TRAILERS } from '../src/lib/pdf/limits';
 import { recoveredCatalogReport } from '../src/lib/pdf/recovered-catalog';
 
 const SCRIPTED_TRAILER = { root: 'scripted' };
@@ -379,6 +381,10 @@ describe('a file with more than one catalogue', () => {
 });
 
 describe('recoveredCatalogReport', () => {
+  it('names the same trailer limit as the parser adapter', () => {
+    expect(MAX_RECOVERY_TRAILERS).toBe(inspectionMaxRecoveryTrailers);
+  });
+
   it('has no warning or summary for a file that was not recovered', () => {
     expect(recoveredCatalogReport(null, '1 0')).toEqual({ warnings: [] });
   });
