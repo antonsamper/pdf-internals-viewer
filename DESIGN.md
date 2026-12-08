@@ -101,7 +101,7 @@ The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pd
 - The site links sit at the end of the home page and scroll with it. On public pages they stay pinned below the page.
 - The numbered pins on the inspector screenshot and the notes below it are buttons. Choosing one dims the screenshot around the part it describes; choosing it again clears it.
 - Screenshots of the inspector live in `public/home/` as lossless WebP files. They are light-mode captures, shown in a bordered frame in both themes, and load lazily with their width and height set.
-- All motion is CSS, from the `home-*` utilities in `src/styles/home-motion.css`, so the prerendered page animates before the app loads. Each utility animates only under `prefers-reduced-motion: no-preference`; with reduced motion the element keeps its resting state, such as the x-ray band's fixed position. Scroll reveals use scroll-driven animations and stay visible in browsers without them. An element sets `--home-delay` to start later.
+- All motion is CSS, from the `home-*` utilities in `src/styles/home-motion.css`, so the prerendered page animates before the app loads. Each utility animates only under `prefers-reduced-motion: no-preference`; with reduced motion the element keeps its resting state, such as the x-ray band's fixed position. Scroll reveals use scroll-driven animations and stay visible in browsers without them. The pulse on the screenshot pins and the hero callout dots animates only opacity and transform, so it doesn't repaint each frame: it scales and fades a ring behind the element. `home-pulse-<n>` takes the element's size in spacing steps, as in `size-8`. An element sets `--home-delay` to start later.
 
 ## Writing Tailwind classes
 

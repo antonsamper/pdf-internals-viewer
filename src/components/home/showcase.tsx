@@ -68,7 +68,7 @@ const PinButton = ({ active, index, onSelect }: { active: boolean; index: number
         'rounded-full bg-primary transition-[scale]',
         'hover:scale-110',
         'max-w600:size-6',
-        !active && 'home-pulse',
+        !active && 'home-pulse-8 max-w600:home-pulse-6',
         active && 'scale-110',
         pin.position
       )}
