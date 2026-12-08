@@ -109,13 +109,21 @@ const baseSection = (writer, offsets, catalogs, entries) => {
             return [0, 0, 65535];
         }
 
-        return id === 1 ? catalogRow(entries.stream, catalogs) : [1, offsets.get(id) ?? xrefStm, 0];
+        if (id === 1) {
+            return catalogRow(entries.stream, catalogs);
+        }
+
+        if (id === 9) {
+            return [1, xrefStm, 0];
+        }
+
+        return offsets.has(id) ? [1, offsets.get(id), 0] : [0, 0, 0];
     });
 
     addXrefStream(writer, 9, rows, '0 10');
     const xref = writer.bytes.length;
     const listed = [2, 3, 6, 7, 8, 9].map((id) => {
-        return tableSubsection(id, 'object', { object: offsets.get(id) ?? xrefStm });
+        return tableSubsection(id, 'object', { object: id === 9 ? xrefStm : offsets.get(id) });
     });
 
     writer.append(`xref\n0 1\n0000000000 65535 f \n${tableSubsection(1, entries.table, catalogs)}${listed.join('')}`);

@@ -47,6 +47,12 @@ describe('hybrid-reference xref precedence', () => {
 
     expect(document.xrefFormat).toBe('hybrid');
     expect(document.pages).toEqual(SCRIPTED);
+    expect(document.warnings).toHaveLength(1);
+    expect(
+      document.objects.map((object) => {
+        return object.id;
+      })
+    ).toEqual(['1 0', '2 0', '3 0', '4 0', '6 0', '7 0', '8 0', '9 0']);
     expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0 });
     expect(conflictWarnings(document.warnings)).toEqual([
       `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset ${fixture.catalogs.scripted} and the stream to offset ${fixture.catalogs.plain}. The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.`,
