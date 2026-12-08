@@ -695,7 +695,7 @@ test('says which catalogue a recovered file with no trailer is read from, in Act
   await page.getByRole('button', { name: 'View issues and coverage' }).click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
-  const heading = issues.getByRole('heading', { name: 'Catalogue chosen without a trailer' });
+  const heading = issues.getByRole('heading', { name: 'Catalogue not from the last trailer' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText('Recovered catalogue: No readable trailer names a /Root. The inspector reads 1 0 obj');

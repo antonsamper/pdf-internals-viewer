@@ -222,6 +222,12 @@ const recoveryTrailer = (writer, trailer, index) => {
         return;
     }
 
+    if (trailer.raw) {
+        writer.append(trailer.raw);
+
+        return;
+    }
+
     const root = RECOVERY_ROOTS[trailer.root] ?? trailer.root;
     const dictionary = root ? `/Size 30 /Root ${root}` : '/Size 30';
 
@@ -253,7 +259,7 @@ const recoveryTrailer = (writer, trailer, index) => {
  * Each item of `trailers` adds one trailer in file order. `root` is a key of the roots above, `missing` (99 0 R), `page`
  * (3 0 R, not a catalogue) or a reference such as `4 1 R`; without it the trailer has no /Root. `kind: 'stream'` writes a
  * cross-reference stream dictionary instead of a `trailer` keyword, and `kind: 'in-stream'` writes the trailer as the data of
- * a stream object. `{ unreadable: true }` writes a `trailer` keyword with no dictionary after it. `catalogs: false` leaves
+ * a stream object. `{ unreadable: true }` writes a `trailer` keyword with no dictionary after it, and `{ raw }` writes its text as is. `catalogs: false` leaves
  * out both catalogues, so the file has page trees only.
  */
 export const recoveredCatalogPdf = ({ trailers = [{ root: 'scripted' }], catalogs: withCatalogs = true } = {}) => {

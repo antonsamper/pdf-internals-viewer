@@ -83,6 +83,8 @@ export interface RecoveredCatalog {
   source: 'trailer' | 'scan' | 'pages';
   /** The trailer whose `/Root` was used. `stream` is a cross-reference stream dictionary. */
   trailer?: { offset: number; kind: 'trailer' | 'stream' };
+  /** Set when the file has more trailers than recovery checks, so the earliest ones were not read. */
+  limited?: true;
   /** Readable trailers after the one used, or all of them, whose `/Root` names no usable catalogue. The last one in the file is described. */
   rejected?: { count: number; offset: number; kind: 'trailer' | 'stream'; root: string; reason: 'missing' | 'not-catalog' };
 }

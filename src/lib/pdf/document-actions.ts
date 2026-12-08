@@ -1387,7 +1387,7 @@ const conflictNote = (conflicts: XRefConflicts) => {
 
 /** Catalogues other than the one read. A file can hold decoys that no trailer names. */
 const otherCatalogues = (document: PdfDocumentInfo, objects: Objects) => {
-  if (!document.catalogId || !objects.has(document.catalogId)) {
+  if (!document.catalogId) {
     return [];
   }
 

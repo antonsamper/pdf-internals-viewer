@@ -11,7 +11,10 @@ import { PdfInspector } from '../src/lib/pdf/inspector';
 import { diagnosticIssue, documentIssues } from '../src/lib/pdf/issues';
 import { recoveredCatalogReport } from '../src/lib/pdf/recovered-catalog';
 
+const SCRIPTED_TRAILER = { root: 'scripted' };
+
 interface Trailer {
+  raw?: string;
   root?: string;
   kind?: 'trailer' | 'stream' | 'in-stream';
   unreadable?: boolean;
@@ -108,6 +111,84 @@ describe('catalogue choice in a file recovered by scanning', () => {
     expect(document.recoveredCatalog?.rejected).toBeUndefined();
   });
 
+  it.each([
+    ['a comment', '% trailer << /Root 1 0 R >>\n'],
+    ['a literal string', '30 0 obj\n(trailer << /Root 1 0 R >>)\nendobj\n'],
+    ['a dictionary value', '30 0 obj\n<< /A trailer << /Root 1 0 R >> >>\nendobj\n'],
+    ['a name', '30 0 obj\n<< /trailer << /Root 1 0 R >> >>\nendobj\n'],
+    [
+      'the stream data of an object a later copy replaces',
+      '30 0 obj\n<< /Length 26 >>\nstream\ntrailer << /Root 1 0 R >>\nendstream\nendobj\n30 0 obj\n<< >>\nendobj\n',
+    ],
+  ])('ignores a later trailer keyword inside %s, as PDFium does', async (_, raw) => {
+    const { document } = await open([SCRIPTED_TRAILER, { raw }]);
+
+    expect(document.catalogId).toBe('4 0');
+    expect(document.recoveredCatalog?.rejected).toBeUndefined();
+  });
+
+  it('still reads a trailer that follows an unclosed dictionary in an earlier object', async () => {
+    const { document } = await open([{ raw: '30 0 obj\n<< /A [ 1 2\nendobj\n' }, SCRIPTED_TRAILER]);
+
+    expect(document.catalogId).toBe('4 0');
+  });
+
+  it.each([
+    ['null', 'null'],
+    ['a number', '5'],
+    ['a missing object', '99 0 R'],
+  ])('rejects a root whose /Pages is %s, as PDFium does', async (_, pages) => {
+    const { actions, document } = await open([
+      { raw: `12 0 obj\n<< /Type /Catalog /Pages ${pages} /OpenAction 7 0 R >>\nendobj\n` },
+      { root: '12 0 R' },
+    ]);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog?.rejected).toMatchObject({ reason: 'not-catalog', root: '12 0' });
+    expect(actions.notes[0]).toContain(
+      'names 12 0 obj as /Root, which is not a catalogue: a dictionary whose /Pages points to a dictionary.'
+    );
+  });
+
+  it('accepts a root whose /Pages points to any dictionary, as PDFium does', async () => {
+    const { document } = await open([
+      { raw: '12 0 obj\n<< /Type /Catalog /Pages 6 0 R /OpenAction 7 0 R >>\nendobj\n' },
+      { root: '12 0 R' },
+    ]);
+
+    expect(document.catalogId).toBe('12 0');
+    expect(document.recoveredCatalog?.rejected).toBeUndefined();
+  });
+
+  it('checks at most 1,000 trailers, newest first, and says so', async () => {
+    const decoys = Array.from({ length: 1000 }, () => {
+      return { root: 'missing' };
+    });
+    const { actions, document } = await open([SCRIPTED_TRAILER, ...decoys]);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog).toMatchObject({ limited: true, rejected: { count: 1000 }, source: 'scan' });
+    expect(actions.notes[0]).toContain(
+      'The 999 trailers before it name no usable catalogue either. Only the last 1,000 trailers were checked. Actions reads 1 0 obj'
+    );
+  });
+
+  it('checks each root object once, so many trailers naming a large object stay fast', async () => {
+    const entries = Array.from({ length: 20_000 }, (_, index) => {
+      return `/K${index} [${index}]`;
+    });
+    const large = `12 0 obj\n<< /Type /Catalog ${entries.join(' ')} >>\nendobj\n`;
+    const trailers = Array.from({ length: 900 }, () => {
+      return { root: '12 0 R' };
+    });
+    const started = performance.now();
+    // gstack-timing-ok: an unmemoised check parses the 20,000-entry object 900 times and takes tens of seconds.
+    const { document } = await open([{ raw: large }, ...trailers]);
+
+    expect(document.recoveredCatalog?.rejected?.count).toBe(900);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
   it('reads a catalogue packed in an object stream', async () => {
     const { actions, document } = await open([{ root: 'compressed' }]);
 
@@ -175,7 +256,9 @@ describe('catalogue choice in a file recovered by scanning', () => {
 
     expect(document.catalogId).toBe('1 0');
     expect(document.recoveredCatalog?.rejected?.reason).toBe('not-catalog');
-    expect(actions.notes[0]).toContain('names 3 0 obj as /Root, which is not a dictionary with /Pages, as a catalogue must be.');
+    expect(actions.notes[0]).toContain(
+      'names 3 0 obj as /Root, which is not a catalogue: a dictionary whose /Pages points to a dictionary.'
+    );
   });
 
   it('counts the trailers that name no usable catalogue', async () => {
@@ -218,7 +301,7 @@ describe('catalogue choice in a file recovered by scanning', () => {
       return candidate.evidence.startsWith('Recovered catalogue:');
     });
 
-    expect(issue).toMatchObject({ severity: 'warning', title: 'Catalogue chosen without a trailer' });
+    expect(issue).toMatchObject({ severity: 'warning', title: 'Catalogue not from the last trailer' });
     expect(issue?.objectId).toBeUndefined();
   });
 
@@ -294,6 +377,6 @@ describe('recoveredCatalogReport', () => {
   it('classifies its warning ahead of the generic rules', () => {
     const [warning] = recoveredCatalogReport({ rejected: null, source: 'scan' }, '1 0').warnings;
 
-    expect(diagnosticIssue(warning).title).toBe('Catalogue chosen without a trailer');
+    expect(diagnosticIssue(warning).title).toBe('Catalogue not from the last trailer');
   });
 });

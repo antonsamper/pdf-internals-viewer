@@ -1,5 +1,7 @@
 import type { RecoveryRoot } from 'pdf-internals-viewer/inspection';
 
+import { inspectionMaxRecoveryTrailers } from 'pdf-internals-viewer/inspection';
+
 import type { RecoveredCatalog } from './types';
 
 const trailerName = ({ kind, offset }: { kind: 'trailer' | 'stream'; offset: number }) => {
@@ -7,7 +9,8 @@ const trailerName = ({ kind, offset }: { kind: 'trailer' | 'stream'; offset: num
 };
 
 const rejectedText = ({ count, kind, offset, reason, root }: NonNullable<RecoveredCatalog['rejected']>) => {
-  const problem = reason === 'missing' ? 'which is not in the file' : 'which is not a dictionary with /Pages, as a catalogue must be';
+  const problem =
+    reason === 'missing' ? 'which is not in the file' : 'which is not a catalogue: a dictionary whose /Pages points to a dictionary';
   const others = count - 1;
   const before = others === 1 ? 'The trailer before it names' : `The ${others.toLocaleString('en-US')} trailers before it name`;
   const more = others ? ` ${before} no usable catalogue either.` : '';
@@ -31,6 +34,7 @@ export const recoveredCatalogFallback = function recoveredCatalogFallback(
   }
 
   const reason = recovered.rejected ? rejectedText(recovered.rejected) : 'No readable trailer names a /Root.';
+  const limited = recovered.limited ? ` Only the last ${inspectionMaxRecoveryTrailers.toLocaleString('en-US')} trailers were checked.` : '';
   const id = catalogId ?? 'no object';
   const used = {
     pages: `The file has no catalogue either, so ${reader} reads ${id} obj, the first page tree found by scanning the file.`,
@@ -38,7 +42,7 @@ export const recoveredCatalogFallback = function recoveredCatalogFallback(
     trailer: `${reader} reads ${id} obj, the /Root of ${recovered.trailer ? trailerName(recovered.trailer) : 'an earlier trailer'}.`,
   }[recovered.source];
 
-  return `${reason} ${used} PDFium does not open such a file.`;
+  return `${reason}${limited} ${used} PDFium does not open such a file.`;
 };
 
 /** The document warning and the summary the Actions report reads, for a file recovered by scanning. */
@@ -54,6 +58,7 @@ export const recoveredCatalogReport = function recoveredCatalogReport(
     source: recovery.source,
     ...(recovery.trailer ? { trailer: recovery.trailer } : {}),
     ...(recovery.rejected ? { rejected: recovery.rejected } : {}),
+    ...(recovery.limited ? { limited: true as const } : {}),
   };
   const fallback = recoveredCatalogFallback(summary, catalogId, 'The inspector');
 

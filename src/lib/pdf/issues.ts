@@ -37,7 +37,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
       'The cross-references are broken and the last readable trailer names no usable catalogue, or there is no trailer. The evidence says which object the inspector reads instead. PDFium does not open such a file, and another reader may pick a different catalogue.',
     matches: matching(/^Recovered catalogue:/),
     severity: 'warning',
-    title: 'Catalogue chosen without a trailer',
+    title: 'Catalogue not from the last trailer',
   },
   {
     explanation: 'This part could not be checked by the viewer. This does not establish a defect in the PDF.',
