@@ -71,7 +71,7 @@ const Callout = ({ className, detail, label }: { className: string; detail: stri
       )}
       aria-hidden="true"
     >
-      <span className="size-2 home-pulse rounded-full bg-primary" />
+      <span className="home-pulse-2 relative size-2 rounded-full bg-primary" />
       <span className="text-ring">{label}</span>
       <span className="text-muted-foreground">{detail}</span>
     </div>

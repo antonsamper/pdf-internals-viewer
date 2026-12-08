@@ -231,6 +231,10 @@ test('points out each part of the home page screenshot from its pin or note', as
   const pin = home.getByRole('button', { name: 'Point out: Each instruction, explained in plain English.' });
   const note = home.getByRole('button', { exact: true, name: 'Each instruction, explained in plain English.' });
 
+  // The screenshot and notes rise in with a scroll-driven animation that catches up with a scroll on the next frame.
+  // A click that has to scroll first can press at the old position and release at the new one, so scroll here and
+  // let the click's stability check see the settled layout.
+  await pin.scrollIntoViewIfNeeded();
   await pin.click();
   await expect(pin).toHaveAttribute('aria-pressed', 'true');
   await expect(note).toHaveAttribute('aria-pressed', 'true');

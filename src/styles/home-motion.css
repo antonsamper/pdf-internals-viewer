@@ -45,13 +45,17 @@
     transform: translateX(-50%);
   }
 }
+/* Grows a ring from the element's edge to three spacing steps past it while it fades. The ring is drawn
+   at its full size and scaled down to start, so only opacity and transform change. */
 @keyframes home-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 55%, transparent);
+    opacity: 0.55;
+    transform: scale(var(--home-pulse-from));
   }
   70%,
   100% {
-    box-shadow: 0 0 0 12px color-mix(in srgb, var(--primary) 0%, transparent);
+    opacity: 0;
+    transform: none;
   }
 }
 @keyframes home-caret {
@@ -126,9 +130,24 @@
     animation: home-marquee 75s linear infinite reverse;
   }
 }
-@utility home-pulse {
+/* The value is the element's size in spacing steps, as in `size-8`. The element must be positioned.
+   The ring ignores the pointer, so it doesn't widen what a click can hit. */
+@utility home-pulse-* {
   @media (prefers-reduced-motion: no-preference) {
-    animation: home-pulse 2.4s ease-out infinite;
+    isolation: isolate;
+
+    &::after {
+      --home-pulse-from: calc(--value(number) / (--value(number) + 6));
+
+      content: '';
+      position: absolute;
+      inset: calc(var(--spacing) * -3);
+      z-index: -1;
+      border-radius: inherit;
+      background: var(--primary);
+      pointer-events: none;
+      animation: home-pulse 2.4s ease-out infinite;
+    }
   }
 }
 @utility home-caret {
