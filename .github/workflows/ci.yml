@@ -50,6 +50,8 @@ jobs:
           persist-credentials: false
       # Documentation-only changes skip the build, tests and deploy. Any file
       # outside these patterns, or a diff that cannot be computed, runs everything.
+      # Later jobs skip only on an explicit code=false, so a missing or empty
+      # output also runs everything.
       # On main the diff starts at the last successful run, so a merge whose run
       # failed or was cancelled is still tested and deployed by the next one.
       - name: Detect code changes
@@ -77,17 +79,25 @@ jobs:
               esac
             done <<< "$files"
           fi
+          # A file name can look like a workflow command, such as ::add-mask::,
+          # so the runner ignores commands while the list prints. The random
+          # token means no file name can turn them back on.
+          token=$(openssl rand -hex 16)
           echo "Changed files:"
-          echo "${files:-(none found)}"
+          echo "::stop-commands::$token"
+          printf '%s\n' "${files:-(none found)}"
+          echo "::$token::"
           echo "Run code checks: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
       # The browsers job's container image must match the installed Playwright,
-      # or Playwright cannot find the browsers the image ships.
+      # or Playwright cannot find the browsers the image ships. The version
+      # comes from the pull request, so it may hold only characters valid in an
+      # image tag, which keeps workflow commands out of the log and the image name.
       - name: Read Playwright version
         id: playwright
-        if: steps.diff.outputs.code == 'true'
+        if: steps.diff.outputs.code != 'false'
         run: |
-          versions=$(sed -n "s/^  '@playwright\/test@\([0-9][^']*\)':$/\1/p" pnpm-lock.yaml | sort -u)
+          versions=$(sed -n "s/^  '@playwright\/test@\([0-9][0-9A-Za-z.-]*\)':$/\1/p" pnpm-lock.yaml | sort -u)
           if [ -z "$versions" ] || [ "$(wc -l <<< "$versions")" -ne 1 ]; then
             echo "::error::Expected one @playwright/test version in pnpm-lock.yaml, found: ${versions:-none}"
             exit 1
@@ -96,7 +106,7 @@ jobs:
           echo "version=$versions" >> "$GITHUB_OUTPUT"
   check:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,7 +138,7 @@ jobs:
           overwrite: true
   browsers:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     # The image ships the browsers and their system packages, so jobs don't
     # depend on the Ubuntu package mirror. Firefox needs a user that owns HOME,
@@ -183,10 +193,11 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          # check and browsers may skip only when changes found no code.
+          # check and browsers may skip only when changes reported code=false.
+          # A missing or empty result counts as a code change.
           failed=$(jq -r '.changes.outputs.code as $code | to_entries[]
             | select(.value.result != "success")
-            | select(.value.result != "skipped" or $code == "true" or .key == "secrets" or .key == "changes")
+            | select(.value.result != "skipped" or $code != "false" or .key == "secrets" or .key == "changes")
             | "\(.key): \(.value.result)"' <<< "$NEEDS")
           if [ -n "$failed" ]; then
             echo "::error::Required jobs did not pass: $(tr '\n' ' ' <<< "$failed")"
