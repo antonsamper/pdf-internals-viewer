@@ -127,6 +127,22 @@ describe('catalogue choice in a file recovered by scanning', () => {
     expect(document.recoveredCatalog?.rejected).toBeUndefined();
   });
 
+  it('reads a cross-reference stream whose object number a later comment repeats', async () => {
+    const { document } = await open([{ root: 'plain' }, { kind: 'stream', root: 'scripted' }, { raw: '% 21 0 obj\n' }]);
+
+    expect(document.catalogId).toBe('4 0');
+    expect(document.recoveredCatalog?.trailer?.kind).toBe('stream');
+  });
+
+  it.each([
+    ['a comment', '% 30 0 obj << /Type /XRef /Root 1 0 R /Length 0 >> stream\n'],
+    ['a literal string', '31 0 obj\n(30 0 obj << /Type /XRef /Root 1 0 R /Length 0 >> stream)\nendobj\n'],
+  ])('ignores a cross-reference stream header inside %s', async (_, raw) => {
+    const { document } = await open([SCRIPTED_TRAILER, { raw }]);
+
+    expect(document.catalogId).toBe('4 0');
+  });
+
   it('still reads a trailer that follows an unclosed dictionary in an earlier object', async () => {
     const { document } = await open([{ raw: '30 0 obj\n<< /A [ 1 2\nendobj\n' }, SCRIPTED_TRAILER]);
 

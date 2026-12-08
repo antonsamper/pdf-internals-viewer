@@ -116,9 +116,8 @@ function inspectionXRefConflictList() {
 }
 /** How the latest brute-force recovery chose its root. Read it only for a document recovered that way. */
 let inspectionRecovery = null;
-/** Byte ranges of the stream objects the latest recovery parsed, and the /Root of each cross-reference stream among them. */
+/** Byte ranges of the stream objects the latest recovery parsed, so the tokeniser can skip their data by /Length. */
 let inspectionRecoveryStreams = [];
-let inspectionRecoveryXRefStreams = [];
 /** Trailers checked for a usable /Root, newest first. Past this, recovery falls back to the scan. */
 const INSPECTION_MAX_RECOVERY_TRAILERS = 1000;
 /** Bytes read for one trailer dictionary, so an unclosed one can't make each parse read to the end of the file. */
@@ -126,11 +125,9 @@ const INSPECTION_MAX_TRAILER_BYTES = 65536;
 function inspectionRecoveryReset() {
   inspectionRecovery = null;
   inspectionRecoveryStreams = [];
-  inspectionRecoveryXRefStreams = [];
 }
 function inspectionRecoveryStream(offset, result, scanner) {
   inspectionRecoveryStreams.push({ start: offset, end: result.end ?? scanner.position });
-  if (result.value.getName("Type")?.value === "XRef") inspectionRecoveryXRefStreams.push({ offset, root: result.value.getRef("Root") });
 }
 function inspectionIsDelimiter(byte) {
   return [0, 9, 10, 12, 13, 32, 37, 40, 41, 47, 60, 62, 91, 93, 123, 125].includes(byte);
@@ -139,6 +136,10 @@ function inspectionWordIs(bytes, start, end, word) {
   if (end - start !== word.length) return false;
   for (let i = 0; i < word.length; i++) if (bytes[start + i] !== word.charCodeAt(i)) return false;
   return true;
+}
+function inspectionIsInteger(bytes, start, end) {
+  for (let i = start; i < end; i++) if (bytes[i] < 48 || bytes[i] > 57) return false;
+  return end > start;
 }
 /** The offset after a literal string that starts at at, honouring nested parentheses and escapes. */
 function inspectionSkipString(bytes, at) {
@@ -158,7 +159,7 @@ function inspectionStreamIndex(streams) {
   for (const range of ranges) furthest = range.furthest = Math.max(furthest, range.end);
   return ranges;
 }
-/** The furthest end of a parsed stream object that covers an offset, or -1, as stream data is not file structure. */
+/** The furthest end of a parsed stream object that covers an offset, or -1. */
 function inspectionStreamCovering(ranges, offset) {
   let low = 0;
   let high = ranges.length - 1;
@@ -179,19 +180,30 @@ function inspectionStreamEnd(bytes, ranges, at) {
   return bytes.length;
 }
 /**
- * Offsets of the "trailer" keywords a tokeniser would read, as PDFium's rebuild does: not in comments, strings, names,
- * dictionaries, arrays or stream data. A nesting count resets at each obj and endobj, so an unclosed dictionary can't hide
- * the rest of the file.
+ * What a tokeniser reads as file structure, as PDFium's rebuild does: the offset of each "trailer" keyword, and each stream
+ * object as the span from its "N G obj" to its "stream" keyword, which may be a cross-reference stream. Comments, strings,
+ * names, dictionaries, arrays and stream data don't count. A nesting count resets at each obj, endobj and stream, so an
+ * unclosed dictionary can't hide the rest of the file.
  */
-function inspectionTrailerKeywords(bytes, ranges) {
-  const found = [];
+function inspectionFileStructure(bytes, ranges) {
+  const trailers = [];
+  const streams = [];
   let depth = 0;
   let at = 0;
+  // Starts of the integer tokens just read, and of the object being read.
+  let integers = [];
+  let object = -1;
   while (at < bytes.length) {
     const byte = bytes[at];
     if (byte === 37) {
       while (at < bytes.length && bytes[at] !== 10 && bytes[at] !== 13) at++;
-    } else if (byte === 40) {
+      continue;
+    }
+    if (inspectionIsDelimiter(byte) && ![40, 47, 60, 62, 91, 93].includes(byte)) {
+      at++;
+      continue;
+    }
+    if (byte === 40) {
       at = inspectionSkipString(bytes, at);
     } else if (byte === 60 && bytes[at + 1] === 60) {
       depth++;
@@ -205,105 +217,145 @@ function inspectionTrailerKeywords(bytes, ranges) {
     } else if (byte === 91 || byte === 93) {
       depth = byte === 91 ? depth + 1 : Math.max(0, depth - 1);
       at++;
+    } else if (byte === 62) {
+      at++;
     } else if (byte === 47) {
       at++;
       while (at < bytes.length && !inspectionIsDelimiter(bytes[at])) at++;
-    } else if (inspectionIsDelimiter(byte)) {
-      at++;
     } else {
       const start = at;
       while (at < bytes.length && !inspectionIsDelimiter(bytes[at])) at++;
-      if (depth === 0 && inspectionWordIs(bytes, start, at, "trailer")) found.push(start);
-      if (["obj", "endobj", "stream"].some((word) => inspectionWordIs(bytes, start, at, word))) depth = 0;
-      if (inspectionWordIs(bytes, start, at, "stream")) at = inspectionStreamEnd(bytes, ranges, at);
+      if (inspectionIsInteger(bytes, start, at)) {
+        integers = [integers[integers.length - 1] ?? -1, start];
+        continue;
+      }
+      if (inspectionWordIs(bytes, start, at, "obj")) {
+        object = depth === 0 && integers[0] >= 0 ? integers[0] : -1;
+        depth = 0;
+      } else if (inspectionWordIs(bytes, start, at, "endobj")) {
+        object = -1;
+        depth = 0;
+      } else if (inspectionWordIs(bytes, start, at, "stream")) {
+        if (object !== -1) streams.push({ offset: object, end: start });
+        object = -1;
+        depth = 0;
+        at = inspectionStreamEnd(bytes, ranges, at);
+      } else if (depth === 0 && inspectionWordIs(bytes, start, at, "trailer")) {
+        trailers.push(start);
+      }
     }
+    integers = [];
   }
-  return found;
+  return { trailers, streams };
 }
-/** The /Root of the dictionary after a "trailer" keyword, read leniently from a bounded window, or undefined. */
-function inspectionTrailerRoot(bytes, offset) {
+/** The dictionary a bounded parser reads at start, after skipping tokens, read leniently. */
+function inspectionDictAt(bytes, start, end, skip) {
   try {
-    const parser = new ObjectParser(new TokenReader(new Scanner(bytes.subarray(offset + 7, Math.min(bytes.length, offset + 7 + INSPECTION_MAX_TRAILER_BYTES)))));
+    const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
+    for (let i = 0; i < skip; i++) reader.nextToken();
+    const parser = new ObjectParser(reader);
     parser.recoveryMode = true;
     parser.onWarning = () => {};
     const result = parser.parseObject();
-    return result?.object instanceof PdfDict ? result.object.getRef("Root") : undefined;
+    return result?.object instanceof PdfDict ? result.object : null;
   } catch {
-    return undefined;
+    return null;
   }
 }
-/** The dictionary the recovered cross-references give an object number, or null when it is not a dictionary. */
-function inspectionRecoveredDict(parser, byNumber, compressedEntries, found) {
-  if (found.entry.type === "uncompressed") {
-    const warnings = parser.warnings.length;
-    let dict = null;
-    try {
-      dict = parser.parseObjectAt(found.entry.offset, found.objectNumber, found.generation);
-    } catch {}
-    // These warnings belong to the scan's own parse of the object.
-    parser.warnings.length = warnings;
-    return dict;
+/** The /Root a trailer candidate names, or undefined: a trailer dictionary, or a cross-reference stream's dictionary. */
+function inspectionCandidateRoot(bytes, candidate) {
+  if (candidate.kind === "trailer") return inspectionDictAt(bytes, candidate.offset + 7, Math.min(bytes.length, candidate.offset + 7 + INSPECTION_MAX_TRAILER_BYTES), 0)?.getRef("Root");
+  const dict = inspectionDictAt(bytes, candidate.offset, candidate.end, 3);
+  return dict?.getName("Type")?.value === "XRef" ? dict.getRef("Root") : undefined;
+}
+/**
+ * The dictionaries the recovered cross-references give each object number, read once each. An uncompressed object is read
+ * only up to the next object the scan found, so a malformed one can't make every check read to the end of the file.
+ */
+function inspectionRecoveredDicts(bytes, xref, compressedEntries) {
+  const byNumber = new Map();
+  for (const [key, entry] of xref.entries()) {
+    const [objectNumber, generation] = key.split(" ").map(Number);
+    byNumber.set(objectNumber, { entry, generation });
   }
-  for (let i = compressedEntries.length - 1; i >= 0; i--) {
-    const entry = compressedEntries[i];
-    if (entry.streamObjNum === found.entry.streamObjNum && entry.indexInStream === found.entry.indexInStream) return entry.dict;
-  }
-  return null;
+  const offsets = [...new Set([...byNumber.values()].filter(({ entry }) => entry.type === "uncompressed").map(({ entry }) => entry.offset))].sort((a, b) => a - b);
+  const nextOffset = (offset) => {
+    let low = 0;
+    let high = offsets.length - 1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (offsets[middle] <= offset) low = middle + 1;
+      else high = middle - 1;
+    }
+    return low < offsets.length ? offsets[low] : bytes.length;
+  };
+  const dicts = new Map();
+  return {
+    generation: (objectNumber) => byNumber.get(objectNumber)?.generation,
+    dict(objectNumber) {
+      if (dicts.has(objectNumber)) return dicts.get(objectNumber);
+      const found = byNumber.get(objectNumber);
+      let dict = null;
+      if (found?.entry.type === "uncompressed") dict = inspectionDictAt(bytes, found.entry.offset, nextOffset(found.entry.offset), 3);
+      for (let i = compressedEntries.length - 1; found?.entry.type === "compressed" && i >= 0; i--) {
+        const entry = compressedEntries[i];
+        if (entry.streamObjNum === found.entry.streamObjNum && entry.indexInStream === found.entry.indexInStream) {
+          dict = entry.dict;
+          break;
+        }
+      }
+      dicts.set(objectNumber, dict);
+      return dict;
+    },
+  };
 }
 /**
  * Whether an object number, looked up as PDFium does without its generation, is a usable root: a dictionary whose /Pages
  * is a dictionary or points to one. PDFium opens one without /Type /Catalog and refuses any other.
  */
-function inspectionRecoveredRootCheck(parser, byNumber, compressedEntries, objectNumber) {
-  const found = byNumber.get(objectNumber);
-  if (!found) return { reason: "missing" };
-  const dict = inspectionRecoveredDict(parser, byNumber, compressedEntries, found);
-  let pages = dict?.get("Pages");
-  if (pages instanceof PdfRef) {
-    const target = byNumber.get(pages.objectNumber);
-    pages = target ? inspectionRecoveredDict(parser, byNumber, compressedEntries, target) : null;
-  }
-  return pages instanceof PdfDict ? { generation: found.generation } : { reason: "not-catalog" };
+function inspectionRecoveredRootCheck(dicts, objectNumber) {
+  const generation = dicts.generation(objectNumber);
+  if (generation === undefined) return { reason: "missing" };
+  let pages = dicts.dict(objectNumber)?.get("Pages");
+  if (pages instanceof PdfRef) pages = dicts.dict(pages.objectNumber);
+  return pages instanceof PdfDict ? { generation } : { reason: "not-catalog" };
 }
 /**
  * The root for a recovered file: the /Root of the last readable trailer, as PDFium does, then of earlier trailers, then
  * the engine's choice, the first catalogue the scan found. Trailer keywords and cross-reference stream dictionaries both
- * count, in file order. Trailers are read newest first and each root object is checked once, so a file of many trailers
- * costs one pass.
+ * count, in file order. Candidates are read newest first and each object at most once.
  */
 function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
-  const byNumber = new Map();
-  for (const [key, entry] of xref.entries()) {
-    const [objectNumber, generation] = key.split(" ").map(Number);
-    byNumber.set(objectNumber, { entry, generation, objectNumber });
-  }
-  const ranges = inspectionStreamIndex(inspectionRecoveryStreams);
-  const trailers = inspectionTrailerKeywords(parser.data, ranges).map((offset) => ({ offset, kind: "trailer" }));
-  for (const { offset, root } of inspectionRecoveryXRefStreams) {
-    if (root && inspectionStreamCovering(ranges, offset) === -1) trailers.push({ offset, kind: "stream", root });
-  }
+  const bytes = parser.data;
+  const structure = inspectionFileStructure(bytes, inspectionStreamIndex(inspectionRecoveryStreams));
   inspectionRecoveryStreams = [];
-  inspectionRecoveryXRefStreams = [];
-  trailers.sort((a, b) => a.offset - b.offset);
-  inspectionRecovery = { source: "scan", rejected: null, limited: false };
+  const candidates = [
+    ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
+    ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
+  ].sort((a, b) => a.offset - b.offset);
+  const dicts = inspectionRecoveredDicts(bytes, xref, compressedEntries);
   const checks = new Map();
-  for (let i = trailers.length - 1; i >= 0; i--) {
-    if (trailers.length - i > INSPECTION_MAX_RECOVERY_TRAILERS) {
+  let read = 0;
+  inspectionRecovery = { source: "scan", rejected: null, limited: false };
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const candidate = candidates[i];
+    const root = inspectionCandidateRoot(bytes, candidate);
+    // Stream objects that aren't cross-reference streams, the usual case, cost only their dictionary.
+    if (candidate.kind === "stream" && !root) continue;
+    if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) {
       inspectionRecovery.limited = true;
       break;
     }
-    const trailer = trailers[i];
-    const root = trailer.root ?? inspectionTrailerRoot(parser.data, trailer.offset);
     if (!root) continue;
-    if (!checks.has(root.objectNumber)) checks.set(root.objectNumber, inspectionRecoveredRootCheck(parser, byNumber, compressedEntries, root.objectNumber));
+    if (!checks.has(root.objectNumber)) checks.set(root.objectNumber, inspectionRecoveredRootCheck(dicts, root.objectNumber));
     const check = checks.get(root.objectNumber);
     if (check.reason) {
       if (inspectionRecovery.rejected) inspectionRecovery.rejected.count++;
-      else inspectionRecovery.rejected = { count: 1, offset: trailer.offset, kind: trailer.kind, root: root.objectNumber + " " + root.generation, reason: check.reason };
+      else inspectionRecovery.rejected = { count: 1, offset: candidate.offset, kind: candidate.kind, root: root.objectNumber + " " + root.generation, reason: check.reason };
       continue;
     }
     inspectionRecovery.source = "trailer";
-    inspectionRecovery.trailer = { offset: trailer.offset, kind: trailer.kind };
+    inspectionRecovery.trailer = { offset: candidate.offset, kind: candidate.kind };
     return PdfRef.of(root.objectNumber, check.generation);
   }
   const warnings = parser.warnings.length;
