@@ -15,7 +15,7 @@ These files are kept byte for byte as published. `.gitattributes` stops Git chan
 
 ## Checks
 
-`pnpm run check:native-notices` fails if the installed WASM hash differs from the manifest, if any notice file's hash has changed, or if `THIRD-PARTY-NOTICES.txt` is missing part of the native bundle. Every production build runs it with `--dist`, which also checks the copies in `dist/`, and the CI `deploy` job runs it before publishing.
+`pnpm run check:native-notices` fails if the installed WASM hash differs from the manifest, if any notice file's hash has changed, or if `THIRD-PARTY-NOTICES.txt` is missing part of the native bundle. Every production build runs it with `--dist`, which also checks the copies in `dist/`, and the CI `deploy` job runs it with `--dist` on the downloaded build before publishing.
 
 ## Upgrading EmbedPDF
 

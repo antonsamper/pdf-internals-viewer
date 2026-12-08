@@ -12,6 +12,6 @@ Security fixes target the `main` branch and its production deployment. Older sna
 
 ## Data and credentials
 
-PDF inspection and preview run locally in the browser. The application does not upload or store documents. Production deploys run only from GitHub Actions after all checks pass on `main`. Cloudflare credentials are repository Actions secrets and are never exposed to pull request runs.
+PDF inspection and preview run locally in the browser. The application does not upload or store documents. Production deploys run only from GitHub Actions after all checks pass on `main`. The deploy job runs in a GitHub environment that allows only `main`, and passes the Cloudflare credentials only to its publish step. Pull request runs never receive them.
 
 CI scans the full Git history with Gitleaks and redacts secret values in its output. A clean scan does not rule out custom or encoded credentials. If a credential leaks, revoke and rotate it immediately, review the provider's logs for misuse, and decide whether history or log cleanup is needed.
