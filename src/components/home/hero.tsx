@@ -71,7 +71,7 @@ const Callout = ({ className, detail, label }: { className: string; detail: stri
       )}
       aria-hidden="true"
     >
-      <span className="home-pulse-2 relative size-2 rounded-full bg-primary" />
+      <span className="home-pulse-2 relative size-2 rounded-full bg-primary [--home-pulses:2]" />
       <span className="text-ring">{label}</span>
       <span className="text-muted-foreground">{detail}</span>
     </div>
@@ -108,7 +108,7 @@ const XRayPage = () => {
             </p>
           );
         })}
-        <div className="absolute inset-0 home-xray bg-background [clip-path:inset(21%_0_66%_0)]" aria-hidden="true">
+        <div className="absolute inset-0 home-xray bg-background [clip-path:inset(21%_0_57%_0)]" aria-hidden="true">
           <div
             className={cn(
               'absolute inset-0',
@@ -123,7 +123,7 @@ const XRayPage = () => {
           </p>
         </div>
         {/* A full-height track, so the line moves with `translate` instead of `top`. */}
-        <div className="pointer-events-none absolute inset-0 translate-y-[34%] home-scanline">
+        <div className="pointer-events-none absolute inset-0 translate-y-[35.25%] home-scanline">
           <div className="h-px bg-primary shadow-[0_0_18px_2px_color-mix(in_srgb,var(--primary)_70%,transparent)]" />
         </div>
       </div>

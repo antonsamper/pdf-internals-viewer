@@ -1,7 +1,16 @@
 /* Motion for the home page, all in CSS so the prerendered page moves before the app loads.
    Each utility animates only when the visitor allows motion; otherwise the element keeps its
    resting state. Scroll reveals need scroll-driven animations and stay visible without them.
-   An element sets `--home-delay` to start later. */
+   An element sets `--home-delay` to start later.
+
+   WCAG 2.2.2: the caret and the hero dots stop within five seconds. The other loops run until the
+   visitor presses the pause button, which `public/theme.js` handles by setting
+   `data-home-motion="paused"` on the root, so it works before the app hydrates. Paused loops freeze
+   where they are, and the caret and pulse rings stop. Without JavaScript nothing could pause the
+   loops, so they don't run. */
+:root[data-home-motion='paused'] {
+  --home-play: paused;
+}
 @keyframes home-rise {
   from {
     opacity: 0;
@@ -110,28 +119,51 @@
     animation: home-fade 1.2s ease var(--home-delay, 0s) both;
   }
 }
+/* The x-ray band and its scan line start 2.29s in, where the band's top is at 21% and the line at
+   35.25%: their resting position. A pause stored from an earlier visit freezes them there. */
 @utility home-xray {
   @media (prefers-reduced-motion: no-preference) {
-    animation: home-scan 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+    animation: home-scan 5.5s cubic-bezier(0.45, 0, 0.55, 1) -2.29s infinite alternate;
+    animation-play-state: var(--home-play, running);
+
+    @media (scripting: none) {
+      animation: none;
+    }
   }
 }
 @utility home-scanline {
   @media (prefers-reduced-motion: no-preference) {
-    animation: home-travel 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+    animation: home-travel 5.5s cubic-bezier(0.45, 0, 0.55, 1) -2.29s infinite alternate;
+    animation-play-state: var(--home-play, running);
+
+    @media (scripting: none) {
+      animation: none;
+    }
   }
 }
 @utility home-marquee {
   @media (prefers-reduced-motion: no-preference) {
     animation: home-marquee 60s linear infinite;
+    animation-play-state: var(--home-play, running);
+
+    @media (scripting: none) {
+      animation: none;
+    }
   }
 }
 @utility home-marquee-reverse {
   @media (prefers-reduced-motion: no-preference) {
     animation: home-marquee 75s linear infinite reverse;
+    animation-play-state: var(--home-play, running);
+
+    @media (scripting: none) {
+      animation: none;
+    }
   }
 }
 /* The value is the element's size in spacing steps, as in `size-8`. The element must be positioned.
-   The ring ignores the pointer, so it doesn't widen what a click can hit. */
+   The ring ignores the pointer, so it doesn't widen what a click can hit. It pulses until paused, or
+   `--home-pulses` times; it rests hidden, so nothing is left behind when it stops. */
 @utility home-pulse-* {
   @media (prefers-reduced-motion: no-preference) {
     isolation: isolate;
@@ -145,14 +177,28 @@
       z-index: -1;
       border-radius: inherit;
       background: var(--primary);
+      opacity: 0;
       pointer-events: none;
-      animation: home-pulse 2.4s ease-out infinite;
+      animation: home-pulse 2.4s ease-out var(--home-pulses, infinite);
+
+      @media (scripting: none) {
+        animation-iteration-count: var(--home-pulses, 0);
+      }
+    }
+
+    :root[data-home-motion='paused'] &::after {
+      animation: none;
     }
   }
 }
+/* Four blinks, then the caret stays on. */
 @utility home-caret {
   @media (prefers-reduced-motion: no-preference) {
-    animation: home-caret 1s steps(1) infinite;
+    animation: home-caret 1s steps(1) 4;
+
+    :root[data-home-motion='paused'] & {
+      animation: none;
+    }
   }
 }
 @utility home-stick {

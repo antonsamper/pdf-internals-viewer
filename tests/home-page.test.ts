@@ -98,3 +98,27 @@ describe('home page examples', () => {
     }
   });
 });
+
+describe('home page motion', () => {
+  const css = readFileSync('src/styles/home-motion.css', 'utf8');
+
+  it('lets the visitor pause every utility that loops', () => {
+    const loops = css.split('@utility ').filter((utility) => {
+      return utility.includes(' infinite');
+    });
+
+    expect(loops.length).toBeGreaterThan(0);
+    for (const utility of loops) {
+      expect(utility.includes('var(--home-play, running)') || utility.includes(":root[data-home-motion='paused'] &")).toBe(true);
+    }
+  });
+
+  it('renders the pause button outside the hidden ticker rows', () => {
+    const markup = renderToStaticMarkup(createElement(ByteTicker));
+    const hidden = markup.slice(markup.indexOf('aria-hidden="true"'));
+
+    expect(markup).toMatch(/<button[^>]*aria-label="Pause animations"[^>]*>/);
+    expect(markup).toMatch(/<button[^>]*aria-pressed="false"[^>]*data-home-motion-control=""/);
+    expect(hidden.slice(0, hidden.indexOf('</div></div>'))).not.toContain('<button');
+  });
+});
