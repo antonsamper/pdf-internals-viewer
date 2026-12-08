@@ -6,16 +6,18 @@ import {
   InspectionScanner,
   InspectionXRefParser,
   inspectionClearObjectLocations,
+  inspectionRecoveryReport,
   inspectionResetDecodedCache,
   inspectionXRefConflictList,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
-import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, StreamResult, XRefConflicts } from './types';
+import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
+import { recoveredCatalogReport } from './recovered-catalog.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
 
@@ -32,6 +34,7 @@ interface OpenedDocument {
   locked: boolean;
   pages: string[];
   parsed: ParsedDocument;
+  recoveredCatalog?: RecoveredCatalog;
   records: Map<string, PdfObjectRecord>;
   startXref: number | undefined;
   warnings: string[];
@@ -149,6 +152,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     objects: [...opened.records.values()],
     pages: opened.pages,
     recovered: parsed.recoveredViaBruteForce,
+    ...(opened.recoveredCatalog ? { recoveredCatalog: opened.recoveredCatalog } : {}),
     size: bytes.length,
     startXref: opened.startXref,
     trailer,
@@ -236,7 +240,11 @@ export class PdfInspector {
     // A recovered file's object index comes from a scan, not from the cross-reference sections the conflicts were read from.
     const conflicts = xrefConflictReport(parsed.recoveredViaBruteForce ? [] : inspectionXRefConflictList());
 
-    warnings.push(...conflicts.warnings);
+    // The recovery record is module state shared by every document this worker opens, so it is read only for a recovered one.
+    const root = parsed.trailer.getRef('Root');
+    const recovered = recoveredCatalogReport(parsed.recoveredViaBruteForce ? inspectionRecoveryReport() : null, root && refId(root));
+
+    warnings.push(...conflicts.warnings, ...recovered.warnings);
     const entries = inspectableEntries(parsed);
     // Object graphs and display records belong to this opening operation only.
     // After delivery the worker needs just streams for subsequent byte requests.
@@ -267,6 +275,7 @@ export class PdfInspector {
       pages: pageIds(parsed, locked, warnings),
       parsed,
       records,
+      recoveredCatalog: recovered.summary,
       startXref,
       warnings,
       xrefConflicts: conflicts.summary,

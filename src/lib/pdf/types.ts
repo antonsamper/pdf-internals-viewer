@@ -72,6 +72,21 @@ export interface PdfDocumentInfo {
   startXref?: number;
   /** Object numbers whose in-use xref table entry and `/XRefStm` entry disagree in one section. The table entry is used. */
   xrefConflicts?: XRefConflicts;
+  /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
+  recoveredCatalog?: RecoveredCatalog;
+}
+export interface RecoveredCatalog {
+  /**
+   * `trailer`: the `/Root` of a readable trailer. `scan`: the first catalogue the scan found, as no trailer names a usable one.
+   * `pages`: the first page tree the scan found, as the file has no catalogue either.
+   */
+  source: 'trailer' | 'scan' | 'pages';
+  /** The trailer whose `/Root` was used. `stream` is a cross-reference stream dictionary. */
+  trailer?: { offset: number; kind: 'trailer' | 'stream' };
+  /** Set when the file has more trailers than recovery checks, so the earliest ones were not read. */
+  limited?: true;
+  /** Readable trailers after the one used, or all of them, whose `/Root` names no usable catalogue. The last one in the file is described. */
+  rejected?: { count: number; offset: number; kind: 'trailer' | 'stream'; root: string; reason: 'missing' | 'not-catalog' };
 }
 export interface XRefConflicts {
   /** Ids of the objects used, up to the warning limit. */

@@ -215,7 +215,8 @@ export const FeaturesPage = function FeaturesPage() {
         <dd>
           Actions from the catalogue, document-level scripts, pages, annotations, form fields and the outline, with what triggers each one,
           such as When the document opens. Scripts, launch actions and form submissions are flagged. A note says when the xref table and its{' '}
-          <code>/XRefStm</code> stream give the same object number different objects, so a reader may run other actions.
+          <code>/XRefStm</code> stream give the same object number different objects, so a reader may run other actions. Others say when the
+          file has more than one catalogue and which one Actions reads, and when a rebuilt file's last trailer names no usable catalogue.
         </dd>
         <dt>Go-to targets</dt>
         <dd>Go-to actions show the page they lead to, including named destinations, with a link to the page object.</dd>

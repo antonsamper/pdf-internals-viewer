@@ -220,6 +220,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         table offset, and Issues lists each conflict. A reader that uses the other entry may run different actions, and the object it would
         use is not listed.
       </p>
+      <p>
+        A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the
+        others, which it does not read. In a file whose cross-references were rebuilt, a reader that picks another catalogue may run
+        different actions, so inspect the others too.
+      </p>
       <h2>Read what you found</h2>
       <p>
         <code>/OpenAction</code> identifies an action or destination used when opening a document; it is not always a script.{' '}
