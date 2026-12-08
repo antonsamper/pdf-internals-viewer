@@ -69,7 +69,7 @@
     applyMotion();
   });
   window.addEventListener('storage', (event) => {
-    if (event.key !== motionKey && event.key !== null) return;
+    if (event.storageArea !== localStorage || (event.key !== motionKey && event.key !== null)) return;
     paused = event.newValue === 'paused';
     applyMotion();
   });

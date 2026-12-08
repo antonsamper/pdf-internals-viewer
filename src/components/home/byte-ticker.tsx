@@ -46,31 +46,23 @@ const motionPausedOnServer = () => {
 /**
  * Pauses the home page's looping animations. `public/theme.js` handles the click, so the button works before the app hydrates,
  * and sets `data-home-motion` on the root; this reads it back. The script may already have set `aria-pressed` before hydration.
+ * The icon and fill follow the root attribute, which the script sets before the button is parsed.
  */
 const PauseMotionButton = () => {
   const paused = useSyncExternalStore(subscribeToMotion, motionPaused, motionPausedOnServer);
 
   return (
     <Button
-      className={cn(
-        'size-11',
-        'bg-background text-foreground',
-        'rounded-full',
-        'aria-pressed:bg-muted',
-        // Without JavaScript the loops don't run, so there is nothing to pause.
-        '[@media(scripting:none)]:hidden',
-        'dark:bg-background dark:aria-pressed:bg-muted'
-      )}
+      className={cn('size-11', 'bg-background text-foreground', 'rounded-full', 'home-paused:bg-muted', 'dark:bg-background')}
       variant="outline"
       size="icon-lg"
       aria-label="Pause animations"
       aria-pressed={paused}
-      title="Pause animations"
       data-home-motion-control=""
       suppressHydrationWarning
     >
-      <Pause className="group-aria-pressed/button:hidden" aria-hidden="true" />
-      <Play className="hidden group-aria-pressed/button:block" aria-hidden="true" />
+      <Pause className="home-paused:hidden" aria-hidden="true" />
+      <Play className="hidden home-paused:block" aria-hidden="true" />
     </Button>
   );
 };
@@ -82,13 +74,14 @@ export const ByteTicker = () => {
         <TickerRow className="text-heading tracking-[0.14em] text-muted-foreground/70" motion="home-marquee" text={HEADER_BYTES} />
         <TickerRow className="mt-2 text-small tracking-[0.06em] text-brand-purple/80" motion="home-marquee-reverse" text={HEADER_TEXT} />
       </div>
-      {/* The ticker fades out under the button. */}
+      {/* The ticker fades out under the button. With reduced motion or without JavaScript nothing loops, so there's nothing to pause. */}
       <div
         className={cn(
           'absolute inset-y-0 right-0 flex items-center',
           'pr-6 pl-16',
           'bg-linear-to-r from-transparent to-background to-40%',
-          'max-w600:pr-4 max-w600:pl-10'
+          'max-w600:pr-4 max-w600:pl-10',
+          'motion-reduce:hidden [@media(scripting:none)]:hidden'
         )}
       >
         <PauseMotionButton />

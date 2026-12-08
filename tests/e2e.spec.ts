@@ -195,15 +195,8 @@ test('animates the home page only while motion is allowed', async ({ page }) => 
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
   expect(await runningHomeAnimations(page)).toBe(0);
-  // Pressing pause and unpausing again doesn't bring any motion back.
-  const pause = page.getByRole('button', { name: 'Pause animations' });
-
-  await pause.click();
-  await expect(pause).toHaveAttribute('aria-pressed', 'true');
-  expect(await runningHomeAnimations(page)).toBe(0);
-  await pause.click();
-  await expect(pause).toHaveAttribute('aria-pressed', 'false');
-  expect(await runningHomeAnimations(page)).toBe(0);
+  // Nothing moves, so there is nothing to pause.
+  await expect(page.getByRole('button', { name: 'Pause animations' })).toBeHidden();
 });
 
 test('stops each home page loop within five seconds or pauses it from the page', async ({ page }) => {
@@ -3564,6 +3557,48 @@ test('appearance synchronises across tabs and falls back to system for invalid s
 
   await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
   await expect(page.locator('html')).not.toHaveClass('dark');
+  await other.close();
+});
+
+test('pauses the home page animations with browser storage blocked', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+  });
+
+  await page.reload();
+  const pause = page.getByRole('button', { name: 'Pause animations' });
+
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
+  await expect
+    .poll(() => {
+      return homeLoops(page);
+    })
+    .toContain('home-marquee');
+});
+
+test('synchronises the home page pause across tabs', async ({ page, context }) => {
+  const other = await context.newPage();
+
+  await other.goto('/');
+  await other.getByRole('button', { name: 'Pause animations' }).click();
+  const pause = page.getByRole('button', { name: 'Pause animations' });
+
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+
+  await other.evaluate(() => {
+    return localStorage.removeItem('pdf-internals-home-motion');
+  });
+
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
   await other.close();
 });
 
