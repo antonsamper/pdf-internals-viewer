@@ -81,6 +81,28 @@ PdfStream.prototype.getDecodedData = function() {
   inspectionDecodedBytes += decoded.length;
   return decoded;
 };
+/** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
+const inspectionXRefConflicts = [];
+function inspectionSameXRefEntry(a, b) {
+  if (a.type !== b.type) return false;
+  if (a.type === 'compressed') return a.streamObjNum === b.streamObjNum && a.indexInStream === b.indexInStream;
+  return a.offset === b.offset && a.generation === b.generation;
+}
+/** Adds a section's stream entry unless a newer section set the number or the section's table has it in use. */
+function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry) {
+  if (combined.has(objNum)) return;
+  const tableEntry = tableEntries.get(objNum);
+  if (tableEntry && tableEntry.type !== 'free') {
+    // The table loop that follows adds the table entry.
+    if (entry.type !== 'free' && !inspectionSameXRefEntry(tableEntry, entry)) inspectionXRefConflicts.push({ objectNumber: objNum, table: tableEntry, stream: entry });
+    return;
+  }
+  combined.set(objNum, entry);
+}
+/** The conflicts found by the latest parse of the cross-reference chain. */
+function inspectionXRefConflictList() {
+  return inspectionXRefConflicts.slice();
+}
 const inspectionObjectStreamCache = new WeakMap();
 /** Parse a verified xref target using the engine, capturing original endobj. */
 function inspectionReadIndirect(bytes, offset, lengthResolver) {
@@ -106,7 +128,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache };
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionXRefConflictList };
 `;
 const fromEngine = createRequire(sourceFile);
 const lruEntry = fromEngine.resolve('lru-cache');
@@ -178,6 +200,22 @@ for (const [shape, replacement] of [
   browserSource = browserSource.replace(shape, replacement);
 }
 
+// In a hybrid-reference section, an in-use xref table entry wins over the /XRefStm entry for the same number, as in PDFium
+// and pdf.js. The engine let the stream win, so a file could show the inspector one catalogue and readers another.
+// The stream still supplies numbers the table omits or marks free, the normal hybrid layout, and a newer section still
+// overrides an older one. Two in-use entries that disagree are recorded so the viewer can warn about them.
+for (const [shape, replacement] of [
+  ['\t\tconst combinedXRef = /* @__PURE__ */ new Map();', '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;'],
+  [
+    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
+    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry);',
+  ],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref chain shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
 // Relocating the bundle must preserve every dependency's engine-local resolution.
 // The complete upstream source is hash-pinned above; only static bare imports move.
 const relocated = browserSource.replace(/^(import .+? from )"([^".][^"]*)";/gm, (_, prefix, specifier) => {
@@ -196,6 +234,8 @@ export class InspectionScanner { constructor(bytes:Uint8Array); position:number 
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
+export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry }
+export function inspectionXRefConflictList():XRefConflict[];
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};

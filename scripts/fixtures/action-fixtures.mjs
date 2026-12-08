@@ -41,3 +41,123 @@ export const actionsPdf = () => { return classicPdf([
     [20, '<< /Limits [(init) (init)] /Names [(init) 21 0 R] >>'],
     [21, '<< /Type /Action /S /JavaScript /JS (var sample = "Document-level sample text. Not run.";) >>'],
 ]); };
+
+const PLAIN_CATALOG = '<< /Type /Catalog /Pages 2 0 R >>';
+const SCRIPTED_CATALOG = '<< /Type /Catalog /Pages 6 0 R /OpenAction 8 0 R >>';
+const pad = offset => { return String(offset).padStart(10, '0'); };
+
+/** One cross-reference stream row with /W [1 4 2]. */
+const xrefRow = ([type, field, generation]) => {
+    const row = Buffer.alloc(7);
+
+    row[0] = type;
+    row.writeUInt32BE(field, 1);
+    row.writeUInt16BE(generation, 5);
+
+    return row;
+};
+
+/** Appends indirect objects and cross-reference sections to one growing file. */
+const fileWriter = () => {
+    const writer = {
+        add: (id, body) => {
+            const offset = writer.bytes.length;
+
+            writer.append(Buffer.concat([ascii(`${id} 0 obj\n`), typeof body === 'string' ? ascii(body) : body, ascii('\nendobj\n')]));
+
+            return offset;
+        },
+        append: (data) => {
+            writer.bytes = Buffer.concat([writer.bytes, typeof data === 'string' ? ascii(data) : data]);
+        },
+        bytes: ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n'),
+    };
+
+    return writer;
+};
+
+/** A one-entry table subsection. `kind` is `free`, `omit` or a key of `targets`. */
+const tableSubsection = (id, kind, targets) => {
+    if (kind === 'omit') {
+        return '';
+    }
+
+    return `${id} 1\n${kind === 'free' ? '0000000000 00000 f ' : `${pad(targets[kind])} 00000 n `}\n`;
+};
+
+/** A cross-reference stream row for object 1. `compressed` is the plain catalogue packed in object stream 4. */
+const catalogRow = (kind, targets) => {
+    if (kind === 'compressed') {
+        return [2, 4, 0];
+    }
+
+    return kind === 'free' ? [0, 0, 0] : [1, targets[kind], 0];
+};
+
+const addXrefStream = (writer, id, rows, index) => {
+    const data = Buffer.concat(rows.map(xrefRow));
+    const dictionary = `<< /Type /XRef /Size 11 /Index [${index}] /W [1 4 2] /Length ${data.length} >>\nstream\n`;
+
+    return writer.add(id, Buffer.concat([ascii(dictionary), data, ascii('\nendstream')]));
+};
+
+/** The first section: a table that lists objects one per subsection, and an /XRefStm stream for objects 0 to 9. */
+const baseSection = (writer, offsets, catalogs, entries) => {
+    const xrefStm = writer.bytes.length;
+    const rows = Array.from({ length: 10 }, (_, id) => {
+        if (id === 0) {
+            return [0, 0, 65535];
+        }
+
+        return id === 1 ? catalogRow(entries.stream, catalogs) : [1, offsets.get(id) ?? xrefStm, 0];
+    });
+
+    addXrefStream(writer, 9, rows, '0 10');
+    const xref = writer.bytes.length;
+    const listed = [2, 3, 6, 7, 8, 9].map((id) => {
+        return tableSubsection(id, 'object', { object: offsets.get(id) ?? xrefStm });
+    });
+
+    writer.append(`xref\n0 1\n0000000000 65535 f \n${tableSubsection(1, entries.table, catalogs)}${listed.join('')}`);
+    writer.append(`trailer\n<< /Size 11 /Root 1 0 R /XRefStm ${xrefStm} >>\nstartxref\n${xref}\n%%EOF\n`);
+
+    return xref;
+};
+
+/** A newer section that points object 1 at new copies of the catalogues, with an /XRefStm stream when `update.stream` is set. */
+const updateSection = (writer, previous, update) => {
+    const copies = { plain: writer.add(1, PLAIN_CATALOG), scripted: writer.add(1, SCRIPTED_CATALOG) };
+    const xrefStm = update.stream ? addXrefStream(writer, 10, [catalogRow(update.stream, copies)], '1 1') : undefined;
+    const xref = writer.bytes.length;
+    const stmEntry = xrefStm === undefined ? '' : tableSubsection(10, 'stream', { stream: xrefStm });
+    const hybrid = xrefStm === undefined ? '' : ` /XRefStm ${xrefStm}`;
+
+    writer.append(`xref\n${tableSubsection(1, update.table, copies)}${stmEntry}`);
+    writer.append(`trailer\n<< /Size 11 /Root 1 0 R /Prev ${previous}${hybrid} >>\nstartxref\n${xref}\n%%EOF\n`);
+
+    return copies;
+};
+
+/**
+ * A hybrid-reference file whose xref table and /XRefStm stream can give object 1, the catalogue, different objects.
+ * The plain catalogue leads to a 612 by 792 page (3 0 obj). The scripted one leads to a 300 by 300 page (7 0 obj) and has a
+ * JavaScript /OpenAction (8 0 obj). `table` and `stream` choose object 1's entry in each: `plain`, `scripted`, `free`, `omit`,
+ * or for the stream `compressed`, the plain catalogue packed in object stream 4. `update` adds a newer section, with its own
+ * table entry and, when `update.stream` is set, its own /XRefStm, that points object 1 at a new copy of either catalogue.
+ */
+export const hybridConflictPdf = ({ table = 'scripted', stream: streamKind = 'plain', update } = {}) => {
+    const writer = fileWriter();
+    const offsets = new Map([
+        [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
+        [3, writer.add(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>')],
+        [4, writer.add(4, stream(`1 0 ${PLAIN_CATALOG}\n`, '/Type /ObjStm /N 1 /First 4', true))],
+        [6, writer.add(6, '<< /Type /Pages /Kids [7 0 R] /Count 1 >>')],
+        [7, writer.add(7, '<< /Type /Page /Parent 6 0 R /MediaBox [0 0 300 300] >>')],
+        [8, writer.add(8, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>')],
+    ]);
+    const catalogs = { plain: writer.add(1, PLAIN_CATALOG), scripted: writer.add(1, SCRIPTED_CATALOG) };
+    const xref = baseSection(writer, offsets, catalogs, { stream: streamKind, table });
+    const copies = update ? updateSection(writer, xref, update) : undefined;
+
+    return { bytes: new Uint8Array(writer.bytes), catalogs, copies };
+};

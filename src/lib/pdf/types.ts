@@ -70,6 +70,14 @@ export interface PdfDocumentInfo {
   warnings: string[];
   xrefFormat: 'table' | 'stream' | 'hybrid' | 'unknown';
   startXref?: number;
+  /** Object numbers whose in-use xref table entry and `/XRefStm` entry disagree in one section. The table entry is used. */
+  xrefConflicts?: XRefConflicts;
+}
+export interface XRefConflicts {
+  /** Ids of the objects used, from the table entries, up to the warning limit. */
+  ids: string[];
+  /** All conflicts, listed or not. */
+  count: number;
 }
 export interface StreamResult {
   objectId: string;

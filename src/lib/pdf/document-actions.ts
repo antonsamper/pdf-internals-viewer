@@ -1,4 +1,4 @@
-import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from './types';
+import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
 import { property } from './navigation';
 
@@ -1332,6 +1332,31 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
   }
 };
 
+/** Object numbers as a short list, such as "1, 5 and 3 more". */
+const numberList = (ids: string[], count: number) => {
+  const shown = ids.slice(0, 5).map((id) => {
+    return id.split(' ')[0];
+  });
+  const more = count - shown.length;
+
+  if (more) {
+    return `${shown.join(', ')} and ${more.toLocaleString('en-US')} more`;
+  }
+
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0];
+};
+
+/** Names the objects whose stream version readers may use instead, since any of them could hold an action. */
+const conflictNote = ({ count, ids }: XRefConflicts) => {
+  const numbers = numberList(ids, count);
+  const subject = count === 1 ? `object number ${numbers}` : `object numbers ${numbers}`;
+
+  return (
+    `The xref table and the /XRefStm cross-reference stream give different objects for ${subject}. ` +
+    'Actions are read from the objects in the table, which PDFium also uses. A reader that uses the stream may run different actions.'
+  );
+};
+
 /** 1-based page numbers by page id. */
 const pageNumbers = (pages: string[]) => {
   return new Map(
@@ -1354,6 +1379,11 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     total: 0,
     unread: [],
   };
+
+  // Added before the walk, so notes from the walk can't push it past the note limit.
+  if (document.xrefConflicts) {
+    addNote(walk, conflictNote(document.xrefConflicts));
+  }
 
   try {
     walkSources(walk, document);
