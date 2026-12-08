@@ -156,20 +156,150 @@ test('opens the invoice from the home page and its closing button opens the file
   await expect(page).toHaveURL(/\?sample=find-text-source$/);
 });
 
-test('animates the home page only while motion is allowed', async ({ page }) => {
-  const running = () => {
-    return page.evaluate(() => {
-      return document.getAnimations().filter((animation) => {
-        return animation instanceof CSSAnimation && animation.animationName.startsWith('home-') && animation.playState === 'running';
-      }).length;
-    });
-  };
+/** The names of the home page's time-based animations that are running and last longer than five seconds. */
+const homeLoops = (page: Page) => {
+  return page.evaluate(() => {
+    return document
+      .getAnimations()
+      .filter((animation) => {
+        return (
+          animation instanceof CSSAnimation &&
+          animation.animationName.startsWith('home-') &&
+          animation.timeline instanceof DocumentTimeline &&
+          animation.playState === 'running' &&
+          Number(animation.effect?.getComputedTiming().endTime) > 5000
+        );
+      })
+      .map((animation) => {
+        return (animation as CSSAnimation).animationName;
+      })
+      .toSorted();
+  });
+};
 
-  await expect.poll(running).toBeGreaterThan(0);
+const runningHomeAnimations = (page: Page) => {
+  return page.evaluate(() => {
+    return document.getAnimations().filter((animation) => {
+      return animation instanceof CSSAnimation && animation.animationName.startsWith('home-') && animation.playState === 'running';
+    }).length;
+  });
+};
+
+test('animates the home page only while motion is allowed', async ({ page }) => {
+  await expect
+    .poll(() => {
+      return runningHomeAnimations(page);
+    })
+    .toBeGreaterThan(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
-  expect(await running()).toBe(0);
+  expect(await runningHomeAnimations(page)).toBe(0);
+  // Nothing moves, so there is nothing to pause.
+  await expect(page.getByRole('button', { name: 'Pause animations' })).toBeHidden();
+});
+
+test('stops each home page loop within five seconds or pauses it from the page', async ({ page }) => {
+  const home = page.locator('[data-welcome]');
+  const pause = home.getByRole('button', { name: 'Pause animations' });
+  const caret = home.getByRole('heading', { level: 1 }).locator('[aria-hidden="true"]');
+
+  // Everything else on a clock, such as the hero dots, ends within five seconds of loading.
+  await expect
+    .poll(() => {
+      return homeLoops(page);
+    })
+    .toEqual(['home-caret', 'home-marquee', 'home-marquee', 'home-pulse', 'home-pulse', 'home-pulse', 'home-scan', 'home-travel']);
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
+  const box = await pause.boundingBox();
+
+  expect(box!.width).toBeGreaterThanOrEqual(44);
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+  await pause.focus();
+  await page.keyboard.press('Enter');
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+  // A paused caret hides rather than freezing on or off.
+  await expect(caret).toHaveCSS('opacity', '0');
+
+  // The choice is kept on this device, applied before the page first paints.
+  await page.reload();
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+
+  // It holds when the home page is rendered again after in-app navigation.
+  const featuresLink = home.getByRole('link', { exact: true, name: 'every feature' });
+
+  await featuresLink.scrollIntoViewIfNeeded();
+  await featuresLink.click();
+  await expect(page).toHaveURL(/\/features$/);
+  await page.goBack();
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
+  await expect
+    .poll(() => {
+      return homeLoops(page);
+    })
+    .toContain('home-marquee');
+});
+
+test('hides the home page caret once it has blinked twenty times', async ({ page }) => {
+  const caret = page.getByRole('heading', { level: 1 }).locator('[aria-hidden="true"]');
+
+  await expect(caret).toHaveCSS('opacity', '1');
+  const iterations = await caret.evaluate((element) => {
+    const [blink] = element.getAnimations();
+    const { iterations: count } = blink!.effect!.getComputedTiming();
+
+    blink!.finish();
+
+    return count;
+  });
+
+  expect(iterations).toBe(20);
+  await expect(caret).toHaveCSS('opacity', '0');
+});
+
+test('pauses the home page animations before the app loads', async ({ page }) => {
+  test.skip(
+    !process.env.PLAYWRIGHT_CLOUDFLARE && !process.env.PLAYWRIGHT_PREVIEW && !process.env.PLAYWRIGHT_BASE_URL,
+    'Only the production build prerenders the home page'
+  );
+
+  // Hold the app's scripts back so the page stays prerendered, and only `theme.js` can handle the press.
+  const scripts = Promise.withResolvers<void>();
+
+  await page.route(/\/assets\/.*\.js$/, async (route) => {
+    await scripts.promise;
+    await route.continue();
+  });
+
+  await page.goto('/', { waitUntil: 'commit' });
+  const pause = page.getByRole('button', { name: 'Pause animations' });
+
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+
+  // The app hydrates with the pause in place.
+  scripts.resolve();
+  await expect
+    .poll(() => {
+      return page.locator('#root').evaluate((root) => {
+        return Object.keys(root).some((key) => {
+          return key.startsWith('__reactContainer');
+        });
+      });
+    })
+    .toBe(true);
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('fits the home page on a phone in light and dark mode', async ({ page }) => {
@@ -2827,6 +2957,9 @@ test('prerenders home and About for readers without JavaScript', async ({ browse
   await reader.goto('/');
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('See the PDF behind the page');
   await expect(reader.getByRole('contentinfo')).toHaveCount(0);
+  // Nothing could pause the home page's loops, so they don't run and the pause button is hidden.
+  await expect(reader.getByRole('button', { name: 'Pause animations' })).toBeHidden();
+  expect(await homeLoops(reader)).toEqual([]);
   await reader.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { exact: true, name: 'About' }).click();
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
   await expect(reader.locator('main')).toContainText('Bookmarks and notes are saved in this browser');
@@ -3473,6 +3606,48 @@ test('appearance synchronises across tabs and falls back to system for invalid s
 
   await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
   await expect(page.locator('html')).not.toHaveClass('dark');
+  await other.close();
+});
+
+test('pauses the home page animations with browser storage blocked', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+  });
+
+  await page.reload();
+  const pause = page.getByRole('button', { name: 'Pause animations' });
+
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
+  await expect
+    .poll(() => {
+      return homeLoops(page);
+    })
+    .toContain('home-marquee');
+});
+
+test('synchronises the home page pause across tabs', async ({ page, context }) => {
+  const other = await context.newPage();
+
+  await other.goto('/');
+  await other.getByRole('button', { name: 'Pause animations' }).click();
+  const pause = page.getByRole('button', { name: 'Pause animations' });
+
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  expect(await homeLoops(page)).toEqual([]);
+
+  await other.evaluate(() => {
+    return localStorage.removeItem('pdf-internals-home-motion');
+  });
+
+  await expect(pause).toHaveAttribute('aria-pressed', 'false');
   await other.close();
 });
 

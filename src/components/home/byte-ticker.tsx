@@ -1,3 +1,7 @@
+import { Pause, Play } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
+
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 // The first 63 bytes of find-text-source.pdf, then its first three objects as text.
@@ -21,11 +25,67 @@ const TickerRow = ({ className, motion, text }: { className: string; motion: str
   );
 };
 
+const subscribeToMotion = (onChange: () => void) => {
+  const observer = new MutationObserver(onChange);
+
+  observer.observe(document.documentElement, { attributeFilter: ['data-home-motion'] });
+
+  return () => {
+    observer.disconnect();
+  };
+};
+
+const motionPaused = () => {
+  return document.documentElement.dataset.homeMotion === 'paused';
+};
+
+const motionPausedOnServer = () => {
+  return false;
+};
+
+/**
+ * Pauses the home page's looping animations. `public/theme.js` handles the click, so the button works before the app hydrates,
+ * and sets `data-home-motion` on the root; this reads it back. The script may already have set `aria-pressed` before hydration.
+ * The icon and fill follow the root attribute, which the script sets before the button is parsed.
+ */
+const PauseMotionButton = () => {
+  const paused = useSyncExternalStore(subscribeToMotion, motionPaused, motionPausedOnServer);
+
+  return (
+    <Button
+      className={cn('size-11', 'bg-background text-foreground', 'rounded-full', 'home-paused:bg-muted', 'dark:bg-background')}
+      variant="outline"
+      size="icon-lg"
+      aria-label="Pause animations"
+      aria-pressed={paused}
+      data-home-motion-control=""
+      suppressHydrationWarning
+    >
+      <Pause className="home-paused:hidden" aria-hidden="true" />
+      <Play className="hidden home-paused:block" aria-hidden="true" />
+    </Button>
+  );
+};
+
 export const ByteTicker = () => {
   return (
-    <div className="overflow-hidden border-b border-border bg-background py-6" aria-hidden="true">
-      <TickerRow className="text-heading tracking-[0.14em] text-muted-foreground/70" motion="home-marquee" text={HEADER_BYTES} />
-      <TickerRow className="mt-2 text-small tracking-[0.06em] text-brand-purple/80" motion="home-marquee-reverse" text={HEADER_TEXT} />
+    <div className="relative border-b border-border bg-background">
+      <div className="overflow-hidden py-6" aria-hidden="true">
+        <TickerRow className="text-heading tracking-[0.14em] text-muted-foreground/70" motion="home-marquee" text={HEADER_BYTES} />
+        <TickerRow className="mt-2 text-small tracking-[0.06em] text-brand-purple/80" motion="home-marquee-reverse" text={HEADER_TEXT} />
+      </div>
+      {/* The ticker fades out under the button. With reduced motion or without JavaScript nothing loops, so there's nothing to pause. */}
+      <div
+        className={cn(
+          'absolute inset-y-0 right-0 flex items-center',
+          'pr-6 pl-16',
+          'bg-linear-to-r from-transparent to-background to-40%',
+          'max-w600:pr-4 max-w600:pl-10',
+          'motion-reduce:hidden [@media(scripting:none)]:hidden'
+        )}
+      >
+        <PauseMotionButton />
+      </div>
     </div>
   );
 };

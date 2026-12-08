@@ -487,6 +487,7 @@ const Privacy = function Privacy() {
         Your light or dark appearance choice is saved in this browser for future visits. Before you choose, the app follows your device’s
         appearance setting. Use the sun/moon button in the header to change it.
       </p>
+      <p>If you pause the home page animations, that choice is saved in this browser too, so they stay paused on your next visit.</p>
       <p>
         Bookmarks, selected object or byte-range locations, labels, and notes are saved in local browser storage. The app calculates a
         SHA-256 hash (a fingerprint of the PDF’s contents) to match saved bookmarks to the same file when you reopen it, even if its
