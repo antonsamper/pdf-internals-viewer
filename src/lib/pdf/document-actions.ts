@@ -1,4 +1,4 @@
-import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from './types';
+import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
 import { property } from './navigation';
 
@@ -1332,6 +1332,58 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
   }
 };
 
+const NUMBER_LIST = new Intl.ListFormat('en-GB');
+
+/** Object numbers as a short list, such as "1, 5 and 3 more". */
+const numberList = (ids: string[], count: number) => {
+  const shown = ids.slice(0, 5).map((id) => {
+    return id.split(' ')[0];
+  });
+  const more = count - shown.length;
+
+  return NUMBER_LIST.format(more ? [...shown, `${more.toLocaleString('en-US')} more`] : shown);
+};
+
+/** Names the objects whose stream version readers may use instead, since any of them could hold an action. */
+/** Names for the main entries: an xref table, or a cross-reference stream that also carries /XRefStm. */
+const conflictSources = ({ count, streamSectionCount }: XRefConflicts) => {
+  if (!streamSectionCount) {
+    return { main: 'The xref table', other: 'the stream', short: 'table' };
+  }
+
+  if (streamSectionCount === count) {
+    return { main: 'The main cross-reference stream', other: 'the /XRefStm stream', short: 'main stream' };
+  }
+
+  return { main: 'The main cross-reference entries', other: 'the /XRefStm stream', short: 'main entries' };
+};
+
+const conflictSource = ({ count, streamCount }: XRefConflicts, { other, short }: ReturnType<typeof conflictSources>) => {
+  if (!streamCount) {
+    return `Actions are read from the objects in the ${short}, as PDFium does. A reader that uses ${other} may run different actions.`;
+  }
+
+  if (streamCount === count) {
+    return (
+      `No object can start at the ${short} offsets, so Actions are read from the objects in ${other}. ` +
+      'PDFium rebuilds the cross-references for such a file instead, and may run different actions.'
+    );
+  }
+
+  return (
+    `Actions are read from the ${short} where an object can start at its offset, as PDFium does, and from ${other} otherwise. ` +
+    'Issues names the source for each number. A reader that uses the other entry may run different actions.'
+  );
+};
+
+const conflictNote = (conflicts: XRefConflicts) => {
+  const numbers = numberList(conflicts.ids, conflicts.count);
+  const subject = conflicts.count === 1 ? `object number ${numbers}` : `object numbers ${numbers}`;
+  const sources = conflictSources(conflicts);
+
+  return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(conflicts, sources)}`;
+};
+
 /** 1-based page numbers by page id. */
 const pageNumbers = (pages: string[]) => {
   return new Map(
@@ -1354,6 +1406,11 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     total: 0,
     unread: [],
   };
+
+  // Added before the walk, so notes from the walk can't push it past the note limit.
+  if (document.xrefConflicts) {
+    addNote(walk, conflictNote(document.xrefConflicts));
+  }
 
   try {
     walkSources(walk, document);

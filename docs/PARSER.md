@@ -25,6 +25,7 @@ A dedicated worker parses the document and indexes every object, reference, reso
 - requires LibPDF 0.5.3 exactly and checks the SHA-256 of its bundle;
 - never modifies `node_modules` or the input PDF;
 - finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text. The engine's document parser records each uncompressed object's end, identity and raw stream bytes while it loads the object, so an object is parsed once. A record is kept only when the object parsed without a recovery warning, because a recovery parse can read into the next object. Any other object, and one the parser didn't load such as the encryption dictionary, is parsed again strictly for its range, and a parse error leaves it without one;
+- gives an in-use xref table entry precedence over the `/XRefStm` entry for the same object number in a hybrid-reference section, as PDFium does. The engine let the stream win. The stream still supplies numbers the table omits or marks free, the normal hybrid layout, and a table entry whose offset can't hold an object, while a newer section still overrides an older one. When both entries are in use and point at different objects, the adapter records the conflict and which entry it used; the inspector lists the first 100 as warnings, counts the rest in one more, and adds a note to the Actions report;
 - bounds Flate decoding and stubs out two optional cloud-signing imports the read-only adapter never uses;
 - builds parsed arrays and collects recovery warnings without spreading them into call arguments, so a list of hundreds of thousands of items, such as a long `/Contents` array, doesn't overflow the stack in a browser worker.
 
@@ -41,6 +42,8 @@ An object's properties keep at most 250,000 items of one array, and stop adding 
 - Opening indexes every object up front, with no progress reporting or lazy loading, so very large files can hit the time or object limits.
 - Values are the engine's interpretation: duplicate keys collapse and number and name spellings are normalised. The original bytes are kept separately wherever provenance is verified.
 - Only the latest version of each object is indexed. Older revisions stay in the bytes but cannot be browsed.
+- In a hybrid-reference file whose xref table and `/XRefStm` stream disagree, only one object is indexed: the table's, unless no object can start at its offset. Readers that use the other entry may see an object the inspector does not list.
+- PDFium ignores the `/XRefStm` stream of the oldest section, so in a file without incremental updates it rebuilds the cross-references when the table lacks an object, and may read a later copy of it. The inspector uses the stream entry and shows no note for that case.
 - Recovery of damaged files is an interpretation, not a repair, and recovered documents are marked as such.
 - Only Flate, ASCIIHex and ASCII85 decode for inspection. JPEG, JPEG2000, JBIG2, CCITT, LZW and RunLength streams show raw bytes, though the preview can still render them.
 - Encrypted files unlock automatically with an empty password, or with an opening or owner password, which is never stored. Source and raw views keep the encrypted bytes; properties and decoded streams use decrypted data.

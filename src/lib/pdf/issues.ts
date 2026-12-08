@@ -11,42 +11,96 @@ const isInspectionLimit = function isInspectionLimit(evidence: string): boolean 
   return evidence === WORKER_FAILED || INSPECTION_LIMIT.test(evidence);
 };
 
+interface DiagnosticRule {
+  matches: (evidence: string) => boolean;
+  severity: IssueSeverity;
+  title: string;
+  explanation: string;
+}
+
+const matching = (pattern: RegExp) => {
+  return (evidence: string) => {
+    return pattern.test(evidence);
+  };
+};
+
+/** Checked in order; the first match classifies the diagnostic. */
+const DIAGNOSTIC_RULES: DiagnosticRule[] = [
+  {
+    explanation: 'Properties are decrypted; source bytes and offsets still refer to the original encrypted file.',
+    matches: matching(/Encrypted document unlocked locally/),
+    severity: 'info',
+    title: 'Document unlocked locally',
+  },
+  {
+    explanation: 'This part could not be checked by the viewer. This does not establish a defect in the PDF.',
+    matches: isInspectionLimit,
+    severity: 'limitation',
+    title: 'Inspection limited',
+  },
+  {
+    explanation:
+      'The main cross-reference entries and the /XRefStm cross-reference stream point the same object number at different objects. The evidence says which one the inspector shows. A reader that uses the other may show different content or actions.',
+    matches: matching(
+      /^(?:Object \d+ \d+: the (?:xref table|main cross-reference stream) and the \/XRefStm|Cross-reference conflicts not listed:)/
+    ),
+    severity: 'warning',
+    title: 'Conflicting cross-reference entries',
+  },
+  {
+    explanation: 'The parser rebuilt the object index. Locations and relationships may be incomplete.',
+    matches: matching(/Recovered structure:/),
+    severity: 'warning',
+    title: 'Damaged cross-references recovered',
+  },
+  {
+    explanation: 'The object index points to an invalid location or a different object. Referenced content may be unavailable.',
+    matches: matching(/invalid cross-reference offset|different object identity/),
+    severity: 'error',
+    title: 'Invalid cross-reference target',
+  },
+  {
+    explanation:
+      'This object has more references without an available target than the warnings list one by one. The evidence gives how many more.',
+    matches: matching(/Dangling or unresolved references not listed:/),
+    severity: 'warning',
+    title: 'More unresolved object references',
+  },
+  {
+    explanation:
+      'A reference has no available target in the inspected object set. Recovery or an earlier parsing failure may also cause this.',
+    matches: matching(/Dangling or unresolved reference:/),
+    severity: 'warning',
+    title: 'Unresolved object reference',
+  },
+  {
+    explanation: 'The page list may be incomplete. Inspect the page-tree objects to investigate.',
+    matches: (evidence) => {
+      return evidence.startsWith('Page tree:');
+    },
+    severity: 'warning',
+    title: 'Page tree could not be read',
+  },
+  {
+    explanation: 'The parser could not read this object. Content or relationships depending on it may be missing.',
+    matches: matching(/could not be resolved|container is unavailable/),
+    severity: 'warning',
+    title: 'Object unavailable',
+  },
+];
+
+const PARSER_WARNING: Omit<DiagnosticRule, 'matches'> = {
+  explanation: 'The parser reported a concern. Inspect the evidence before drawing conclusions about the file.',
+  severity: 'warning',
+  title: 'Parser warning',
+};
+
 /** Classify only known diagnostics. Unrecognised parser messages remain warnings. */
 export const diagnosticIssue = function diagnosticIssue(evidence: string, objectId?: string): PdfIssue {
-  let severity: IssueSeverity = 'warning';
-  let title = 'Parser warning';
-  let explanation = 'The parser reported a concern. Inspect the evidence before drawing conclusions about the file.';
-
-  if (/Encrypted document unlocked locally/.test(evidence)) {
-    severity = 'info';
-    title = 'Document unlocked locally';
-    explanation = 'Properties are decrypted; source bytes and offsets still refer to the original encrypted file.';
-  } else if (isInspectionLimit(evidence)) {
-    severity = 'limitation';
-    title = 'Inspection limited';
-    explanation = 'This part could not be checked by the viewer. This does not establish a defect in the PDF.';
-  } else if (/Recovered structure:/.test(evidence)) {
-    title = 'Damaged cross-references recovered';
-    explanation = 'The parser rebuilt the object index. Locations and relationships may be incomplete.';
-  } else if (/invalid cross-reference offset|different object identity/.test(evidence)) {
-    severity = 'error';
-    title = 'Invalid cross-reference target';
-    explanation = 'The object index points to an invalid location or a different object. Referenced content may be unavailable.';
-  } else if (/Dangling or unresolved references not listed:/.test(evidence)) {
-    title = 'More unresolved object references';
-    explanation =
-      'This object has more references without an available target than the warnings list one by one. The evidence gives how many more.';
-  } else if (/Dangling or unresolved reference:/.test(evidence)) {
-    title = 'Unresolved object reference';
-    explanation =
-      'A reference has no available target in the inspected object set. Recovery or an earlier parsing failure may also cause this.';
-  } else if (evidence.startsWith('Page tree:')) {
-    title = 'Page tree could not be read';
-    explanation = 'The page list may be incomplete. Inspect the page-tree objects to investigate.';
-  } else if (/could not be resolved|container is unavailable/.test(evidence)) {
-    title = 'Object unavailable';
-    explanation = 'The parser could not read this object. Content or relationships depending on it may be missing.';
-  }
+  const { explanation, severity, title } =
+    DIAGNOSTIC_RULES.find((rule) => {
+      return rule.matches(evidence);
+    }) ?? PARSER_WARNING;
 
   return {
     evidence,

@@ -214,6 +214,12 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         look for <code>JavaScript</code> and <code>JS</code>, then <code>OpenAction</code> and <code>AA</code>. Select a result to inspect
         the dictionary that holds it.
       </p>
+      <p>
+        A note also appears when the xref table and the <code>/XRefStm</code> cross-reference stream of a hybrid-reference file give the
+        same object number different objects. Actions reads the object from the table, as PDFium does, unless no object can start at the
+        table offset, and Issues lists each conflict. A reader that uses the other entry may run different actions, and the object it would
+        use is not listed.
+      </p>
       <h2>Read what you found</h2>
       <p>
         <code>/OpenAction</code> identifies an action or destination used when opening a document; it is not always a script.{' '}

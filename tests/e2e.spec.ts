@@ -5,7 +5,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
-import { actionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { actionsPdf, hybridConflictPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import { classicPdf, encryptedPdf, embeddedFilesPdf, imageExportPdf, pageTextSearchPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
@@ -618,6 +618,35 @@ test('lists document actions without running them, with notes and an empty state
   await sections.getByRole('button', { name: /^Actions/ }).click();
   await expect(panel.getByRole('status')).toHaveText('No actions found in the sources below');
   await expect(panel.getByRole('list', { name: 'Actions' }).getByRole('listitem')).toHaveCount(0);
+});
+
+test('lists the open action from the xref table entry of a hybrid file and notes the conflicting /XRefStm entry', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(hybridConflictPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'hybrid-conflict.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions.getByRole('status')).toHaveText('1 action · 1 marked for review · 1 parse note');
+  await expect(actions.locator('[data-action-type="JavaScript"]')).toContainText('/OpenAction');
+  await expect(actions).toContainText(
+    'The xref table and the /XRefStm cross-reference stream give different objects for object number 1. Actions are read from the objects in the table, as PDFium does.'
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(issues.getByRole('heading', { name: 'Conflicting cross-reference entries' })).toBeVisible();
+  await expect(issues).toContainText('Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects');
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-issues.png') });
 });
 
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {

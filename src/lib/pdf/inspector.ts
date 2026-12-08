@@ -7,15 +7,17 @@ import {
   InspectionXRefParser,
   inspectionClearObjectLocations,
   inspectionResetDecodedCache,
+  inspectionXRefConflictList,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
-import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, StreamResult } from './types';
+import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, StreamResult, XRefConflicts } from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
+import { xrefConflictReport } from './xref-conflicts.ts';
 
 export { MAX_INPUT_BYTES } from './limits.ts';
 
@@ -33,6 +35,7 @@ interface OpenedDocument {
   records: Map<string, PdfObjectRecord>;
   startXref: number | undefined;
   warnings: string[];
+  xrefConflicts?: XRefConflicts;
   xrefFormat: PdfDocumentInfo['xrefFormat'];
 }
 
@@ -151,6 +154,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     trailer,
     version: parsed.version,
     warnings: [...new Set([...opened.warnings, ...parsed.warnings])],
+    ...(opened.xrefConflicts ? { xrefConflicts: opened.xrefConflicts } : {}),
     xrefFormat: opened.xrefFormat,
   };
 };
@@ -229,6 +233,10 @@ export class PdfInspector {
     const locked = parsed.isEncrypted && !parsed.isAuthenticated;
     const lockedReason = encryptionError(parsed, locked);
     const warnings = documentWarnings(parsed, locked, lockedReason);
+    // A recovered file's object index comes from a scan, not from the cross-reference sections the conflicts were read from.
+    const conflicts = xrefConflictReport(parsed.recoveredViaBruteForce ? [] : inspectionXRefConflictList());
+
+    warnings.push(...conflicts.warnings);
     const entries = inspectableEntries(parsed);
     // Object graphs and display records belong to this opening operation only.
     // After delivery the worker needs just streams for subsequent byte requests.
@@ -261,6 +269,7 @@ export class PdfInspector {
       records,
       startXref,
       warnings,
+      xrefConflicts: conflicts.summary,
       xrefFormat: xrefFormat(bytes, startXref, parsed.trailer),
     });
   }

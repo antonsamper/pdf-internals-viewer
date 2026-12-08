@@ -19,3 +19,5 @@ export const MIN_ARRAY_ITEMS = MAX_CONTENT_REFERENCES;
 /** Dangling-reference warnings listed for one object, and for the whole document. Past either, the object gets one warning that counts the rest. */
 export const MAX_DANGLING_WARNINGS = 1000;
 export const MAX_DOCUMENT_DANGLING_WARNINGS = 10_000;
+/** Cross-reference conflicts listed one by one as warnings. Past this, one warning counts the rest. */
+export const MAX_XREF_CONFLICT_WARNINGS = 100;

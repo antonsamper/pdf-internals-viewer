@@ -590,6 +590,13 @@ const Limitations = function Limitations() {
         container; they have no separate offset in the original file. Recovery from damaged files may be incomplete.
       </p>
       <p>
+        In a hybrid-reference file, the xref table and its <code>/XRefStm</code> cross-reference stream can give the same object number
+        different objects. The inspector uses the object from the table, as PDFium does, unless no object can start at the table offset, and
+        lists the conflict in Issues and Actions. The other object is not indexed, so a reader that uses it may show content or actions the
+        inspector does not list. PDFium ignores the <code>/XRefStm</code> stream of a file with no incremental updates and rebuilds the
+        cross-references when the table lacks an object it needs, so it can read a different object even when the two entries agree.
+      </p>
+      <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
         not page text search. Font or image availability does not prove page usage. Resource lists cover indexed objects; unparsed objects
         can contain additional resources.
