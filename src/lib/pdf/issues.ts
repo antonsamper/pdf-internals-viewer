@@ -40,7 +40,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      'The xref table and the /XRefStm stream point the same object number at different objects. The inspector shows the object from the table, as PDFium does. A reader that uses the stream may show different content or actions.',
+      'The xref table and the /XRefStm cross-reference stream point the same object number at different objects. The inspector shows the object from the table, as PDFium does. A reader that uses the stream may show different content or actions.',
     matches: matching(/^(?:Object \d+ \d+: the xref table and the \/XRefStm|Cross-reference conflicts not listed:)/),
     severity: 'warning',
     title: 'Conflicting cross-reference entries',

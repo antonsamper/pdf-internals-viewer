@@ -25,7 +25,7 @@ const conflictWarning = (conflict: XRefConflict) => {
   return (
     `Object ${conflictId(conflict)}: the xref table and the /XRefStm cross-reference stream give different objects for this number. ` +
     `The table points to ${entryText(conflict.table)} and the stream to ${entryText(conflict.stream)}. ` +
-    'The table entry is used, as in PDFium. A reader that uses the stream entry may show a different object.'
+    'The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.'
   );
 };
 

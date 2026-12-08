@@ -1332,6 +1332,8 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
   }
 };
 
+const NUMBER_LIST = new Intl.ListFormat('en-GB');
+
 /** Object numbers as a short list, such as "1, 5 and 3 more". */
 const numberList = (ids: string[], count: number) => {
   const shown = ids.slice(0, 5).map((id) => {
@@ -1339,11 +1341,7 @@ const numberList = (ids: string[], count: number) => {
   });
   const more = count - shown.length;
 
-  if (more) {
-    return `${shown.join(', ')} and ${more.toLocaleString('en-US')} more`;
-  }
-
-  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0];
+  return NUMBER_LIST.format(more ? [...shown, `${more.toLocaleString('en-US')} more`] : shown);
 };
 
 /** Names the objects whose stream version readers may use instead, since any of them could hold an action. */
@@ -1353,7 +1351,7 @@ const conflictNote = ({ count, ids }: XRefConflicts) => {
 
   return (
     `The xref table and the /XRefStm cross-reference stream give different objects for ${subject}. ` +
-    'Actions are read from the objects in the table, which PDFium also uses. A reader that uses the stream may run different actions.'
+    'Actions are read from the objects in the table, as PDFium does. A reader that uses the stream may run different actions.'
   );
 };
 

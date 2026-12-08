@@ -142,7 +142,8 @@ const updateSection = (writer, previous, update) => {
  * A hybrid-reference file whose xref table and /XRefStm stream can give object 1, the catalogue, different objects.
  * The plain catalogue leads to a 612 by 792 page (3 0 obj). The scripted one leads to a 300 by 300 page (7 0 obj) and has a
  * JavaScript /OpenAction (8 0 obj). `table` and `stream` choose object 1's entry in each: `plain`, `scripted`, `free`, `omit`,
- * or for the stream `compressed`, the plain catalogue packed in object stream 4. `update` adds a newer section, with its own
+ * for the table `broken` (offset 0) or `padded` (the plain catalogue's offset minus one), and for the stream `compressed`, the
+ * plain catalogue packed in object stream 4. `update` adds a newer section, with its own
  * table entry and, when `update.stream` is set, its own /XRefStm, that points object 1 at a new copy of either catalogue.
  */
 export const hybridConflictPdf = ({ table = 'scripted', stream: streamKind = 'plain', update } = {}) => {
@@ -156,7 +157,9 @@ export const hybridConflictPdf = ({ table = 'scripted', stream: streamKind = 'pl
         [8, writer.add(8, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>')],
     ]);
     const catalogs = { plain: writer.add(1, PLAIN_CATALOG), scripted: writer.add(1, SCRIPTED_CATALOG) };
-    const xref = baseSection(writer, offsets, catalogs, { stream: streamKind, table });
+    // `broken` points outside the file's objects; `padded` points at the line break before the plain catalogue.
+    const targets = { ...catalogs, broken: 0, padded: catalogs.plain - 1 };
+    const xref = baseSection(writer, offsets, targets, { stream: streamKind, table });
     const copies = update ? updateSection(writer, xref, update) : undefined;
 
     return { bytes: new Uint8Array(writer.bytes), catalogs, copies };

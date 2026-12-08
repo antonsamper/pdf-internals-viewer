@@ -506,7 +506,7 @@ test('lists the open action from the xref table entry of a hybrid file and notes
   await expect(actions.getByRole('status')).toHaveText('1 action · 1 marked for review · 1 parse note');
   await expect(actions.locator('[data-action-type="JavaScript"]')).toContainText('/OpenAction');
   await expect(actions).toContainText(
-    'The xref table and the /XRefStm cross-reference stream give different objects for object number 1. Actions are read from the objects in the table, which PDFium also uses.'
+    'The xref table and the /XRefStm cross-reference stream give different objects for object number 1. Actions are read from the objects in the table, as PDFium does.'
   );
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-actions.png') });

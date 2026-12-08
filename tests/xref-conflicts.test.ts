@@ -9,7 +9,7 @@ import { compressedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { runDocumentSearch } from '../src/lib/pdf/document-search';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { documentIssues } from '../src/lib/pdf/issues';
+import { diagnosticIssue, documentIssues } from '../src/lib/pdf/issues';
 import { MAX_XREF_CONFLICT_WARNINGS } from '../src/lib/pdf/limits';
 import { xrefConflictReport } from '../src/lib/pdf/xref-conflicts';
 
@@ -49,7 +49,7 @@ describe('hybrid-reference xref precedence', () => {
     expect(document.pages).toEqual(SCRIPTED);
     expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'] });
     expect(conflictWarnings(document.warnings)).toEqual([
-      `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset ${fixture.catalogs.scripted} and the stream to offset ${fixture.catalogs.plain}. The table entry is used, as in PDFium. A reader that uses the stream entry may show a different object.`,
+      `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset ${fixture.catalogs.scripted} and the stream to offset ${fixture.catalogs.plain}. The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.`,
     ]);
     expect(
       actions.actions.map((action) => {
@@ -57,7 +57,7 @@ describe('hybrid-reference xref precedence', () => {
       })
     ).toEqual([['/OpenAction', 'JavaScript', '1 0']]);
     expect(actions.notes).toEqual([
-      'The xref table and the /XRefStm cross-reference stream give different objects for object number 1. Actions are read from the objects in the table, which PDFium also uses. A reader that uses the stream may run different actions.',
+      'The xref table and the /XRefStm cross-reference stream give different objects for object number 1. Actions are read from the objects in the table, as PDFium does. A reader that uses the stream may run different actions.',
     ]);
   });
 
@@ -130,6 +130,27 @@ describe('hybrid-reference xref precedence', () => {
     expect(document.pages).toEqual(PLAIN);
     expect(document.xrefConflicts).toBeUndefined();
     expect(conflictWarnings(document.warnings)).toEqual([]);
+  });
+
+  it('keeps the /XRefStm entry when the table entry points outside the objects, without a warning', async () => {
+    const { document } = await open({ stream: 'plain', table: 'broken' });
+
+    expect(document.pages).toEqual(PLAIN);
+    expect(document.xrefConflicts).toBeUndefined();
+  });
+
+  it('treats a table offset that points at whitespace before the object as the same entry', async () => {
+    const { document } = await open({ stream: 'plain', table: 'padded' });
+
+    expect(document.pages).toEqual(PLAIN);
+    expect(document.xrefConflicts).toBeUndefined();
+  });
+
+  it('does not carry conflicts over to the next document', async () => {
+    const inspector = new PdfInspector();
+
+    expect((await inspector.open(hybridConflictPdf().bytes)).xrefConflicts).toBeDefined();
+    expect((await inspector.open(compressedPdf(true).bytes)).xrefConflicts).toBeUndefined();
   });
 
   it('keeps an ordinary hybrid file, whose table and stream list some objects in both, free of warnings', async () => {
@@ -211,6 +232,26 @@ describe('xrefConflictReport', () => {
     expect(report.summary?.ids).toHaveLength(MAX_XREF_CONFLICT_WARNINGS);
   });
 
+  it('classifies the warning that counts unlisted conflicts', () => {
+    const warning = xrefConflictReport(
+      Array.from({ length: MAX_XREF_CONFLICT_WARNINGS + 1 }, (_, index) => {
+        return conflict(index + 1);
+      })
+    ).warnings.at(-1);
+
+    expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'Conflicting cross-reference entries' });
+  });
+
+  it('joins a short list of object numbers in the Actions note', () => {
+    const summary = xrefConflictReport([1, 2, 3].map(conflict)).summary;
+    const notes = documentActions(
+      { catalogId: undefined, pages: [], xrefConflicts: summary } as unknown as Parameters<typeof documentActions>[0],
+      new Map()
+    ).notes;
+
+    expect(notes[0]).toContain('give different objects for object numbers 1, 2 and 3.');
+  });
+
   it('shortens a long list of object numbers in the Actions note', () => {
     const summary = xrefConflictReport([1, 2, 3, 4, 5, 6, 7].map(conflict)).summary;
     const notes = documentActions(
@@ -219,7 +260,7 @@ describe('xrefConflictReport', () => {
     ).notes;
 
     expect(notes[0]).toBe(
-      'The xref table and the /XRefStm cross-reference stream give different objects for object numbers 1, 2, 3, 4, 5 and 2 more. Actions are read from the objects in the table, which PDFium also uses. A reader that uses the stream may run different actions.'
+      'The xref table and the /XRefStm cross-reference stream give different objects for object numbers 1, 2, 3, 4, 5 and 2 more. Actions are read from the objects in the table, as PDFium does. A reader that uses the stream may run different actions.'
     );
   });
 });

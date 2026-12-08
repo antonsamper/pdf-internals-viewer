@@ -83,18 +83,25 @@ PdfStream.prototype.getDecodedData = function() {
 };
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
-function inspectionSameXRefEntry(a, b) {
+/** Where an object's syntax starts: an offset may point at whitespace before it. */
+function inspectionObjectStart(bytes, offset) {
+  let at = offset;
+  while (at < bytes.length && [0, 9, 10, 12, 13, 32].includes(bytes[at])) at++;
+  return at;
+}
+function inspectionSameXRefEntry(a, b, bytes) {
   if (a.type !== b.type) return false;
   if (a.type === 'compressed') return a.streamObjNum === b.streamObjNum && a.indexInStream === b.indexInStream;
-  return a.offset === b.offset && a.generation === b.generation;
+  return a.generation === b.generation && inspectionObjectStart(bytes, a.offset) === inspectionObjectStart(bytes, b.offset);
 }
 /** Adds a section's stream entry unless a newer section set the number or the section's table has it in use. */
-function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry) {
+function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes) {
   if (combined.has(objNum)) return;
   const tableEntry = tableEntries.get(objNum);
-  if (tableEntry && tableEntry.type !== 'free') {
+  // A table entry that points outside the file can't be read by any reader, so it doesn't hide a usable stream entry.
+  if (tableEntry?.type === 'uncompressed' && tableEntry.offset > 0 && tableEntry.offset < bytes.length) {
     // The table loop that follows adds the table entry.
-    if (entry.type !== 'free' && !inspectionSameXRefEntry(tableEntry, entry)) inspectionXRefConflicts.push({ objectNumber: objNum, table: tableEntry, stream: entry });
+    if (entry.type !== 'free' && !inspectionSameXRefEntry(tableEntry, entry, bytes)) inspectionXRefConflicts.push({ objectNumber: objNum, table: tableEntry, stream: entry });
     return;
   }
   combined.set(objNum, entry);
@@ -208,7 +215,7 @@ for (const [shape, replacement] of [
   ['\t\tconst combinedXRef = /* @__PURE__ */ new Map();', '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;'],
   [
     '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
-    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry);',
+    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes);',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref chain shape: ${shape.trim().slice(0, 40)}`); }
