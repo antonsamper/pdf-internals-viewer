@@ -202,13 +202,14 @@ test('animates the home page only while motion is allowed', async ({ page }) => 
 test('stops each home page loop within five seconds or pauses it from the page', async ({ page }) => {
   const home = page.locator('[data-welcome]');
   const pause = home.getByRole('button', { name: 'Pause animations' });
+  const caret = home.getByRole('heading', { level: 1 }).locator('[aria-hidden="true"]');
 
-  // Everything else on a clock, such as the caret and the hero dots, ends within five seconds of loading.
+  // Everything else on a clock, such as the hero dots, ends within five seconds of loading.
   await expect
     .poll(() => {
       return homeLoops(page);
     })
-    .toEqual(['home-marquee', 'home-marquee', 'home-pulse', 'home-pulse', 'home-pulse', 'home-scan', 'home-travel']);
+    .toEqual(['home-caret', 'home-marquee', 'home-marquee', 'home-pulse', 'home-pulse', 'home-pulse', 'home-scan', 'home-travel']);
   await expect(pause).toHaveAttribute('aria-pressed', 'false');
   const box = await pause.boundingBox();
 
@@ -218,6 +219,8 @@ test('stops each home page loop within five seconds or pauses it from the page',
   await page.keyboard.press('Enter');
   await expect(pause).toHaveAttribute('aria-pressed', 'true');
   expect(await homeLoops(page)).toEqual([]);
+  // A paused caret hides rather than freezing on or off.
+  await expect(caret).toHaveCSS('opacity', '0');
 
   // The choice is kept on this device, applied before the page first paints.
   await page.reload();
@@ -241,6 +244,23 @@ test('stops each home page loop within five seconds or pauses it from the page',
       return homeLoops(page);
     })
     .toContain('home-marquee');
+});
+
+test('hides the home page caret once it has blinked twenty times', async ({ page }) => {
+  const caret = page.getByRole('heading', { level: 1 }).locator('[aria-hidden="true"]');
+
+  await expect(caret).toHaveCSS('opacity', '1');
+  const iterations = await caret.evaluate((element) => {
+    const [blink] = element.getAnimations();
+    const { iterations: count } = blink!.effect!.getComputedTiming();
+
+    blink!.finish();
+
+    return count;
+  });
+
+  expect(iterations).toBe(20);
+  await expect(caret).toHaveCSS('opacity', '0');
 });
 
 test('pauses the home page animations before the app loads', async ({ page }) => {

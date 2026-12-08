@@ -3,10 +3,10 @@
    resting state. Scroll reveals need scroll-driven animations and stay visible without them.
    An element sets `--home-delay` to start later.
 
-   WCAG 2.2.2: the caret and the hero dots stop within five seconds. The other loops run until the
-   visitor presses the pause button, which `public/theme.js` handles by setting
+   WCAG 2.2.2: the hero dots stop within five seconds. The caret's twenty blinks and the loops run
+   until the visitor presses the pause button, which `public/theme.js` handles by setting
    `data-home-motion="paused"` on the root, so it works before the app hydrates. Paused loops freeze
-   where they are, and the caret and pulse rings stop. Without JavaScript nothing could unpause
+   where they are, the caret hides and the pulse rings stop. Without JavaScript nothing could unpause
    them, so the loops stay paused at their start. */
 @custom-variant home-paused (:root[data-home-motion='paused'] &);
 :root[data-home-motion='paused'] {
@@ -73,8 +73,10 @@
     transform: none;
   }
 }
+/* Off for the second half of each blink and at the end, so the caret is hidden once it stops. */
 @keyframes home-caret {
-  50% {
+  50%,
+  to {
     opacity: 0;
   }
 }
@@ -181,13 +183,15 @@
     }
   }
 }
-/* Four blinks, then the caret stays on. */
+/* Twenty blinks, then the caret hides. Pausing hides it straight away. */
 @utility home-caret {
   @media (prefers-reduced-motion: no-preference) {
-    animation: home-caret 1s steps(1) 4;
+    animation: home-caret 1s steps(1) 20 forwards;
+    animation-play-state: var(--home-play, running);
 
     :root[data-home-motion='paused'] & {
       animation: none;
+      opacity: 0;
     }
   }
 }
