@@ -3,7 +3,7 @@ import type { XRefConflict } from 'pdf-internals-viewer/inspection';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { hybridConflictPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { hybridConflictPdf, streamSectionConflictPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { compressedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
@@ -53,7 +53,7 @@ describe('hybrid-reference xref precedence', () => {
         return object.id;
       })
     ).toEqual(['1 0', '2 0', '3 0', '4 0', '6 0', '7 0', '8 0', '9 0']);
-    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0 });
+    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0, streamSectionCount: 0 });
     expect(conflictWarnings(document.warnings)).toEqual([
       `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset ${fixture.catalogs.scripted} and the stream to offset ${fixture.catalogs.plain}. The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.`,
     ]);
@@ -142,7 +142,7 @@ describe('hybrid-reference xref precedence', () => {
     const { actions, document, fixture } = await open({ stream: 'plain', table: 'broken' });
 
     expect(document.pages).toEqual(PLAIN);
-    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 1 });
+    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 1, streamSectionCount: 0 });
     expect(conflictWarnings(document.warnings)).toEqual([
       `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 0 and the stream to offset ${fixture.catalogs.plain}. No object can start at the table offset, so the stream entry is used. PDFium rebuilds the cross-references for such a file instead, and may show a different object.`,
     ]);
@@ -174,6 +174,36 @@ describe('hybrid-reference xref precedence', () => {
   });
 });
 
+describe('a cross-reference stream that carries /XRefStm', () => {
+  it('uses the main stream entry and names both streams in the warning and the note', async () => {
+    const fixture = streamSectionConflictPdf();
+    const document = await new PdfInspector().open(fixture.bytes, 'stream-section.pdf');
+    const actions = documentActions(
+      document,
+      new Map(
+        document.objects.map((object) => {
+          return [object.id, object];
+        })
+      )
+    );
+
+    expect(document.xrefFormat).toBe('stream');
+    expect(document.pages).toEqual(SCRIPTED);
+    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0, streamSectionCount: 1 });
+    expect(conflictWarnings(document.warnings)).toEqual([
+      `Object 1 0: the main cross-reference stream and the /XRefStm cross-reference stream give different objects for this number. The main stream points to offset ${fixture.catalogs.scripted} and the /XRefStm stream to offset ${fixture.catalogs.plain}. The main stream entry is used, as PDFium does. A reader that uses the /XRefStm stream entry may show a different object.`,
+    ]);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.evidence.includes('/XRefStm');
+      })
+    ).toMatchObject({ objectId: '1 0', title: 'Conflicting cross-reference entries' });
+    expect(actions.notes).toEqual([
+      'The main cross-reference stream and the /XRefStm cross-reference stream give different objects for object number 1. Actions are read from the objects in the main stream, as PDFium does. A reader that uses the /XRefStm stream may run different actions.',
+    ]);
+  });
+});
+
 describe('hybrid-reference xref precedence across incremental updates', () => {
   it('lets a newer table entry override an older section, and skips the older conflict', async () => {
     const { actions, document } = await open({ stream: 'plain', table: 'scripted', update: { table: 'plain' } });
@@ -188,7 +218,7 @@ describe('hybrid-reference xref precedence across incremental updates', () => {
     const { document, fixture } = await open({ stream: 'plain', table: 'plain', update: { stream: 'plain', table: 'scripted' } });
 
     expect(document.pages).toEqual(SCRIPTED);
-    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0 });
+    expect(document.xrefConflicts).toEqual({ count: 1, ids: ['1 0'], streamCount: 0, streamSectionCount: 0 });
     expect(conflictWarnings(document.warnings)[0]).toContain(
       `The table points to offset ${fixture.copies.scripted} and the stream to offset ${fixture.copies.plain}.`
     );
@@ -212,6 +242,7 @@ describe('hybrid-reference xref precedence across incremental updates', () => {
 const conflict = (objectNumber: number): XRefConflict => {
   return {
     objectNumber,
+    section: 'table',
     stream: { generation: 0, offset: 100, type: 'uncompressed' },
     table: { generation: 2, offset: 200, type: 'uncompressed' },
     used: 'table',
@@ -226,7 +257,7 @@ describe('xrefConflictReport', () => {
   it('names the generation of a table entry and the object it gives', () => {
     const report = xrefConflictReport([conflict(5)]);
 
-    expect(report.summary).toEqual({ count: 1, ids: ['5 2'], streamCount: 0 });
+    expect(report.summary).toEqual({ count: 1, ids: ['5 2'], streamCount: 0, streamSectionCount: 0 });
     expect(report.warnings[0]).toContain('Object 5 2: ');
     expect(report.warnings[0]).toContain('The table points to offset 200, generation 2 and the stream to offset 100.');
   });
@@ -239,7 +270,7 @@ describe('xrefConflictReport', () => {
 
     expect(report.warnings).toHaveLength(MAX_XREF_CONFLICT_WARNINGS + 1);
     expect(report.warnings.at(-1)).toBe(
-      'Cross-reference conflicts not listed: 1,234 more object numbers have different objects in the xref table and the /XRefStm cross-reference stream. The table entries are used unless no object can start at their offset.'
+      'Cross-reference conflicts not listed: 1,234 more object numbers have different objects in the main cross-reference entries and the /XRefStm cross-reference stream. The main entries are used unless no object can start at their offset.'
     );
     expect(report.summary?.count).toBe(MAX_XREF_CONFLICT_WARNINGS + 1234);
     expect(report.summary?.ids).toHaveLength(MAX_XREF_CONFLICT_WARNINGS);
@@ -262,7 +293,7 @@ describe('xrefConflictReport', () => {
       new Map()
     ).notes;
 
-    expect(summary).toEqual({ count: 2, ids: ['1 2', '2 0'], streamCount: 1 });
+    expect(summary).toEqual({ count: 2, ids: ['1 2', '2 0'], streamCount: 1, streamSectionCount: 0 });
     expect(notes[0]).toContain(
       'Actions are read from the table where an object can start at its offset, as PDFium does, and from the stream otherwise.'
     );

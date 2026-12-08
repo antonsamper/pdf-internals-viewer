@@ -40,8 +40,10 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      'The xref table and the /XRefStm cross-reference stream point the same object number at different objects. The evidence says which one the inspector shows. A reader that uses the other may show different content or actions.',
-    matches: matching(/^(?:Object \d+ \d+: the xref table and the \/XRefStm|Cross-reference conflicts not listed:)/),
+      'The main cross-reference entries and the /XRefStm cross-reference stream point the same object number at different objects. The evidence says which one the inspector shows. A reader that uses the other may show different content or actions.',
+    matches: matching(
+      /^(?:Object \d+ \d+: the (?:xref table|main cross-reference stream) and the \/XRefStm|Cross-reference conflicts not listed:)/
+    ),
     severity: 'warning',
     title: 'Conflicting cross-reference entries',
   },

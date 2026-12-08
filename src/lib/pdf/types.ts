@@ -80,6 +80,8 @@ export interface XRefConflicts {
   count: number;
   /** Conflicts where the table offset can't hold an object, so the stream entry is used. */
   streamCount: number;
+  /** Conflicts whose main entries came from a cross-reference stream carrying `/XRefStm`, not from an xref table. */
+  streamSectionCount: number;
 }
 export interface StreamResult {
   objectId: string;

@@ -1345,29 +1345,43 @@ const numberList = (ids: string[], count: number) => {
 };
 
 /** Names the objects whose stream version readers may use instead, since any of them could hold an action. */
-const conflictSource = (count: number, streamCount: number) => {
+/** Names for the main entries: an xref table, or a cross-reference stream that also carries /XRefStm. */
+const conflictSources = ({ count, streamSectionCount }: XRefConflicts) => {
+  if (!streamSectionCount) {
+    return { main: 'The xref table', other: 'the stream', short: 'table' };
+  }
+
+  if (streamSectionCount === count) {
+    return { main: 'The main cross-reference stream', other: 'the /XRefStm stream', short: 'main stream' };
+  }
+
+  return { main: 'The main cross-reference entries', other: 'the /XRefStm stream', short: 'main entries' };
+};
+
+const conflictSource = ({ count, streamCount }: XRefConflicts, { other, short }: ReturnType<typeof conflictSources>) => {
   if (!streamCount) {
-    return 'Actions are read from the objects in the table, as PDFium does. A reader that uses the stream may run different actions.';
+    return `Actions are read from the objects in the ${short}, as PDFium does. A reader that uses ${other} may run different actions.`;
   }
 
   if (streamCount === count) {
     return (
-      'No object can start at the table offsets, so Actions are read from the objects in the stream. ' +
+      `No object can start at the ${short} offsets, so Actions are read from the objects in ${other}. ` +
       'PDFium rebuilds the cross-references for such a file instead, and may run different actions.'
     );
   }
 
   return (
-    'Actions are read from the table where an object can start at its offset, as PDFium does, and from the stream otherwise. ' +
+    `Actions are read from the ${short} where an object can start at its offset, as PDFium does, and from ${other} otherwise. ` +
     'Issues names the source for each number. A reader that uses the other entry may run different actions.'
   );
 };
 
-const conflictNote = ({ count, ids, streamCount }: XRefConflicts) => {
-  const numbers = numberList(ids, count);
-  const subject = count === 1 ? `object number ${numbers}` : `object numbers ${numbers}`;
+const conflictNote = (conflicts: XRefConflicts) => {
+  const numbers = numberList(conflicts.ids, conflicts.count);
+  const subject = conflicts.count === 1 ? `object number ${numbers}` : `object numbers ${numbers}`;
+  const sources = conflictSources(conflicts);
 
-  return `The xref table and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(count, streamCount)}`;
+  return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(conflicts, sources)}`;
 };
 
 /** 1-based page numbers by page id. */

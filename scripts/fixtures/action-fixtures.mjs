@@ -172,3 +172,42 @@ export const hybridConflictPdf = ({ table = 'scripted', stream: streamKind = 'pl
 
     return { bytes: new Uint8Array(writer.bytes), catalogs, copies };
 };
+
+/**
+ * A file whose newest section is a cross-reference stream that also carries /XRefStm, which PDF readers don't expect.
+ * The main stream points object 1 at the scripted catalogue and the /XRefStm stream at the plain one.
+ */
+export const streamSectionConflictPdf = () => {
+    const writer = fileWriter();
+    const offsets = new Map([
+        [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
+        [3, writer.add(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>')],
+        [6, writer.add(6, '<< /Type /Pages /Kids [7 0 R] /Count 1 >>')],
+        [7, writer.add(7, '<< /Type /Page /Parent 6 0 R /MediaBox [0 0 300 300] >>')],
+        [8, writer.add(8, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>')],
+    ]);
+    const catalogs = { plain: writer.add(1, PLAIN_CATALOG), scripted: writer.add(1, SCRIPTED_CATALOG) };
+    const xrefStm = addXrefStream(writer, 10, [[1, catalogs.plain, 0]], '1 1');
+    const main = writer.bytes.length;
+    const rows = Array.from({ length: 11 }, (_, id) => {
+        if (id === 0) {
+            return [0, 0, 65535];
+        }
+
+        if (id === 1) {
+            return [1, catalogs.scripted, 0];
+        }
+
+        if (id === 9 || id === 10) {
+            return [1, id === 9 ? main : xrefStm, 0];
+        }
+
+        return offsets.has(id) ? [1, offsets.get(id), 0] : [0, 0, 0];
+    });
+    const data = Buffer.concat(rows.map(xrefRow));
+
+    writer.add(9, Buffer.concat([ascii(`<< /Type /XRef /Size 11 /Root 1 0 R /XRefStm ${xrefStm} /W [1 4 2] /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
+    writer.append(`startxref\n${main}\n%%EOF\n`);
+
+    return { bytes: new Uint8Array(writer.bytes), catalogs };
+};

@@ -97,13 +97,14 @@ function inspectionSameXRefEntry(a, b, bytes) {
 /**
  * Adds a section's stream entry unless a newer section set the number or the section's table has it in use.
  * A table entry whose offset can't hold an object doesn't hide the stream entry, but a disagreement is still recorded.
+ * The section argument says whether the main entries came from a table or, when a cross-reference stream carries /XRefStm, a stream.
  */
-function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes) {
+function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes, section) {
   if (combined.has(objNum)) return;
   const tableEntry = tableEntries.get(objNum);
   if (tableEntry?.type === 'uncompressed') {
     const usable = tableEntry.offset > 0 && tableEntry.offset < bytes.length;
-    if (entry.type !== 'free' && !inspectionSameXRefEntry(tableEntry, entry, bytes)) inspectionXRefConflicts.push({ objectNumber: objNum, table: tableEntry, stream: entry, used: usable ? 'table' : 'stream' });
+    if (entry.type !== 'free' && !inspectionSameXRefEntry(tableEntry, entry, bytes)) inspectionXRefConflicts.push({ objectNumber: objNum, table: tableEntry, stream: entry, used: usable ? 'table' : 'stream', section });
     // The table loop that follows adds the table entry.
     if (usable) return;
   }
@@ -218,7 +219,7 @@ for (const [shape, replacement] of [
   ['\t\tconst combinedXRef = /* @__PURE__ */ new Map();', '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;'],
   [
     '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
-    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes);',
+    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table");',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref chain shape: ${shape.trim().slice(0, 40)}`); }
@@ -244,7 +245,7 @@ export class InspectionScanner { constructor(bytes:Uint8Array); position:number 
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
-export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream' }
+export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
