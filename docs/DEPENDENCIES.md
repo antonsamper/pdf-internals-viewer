@@ -17,7 +17,7 @@ These four packages are pinned exactly. The notice check pins the EmbedPDF WebAs
 
 ## Package manager
 
-Use pnpm 10.33.4 (pinned in `package.json`) with Node.js 22.18 or later. `pnpm-lock.yaml` is the only lockfile; CI installs with `pnpm install --frozen-lockfile`.
+Use pnpm 10.33.4 (pinned in `package.json`) with Node.js 22.18 or later. CI builds with the exact Node version in `NODE_VERSION` in `.github/workflows/ci.yml`. `pnpm-lock.yaml` is the only lockfile; CI installs with `pnpm install --frozen-lockfile`.
 
 `pnpm-workspace.yaml` applies these settings whatever the user's own pnpm config says:
 

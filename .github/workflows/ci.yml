@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# Every job that builds the site uses this exact version, so the browser tests
+# build with the same Node as the artefact that ships.
+env:
+  NODE_VERSION: '22.23.5'
 # Serialize runs for each branch to prevent overlapping production uploads.
 concurrency:
   group: checks-${{ github.event_name }}-${{ github.ref }}
@@ -46,6 +50,8 @@ jobs:
           persist-credentials: false
       # Documentation-only changes skip the build, tests and deploy. Any file
       # outside these patterns, or a diff that cannot be computed, runs everything.
+      # Later jobs skip only on an explicit code=false, so a missing or empty
+      # output also runs everything.
       # On main the diff starts at the last successful run, so a merge whose run
       # failed or was cancelled is still tested and deployed by the next one.
       - name: Detect code changes
@@ -73,17 +79,25 @@ jobs:
               esac
             done <<< "$files"
           fi
+          # A file name can look like a workflow command, such as ::add-mask::,
+          # so the runner ignores commands while the list prints. The random
+          # token means no file name can turn them back on.
+          token=$(openssl rand -hex 16)
           echo "Changed files:"
-          echo "${files:-(none found)}"
+          echo "::stop-commands::$token"
+          printf '%s\n' "${files:-(none found)}"
+          echo "::$token::"
           echo "Run code checks: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
       # The browsers job's container image must match the installed Playwright,
-      # or Playwright cannot find the browsers the image ships.
+      # or Playwright cannot find the browsers the image ships. The version
+      # comes from the pull request, so it may hold only characters valid in an
+      # image tag, which keeps workflow commands out of the log and the image name.
       - name: Read Playwright version
         id: playwright
-        if: steps.diff.outputs.code == 'true'
+        if: steps.diff.outputs.code != 'false'
         run: |
-          versions=$(sed -n "s/^  '@playwright\/test@\([0-9][^']*\)':$/\1/p" pnpm-lock.yaml | sort -u)
+          versions=$(sed -n "s/^  '@playwright\/test@\([0-9][0-9A-Za-z.-]*\)':$/\1/p" pnpm-lock.yaml | sort -u)
           if [ -z "$versions" ] || [ "$(wc -l <<< "$versions")" -ne 1 ]; then
             echo "::error::Expected one @playwright/test version in pnpm-lock.yaml, found: ${versions:-none}"
             exit 1
@@ -92,7 +106,7 @@ jobs:
           echo "version=$versions" >> "$GITHUB_OUTPUT"
   check:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +117,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -113,9 +127,18 @@ jobs:
       - run: pnpm test
       - run: pnpm run build
       - run: pnpm run check:pages-assets
+      # The deploy job publishes this build instead of building again, so
+      # production gets the files that passed these checks.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
   browsers:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     # The image ships the browsers and their system packages, so jobs don't
     # depend on the Ubuntu package mirror. Firefox needs a user that owns HOME,
@@ -139,7 +162,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -170,10 +193,11 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          # check and browsers may skip only when changes found no code.
+          # check and browsers may skip only when changes reported code=false.
+          # A missing or empty result counts as a code change.
           failed=$(jq -r '.changes.outputs.code as $code | to_entries[]
             | select(.value.result != "success")
-            | select(.value.result != "skipped" or $code == "true" or .key == "secrets" or .key == "changes")
+            | select(.value.result != "skipped" or $code != "false" or .key == "secrets" or .key == "changes")
             | "\(.key): \(.value.result)"' <<< "$NEEDS")
           if [ -n "$failed" ]; then
             echo "::error::Required jobs did not pass: $(tr '\n' ' ' <<< "$failed")"
@@ -185,6 +209,11 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The environment allows only main, so no other branch can run this job
+    # with environment secrets. See docs/HOSTING.md.
+    environment:
+      name: production
+      url: https://pdfinternals.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,29 +221,32 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           run_install: false
+      # No pnpm cache: the check and browsers jobs save it after running
+      # dependency code, and the publish step runs Wrangler from this install.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - name: Check deployment credentials
+          node-version: ${{ env.NODE_VERSION }}
+      # Only Wrangler and the notice check need dependencies here. Skipping
+      # install scripts means no package code runs before the publish step.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: dist/
+      - name: Check the build that will ship
+        run: |
+          pnpm run check:pages-assets
+          pnpm run check:native-notices --dist
+      # The only step that receives the Cloudflare credentials.
+      - name: Publish to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in repository Actions secrets. See docs/HOSTING.md."
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as production environment secrets. See docs/HOSTING.md."
             exit 1
           fi
-      - run: pnpm install --frozen-lockfile
-      - name: Check native notices
-        run: pnpm run check:native-notices
-      - name: Build and publish to Cloudflare Pages
-        run: |
-          pnpm run deploy:check
           pnpm exec wrangler pages deploy dist --project-name pdf-internals-viewer --branch main
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Check production responds
         run: curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 5 --max-time 30 https://pdfinternals.com/ --output /dev/null

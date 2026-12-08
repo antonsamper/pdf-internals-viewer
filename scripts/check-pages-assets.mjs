@@ -28,6 +28,9 @@ assert.equal(resolve(config.pages_build_output_dir), dist, 'Pages must upload on
 assert.equal(config.assets, undefined, 'Workers assets config must not be used for Pages');
 assert.equal(config.main, undefined, 'No server-side Worker entry point is expected');
 assert.equal(config.observability, undefined, 'Pages does not support Workers observability configuration');
+// `wrangler pages deploy` compiles a functions/ directory next to the config
+// into server-side Pages Functions, whatever directory it uploads.
+await assert.rejects(lstat('functions'), { code: 'ENOENT' }, 'A root functions/ directory would deploy Pages Functions');
 await readFile(join(dist, 'index.html'));
 await readFile(join(dist, 'about.html')); // Public About route must work without an SPA fallback.
 await readFile(join(dist, '404.html')); // Prevent Pages from silently using an SPA fallback.
