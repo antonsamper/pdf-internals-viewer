@@ -66,6 +66,8 @@ const PinButton = ({ active, index, onSelect }: { active: boolean; index: number
         'absolute grid size-8 -translate-1/2 place-items-center',
         'font-mono text-small text-primary-foreground',
         'rounded-full bg-primary transition-[scale]',
+        // A 44px tap area centred on the dot, at every dot size. The pulse uses `::after`.
+        'before:absolute before:top-1/2 before:left-1/2 before:size-11 before:-translate-1/2',
         'hover:scale-110',
         'max-w600:size-6',
         !active && 'home-pulse-8 max-w600:home-pulse-6',

@@ -245,6 +245,32 @@ test('points out each part of the home page screenshot from its pin or note', as
   await expect(note).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('takes a tap near the edge of each home page screenshot pin', async ({ page }) => {
+  const home = page.locator('[data-welcome]');
+  // Each pin is tapped near a different corner of its 44px tap area, 20px out from the centre on both axes.
+  const pins = [
+    { dx: 20, dy: 20, name: 'Search the words on the page.' },
+    { dx: -20, dy: -20, name: 'Each instruction, explained in plain English.' },
+    { dx: -20, dy: 20, name: 'The bytes behind the match, highlighted.' },
+  ];
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ height: 844, width });
+    for (const { dx, dy, name } of pins) {
+      const pin = home.getByRole('button', { name: `Point out: ${name}` });
+
+      // Scroll before measuring: the scroll-driven reveal settles a frame after a scroll.
+      await pin.scrollIntoViewIfNeeded();
+      await expect(pin).toHaveAttribute('aria-pressed', 'false');
+      const box = await pin.boundingBox();
+
+      expect(box).not.toBeNull();
+      await pin.click({ position: { x: box!.width / 2 + dx, y: box!.height / 2 + dy } });
+      await expect(pin).toHaveAttribute('aria-pressed', 'true');
+    }
+  }
+});
+
 test('shows the home page sticker and the matching About logo in each theme', async ({ page }) => {
   await expect
     .poll(() => {
