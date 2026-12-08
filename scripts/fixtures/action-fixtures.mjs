@@ -211,3 +211,80 @@ export const streamSectionConflictPdf = () => {
 
     return { bytes: new Uint8Array(writer.bytes), catalogs };
 };
+
+const RECOVERY_ROOTS = { compressed: '10 0 R', missing: '99 0 R', page: '3 0 R', plain: '1 0 R', scripted: '4 0 R', untyped: '11 0 R' };
+
+/** One trailer for `recoveredCatalogPdf`: a `trailer` keyword, a cross-reference stream dictionary, or neither. */
+const recoveryTrailer = (writer, trailer, index) => {
+    if (trailer.unreadable) {
+        writer.append('trailer\n(not a dictionary)\n');
+
+        return;
+    }
+
+    const root = RECOVERY_ROOTS[trailer.root] ?? trailer.root;
+    const dictionary = root ? `/Size 30 /Root ${root}` : '/Size 30';
+
+    if (trailer.kind === 'stream') {
+        const row = xrefRow([0, 0, 65535]);
+
+        writer.add(20 + index, Buffer.concat([ascii(`<< /Type /XRef ${dictionary} /W [1 4 2] /Index [0 1] /Length ${row.length} >>\nstream\n`), row, ascii('\nendstream')]));
+
+        return;
+    }
+
+    const text = `xref\n0 1\n0000000000 65535 f \ntrailer\n<< ${dictionary} >>\n`;
+
+    if (trailer.kind === 'in-stream') {
+        // Readers skip stream data while rebuilding, so this trailer is only text inside a stream object.
+        writer.add(20 + index, stream(text));
+
+        return;
+    }
+
+    writer.append(text);
+};
+
+/**
+ * A file whose cross-reference data is broken, so readers rebuild it by scanning for objects. The plain catalogue (1 0 obj)
+ * comes first and leads to a 612 by 792 page (3 0 obj). The scripted one (4 0 obj) leads to a 300 by 300 page (6 0 obj) and
+ * has a JavaScript /OpenAction (7 0 obj). When a trailer names `compressed`, object stream 8 packs a copy of the scripted
+ * catalogue as object 10, and when one names `untyped`, object 11 is a copy with no /Type.
+ * Each item of `trailers` adds one trailer in file order. `root` is a key of the roots above, `missing` (99 0 R), `page`
+ * (3 0 R, not a catalogue) or a reference such as `4 1 R`; without it the trailer has no /Root. `kind: 'stream'` writes a
+ * cross-reference stream dictionary instead of a `trailer` keyword, and `kind: 'in-stream'` writes the trailer as the data of
+ * a stream object. `{ unreadable: true }` writes a `trailer` keyword with no dictionary after it. `catalogs: false` leaves
+ * out both catalogues, so the file has page trees only.
+ */
+export const recoveredCatalogPdf = ({ trailers = [{ root: 'scripted' }], catalogs: withCatalogs = true } = {}) => {
+    const writer = fileWriter();
+    const named = (root) => { return trailers.some((trailer) => { return trailer.root === root; }); };
+
+    if (withCatalogs) {
+        writer.add(1, PLAIN_CATALOG);
+    }
+
+    writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+    writer.add(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>');
+    if (withCatalogs) {
+        writer.add(4, '<< /Type /Catalog /Pages 5 0 R /OpenAction 7 0 R >>');
+    }
+
+    writer.add(5, '<< /Type /Pages /Kids [6 0 R] /Count 1 >>');
+    writer.add(6, '<< /Type /Page /Parent 5 0 R /MediaBox [0 0 300 300] >>');
+    writer.add(7, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>');
+    if (named('compressed')) {
+        writer.add(8, stream('10 0 << /Type /Catalog /Pages 5 0 R /OpenAction 7 0 R >>\n', '/Type /ObjStm /N 1 /First 5', true));
+    }
+
+    if (named('untyped')) {
+        writer.add(11, '<< /Pages 5 0 R /OpenAction 7 0 R >>');
+    }
+
+    trailers.forEach((trailer, index) => { recoveryTrailer(writer, trailer, index); });
+
+    // No cross-reference section starts here, so readers fall back to scanning the file.
+    writer.append('startxref\n999999\n%%EOF\n');
+
+    return { bytes: new Uint8Array(writer.bytes) };
+};

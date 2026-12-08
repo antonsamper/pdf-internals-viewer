@@ -1,6 +1,7 @@
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
 import { property } from './navigation';
+import { recoveredCatalogFallback } from './recovered-catalog';
 
 /** Action types that run code, open files or move form data. The panel marks them so they stand out. */
 const SENSITIVE_ACTIONS: Record<string, string> = {
@@ -1384,6 +1385,44 @@ const conflictNote = (conflicts: XRefConflicts) => {
   return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(conflicts, sources)}`;
 };
 
+/** Catalogues other than the one read. A file can hold decoys that no trailer names. */
+const otherCatalogues = (document: PdfDocumentInfo, objects: Objects) => {
+  if (!document.catalogId || !objects.has(document.catalogId)) {
+    return [];
+  }
+
+  return [...objects.values()]
+    .filter((object) => {
+      return object.kind === 'Catalog' && object.id !== document.catalogId;
+    })
+    .map((object) => {
+      return object.id;
+    });
+};
+
+/** Which catalogue Actions reads, unless the recovery fallback note already says so. */
+const catalogueRead = (document: PdfDocumentInfo, fallback: string | undefined) => {
+  if (fallback) {
+    return '';
+  }
+
+  const source = document.recovered ? 'the /Root of the last readable trailer, as PDFium does' : "the trailer's /Root";
+
+  return ` Actions reads ${document.catalogId} obj, ${source}.`;
+};
+
+const cataloguesNote = (document: PdfDocumentInfo, others: string[], fallback: string | undefined) => {
+  const list = numberList(others, others.length);
+  const one = others.length === 1;
+  const unread = one ? `The other catalogue, object ${list}, is not read` : `The other catalogues, objects ${list}, are not read`;
+  // Readers follow the trailer's /Root in an intact file; only a rebuilt one leaves the choice to each reader.
+  const risk = document.recovered
+    ? `. A reader that rebuilds the file another way may use ${one ? 'it' : 'one of them'} and run different actions.`
+    : '.';
+
+  return `This file has ${others.length + 1} catalogues.${catalogueRead(document, fallback)} ${unread}${risk}`;
+};
+
 /** 1-based page numbers by page id. */
 const pageNumbers = (pages: string[]) => {
   return new Map(
@@ -1410,6 +1449,18 @@ export const documentActions = function documentActions(document: PdfDocumentInf
   // Added before the walk, so notes from the walk can't push it past the note limit.
   if (document.xrefConflicts) {
     addNote(walk, conflictNote(document.xrefConflicts));
+  }
+
+  const fallback = recoveredCatalogFallback(document.recoveredCatalog, document.catalogId, 'Actions');
+
+  if (fallback) {
+    addNote(walk, fallback);
+  }
+
+  const others = otherCatalogues(document, objects);
+
+  if (others.length) {
+    addNote(walk, cataloguesNote(document, others, fallback));
   }
 
   try {

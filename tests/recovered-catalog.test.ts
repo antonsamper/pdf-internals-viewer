@@ -1,0 +1,299 @@
+import { describe, expect, it } from 'vitest';
+
+import type { PdfDocumentInfo } from '../src/lib/pdf/types';
+
+// @ts-expect-error Node ESM fixture generators have no declaration file.
+import { recoveredCatalogPdf } from '../scripts/fixtures/action-fixtures.mjs';
+// @ts-expect-error Node ESM fixture generators have no declaration file.
+import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { documentActions } from '../src/lib/pdf/document-actions';
+import { PdfInspector } from '../src/lib/pdf/inspector';
+import { diagnosticIssue, documentIssues } from '../src/lib/pdf/issues';
+import { recoveredCatalogReport } from '../src/lib/pdf/recovered-catalog';
+
+interface Trailer {
+  root?: string;
+  kind?: 'trailer' | 'stream' | 'in-stream';
+  unreadable?: boolean;
+}
+
+const inspect = async (bytes: Uint8Array, inspector = new PdfInspector()) => {
+  const document = await inspector.open(bytes, 'recovered.pdf');
+  const objects = new Map(
+    document.objects.map((object) => {
+      return [object.id, object];
+    })
+  );
+
+  return { actions: documentActions(document, objects), document };
+};
+
+const open = async (trailers?: Trailer[], catalogs?: boolean) => {
+  return inspect(recoveredCatalogPdf({ catalogs, trailers }).bytes);
+};
+
+const catalogueWarnings = (document: PdfDocumentInfo) => {
+  return document.warnings.filter((warning) => {
+    return warning.startsWith('Recovered catalogue:');
+  });
+};
+
+const openActions = (actions: Awaited<ReturnType<typeof open>>['actions']) => {
+  return actions.actions.map((action) => {
+    return `${action.type} ${action.entry} ${action.actionId}`;
+  });
+};
+
+/** Page 3 0 belongs to the plain catalogue (1 0), page 6 0 to the scripted ones (4 0, 10 0 and 11 0). */
+const SCRIPTED_PAGES = ['6 0'];
+const PLAIN_PAGES = ['3 0'];
+const OTHER_PLAIN =
+  'The other catalogue, object 1, is not read. A reader that rebuilds the file another way may use it and run different actions.';
+const OTHER_SCRIPTED =
+  'The other catalogue, object 4, is not read. A reader that rebuilds the file another way may use it and run different actions.';
+const READS_LAST = (id: string) => {
+  return `This file has 2 catalogues. Actions reads ${id} obj, the /Root of the last readable trailer, as PDFium does.`;
+};
+
+describe('catalogue choice in a file recovered by scanning', () => {
+  it('reads the catalogue the trailer names, not the first one in the file, and says the other exists', async () => {
+    const { actions, document } = await open();
+
+    expect(document.recovered).toBe(true);
+    expect(document.catalogId).toBe('4 0');
+    expect(document.pages).toEqual(SCRIPTED_PAGES);
+    expect(document.recoveredCatalog).toEqual({ source: 'trailer', trailer: { kind: 'trailer', offset: expect.any(Number) } });
+    expect(catalogueWarnings(document)).toEqual([]);
+    expect(openActions(actions)).toEqual(['JavaScript /OpenAction 7 0']);
+    expect(actions.notes).toEqual([`${READS_LAST('4 0')} ${OTHER_PLAIN}`]);
+  });
+
+  it('uses the last of several readable trailers', async () => {
+    const scripted = await open([{ root: 'plain' }, { root: 'scripted' }]);
+    const plain = await open([{ root: 'scripted' }, { root: 'plain' }]);
+
+    expect(scripted.document.catalogId).toBe('4 0');
+    expect(scripted.actions.notes).toEqual([`${READS_LAST('4 0')} ${OTHER_PLAIN}`]);
+    expect(plain.document.catalogId).toBe('1 0');
+    expect(plain.document.pages).toEqual(PLAIN_PAGES);
+    expect(openActions(plain.actions)).toEqual([]);
+    expect(plain.actions.notes).toEqual([`${READS_LAST('1 0')} ${OTHER_SCRIPTED}`]);
+  });
+
+  it('skips a later trailer keyword with no dictionary, and a later trailer with no /Root', async () => {
+    const unreadable = await open([{ root: 'scripted' }, { unreadable: true }]);
+    const rootless = await open([{ root: 'scripted' }, {}]);
+
+    expect(unreadable.document.catalogId).toBe('4 0');
+    expect(rootless.document.catalogId).toBe('4 0');
+    expect(catalogueWarnings(rootless.document)).toEqual([]);
+  });
+
+  it('reads /Root from a cross-reference stream dictionary, in file order with trailer keywords', async () => {
+    const stream = await open([{ kind: 'stream', root: 'scripted' }]);
+    const keywordLast = await open([{ kind: 'stream', root: 'scripted' }, { root: 'plain' }]);
+    const streamLast = await open([{ root: 'plain' }, { kind: 'stream', root: 'scripted' }]);
+
+    expect(stream.document.catalogId).toBe('4 0');
+    expect(stream.document.recoveredCatalog?.trailer?.kind).toBe('stream');
+    expect(openActions(stream.actions)).toEqual(['JavaScript /OpenAction 7 0']);
+    expect(keywordLast.document.catalogId).toBe('1 0');
+    expect(streamLast.document.catalogId).toBe('4 0');
+  });
+
+  it('ignores a trailer inside stream data, as PDFium does', async () => {
+    const { document } = await open([{ root: 'scripted' }, { kind: 'in-stream', root: 'plain' }]);
+
+    expect(document.catalogId).toBe('4 0');
+    expect(document.recoveredCatalog?.rejected).toBeUndefined();
+  });
+
+  it('reads a catalogue packed in an object stream', async () => {
+    const { actions, document } = await open([{ root: 'compressed' }]);
+
+    expect(document.catalogId).toBe('10 0');
+    expect(
+      document.objects.find((object) => {
+        return object.id === '10 0';
+      })?.provenance.type
+    ).toBe('decoded');
+    expect(openActions(actions)).toEqual(['JavaScript /OpenAction 7 0']);
+    expect(actions.notes).toEqual([
+      'This file has 3 catalogues. Actions reads 10 0 obj, the /Root of the last readable trailer, as PDFium does. The other catalogues, objects 1 and 4, are not read. A reader that rebuilds the file another way may use one of them and run different actions.',
+    ]);
+  });
+
+  it('accepts a root without /Type when it has /Pages, as PDFium does', async () => {
+    const { actions, document } = await open([{ root: 'untyped' }]);
+
+    expect(document.catalogId).toBe('11 0');
+    expect(openActions(actions)).toEqual(['JavaScript /OpenAction 7 0']);
+    expect(actions.notes[0]).toContain('This file has 3 catalogues. Actions reads 11 0 obj');
+  });
+
+  it('finds the root by object number when the generation differs, and reads the object found', async () => {
+    const { document } = await open([{ root: '4 1 R' }]);
+
+    expect(document.catalogId).toBe('4 0');
+    expect(catalogueWarnings(document)).toEqual([]);
+  });
+
+  it('falls back to an earlier trailer when the last one names a missing object, and says so', async () => {
+    const { actions, document } = await open([{ root: 'scripted' }, { root: 'missing' }]);
+    const offset = document.recoveredCatalog?.rejected?.offset;
+    const used = document.recoveredCatalog?.trailer?.offset;
+    const fallback = `The last readable trailer, at offset ${offset}, names 99 0 obj as /Root, which is not in the file.`;
+
+    expect(document.catalogId).toBe('4 0');
+    expect(document.recoveredCatalog).toEqual({
+      rejected: { count: 1, kind: 'trailer', offset: expect.any(Number), reason: 'missing', root: '99 0' },
+      source: 'trailer',
+      trailer: { kind: 'trailer', offset: expect.any(Number) },
+    });
+    expect(catalogueWarnings(document)).toEqual([
+      `Recovered catalogue: ${fallback} The inspector reads 4 0 obj, the /Root of the trailer at offset ${used}. PDFium does not open such a file.`,
+    ]);
+    expect(actions.notes).toEqual([
+      `${fallback} Actions reads 4 0 obj, the /Root of the trailer at offset ${used}. PDFium does not open such a file.`,
+      `This file has 2 catalogues. ${OTHER_PLAIN}`,
+    ]);
+  });
+
+  it('falls back to the first catalogue found by the scan when the only trailer names a missing object', async () => {
+    const { actions, document } = await open([{ root: 'missing' }]);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog?.source).toBe('scan');
+    expect(actions.notes[0]).toMatch(
+      /^The last readable trailer, at offset \d+, names 99 0 obj as \/Root, which is not in the file\. Actions reads 1 0 obj, the first catalogue found by scanning the file\. PDFium does not open such a file\.$/
+    );
+    expect(actions.notes[1]).toBe(`This file has 2 catalogues. ${OTHER_SCRIPTED}`);
+  });
+
+  it('falls back when the last trailer names an object that is not a catalogue', async () => {
+    const { actions, document } = await open([{ root: 'page' }]);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog?.rejected?.reason).toBe('not-catalog');
+    expect(actions.notes[0]).toContain('names 3 0 obj as /Root, which is not a dictionary with /Pages, as a catalogue must be.');
+  });
+
+  it('counts the trailers that name no usable catalogue', async () => {
+    const { actions, document } = await open([{ root: 'scripted' }, { root: 'page' }, { kind: 'stream', root: 'missing' }]);
+
+    expect(document.catalogId).toBe('4 0');
+    expect(document.recoveredCatalog?.rejected).toMatchObject({ count: 2, kind: 'stream', reason: 'missing' });
+    expect(actions.notes[0]).toMatch(
+      /^The last readable trailer, a cross-reference stream at offset \d+, names 99 0 obj as \/Root, which is not in the file\. The trailer before it names no usable catalogue either\. Actions reads 4 0 obj/
+    );
+  });
+
+  it('uses the first catalogue found by the scan when there is no readable trailer, and says so', async () => {
+    const { actions, document } = await open([]);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog).toEqual({ source: 'scan' });
+    expect(catalogueWarnings(document)).toEqual([
+      'Recovered catalogue: No readable trailer names a /Root. The inspector reads 1 0 obj, the first catalogue found by scanning the file. PDFium does not open such a file.',
+    ]);
+    expect(actions.notes).toEqual([
+      'No readable trailer names a /Root. Actions reads 1 0 obj, the first catalogue found by scanning the file. PDFium does not open such a file.',
+      `This file has 2 catalogues. ${OTHER_SCRIPTED}`,
+    ]);
+  });
+
+  it('says when the file has no catalogue and a page tree is read instead', async () => {
+    const { actions, document } = await open([], false);
+
+    expect(document.catalogId).toBe('2 0');
+    expect(document.recoveredCatalog).toEqual({ source: 'pages' });
+    expect(actions.notes[0]).toBe(
+      'No readable trailer names a /Root. The file has no catalogue either, so Actions reads 2 0 obj, the first page tree found by scanning the file. PDFium does not open such a file.'
+    );
+  });
+
+  it('lists the fallback warning in Issues', async () => {
+    const { document } = await open([]);
+    const issue = documentIssues(document).find((candidate) => {
+      return candidate.evidence.startsWith('Recovered catalogue:');
+    });
+
+    expect(issue).toMatchObject({ severity: 'warning', title: 'Catalogue chosen without a trailer' });
+    expect(issue?.objectId).toBeUndefined();
+  });
+
+  it('does not carry the recovery over to the next document', async () => {
+    const inspector = new PdfInspector();
+
+    await inspect(recoveredCatalogPdf({ trailers: [] }).bytes, inspector);
+    const { actions, document } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+      ]).bytes,
+      inspector
+    );
+
+    expect(document.recovered).toBe(false);
+    expect(document.recoveredCatalog).toBeUndefined();
+    expect(catalogueWarnings(document)).toEqual([]);
+    expect(actions.notes).toEqual([]);
+  });
+});
+
+describe('a file with more than one catalogue', () => {
+  it("names the trailer's /Root in an intact file, without a reader warning", async () => {
+    const { actions, document } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+        [4, '<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.alert\\(1\\);) >> >>'],
+        [5, '<< /Type /Catalog /Pages 2 0 R >>'],
+      ]).bytes
+    );
+
+    expect(document.recovered).toBe(false);
+    expect(actions.actions).toEqual([]);
+    expect(actions.notes).toEqual([
+      "This file has 3 catalogues. Actions reads 1 0 obj, the trailer's /Root. The other catalogues, objects 4 and 5, are not read.",
+    ]);
+  });
+
+  it('adds the notes before the walk, so walk notes cannot push them out', async () => {
+    const { document } = await open([{ root: 'missing' }]);
+    const objects = new Map(
+      document.objects
+        .filter((object) => {
+          return object.id !== '2 0';
+        })
+        .map((object) => {
+          return [object.id, object];
+        })
+    );
+    const { notes } = documentActions(document, objects);
+
+    expect(notes[0]).toMatch(/^The last readable trailer/);
+    expect(notes[1]).toMatch(/^This file has 2 catalogues\./);
+  });
+});
+
+describe('recoveredCatalogReport', () => {
+  it('has no warning or summary for a file that was not recovered', () => {
+    expect(recoveredCatalogReport(null, '1 0')).toEqual({ warnings: [] });
+  });
+
+  it('has a summary and no warning when the last readable trailer gives the catalogue', () => {
+    expect(recoveredCatalogReport({ rejected: null, source: 'trailer', trailer: { kind: 'stream', offset: 9 } }, '4 0')).toEqual({
+      summary: { source: 'trailer', trailer: { kind: 'stream', offset: 9 } },
+      warnings: [],
+    });
+  });
+
+  it('classifies its warning ahead of the generic rules', () => {
+    const [warning] = recoveredCatalogReport({ rejected: null, source: 'scan' }, '1 0').warnings;
+
+    expect(diagnosticIssue(warning).title).toBe('Catalogue chosen without a trailer');
+  });
+});

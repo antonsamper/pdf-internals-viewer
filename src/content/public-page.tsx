@@ -597,6 +597,12 @@ const Limitations = function Limitations() {
         cross-references when the table lacks an object it needs, so it can read a different object even when the two entries agree.
       </p>
       <p>
+        When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
+        <code>/Root</code> in the last readable trailer, as PDFium does. If that object is missing or is not a catalogue, or the file has no
+        trailer, it reads an earlier trailer’s catalogue or the first catalogue it finds, and says so in Issues and Actions. PDFium does not
+        open such a file. Actions also notes when a file holds more than one catalogue and names the one it read.
+      </p>
+      <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
         not page text search. Font or image availability does not prove page usage. Resource lists cover indexed objects; unparsed objects
         can contain additional resources.

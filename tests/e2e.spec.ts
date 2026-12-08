@@ -5,7 +5,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
-import { actionsPdf, hybridConflictPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { actionsPdf, hybridConflictPdf, recoveredCatalogPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import { classicPdf, encryptedPdf, embeddedFilesPdf, imageExportPdf, pageTextSearchPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
@@ -647,6 +647,60 @@ test('lists the open action from the xref table entry of a hybrid file and notes
   await expect(issues.getByRole('heading', { name: 'Conflicting cross-reference entries' })).toBeVisible();
   await expect(issues).toContainText('Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects');
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-issues.png') });
+});
+
+test('lists the open action from the catalogue the trailer names in a recovered file and notes the decoy catalogue', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(recoveredCatalogPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'recovered-catalog.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions.getByRole('status')).toHaveText('1 action · 1 marked for review · 1 parse note');
+  await expect(actions.locator('[data-action-type="JavaScript"]')).toContainText('/OpenAction');
+  await expect(actions).toContainText(
+    'This file has 2 catalogues. Actions reads 4 0 obj, the /Root of the last readable trailer, as PDFium does. The other catalogue, object 1, is not read.'
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('recovered-catalog-actions.png') });
+});
+
+test('says which catalogue a recovered file with no trailer is read from, in Actions and Issues', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(recoveredCatalogPdf({ trailers: [] }).bytes),
+    mimeType: 'application/pdf',
+    name: 'recovered-no-trailer.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources below · 2 parse notes');
+  await expect(actions).toContainText(
+    'No readable trailer names a /Root. Actions reads 1 0 obj, the first catalogue found by scanning the file. PDFium does not open such a file.'
+  );
+  await expect(actions).toContainText('This file has 2 catalogues. The other catalogue, object 4, is not read.');
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('recovered-no-trailer-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  const heading = issues.getByRole('heading', { name: 'Catalogue chosen without a trailer' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText('Recovered catalogue: No readable trailer names a /Root. The inspector reads 1 0 obj');
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('recovered-no-trailer-issues.png') });
 });
 
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
