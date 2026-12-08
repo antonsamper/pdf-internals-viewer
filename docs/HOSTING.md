@@ -12,7 +12,7 @@ Cloudflare's alternative, Git integration, would rebuild every push in Cloudflar
 
 The `deploy` job runs in the `production` GitHub environment. Its deployment branch rule allows only `main`, and it has no required reviewers, because every merge to `main` deploys. The job needs two secrets: `CLOUDFLARE_API_TOKEN`, an API token with the Account / Cloudflare Pages / Edit permission scoped to the hosting account, and `CLOUDFLARE_ACCOUNT_ID`. Store them as `production` environment secrets, so only jobs that pass the environment's branch rule can read them. The workflow passes them only to the step that runs `wrangler pages deploy`. The build, the dependency install and the checks run without them, and the deploy job installs dependencies with `--ignore-scripts`, so no package code runs before that step. Pull request runs never receive the secrets.
 
-Rerunning an old `main` workflow run publishes that old commit again, so retry from the latest run.
+Rerunning an old `main` workflow run publishes that old commit again, so retry from the latest run. The `site` artefact is kept for 7 days, so after that, rerunning only the failed `deploy` job fails at the download; rerun all jobs instead.
 
 `scripts/check-pages-assets.mjs` fails if the repository has a root `functions/` directory, because `wrangler pages deploy` would compile it into server-side Pages Functions.
 
