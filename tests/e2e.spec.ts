@@ -5,7 +5,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
-import { actionsPdf, hybridConflictPdf, recoveredCatalogPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { actionsPdf, crowdedNotesPdf, hybridConflictPdf, recoveredCatalogPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import { classicPdf, encryptedPdf, embeddedFilesPdf, imageExportPdf, pageTextSearchPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
@@ -640,6 +640,42 @@ test('lists document actions without running them, with notes and an empty state
   await sections.getByRole('button', { name: /^Actions/ }).click();
   await expect(panel.getByRole('status')).toHaveText('No actions found in the sources below');
   await expect(panel.getByRole('list', { name: 'Actions' }).getByRole('listitem')).toHaveCount(0);
+});
+
+test('shows that the outline was cut short after 200 other notes, and the tip finds the bookmark script in Keys', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(crowdedNotesPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'crowded-notes.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources below · 201 parse notes');
+  await expect(actions.getByText('Outline: more than 10000 items. Later items are not listed.')).toBeVisible();
+  await expect(actions).not.toContainText('more notes are not shown');
+  await expect(actions).toContainText('Search Keys for JS to look for JavaScript actions that aren’t listed.');
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('crowded-notes-actions.png') });
+  const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  await selectSearchScope(page, 'keys');
+  // JavaScript is the action's /S value, not a key, so a Keys search for it finds nothing here.
+  await search.fill('JavaScript');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(results).toContainText('No results for “JavaScript”');
+  await search.fill('JS');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(results).toContainText('1 match');
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('crowded-notes-keys-search.png') });
+  await results.getByRole('button', { name: /10010 0 obj/ }).click();
+  await expect(page.getByRole('heading', { name: /10010 0\s+obj/ })).toBeVisible();
+  await expect(page.getByRole('main')).toContainText('Sample bookmark script. Not run.');
 });
 
 test('lists the open action from the xref table entry of a hybrid file and notes the conflicting /XRefStm entry', async ({ page }) => {
