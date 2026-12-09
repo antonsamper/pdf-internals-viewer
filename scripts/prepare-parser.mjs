@@ -20,6 +20,8 @@ const digest = createHash('sha256').update(source).digest('hex');
 
 if (digest !== expected) { throw new Error('Pinned parser bundle changed; review instrumentation.'); }
 
+if (!source.includes('function applyPredictor(data, params) {')) { throw new Error('Missing pinned parser symbol: applyPredictor'); }
+
 for (const name of ['Scanner', 'DocumentParser', 'IndirectObjectParser', 'ObjectStreamParser', 'ObjectParser', 'TokenReader', 'XRefParser', 'FlateFilter']) {
   if (!source.includes(`var ${name} = class`)) { throw new Error(`Missing pinned parser symbol: ${name}`); }
 }
@@ -81,6 +83,55 @@ PdfStream.prototype.getDecodedData = function() {
   inspectionDecodedBytes += decoded.length;
   return decoded;
 };
+// Settings whose rows hold no bytes make the TIFF predictor loop forever and the PNG one return nothing.
+const inspectionApplyPredictorOriginal = applyPredictor;
+applyPredictor = function(data, params) {
+  const predictor = params.getNumber('Predictor')?.value ?? 1;
+  const columns = params.getNumber('Columns')?.value ?? 1;
+  const colors = params.getNumber('Colors')?.value ?? 1;
+  const bpc = params.getNumber('BitsPerComponent')?.value ?? 8;
+  const bytesPerRow = Math.floor((columns * colors * bpc + 7) / 8);
+  if (predictor !== 1 && !(Number.isFinite(bytesPerRow) && bytesPerRow >= 1)) {
+    throw new Error('Predictor /Columns, /Colors and /BitsPerComponent must describe at least one byte per row.');
+  }
+  return inspectionApplyPredictorOriginal(data, params);
+};
+/**
+ * Each stream's /DecodeParms entries with references resolved, by filter position. The engine reads only a direct dictionary
+ * or array of dictionaries, so an indirect one would decode without its predictor settings.
+ */
+const inspectionResolvedParms = new WeakMap();
+const inspectionBuildFilterSpecsOriginal = PdfStream.prototype.buildFilterSpecs;
+PdfStream.prototype.buildFilterSpecs = function(filterEntry) {
+  const specs = inspectionBuildFilterSpecsOriginal.call(this, filterEntry);
+  const params = inspectionResolvedParms.get(this);
+  return params ? specs.map((spec, i) => ({ ...spec, params: params[i] })) : specs;
+};
+/**
+ * Resolve a stream's indirect /DecodeParms before decoding it. A reference that doesn't lead to a dictionary means no parameters.
+ * Only one entry per filter is read, so a large array shared by many streams costs each stream its filter count.
+ */
+function inspectionResolveDecodeParms(stream, resolve) {
+  // The engine may already have parsed objects out of these, so resolving now would make their values depend on object numbering.
+  const type = stream.get('Type');
+  if (type?.type === 'name' && (type.value === 'ObjStm' || type.value === 'XRef')) return;
+  const filters = stream.get('Filter');
+  const count = filters?.type === 'name' ? 1 : filters?.type === 'array' ? filters.length : 0;
+  const entry = stream.get('DecodeParms');
+  if (!count || !entry) return;
+  const direct = (value) => {
+    if (value?.type !== 'ref') return value;
+    try { return resolve(value); } catch { return undefined; }
+  };
+  const indirect = entry.type === 'ref' || (entry.type === 'array' && Array.from({ length: Math.min(count, entry.length) }, (_, i) => entry.at(i)).some(item => item?.type === 'ref'));
+  if (!indirect) return;
+  const resolved = direct(entry);
+  const list = Array.from({ length: count }, (_, i) => direct(resolved?.type === 'array' ? resolved.at(i) : i === 0 ? resolved : undefined));
+  // A stream is a dictionary to the engine, but never a parameter dictionary.
+  inspectionResolvedParms.set(stream, list.map(item => item?.type === 'dict' ? item : undefined));
+  // Bytes decoded before the parameters were known are wrong. They stay counted, because the engine may still hold them.
+  inspectionDecodedCache.delete(stream);
+}
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
 /** Where an object's syntax starts: an offset may point at whitespace before it. */
@@ -391,7 +442,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionXRefConflictList, inspectionRecoveryReport,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -514,6 +565,7 @@ export class InspectionScanner { constructor(bytes:Uint8Array); position:number 
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
+export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
 export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null }

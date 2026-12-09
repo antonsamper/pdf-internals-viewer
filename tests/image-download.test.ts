@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 // @ts-expect-error shared JavaScript fixtures
-import { imageExportPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { imageExportPdf, indirectPredictorImagePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { imageDownloadPlan } from '../src/lib/pdf/image-download';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { imageRgba } from '../src/lib/pdf/resource-tools';
@@ -24,6 +24,24 @@ it('exports full PNG samples beyond the thumbnail preview limit', async () => {
   expect(result.bytes).toEqual(new Uint8Array(fixture.pixels));
   if (plan.format === 'png') {
     expect(Array.from(imageRgba(plan.pixels, result.bytes).slice(-4))).toEqual([32, 117, 214, 255]);
+  }
+});
+
+it('exports PNG samples whose predictor settings are an indirect /DecodeParms', async () => {
+  const fixture = indirectPredictorImagePdf({ height: 4, width: 3 });
+  const inspector = new PdfInspector();
+  const document = await inspector.open(fixture.bytes);
+  const object = document.objects.find((candidate) => {
+    return candidate.id === '6 0';
+  })!;
+  const plan = imageDownloadPlan(object);
+  const result = inspector.readStream(object.id, 'decoded', 'image');
+
+  expect(result.error).toBeUndefined();
+  expect(result.bytes).toEqual(new Uint8Array(fixture.pixels));
+  expect(plan.format).toBe('png');
+  if (plan.format === 'png') {
+    expect(imageRgba(plan.pixels, result.bytes)).toHaveLength(3 * 4 * 4);
   }
 });
 

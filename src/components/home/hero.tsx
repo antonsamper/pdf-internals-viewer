@@ -212,11 +212,11 @@ export const Hero = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
         <div>
           <Marker className="home-rise text-ring">%PDF-1.7 · read-only inspector</Marker>
           <h1 id="home-title" className="mt-5 text-[clamp(40px,5.6vw,78px)] leading-[0.98] font-[600] tracking-[-0.055em]">
-            <span className="block home-rise [--home-delay:80ms]">See the PDF</span>{' '}
+            <span className="block home-rise [--home-delay:80ms]">See how a PDF</span>{' '}
             <span className="block home-rise [--home-delay:180ms]">
-              behind{' '}
+              is{' '}
               <span className="whitespace-nowrap">
-                <span className="font-mono text-[0.82em] font-normal tracking-[-0.04em] text-(--brand-orange)">the page</span>
+                <span className="font-mono text-[0.82em] font-normal tracking-[-0.04em] text-(--brand-orange)">built</span>
                 <span className="ml-1 inline-block h-[0.8em] w-[0.08em] translate-y-[0.08em] home-caret bg-primary" aria-hidden="true" />
               </span>
             </span>
@@ -227,8 +227,9 @@ export const Hero = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
               'home-rise [--home-delay:320ms]'
             )}
           >
-            Every page is drawn by a short list of instructions, stored in objects that point at each other. PDF Internals lays all of it
-            out and links it together, in your browser. The file never leaves your device.
+            Every page is drawn by a short list of instructions, stored in objects that point at each other. PDF Internals opens a PDF in
+            your browser and shows every object, every page's drawing instructions and the original bytes behind them. The file never leaves
+            your device.
           </p>
           <OpenActions onOpenFile={onOpenFile} onSample={onSample} />
         </div>
