@@ -777,7 +777,8 @@ const addPage = (walk: Walk, id: string, pageNumber: number) => {
 
   const page = walk.objects.get(id);
 
-  if (!page) {
+  // A record sent without its properties holds a raw value, not the page dictionary.
+  if (!page || !isDictionary(page.value)) {
     return addPartialNote(walk, 'pages:unreadable', `Page ${pageNumber} (${id} obj) could not be read, so its actions are not listed.`);
   }
 

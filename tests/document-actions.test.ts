@@ -772,6 +772,19 @@ describe('partial-read notes', () => {
     ]);
   });
 
+  it('notes a page whose record holds no dictionary', async () => {
+    const document = await new PdfInspector().open(minimal('', '/AA << /O << /S /JavaScript /JS (1;) >> >>'), 'raw-page.pdf');
+    const objects = new Map(
+      document.objects.map((object) => {
+        return [object.id, object.id === '3 0' ? { ...object, value: { text: '<< ... >>', type: 'raw' as const } } : object];
+      })
+    );
+    const report = documentActions(document, objects);
+
+    expect(report.total).toBe(0);
+    expect(report.notes).toEqual(['Page 1 (3 0 obj) could not be read, so its actions are not listed.']);
+  });
+
   it('keeps the note that the walk stopped early when junk notes fill the note limit', async () => {
     const document = await new PdfInspector().open(crowdedNotesPdf({ junk: 250, outline: 5 }).bytes, 'stopped.pdf');
     const objects = new Map(
