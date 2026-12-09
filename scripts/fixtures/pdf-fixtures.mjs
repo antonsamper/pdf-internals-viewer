@@ -175,7 +175,17 @@ export const filteredPdf = (kind) => {
     else if (kind === 'predictor') {
         encoded = deflateSync(Buffer.from([0, 10, 20, 30, 2, 5, 5, 5]));
         filter = '/FlateDecode';
-        params = '/DecodeParms << /Predictor 12 /Columns 3 /Colors 1 /BitsPerComponent 8 >>';
+        params = `/DecodeParms ${PREDICTOR_PARAMS}`;
+    }
+    else if (kind === 'predictor-zero-columns') {
+        encoded = deflateSync(Buffer.from([1, 2, 3]));
+        filter = '/FlateDecode';
+        params = '/DecodeParms << /Predictor 2 /Columns 0 >>';
+    }
+    else if (kind in INDIRECT_PREDICTOR_PARAMS) {
+        encoded = deflateSync(Buffer.from([0, 10, 20, 30, 2, 5, 5, 5]));
+        filter = kind === 'predictor-array-ref' ? '[/FlateDecode]' : '/FlateDecode';
+        params = `/DecodeParms ${INDIRECT_PREDICTOR_PARAMS[kind]}`;
     }
     else {
         throw new Error('Unknown fixture');
@@ -185,8 +195,20 @@ export const filteredPdf = (kind) => {
     const objects = baseObjects();
 
     objects[3][1] = Buffer.concat([ascii(`<< /Length ${data.length} /Filter ${filter} ${params} >>\nstream\n`), data, ascii('\nendstream')]);
+    if (kind in INDIRECT_PREDICTOR_PARAMS) {
+        objects.push([6, PREDICTOR_PARAMS]);
+    }
 
     return { ...classicPdf(objects), content };
+};
+
+const PREDICTOR_PARAMS = '<< /Predictor 12 /Columns 3 /Colors 1 /BitsPerComponent 8 >>';
+/** /DecodeParms values that reach the predictor settings in object 6 through references. Object 9 doesn't exist, and 4 is the stream itself. */
+const INDIRECT_PREDICTOR_PARAMS = {
+    'predictor-array-ref': '[6 0 R]',
+    'predictor-dangling-ref': '9 0 R',
+    'predictor-ref': '6 0 R',
+    'predictor-stream-ref': '4 0 R',
 };
 
 export const encryptedPdf = () => {
@@ -231,15 +253,42 @@ export const embeddedFilesPdf = () => {
     };
 };
 
-export const imageExportPdf = ({ data, filter = 'FlateDecode', width = 400, height = 300, extra = '' } = {}) => {
+export const imageExportPdf = ({ data, filter = 'FlateDecode', width = 400, height = 300, extra = '', more = [] } = {}) => {
     const pixels = data ?? Buffer.from(Array.from({ length: width * height * 3 }, (_, i) => { return [32, 117, 214][i % 3]; }));
     const encoded = filter === 'FlateDecode' ? deflateSync(pixels) : pixels;
     const objects = baseObjects();
 
     objects[2][1] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Im1 6 0 R >> >> /Contents 4 0 R >>';
-    objects.push([6, Buffer.concat([ascii(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${encoded.length} /Filter /${filter} ${extra} >>\nstream\n`), encoded, ascii('\nendstream')])]);
+    objects.push([6, Buffer.concat([ascii(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${encoded.length} /Filter /${filter} ${extra} >>\nstream\n`), encoded, ascii('\nendstream')])], ...more);
 
     return { ...classicPdf(objects), pixels };
+};
+
+/** An RGB image whose rows carry PNG Up filter bytes, with its /DecodeParms in object 7. */
+export const indirectPredictorImagePdf = ({ width, height }) => {
+    const pixels = Buffer.from(Array.from({ length: width * height * 3 }, (_, i) => { return (i * 37) & 255; }));
+    const fixture = imageExportPdf({
+        data: pngUpRows(pixels, width * 3),
+        extra: '/DecodeParms 7 0 R',
+        height,
+        more: [[7, `<< /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns ${width} >>`]],
+        width,
+    });
+
+    return { ...fixture, pixels };
+};
+
+const pngUpRows = (pixels, rowLength) => {
+    const rows = [];
+
+    for (let start = 0; start < pixels.length; start += rowLength) {
+        const row = pixels.subarray(start, start + rowLength);
+        const above = start ? pixels.subarray(start - rowLength, start) : Buffer.alloc(rowLength);
+
+        rows.push(Buffer.from([2]), Buffer.from(row.map((value, i) => { return (value - above[i]) & 255; })));
+    }
+
+    return Buffer.concat(rows);
 };
 
 /** Split-word source mapping, with optional compression or an unsupported simple encoding. */
