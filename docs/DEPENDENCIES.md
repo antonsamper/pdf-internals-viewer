@@ -17,13 +17,13 @@ These four packages are pinned exactly. The notice check pins the EmbedPDF WebAs
 
 ## Package manager
 
-Use pnpm 10.33.4 (pinned in `package.json`) with Node.js 22.18 or later. CI builds with the exact Node version in `NODE_VERSION` in `.github/workflows/ci.yml`. `pnpm-lock.yaml` is the only lockfile; CI installs with `pnpm install --frozen-lockfile`.
+Use pnpm 10.33.4 with Node.js 22.18 or later. `packageManager` in `package.json` pins it with the SHA-512 hash of its npm tarball, in the form Corepack writes, so Corepack refuses a pnpm download that doesn't match. `pnpm/action-setup` in CI reads only the version from that field and installs it from the npm registry. To upgrade pnpm, run `corepack use pnpm@<version>`, which writes the new version and hash. CI builds with the exact Node version in `NODE_VERSION` in `.github/workflows/ci.yml`. `pnpm-lock.yaml` is the only lockfile; CI installs with `pnpm install --frozen-lockfile`.
 
 `pnpm-workspace.yaml` applies these settings whatever the user's own pnpm config says:
 
 - `ignoreScripts: false` and `enablePrePostScripts: true` keep the project's own hooks running even when a user's global config disables scripts. The hooks generate the parser adapter and run the notice checks after each build. Dependency install scripts stay blocked, except the two packages allowed below.
 - `strictDepBuilds: true` and `allowBuilds` allow install scripts only for Wrangler's esbuild 0.28.2 and workerd 1.20261110.1. Any other dependency that wants to run one fails the install until it is reviewed.
-- `minimumReleaseAgeExclude` exempts `lucide-react@1.72.0` from the minimum release age.
+- `minimumReleaseAge: 10080` makes pnpm refuse to resolve any version published less than 7 days ago. Most compromised npm releases are found and pulled within a few days, so a week keeps them out of the lockfile. It applies only when pnpm resolves a version. Installing from the lockfile doesn't check it. Dependabot's npm updates use a matching 7-day `cooldown` in `.github/dependabot.yml`, so their pull requests propose only versions pnpm accepts. Dependabot's cooldown doesn't apply to security updates. If a security fix is needed before it is 7 days old, add its exact version to `minimumReleaseAgeExclude`, and remove the entry once the version is older than the release age.
 - `overrides` keeps four dev-only packages on patched versions: cross-spawn, minimatch and qs under Stryker, and ws under Wrangler's Miniflare. Each override names its parent's major version, or Miniflare's exact version because it is a prerelease, so it stops applying when that parent upgrades. Run `pnpm audit` after such an upgrade, and remove the override if nothing is flagged.
 
 ## Preparation scripts

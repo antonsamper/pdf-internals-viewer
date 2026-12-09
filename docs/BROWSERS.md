@@ -60,7 +60,7 @@ The Checks workflow in `.github/workflows/ci.yml` runs once for each pull reques
 
 The `Checks passed` job is the required status check for `main`. It fails if `secrets`, `changes`, `check` or any `browsers` entry fails or is cancelled, or if `check` or `browsers` skips without a documentation-only result from `changes`. Add new required jobs to its `needs` list. `deploy` is not in it, because it runs only on `main` after those jobs pass.
 
-The `browsers` job in `.github/workflows/ci.yml` starts alongside the `check` job. It has two matrix entries per engine, each running half of the suite, and a failing entry does not cancel the others. Each entry runs in the official Playwright container image for Ubuntu 26.04 (`mcr.microsoft.com/playwright:v<version>-resolute`), which ships all three engines and the system packages they need, so the job downloads no browsers or Ubuntu packages. The `changes` job reads `<version>` from the `@playwright/test` entry in `pnpm-lock.yaml`, so the image follows every Playwright upgrade, and fails if the lockfile lists more than one version. An entry that runs longer than 20 minutes is cancelled. Each entry:
+The `browsers` job in `.github/workflows/ci.yml` starts alongside the `check` job. It has two matrix entries per engine, each running half of the suite, and a failing entry does not cancel the others. Each entry runs in the official Playwright container image for Ubuntu 26.04 (`mcr.microsoft.com/playwright:v<version>-resolute`), which ships all three engines and the system packages they need, so the job downloads no browsers or Ubuntu packages. The `container.image` line in the `browsers` job pins the image by the digest of its multi-arch index, so a re-pushed tag can't change what runs. The `changes` job reads the `@playwright/test` version in `pnpm-lock.yaml` and fails if the lockfile lists more than one version, if the image line isn't in the `<tag>@sha256:<digest>` form, or if the image tag names a different version. A Playwright upgrade therefore fails CI until the image is updated, as described below. An entry that runs longer than 20 minutes is cancelled. Each entry:
 
 1. installs dependencies with `pnpm install --frozen-lockfile`;
 2. runs `pnpm run build`;
@@ -74,3 +74,19 @@ The `browsers` job in `.github/workflows/ci.yml` starts alongside the `check` jo
    The development server loads the parser worker as an unbundled module worker. This step checks that the generated parser adapter and its prebundled dependencies work there as well as in the production bundle.
 
 `CI` is set on GitHub runners, so neither step reuses an existing server. On CI, Playwright retries a failed test once and records a trace on that retry, so passing tests skip the cost of tracing. A test that passes only on its retry still fails the run. When an entry fails, the job uploads its `test-results/` folder, with the screenshots and traces, as the `playwright-<engine>-<shard>` artefact on the workflow run. Production deploys only after all three engines pass; see [HOSTING.md](HOSTING.md).
+
+### Upgrading Playwright
+
+Dependabot raises `@playwright/test` with the other npm packages, but it doesn't update the image line. The upgrade pull request fails in the `changes` job with a message naming both versions. To fix it:
+
+1. Get the digest of the new image's multi-arch index:
+
+   ```sh
+   docker buildx imagetools inspect mcr.microsoft.com/playwright:v<version>-resolute
+   ```
+
+   Use the `Digest:` line at the top, not the digest of one platform's manifest listed below it.
+
+2. Set the `image:` line of the `browsers` job in `.github/workflows/ci.yml` to `mcr.microsoft.com/playwright:v<version>-resolute@sha256:<digest>`.
+
+The `changes` job checks the version in the tag but can't tell whether the digest belongs to that tag, so copy it from the command above. The **Initialize containers** step of each `browsers` entry logs the reference it pulled.

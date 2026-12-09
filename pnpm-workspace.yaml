@@ -1,5 +1,7 @@
-minimumReleaseAgeExclude:
-  - lucide-react@1.72.0
+# Dependencies must be at least a week old before pnpm resolves them, so a
+# compromised release is usually found and pulled before it reaches the lockfile.
+# Matches the Dependabot cooldown. See docs/DEPENDENCIES.md.
+minimumReleaseAge: 10080
 
 # Keep the project's preparation hooks enabled, independently of user settings.
 ignoreScripts: false
