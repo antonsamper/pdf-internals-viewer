@@ -77,15 +77,19 @@ interface Origin {
   holderId?: string;
   allowDestination?: boolean;
 }
-/** The sources a partial-read note can be about. */
-/** `pages` covers a page or its whole `/Annots` array; `annotations` covers one item in it, so many bad items can't stand in for a lost page. */
+/** The sources a partial-read note can be about. `pages` covers a page or its whole `/Annots` array; `annotations` covers one item in it, so many bad items can't stand in for a lost page. */
 type NoteSource = 'xref' | 'catalogue' | 'scripts' | 'form' | 'pages' | 'annotations' | 'fields' | 'outline' | 'destinations' | 'walk';
-/** What cut the read short: an object that couldn't be read, an array the inspector cut, a depth, length or visit limit, and so on. */
+/**
+ * What cut the read short: an item that couldn't be read, the source's own entry (`root`) or an array of children (`array`) that
+ * couldn't be read, an array the inspector cut, a depth, length or visit limit, and so on.
+ */
 type NoteCause =
   | 'conflict'
   | 'fallback'
   | 'others'
   | 'unreadable'
+  | 'root'
+  | 'array'
   | 'omitted'
   | 'depth'
   | 'budget'
@@ -415,9 +419,9 @@ const addPartialNote = (walk: Walk, key: PartialKey, note: string) => {
 };
 
 /** A note for a value that is missing or not the expected type: partial-read when the walk couldn't read it, a plain note otherwise. */
-const addValueNote = (walk: Walk, resolved: Resolved, source: NoteSource, note: string) => {
+const addValueNote = (walk: Walk, resolved: Resolved, source: NoteSource, note: string, cause: NoteCause = 'unreadable') => {
   if (resolved.note) {
-    addPartialNote(walk, `${source}:unreadable`, note);
+    addPartialNote(walk, `${source}:${cause}`, note);
   } else {
     addNote(walk, note);
   }
@@ -876,20 +880,35 @@ const walkTree = (walk: Walk, roots: PdfValue[], tree: Tree, visit: Visit, holde
 };
 
 const fieldItems = (walk: Walk, value: PdfValue | undefined, label: string) => {
-  const resolved = resolve(value, walk.objects).value;
-  const omitted = omittedNote(resolved, label);
+  const resolved = resolve(value, walk.objects);
+  const omitted = omittedNote(resolved.value, label);
+
+  if (resolved.note) {
+    addPartialNote(walk, 'fields:array', `${label} could not be read. ${resolved.note}`);
+  }
 
   if (omitted) {
     addPartialNote(walk, 'fields:omitted', omitted);
   }
 
-  return resolved?.type === 'array' ? resolved.items : [];
+  return resolved.value?.type === 'array' ? resolved.value.items : [];
+};
+
+/** A source's entry in the catalogue as a dictionary, noting an entry that is there but couldn't be read. */
+const sourceRoot = (walk: Walk, catalog: PdfObjectRecord, key: string, source: NoteSource, label: string) => {
+  const resolved = resolve(property(catalog.value, key), walk.objects);
+
+  if (resolved.note) {
+    addPartialNote(walk, `${source}:root`, `${label}: the catalogue's /${key} could not be read. ${resolved.note}`);
+  }
+
+  return resolved.value && isDictionary(resolved.value) ? resolved.value : undefined;
 };
 
 const addFields = (walk: Walk, catalog: PdfObjectRecord) => {
-  const form = resolve(property(catalog.value, 'AcroForm'), walk.objects).value;
+  const form = sourceRoot(walk, catalog, 'AcroForm', 'fields', FIELDS_TREE.label);
 
-  if (!form || !isDictionary(form)) {
+  if (!form) {
     return;
   }
 
@@ -903,9 +922,9 @@ const addFields = (walk: Walk, catalog: PdfObjectRecord) => {
 };
 
 const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
-  const outlines = resolve(property(catalog.value, 'Outlines'), walk.objects).value;
+  const outlines = sourceRoot(walk, catalog, 'Outlines', 'outline', OUTLINE_TREE.label);
 
-  if (!outlines || !isDictionary(outlines)) {
+  if (!outlines) {
     return;
   }
 
@@ -952,7 +971,8 @@ const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string, { lab
       walk,
       resolved,
       source,
-      `${tree}: /${key} in ${label} ${resolved.note ? `could not be read. ${resolved.note}` : 'is not an array.'}`
+      `${tree}: /${key} in ${label} ${resolved.note ? `could not be read. ${resolved.note}` : 'is not an array.'}`,
+      'array'
     );
 
     return { complete: false, items: [] };
@@ -1553,11 +1573,11 @@ const reportNotes = (walk: Walk) => {
     notes.push(`The list stopped before these sources were read, so any actions in them are not listed: ${walk.unread.join(', ')}.`);
   }
 
+  notes.push(...walk.notes);
+
   if (walk.hiddenPartial) {
     notes.push(hiddenCount(walk.hiddenPartial, ' about unread parts of sources'));
   }
-
-  notes.push(...walk.notes);
 
   if (walk.hiddenNotes) {
     notes.push(hiddenCount(walk.hiddenNotes, ''));

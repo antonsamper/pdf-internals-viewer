@@ -643,7 +643,7 @@ test('shows that the outline was cut short after 200 other notes, and the tip fi
   const results = page.getByRole('region', { exact: true, name: 'Search results' });
 
   await selectSearchScope(page, 'keys');
-  // JavaScript is the action's /S value, not a key, so the old tip's search finds nothing here.
+  // JavaScript is the action's /S value, not a key, so a Keys search for it finds nothing here.
   await search.fill('JavaScript');
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   await expect(results).toContainText('No results for “JavaScript”');

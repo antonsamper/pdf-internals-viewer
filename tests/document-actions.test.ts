@@ -705,16 +705,16 @@ describe('partial-read notes', () => {
     const report = await inspect(minimal('/Names << /JavaScript 10 0 R >>', annots, [...chain, ...kids]));
 
     // The later depth notes fill the 200-note list; 99 of them and 299 annotation notes don't fit.
-    expect(report.notes.slice(0, 4)).toEqual([
+    expect(report.notes.slice(0, 3)).toEqual([
       'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 100 0 obj are not listed.',
       'Page 1 (3 0 obj): annotation 1 900 0 R could not be resolved.',
-      '398 more notes about unread parts of sources are not shown.',
       'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 101 0 obj are not listed.',
     ]);
-    expect(report.notes.at(-2)).toBe(
-      'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 300 0 obj are not listed.'
-    );
-    expect(report.notes.at(-1)).toBe('250 more notes are not shown.');
+    expect(report.notes.slice(-3)).toEqual([
+      'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 300 0 obj are not listed.',
+      '398 more notes about unread parts of sources are not shown.',
+      '250 more notes are not shown.',
+    ]);
     expect(report.notes).toHaveLength(204);
   });
 
@@ -744,6 +744,32 @@ describe('partial-read notes', () => {
       'Page 1 (3 0 obj): annotation 2 901 0 R could not be resolved.',
     ]);
     expect(report.notes.at(-1)).toBe('51 more notes are not shown.');
+  });
+
+  it('notes an /Outlines, /AcroForm or field /Kids entry that could not be read', async () => {
+    const report = await inspect(minimal('/Outlines 40 0 R /AcroForm << /Fields [5 0 R] >>', '', [[5, '<< /T (parent) /Kids 41 0 R >>']]));
+
+    expect(report.notes).toEqual([
+      'Form fields: /Kids in 5 0 could not be read. 41 0 R could not be resolved.',
+      "Outline: the catalogue's /Outlines could not be read. 40 0 R could not be resolved.",
+    ]);
+    const form = await inspect(minimal('/AcroForm 42 0 R'));
+
+    expect(form.notes).toEqual(["Form fields: the catalogue's /AcroForm could not be read. 42 0 R could not be resolved."]);
+  });
+
+  it('keeps an unreadable /Kids array apart from an unreadable tree item', async () => {
+    const report = await inspect(
+      minimal('/Names << /JavaScript 10 0 R >>', '', [
+        [10, '<< /Kids [43 0 R 11 0 R] >>'],
+        [11, '<< /Kids 44 0 R >>'],
+      ])
+    );
+
+    expect(report.notes).toEqual([
+      'Document-level scripts: 43 0 R could not be resolved.',
+      'Document-level scripts: /Kids in 11 0 obj could not be read. 44 0 R could not be resolved.',
+    ]);
   });
 
   it('keeps the note that the walk stopped early when junk notes fill the note limit', async () => {
