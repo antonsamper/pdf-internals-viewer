@@ -55,11 +55,13 @@ export const EndOfFile = ({ onOpenFile }: { onOpenFile: () => void }) => {
         <p className="mt-5 text-heading leading-[1.7] text-muted-foreground">
           Drop in your own file or start with a sample. Free, open source, no account.
         </p>
-        <div className="mt-9 flex flex-wrap justify-center gap-3">
-          <CallToAction primary onClick={onOpenFile}>
+        <div className="mt-9 flex flex-wrap justify-center gap-3 narrow:flex-col">
+          <CallToAction className="narrow:justify-center" primary onClick={onOpenFile}>
             Choose a PDF
           </CallToAction>
-          <CallToAction href="/examples">Browse the examples</CallToAction>
+          <CallToAction className="narrow:justify-center" href="/examples">
+            Browse the examples
+          </CallToAction>
         </div>
       </div>
     </section>

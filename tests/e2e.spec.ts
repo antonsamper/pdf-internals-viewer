@@ -315,6 +315,28 @@ test('fits the home page on a phone in light and dark mode', async ({ page }) =>
   }
 });
 
+test('stacks the home page buttons at full width on a phone', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  const groups = [
+    [page.getByRole('button', { name: /^Open a PDF/ }), page.getByRole('button', { name: 'Open invoice example' })],
+    [page.getByRole('button', { name: 'Choose a PDF' }), page.getByRole('link', { name: 'Browse the examples' })],
+  ];
+
+  for (const [first, second] of groups) {
+    for (const button of [first, second]) {
+      const gap = await button.evaluate((element) => {
+        return (element.parentElement?.clientWidth ?? 0) - element.getBoundingClientRect().width;
+      });
+
+      expect(Math.abs(gap)).toBeLessThan(1);
+    }
+
+    const [firstBox, secondBox] = await Promise.all([first.boundingBox(), second.boundingBox()]);
+
+    expect(secondBox?.y).toBeGreaterThan((firstBox?.y ?? 0) + (firstBox?.height ?? 0));
+  }
+});
+
 test('follows home page links in place and returns to the home page', async ({ page }) => {
   const home = page.locator('[data-welcome]');
 
