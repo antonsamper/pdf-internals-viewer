@@ -260,7 +260,7 @@ q
 /Im1 Do
 Q`}</code>
       </pre>
-      <SampleLinks sample="resources" label="Fonts & resources" />
+      <SampleLinks sample="resources" label="Fonts and resources" />
       <ol>
         <li>
           Choose <strong>First page</strong>, then follow <code>/Contents</code> to object 4.
@@ -419,7 +419,7 @@ const ResourcesGuide = function ResourcesGuide() {
         resource is drawn.
       </Lead>
       <h2>Find the sample’s font and image</h2>
-      <SampleLinks sample="resources" label="Fonts & resources" />
+      <SampleLinks sample="resources" label="Fonts and resources" />
       <ol>
         <li>
           Open the sample and choose <strong>Resources</strong> in the Explorer.

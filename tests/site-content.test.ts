@@ -275,7 +275,7 @@ describe('pageHead', () => {
     expect(head).toContain('<title>A &lt;/script&gt; &amp; &quot;title&quot;</title>');
     expect(metaContent(head, 'description')).toBe('Quotes &quot;here&quot; &amp; &lt;b&gt;there&lt;/b&gt;');
     expect(metaContent(head, 'og:title')).toBe('A &lt;/script&gt; &amp; &quot;title&quot;');
-    expect(pageHead(sitePage('/')!)).toContain('<title>PDF Internals — Inspect PDF Objects, Streams &amp; Hex</title>');
+    expect(pageHead(sitePage('/')!)).toContain('<title>PDF Internals · Inspect PDF Objects, Streams &amp; Hex</title>');
   });
 
   it('embeds the structured data so a title cannot close its script', () => {

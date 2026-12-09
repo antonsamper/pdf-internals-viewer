@@ -22,7 +22,7 @@ export const Privacy = () => {
             <span className="sr-only">0 </span>bytes uploaded.
           </SectionTitle>
           <p className="mt-5 max-w-150 text-heading leading-[1.7] text-muted-foreground">
-            The PDF is parsed and rendered on your device. Passwords stay in memory, and bookmarks and notes stay in this browser.
+            The PDF is parsed and rendered on your device. Passwords are never saved, and bookmarks and notes stay in this browser.
           </p>
           <ArrowLink className="mt-6" href="/privacy">
             How storage works
@@ -53,11 +53,11 @@ export const EndOfFile = ({ onOpenFile }: { onOpenFile: () => void }) => {
       <div className="relative mx-auto mt-4 max-w-170 text-center">
         <SectionTitle id="home-end-title">Open a PDF and look inside.</SectionTitle>
         <p className="mt-5 text-heading leading-[1.7] text-muted-foreground">
-          Drop in your own file or start with a sample. Free, open source, no account.
+          Drop in your own file or start with an example. Free, open source, no account.
         </p>
         <div className="mt-9 flex flex-wrap justify-center gap-3 narrow:flex-col">
           <CallToAction className="narrow:justify-center" primary onClick={onOpenFile}>
-            Choose a PDF
+            Open a PDF
           </CallToAction>
           <CallToAction className="narrow:justify-center" href="/examples">
             Browse the examples

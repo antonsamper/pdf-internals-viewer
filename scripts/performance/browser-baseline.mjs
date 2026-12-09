@@ -246,7 +246,7 @@ try {
 
             try {
                 await page.goto(baseURL, { waitUntil: 'networkidle' });
-                await page.getByRole('heading', { name: 'See the PDF behind the page' }).waitFor();
+                await page.getByRole('heading', { name: 'See how a PDF is built' }).waitFor();
 
                 result.startup = await page.evaluate(() => { return { lcp: globalThis.pdfPerformance.lcp, longTaskSupported: globalThis.pdfPerformance.longTaskSupported, navigation: performance.getEntriesByType('navigation')[0]?.toJSON(), paint: performance.getEntriesByType('paint').map(entry => { return entry.toJSON(); }), resources: performance.getEntriesByType('resource').map(entry => { return { duration: entry.duration, encodedBodySize: entry.encodedBodySize, name: new URL(entry.name).pathname, transferSize: entry.transferSize, type: entry.initiatorType }; }) }; });
 
@@ -348,7 +348,7 @@ try {
                     }
 
                     await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-                    await page.getByRole('heading', { name: 'See the PDF behind the page' }).waitFor();
+                    await page.getByRole('heading', { name: 'See how a PDF is built' }).waitFor();
                     await mainCDP.send('HeapProfiler.collectGarbage');
                     result.mainHeapAfterClose = await mainCDP.send('Runtime.getHeapUsage');
                     result.workerHeapAfterClose = await workerHeap();

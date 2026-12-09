@@ -155,10 +155,10 @@ export const PRIVACY_SUMMARY =
 export const SITE_PAGES = [
   {
     description:
-      'An open-source, read-only PDF inspector for developers. Explore objects, references, streams, and original bytes locally in your browser without uploading your PDF.',
-    heading: 'See the PDF behind the page',
+      'An open-source, read-only PDF inspector for developers. Explore objects, references, streams and original bytes in your browser. Your PDF never leaves your device.',
+    heading: 'See how a PDF is built',
     path: '/',
-    title: 'PDF Internals — Inspect PDF Objects, Streams & Hex',
+    title: 'PDF Internals · Inspect PDF Objects, Streams & Hex',
   },
   {
     description: 'About PDF Internals, an open-source, read-only PDF exploration workspace that keeps files on your device.',
@@ -326,19 +326,19 @@ export type SitePath = (typeof SITE_PAGES)[number]['path'];
 export type SitePage = (typeof SITE_PAGES)[number];
 export const SAMPLES = [
   {
-    detail: 'Catalogue, page tree, font, and drawing instructions',
+    detail: 'Catalogue, page tree, font and drawing instructions',
     file: 'minimal.pdf',
     id: 'minimal',
     name: 'A simple page',
   },
   {
-    detail: 'Explore page resources and their references',
+    detail: 'Page resources and the references to them',
     file: 'resources.pdf',
     id: 'resources',
-    name: 'Fonts & resources',
+    name: 'Fonts and resources',
   },
   {
-    detail: 'Find objects packed into a compressed stream',
+    detail: 'Objects packed into a compressed stream',
     file: 'compressed.pdf',
     id: 'compressed',
     name: 'Compressed objects',

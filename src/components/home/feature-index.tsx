@@ -12,12 +12,12 @@ const FEATURES = [
   ['References both ways', 'What an object points to, and everything that points back', '/guides/inspect-pdf-objects'],
   ['Inherited resources', 'What a page gets from its parents in the page tree', '/examples/inherited-resources'],
   ['Page preview', 'Rendered locally with PDFium, with search matches highlighted', '/pdf-inspector-vs-viewer'],
-  ['Bookmarks and notes', 'Saved in this browser and back when you reopen the PDF', '/guides/search-bookmark-compare'],
+  ['Bookmarks and notes', 'Kept in this browser and restored when you reopen the PDF', '/guides/search-bookmark-compare'],
   ['Pin to compare', 'Two dictionaries side by side, key by key', '/guides/search-bookmark-compare'],
   ['Encrypted PDFs', 'Unlock with a password that is never saved', '/limitations'],
-  ['Damaged files', 'Recovered structure, clearly labelled', '/examples/broken-xref'],
+  ['Damaged files', 'Rebuilt structure, labelled as recovered', '/examples/broken-xref'],
   ['Issues', 'Parser errors and warnings, linked to the objects they affect', '/examples/broken-xref'],
-  ['Downloads', 'Embedded fonts, images and attachments', '/guides/find-pdf-attachments'],
+  ['Embedded files', 'Save fonts, images and attachments', '/guides/find-pdf-attachments'],
 ] as const;
 
 const FeatureRow = ({ entry, feature: [title, text, href] }: { entry: number; feature: (typeof FEATURES)[number] }) => {
