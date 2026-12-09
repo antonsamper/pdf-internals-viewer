@@ -294,3 +294,50 @@ export const recoveredCatalogPdf = ({ trailers = [{ root: 'scripted' }], catalog
 
     return { bytes: new Uint8Array(writer.bytes) };
 };
+
+/** A classic file with one xref table, built from parts so thousands of objects stay quick to write. */
+const largeClassicPdf = (objects) => {
+    const parts = [ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n')];
+    const offsets = new Map();
+    let length = parts[0].length;
+
+    for (const [id, body] of objects) {
+        const part = ascii(`${id} 0 obj\n${body}\nendobj\n`);
+
+        offsets.set(id, length);
+        parts.push(part);
+        length += part.length;
+    }
+
+    const size = Math.max(...offsets.keys()) + 1;
+    const rows = Array.from({ length: size }, (_, id) => {
+        return offsets.has(id) ? `${pad(offsets.get(id))} 00000 n \n` : `0000000000 ${id ? '00000' : '65535'} f \n`;
+    });
+
+    parts.push(ascii(`xref\n0 ${size}\n${rows.join('')}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${length}\n%%EOF\n`));
+
+    return { bytes: new Uint8Array(Buffer.concat(parts)) };
+};
+
+/**
+ * One page with `junk` /Annots entries that are not dictionaries, each worth a parse note, and an outline of `outline` plain
+ * bookmarks followed by one whose /A is a JavaScript action. With 10,000 plain bookmarks the outline walk stops before the last one.
+ */
+export const crowdedNotesPdf = ({ junk = 200, outline = 10_000 } = {}) => {
+    const first = 10;
+    const scripted = first + outline;
+    const bookmarks = Array.from({ length: outline }, (_, index) => {
+        const id = first + index;
+
+        return [id, `<< /Title (Item ${index + 1}) /Parent 4 0 R /Next ${id + 1} 0 R >>`];
+    });
+
+    return largeClassicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [${Array.from({ length: junk }, (_, index) => { return index + 1; }).join(' ')}] >>`],
+        [4, `<< /Type /Outlines /First ${first} 0 R /Last ${scripted} 0 R /Count ${outline + 1} >>`],
+        ...bookmarks,
+        [scripted, '<< /Title (Run script) /Parent 4 0 R /A << /S /JavaScript /JS (app.alert\\("Sample bookmark script. Not run."\\);) >> >>'],
+    ]);
+};

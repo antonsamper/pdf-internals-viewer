@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { actionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { actionsPdf, crowdedNotesPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions, flattenActions, scriptText } from '../src/lib/pdf/document-actions';
@@ -435,11 +435,12 @@ describe('documentActions', () => {
       ['Document-level script (broken)', '8 0', 'Runs a script', ['98 0 R could not be resolved.']],
       ['Outline item (Still read)', '20 0', undefined, []],
     ]);
+    // The unresolved item says part of the tree wasn't read, so it comes before the notes about malformed nodes.
     expect(report.notes).toEqual([
+      'Document-level scripts: 99 0 R could not be resolved.',
       'Document-level scripts: /Kids in 6 0 obj is not an array.',
       'Document-level scripts: 7 0 obj has neither /Names nor /Kids.',
       'Document-level scripts: /Names in 8 0 obj has an odd number of items. The last name has no script and is skipped.',
-      'Document-level scripts: 99 0 R could not be resolved.',
       'Document-level scripts: an item at 5 0/4 is not a dictionary',
       'Document-level scripts: /Names in 9 0 obj is not an array.',
     ]);
@@ -658,6 +659,79 @@ describe('documentActions', () => {
     ).toEqual([['/OpenAction', 'JavaScript']]);
     expect(report.notes).toContain('Page 1 (3 0 obj): /Annots: 1 item past the inspection limit is not read.');
   }, 30_000);
+});
+
+/** `count` numbers starting at `first`, joined as references. */
+const references = (first: number, count: number) => {
+  return Array.from({ length: count }, (_, index) => {
+    return `${first + index} 0 R`;
+  }).join(' ');
+};
+
+describe('partial-read notes', () => {
+  it('shows that the outline was cut short when 200 notes about junk annotations come first', async () => {
+    const report = await inspect(crowdedNotesPdf().bytes);
+
+    expect(report.total).toBe(0);
+    expect(report.notes).toHaveLength(201);
+    expect(report.notes[0]).toBe('Outline: more than 10000 items. Later items are not listed.');
+    expect(report.notes[1]).toBe('Page 1 (3 0 obj): annotation 1 is not a dictionary');
+    expect(report.notes.at(-1)).toBe('Page 1 (3 0 obj): annotation 200 is not a dictionary');
+  });
+
+  it('counts only the hidden notes about problems in the file in the last line', async () => {
+    const one = await inspect(crowdedNotesPdf({ junk: 201 }).bytes);
+
+    expect(one.notes).toHaveLength(202);
+    expect(one.notes[0]).toBe('Outline: more than 10000 items. Later items are not listed.');
+    expect(one.notes.at(-2)).toBe('Page 1 (3 0 obj): annotation 200 is not a dictionary');
+    expect(one.notes.at(-1)).toBe('1 more note is not shown.');
+    const many = await inspect(crowdedNotesPdf({ junk: 1500 }).bytes);
+
+    expect(many.notes).toHaveLength(202);
+    expect(many.notes.at(-1)).toBe('1,300 more notes are not shown.');
+  });
+
+  it('keeps one partial-read note for each source and cause, and counts the rest on a separate line', async () => {
+    // 300 dangling annotation references, then 250 junk entries, on one page.
+    const annots = `/Annots [${references(900, 300)} ${'0 '.repeat(250)}]`;
+    // A /Names /JavaScript chain 31 levels deep whose last node has 300 kids, each with /Kids of its own.
+    const chain = Array.from({ length: 31 }, (_, index): [number, string] => {
+      return [10 + index, `<< /Kids [${index === 30 ? references(100, 300) : `${11 + index} 0 R`}] >>`];
+    });
+    const kids = Array.from({ length: 300 }, (_, index): [number, string] => {
+      return [100 + index, '<< /Kids [10 0 R] >>'];
+    });
+    const report = await inspect(minimal('/Names << /JavaScript 10 0 R >>', annots, [...chain, ...kids]));
+
+    expect(report.notes.slice(0, 3)).toEqual([
+      'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 100 0 obj are not listed.',
+      'Page 1 (3 0 obj): annotation 1 900 0 R could not be resolved.',
+      '598 more notes about unread parts of sources are not shown.',
+    ]);
+    expect(report.notes[3]).toBe('Page 1 (3 0 obj): annotation 301 is not a dictionary');
+    expect(report.notes.at(-2)).toBe('Page 1 (3 0 obj): annotation 500 is not a dictionary');
+    expect(report.notes.at(-1)).toBe('50 more notes are not shown.');
+    expect(report.notes).toHaveLength(204);
+  });
+
+  it('keeps the other-catalogue and XFA notes when notes about junk annotations fill the note limit', async () => {
+    const report = await inspect(
+      classicPdf([
+        [1, `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 9 0 R >> >>`],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, page(`/Annots [${'0 '.repeat(250)}]`)],
+        [4, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [9, '<< >>'],
+      ]).bytes as Uint8Array
+    );
+
+    expect(report.notes.slice(0, 2)).toEqual([
+      "This file has 2 catalogues. Actions reads 1 0 obj, the trailer's /Root. The other catalogue, object 4, is not read.",
+      'The form in 1 0 obj has an /XFA entry. Scripts inside XFA forms are not listed here.',
+    ]);
+    expect(report.notes.at(-1)).toBe('50 more notes are not shown.');
+  });
 });
 
 const link = (destination: string, type = 'GoTo') => {

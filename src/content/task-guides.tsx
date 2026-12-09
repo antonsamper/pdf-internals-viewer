@@ -209,9 +209,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
       <h2>Search for what Actions leaves out</h2>
       <p>
         Actions reads the catalogue and its <code>/Names /JavaScript</code> tree, pages, annotations, form fields and outline. Scripts
-        inside XFA forms and actions stored anywhere else are not listed. A note at the top of the list says when the document has an XFA
-        form, and another names any source left unread because the list stopped. To find them, select <strong>Keys</strong> in search and
-        look for <code>JavaScript</code> and <code>JS</code>, then <code>OpenAction</code> and <code>AA</code>. Select a result to inspect
+        inside XFA forms and actions stored anywhere else are not listed. Notes at the top of the list say when the document has an XFA
+        form, when a source was only partly read, and which sources the list stopped before. Other notes can’t push them out. To find what
+        Actions misses, select <strong>Keys</strong> in search and look for <code>JS</code>, the key that holds the script of every
+        JavaScript action. Keys matches key names only, so a search for <code>JavaScript</code> finds the <code>/Names /JavaScript</code>{' '}
+        tree but not <code>/S /JavaScript</code>. Then search for <code>OpenAction</code> and <code>AA</code>. Select a result to inspect
         the dictionary that holds it.
       </p>
       <p>
