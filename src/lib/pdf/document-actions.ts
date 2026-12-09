@@ -77,9 +77,37 @@ interface Origin {
   holderId?: string;
   allowDestination?: boolean;
 }
+/** The sources a partial-read note can be about. `pages` covers a page or its whole `/Annots` array; `annotations` covers one item in it, so many bad items can't stand in for a lost page. */
+type NoteSource = 'xref' | 'catalogue' | 'scripts' | 'form' | 'pages' | 'annotations' | 'fields' | 'outline' | 'destinations' | 'walk';
+/**
+ * What cut the read short: an item that couldn't be read, the source's own entry (`root`) or an array of children (`array`) that
+ * couldn't be read, an array the inspector cut, a depth, length or visit limit, and so on.
+ */
+type NoteCause =
+  | 'conflict'
+  | 'fallback'
+  | 'others'
+  | 'unreadable'
+  | 'root'
+  | 'array'
+  | 'omitted'
+  | 'depth'
+  | 'budget'
+  | 'length'
+  | 'undecoded'
+  | 'xfa'
+  | 'none'
+  | 'error';
+/** One partial-read note is kept per source and cause, so a crafted file can add only a fixed number of them. */
+type PartialKey = `${NoteSource}:${NoteCause}`;
 interface Walk {
   objects: Objects;
   rows: Map<string, PdfAction>;
+  /** The first note for each source and cause that says the source was only partly read. They don't count towards `MAX_NOTES`. */
+  partial: string[];
+  partialKeys: Set<PartialKey>;
+  /** Later partial-read notes that didn't fit in the `MAX_NOTES` list. */
+  hiddenPartial: number;
   notes: string[];
   noted: Set<string>;
   hiddenNotes: number;
@@ -352,7 +380,11 @@ const omittedNote = (value: PdfValue | undefined, label: string) => {
   return `${label}: ${count} ${value.omitted === 1 ? 'item past the inspection limit is' : 'items past the inspection limit are'} not read.`;
 };
 
-/** Adds a walk note once, keeping at most `MAX_NOTES` so a damaged file cannot flood the panel. */
+/**
+ * Adds a walk note once, keeping at most `MAX_NOTES` so a damaged file cannot flood the panel.
+ * Use it for problems in the file, such as an item that isn't a dictionary. A note that says part of a source
+ * was not read goes through `addPartialNote` instead, so these notes can't push it out.
+ */
 const addNote = (walk: Walk, note: string) => {
   if (walk.noted.has(note)) {
     return;
@@ -363,6 +395,35 @@ const addNote = (walk: Walk, note: string) => {
     walk.notes.push(note);
   } else {
     walk.hiddenNotes++;
+  }
+};
+
+/**
+ * Adds a note that says part of a source was not read. The first note for each source and cause is always shown.
+ * Later ones take the room left in the `MAX_NOTES` list, and those that don't fit get their own count.
+ */
+const addPartialNote = (walk: Walk, key: PartialKey, note: string) => {
+  if (walk.noted.has(note)) {
+    return;
+  }
+
+  walk.noted.add(note);
+  if (!walk.partialKeys.has(key)) {
+    walk.partialKeys.add(key);
+    walk.partial.push(note);
+  } else if (walk.notes.length < MAX_NOTES) {
+    walk.notes.push(note);
+  } else {
+    walk.hiddenPartial++;
+  }
+};
+
+/** A note for a value that is missing or not the expected type: partial-read when the walk couldn't read it, a plain note otherwise. */
+const addValueNote = (walk: Walk, resolved: Resolved, source: NoteSource, note: string, cause: NoteCause = 'unreadable') => {
+  if (resolved.note) {
+    addPartialNote(walk, `${source}:${cause}`, note);
+  } else {
+    addNote(walk, note);
   }
 };
 
@@ -578,7 +639,11 @@ const noteUnlistedScripts = (walk: Walk, catalog: PdfObjectRecord) => {
   const form = resolve(property(catalog.value, 'AcroForm'), walk.objects);
 
   if (form.value && isDictionary(form.value) && property(form.value, 'XFA')) {
-    addNote(walk, `The form in ${form.id ?? catalog.id} obj has an /XFA entry. Scripts inside XFA forms are not listed here.`);
+    addPartialNote(
+      walk,
+      'form:xfa',
+      `The form in ${form.id ?? catalog.id} obj has an /XFA entry. Scripts inside XFA forms are not listed here.`
+    );
   }
 };
 
@@ -663,7 +728,12 @@ const addAnnotation = (walk: Walk, page: PdfObjectRecord, pageNumber: number, it
   const annotation = resolve(item, walk.objects);
 
   if (!annotation.value || !isDictionary(annotation.value)) {
-    addNote(walk, `Page ${pageNumber} (${page.id} obj): annotation ${index + 1} ${annotation.note ?? 'is not a dictionary'}`);
+    addValueNote(
+      walk,
+      annotation,
+      'annotations',
+      `Page ${pageNumber} (${page.id} obj): annotation ${index + 1} ${annotation.note ?? 'is not a dictionary'}`
+    );
 
     return;
   }
@@ -683,7 +753,7 @@ const addAnnotations = (walk: Walk, page: PdfObjectRecord, pageNumber: number) =
   const annots = resolve(entry, walk.objects);
 
   if (annots.value?.type !== 'array') {
-    addNote(walk, `Page ${pageNumber} (${page.id} obj): /Annots ${annots.note ?? 'is not an array'}`);
+    addValueNote(walk, annots, 'pages', `Page ${pageNumber} (${page.id} obj): /Annots ${annots.note ?? 'is not an array'}`);
 
     return;
   }
@@ -692,7 +762,7 @@ const addAnnotations = (walk: Walk, page: PdfObjectRecord, pageNumber: number) =
   const omitted = omittedNote(annots.value, `Page ${pageNumber} (${page.id} obj): /Annots`);
 
   if (omitted) {
-    addNote(walk, omitted);
+    addPartialNote(walk, 'pages:omitted', omitted);
   }
 
   for (let index = 0; index < items.length && !isFull(walk); index++) {
@@ -707,8 +777,9 @@ const addPage = (walk: Walk, id: string, pageNumber: number) => {
 
   const page = walk.objects.get(id);
 
-  if (!page) {
-    return addNote(walk, `Page ${pageNumber} (${id} obj) could not be read, so its actions are not listed.`);
+  // A record sent without its properties holds a raw value, not the page dictionary.
+  if (!page || !isDictionary(page.value)) {
+    return addPartialNote(walk, 'pages:unreadable', `Page ${pageNumber} (${id} obj) could not be read, so its actions are not listed.`);
   }
 
   addAdditional(walk, page.value, { context: `Page ${pageNumber}`, holderId: id }, id, PAGE_TRIGGERS);
@@ -717,7 +788,7 @@ const addPage = (walk: Walk, id: string, pageNumber: number) => {
 
 const addPages = (walk: Walk, pages: string[]) => {
   if (!pages.length) {
-    addNote(walk, 'No pages were read from the page tree, so page and annotation actions are not listed. See Issues.');
+    addPartialNote(walk, 'pages:none', 'No pages were read from the page tree, so page and annotation actions are not listed. See Issues.');
   }
 
   for (let index = 0; index < pages.length && !isFull(walk); index++) {
@@ -746,7 +817,7 @@ const visitChildren = (value: PdfValue, id: string | undefined, item: TreeItem, 
 };
 
 /** Visits one tree item and returns its children, or none when it repeats or isn't a dictionary. */
-const visitItem = (walk: Walk, label: string, seen: Set<PdfValue>, item: TreeItem, visit: Visit): TreeItem[] => {
+const visitItem = (walk: Walk, tree: Tree, seen: Set<PdfValue>, item: TreeItem, visit: Visit): TreeItem[] => {
   if (!spend(walk)) {
     return [];
   }
@@ -756,7 +827,10 @@ const visitItem = (walk: Walk, label: string, seen: Set<PdfValue>, item: TreeIte
 
   // Parsed values are shared, so one dictionary reached twice, directly or through a reference, is the same object.
   if (resolved.value && seen.has(resolved.value)) {
-    addNote(walk, `${label}: ${resolved.id ? `${resolved.id} obj` : 'a dictionary'} is reached more than once, so the walk stops there.`);
+    addNote(
+      walk,
+      `${tree.label}: ${resolved.id ? `${resolved.id} obj` : 'a dictionary'} is reached more than once, so the walk stops there.`
+    );
 
     return [];
   }
@@ -766,7 +840,7 @@ const visitItem = (walk: Walk, label: string, seen: Set<PdfValue>, item: TreeIte
   }
 
   if (!resolved.value || !isDictionary(resolved.value)) {
-    addNote(walk, `${label}: ${resolved.note ?? `an item at ${place} is not a dictionary`}`);
+    addValueNote(walk, resolved, tree.source, `${tree.label}: ${resolved.note ?? `an item at ${place} is not a dictionary`}`);
 
     return [];
   }
@@ -774,8 +848,18 @@ const visitItem = (walk: Walk, label: string, seen: Set<PdfValue>, item: TreeIte
   return visitChildren(resolved.value, resolved.id, item, visit);
 };
 
+/** A tree the action walk reads: the label its notes start with, and the source its partial-read notes are kept under. */
+interface Tree {
+  label: string;
+  source: NoteSource;
+}
+
+const FIELDS_TREE: Tree = { label: 'Form fields', source: 'fields' };
+const OUTLINE_TREE: Tree = { label: 'Outline', source: 'outline' };
+
 /** Depth-first walk of a linked tree, guarding against cycles and very large trees. */
-const walkTree = (walk: Walk, roots: PdfValue[], label: string, visit: Visit, holderId?: string) => {
+const walkTree = (walk: Walk, roots: PdfValue[], tree: Tree, visit: Visit, holderId?: string) => {
+  const { label } = tree;
   const seen = new Set<PdfValue>();
   const stack = roots
     .map((value, index): TreeItem => {
@@ -785,10 +869,10 @@ const walkTree = (walk: Walk, roots: PdfValue[], label: string, visit: Visit, ho
 
   for (let steps = 0; stack.length && !isFull(walk); steps++) {
     if (steps + stack.length > MAX_WALK) {
-      return addNote(walk, `${label}: more than ${MAX_WALK} items. Later items are not listed.`);
+      return addPartialNote(walk, `${tree.source}:budget`, `${label}: more than ${MAX_WALK} items. Later items are not listed.`);
     }
 
-    const children = visitItem(walk, label, seen, stack.pop()!, visit);
+    const children = visitItem(walk, tree, seen, stack.pop()!, visit);
 
     for (let index = children.length - 1; index >= 0; index--) {
       stack.push(children[index]);
@@ -796,43 +880,58 @@ const walkTree = (walk: Walk, roots: PdfValue[], label: string, visit: Visit, ho
   }
 };
 
-const arrayItems = (walk: Walk, value: PdfValue | undefined, label: string) => {
-  const resolved = resolve(value, walk.objects).value;
-  const omitted = omittedNote(resolved, label);
+const fieldItems = (walk: Walk, value: PdfValue | undefined, label: string) => {
+  const resolved = resolve(value, walk.objects);
+  const omitted = omittedNote(resolved.value, label);
 
-  if (omitted) {
-    addNote(walk, omitted);
+  if (resolved.note) {
+    addPartialNote(walk, 'fields:array', `${label} could not be read. ${resolved.note}`);
   }
 
-  return resolved?.type === 'array' ? resolved.items : [];
+  if (omitted) {
+    addPartialNote(walk, 'fields:omitted', omitted);
+  }
+
+  return resolved.value?.type === 'array' ? resolved.value.items : [];
+};
+
+/** A source's entry in the catalogue as a dictionary, noting an entry that is there but couldn't be read. */
+const sourceRoot = (walk: Walk, catalog: PdfObjectRecord, key: string, source: NoteSource, label: string) => {
+  const resolved = resolve(property(catalog.value, key), walk.objects);
+
+  if (resolved.note) {
+    addPartialNote(walk, `${source}:root`, `${label}: the catalogue's /${key} could not be read. ${resolved.note}`);
+  }
+
+  return resolved.value && isDictionary(resolved.value) ? resolved.value : undefined;
 };
 
 const addFields = (walk: Walk, catalog: PdfObjectRecord) => {
-  const form = resolve(property(catalog.value, 'AcroForm'), walk.objects).value;
+  const form = sourceRoot(walk, catalog, 'AcroForm', 'fields', FIELDS_TREE.label);
 
-  if (!form || !isDictionary(form)) {
+  if (!form) {
     return;
   }
 
-  walkTree(walk, arrayItems(walk, property(form, 'Fields'), 'Form fields: /Fields'), 'Form fields', (value, id, place) => {
+  walkTree(walk, fieldItems(walk, property(form, 'Fields'), 'Form fields: /Fields'), FIELDS_TREE, (value, id, place) => {
     const name = fieldName(value, walk.objects);
 
     addWidgetLike(walk, value, id, place, name ? `Form field (${name})` : 'Form field');
 
-    return arrayItems(walk, property(value, 'Kids'), `Form fields: /Kids in ${id ?? place}`);
+    return fieldItems(walk, property(value, 'Kids'), `Form fields: /Kids in ${id ?? place}`);
   });
 };
 
 const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
-  const outlines = resolve(property(catalog.value, 'Outlines'), walk.objects).value;
+  const outlines = sourceRoot(walk, catalog, 'Outlines', 'outline', OUTLINE_TREE.label);
 
-  if (!outlines || !isDictionary(outlines)) {
+  if (!outlines) {
     return;
   }
 
   const first = property(outlines, 'First');
 
-  walkTree(walk, first ? [first] : [], 'Outline', (value, id, place) => {
+  walkTree(walk, first ? [first] : [], OUTLINE_TREE, (value, id, place) => {
     const title = shortLabel(resolvedText(property(value, 'Title'), walk.objects));
     const origin = {
       context: title ? `Outline item (${title})` : 'Outline item',
@@ -852,12 +951,14 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
 
 const SCRIPTS_LABEL = 'Document-level scripts';
 const DESTINATIONS_LABEL = 'Named destinations';
+const SCRIPTS_TREE: Tree = { label: SCRIPTS_LABEL, source: 'scripts' };
+const DESTINATIONS_TREE: Tree = { label: DESTINATIONS_LABEL, source: 'destinations' };
 
 /**
  * A name-tree node's `/Kids` or `/Names` array, noting an entry that is there but isn't an array.
  * `complete` is false when the entry couldn't be read or the inspector cut the array short.
  */
-const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string, tree: string) => {
+const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string, { label: tree, source }: Tree) => {
   const entry = property(node, key);
 
   if (!entry) {
@@ -867,7 +968,13 @@ const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string, tree:
   const resolved = resolve(entry, walk.objects);
 
   if (resolved.value?.type !== 'array') {
-    addNote(walk, `${tree}: /${key} in ${label} ${resolved.note ? `could not be read. ${resolved.note}` : 'is not an array.'}`);
+    addValueNote(
+      walk,
+      resolved,
+      source,
+      `${tree}: /${key} in ${label} ${resolved.note ? `could not be read. ${resolved.note}` : 'is not an array.'}`,
+      'array'
+    );
 
     return { complete: false, items: [] };
   }
@@ -875,7 +982,7 @@ const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string, tree:
   const omitted = omittedNote(resolved.value, `${tree}: /${key} in ${label}`);
 
   if (omitted) {
-    addNote(walk, omitted);
+    addPartialNote(walk, `${source}:omitted`, omitted);
   }
 
   return { complete: !omitted, items: resolved.value.items };
@@ -943,11 +1050,15 @@ const visitScriptNode = (walk: Walk, node: PdfValue, id: string | undefined, pla
     addNote(walk, `${SCRIPTS_LABEL}: ${label} has neither /Names nor /Kids.`);
   }
 
-  addScripts(walk, nodeArray(walk, node, 'Names', label, SCRIPTS_LABEL).items, place, holderId, label);
-  const kids = nodeArray(walk, node, 'Kids', label, SCRIPTS_LABEL).items;
+  addScripts(walk, nodeArray(walk, node, 'Names', label, SCRIPTS_TREE).items, place, holderId, label);
+  const kids = nodeArray(walk, node, 'Kids', label, SCRIPTS_TREE).items;
 
   if (kids.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
-    addNote(walk, `${SCRIPTS_LABEL}: the tree is more than ${MAX_NAME_TREE_DEPTH} levels deep, so the /Kids of ${label} are not listed.`);
+    addPartialNote(
+      walk,
+      'scripts:depth',
+      `${SCRIPTS_LABEL}: the tree is more than ${MAX_NAME_TREE_DEPTH} levels deep, so the /Kids of ${label} are not listed.`
+    );
 
     return [];
   }
@@ -961,7 +1072,12 @@ const addDocumentScripts = (walk: Walk, catalog: PdfObjectRecord) => {
   const names = resolve(entry, walk.objects);
 
   if (entry && (!names.value || !isDictionary(names.value))) {
-    addNote(walk, `${SCRIPTS_LABEL}: the catalogue's /Names ${names.note ? `could not be read. ${names.note}` : 'is not a dictionary.'}`);
+    addValueNote(
+      walk,
+      names,
+      'scripts',
+      `${SCRIPTS_LABEL}: the catalogue's /Names ${names.note ? `could not be read. ${names.note}` : 'is not a dictionary.'}`
+    );
 
     return;
   }
@@ -975,7 +1091,7 @@ const addDocumentScripts = (walk: Walk, catalog: PdfObjectRecord) => {
   walkTree(
     walk,
     [tree],
-    SCRIPTS_LABEL,
+    SCRIPTS_TREE,
     (node, id, place, item) => {
       return visitScriptNode(walk, node, id, place, item);
     },
@@ -1008,8 +1124,10 @@ const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog:
   if (dests.value?.type !== 'dictionary' && dests.value?.type !== 'stream') {
     index.complete = false;
 
-    return addNote(
+    return addValueNote(
       walk,
+      dests,
+      'destinations',
       `${DESTINATIONS_LABEL}: the catalogue's /Dests ${dests.note ? `could not be read. ${dests.note}` : 'is not a dictionary.'}`
     );
   }
@@ -1017,7 +1135,11 @@ const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog:
   for (const { key, value } of dests.value.entries) {
     if (key.includes(UNDECODED)) {
       index.complete = false;
-      addNote(walk, `${DESTINATIONS_LABEL}: the catalogue's /Dests has a name with bytes that don't decode. It is skipped.`);
+      addPartialNote(
+        walk,
+        'destinations:undecoded',
+        `${DESTINATIONS_LABEL}: the catalogue's /Dests has a name with bytes that don't decode. It is skipped.`
+      );
     } else if (!index.dictionary.has(key)) {
       index.dictionary.set(key, value);
     }
@@ -1043,7 +1165,11 @@ const addDestinationPairs = (walk: Walk, index: DestinationIndex, items: PdfValu
       addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has a key that is not a string. It is skipped.`);
     } else if (key.value.length > MAX_NAME_LENGTH) {
       index.complete = false;
-      addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has a key longer than ${MAX_NAME_LENGTH} characters. It is skipped.`);
+      addPartialNote(
+        walk,
+        'destinations:length',
+        `${DESTINATIONS_LABEL}: /Names in ${label} has a key longer than ${MAX_NAME_LENGTH} characters. It is skipped.`
+      );
     } else if (index.tree.has(stringKey(key))) {
       addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} repeats a key listed earlier. The first entry is used.`);
     } else {
@@ -1058,7 +1184,7 @@ const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, s
 
   if (!node.value || !isDictionary(node.value)) {
     index.complete = false;
-    addNote(walk, `${DESTINATIONS_LABEL}: ${node.note ?? 'a tree node is not a dictionary.'}`);
+    addValueNote(walk, node, 'destinations', `${DESTINATIONS_LABEL}: ${node.note ?? 'a tree node is not a dictionary.'}`);
 
     return undefined;
   }
@@ -1086,8 +1212,8 @@ const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, valu
   }
 
   const label = node.id ? `${node.id} obj` : 'a tree node written inline';
-  const names = nodeArray(walk, node.value, 'Names', label, DESTINATIONS_LABEL);
-  const kids = nodeArray(walk, node.value, 'Kids', label, DESTINATIONS_LABEL);
+  const names = nodeArray(walk, node.value, 'Names', label, DESTINATIONS_TREE);
+  const kids = nodeArray(walk, node.value, 'Kids', label, DESTINATIONS_TREE);
 
   index.complete &&= names.complete && kids.complete;
 
@@ -1101,8 +1227,9 @@ const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, valu
 
   if (kids.items.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
     index.complete = false;
-    addNote(
+    addPartialNote(
       walk,
+      'destinations:depth',
       `${DESTINATIONS_LABEL}: the tree is more than ${MAX_NAME_TREE_DEPTH} levels deep, so the /Kids of ${label} are not read.`
     );
 
@@ -1154,7 +1281,11 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
     if (visits + stack.length > MAX_WALK) {
       index.complete = false;
 
-      return addNote(walk, `${DESTINATIONS_LABEL}: more than ${MAX_WALK} tree nodes. Later names are not read.`);
+      return addPartialNote(
+        walk,
+        'destinations:budget',
+        `${DESTINATIONS_LABEL}: more than ${MAX_WALK} tree nodes. Later names are not read.`
+      );
     }
 
     const item = stack.pop()!;
@@ -1302,7 +1433,7 @@ const readCatalog = (walk: Walk, document: PdfDocumentInfo) => {
 
   const reason = document.catalogId ? `The catalogue ${document.catalogId} obj could not be read` : 'The trailer names no catalogue';
 
-  addNote(walk, `${reason}, so catalogue, form field and outline actions are not listed.`);
+  addPartialNote(walk, 'catalogue:unreadable', `${reason}, so catalogue, form field and outline actions are not listed.`);
 
   return undefined;
 };
@@ -1423,6 +1554,39 @@ const cataloguesNote = (document: PdfDocumentInfo, others: string[], fallback: s
   return `This file has ${others.length + 1} catalogues.${catalogueRead(document, fallback)} ${unread}${risk}`;
 };
 
+const hiddenCount = (count: number, about: string) => {
+  return `${count.toLocaleString('en-US')} more ${count === 1 ? 'note' : 'notes'}${about} ${count === 1 ? 'is' : 'are'} not shown.`;
+};
+
+/** Partial-read notes and where the list stopped come first, so the notes about problems in the file can't bury them. */
+const reportNotes = (walk: Walk) => {
+  const notes = [...walk.partial];
+
+  if (walk.total >= MAX_ACTIONS) {
+    notes.push(`The list stops at ${MAX_ACTIONS} actions. Later actions are not listed.`);
+  }
+
+  if (walk.steps > MAX_STEPS) {
+    notes.push(`The list stops after ${MAX_STEPS} steps. Later actions are not listed.`);
+  }
+
+  if (walk.unread.length) {
+    notes.push(`The list stopped before these sources were read, so any actions in them are not listed: ${walk.unread.join(', ')}.`);
+  }
+
+  notes.push(...walk.notes);
+
+  if (walk.hiddenPartial) {
+    notes.push(hiddenCount(walk.hiddenPartial, ' about unread parts of sources'));
+  }
+
+  if (walk.hiddenNotes) {
+    notes.push(hiddenCount(walk.hiddenNotes, ''));
+  }
+
+  return notes;
+};
+
 /** 1-based page numbers by page id. */
 const pageNumbers = (pages: string[]) => {
   return new Map(
@@ -1436,57 +1600,43 @@ const pageNumbers = (pages: string[]) => {
 export const documentActions = function documentActions(document: PdfDocumentInfo, objects: Objects): PdfActionReport {
   const walk: Walk = {
     hiddenNotes: 0,
+    hiddenPartial: 0,
     noted: new Set(),
     notes: [],
     objects,
     pageNumbers: pageNumbers(document.pages),
+    partial: [],
+    partialKeys: new Set(),
     rows: new Map(),
     steps: 0,
     total: 0,
     unread: [],
   };
 
-  // Added before the walk, so notes from the walk can't push it past the note limit.
   if (document.xrefConflicts) {
-    addNote(walk, conflictNote(document.xrefConflicts));
+    addPartialNote(walk, 'xref:conflict', conflictNote(document.xrefConflicts));
   }
 
   const fallback = recoveredCatalogFallback(document.recoveredCatalog, document.catalogId, 'Actions');
 
   if (fallback) {
-    addNote(walk, fallback);
+    addPartialNote(walk, 'catalogue:fallback', fallback);
   }
 
   const others = otherCatalogues(document, objects);
 
   if (others.length) {
-    addNote(walk, cataloguesNote(document, others, fallback));
+    addPartialNote(walk, 'catalogue:others', cataloguesNote(document, others, fallback));
   }
 
   try {
     walkSources(walk, document);
   } catch (error) {
     // Keep what was read: a failure here must not hide the rest of the inspection.
-    addNote(walk, `The action walk stopped early: ${error instanceof Error ? error.message : String(error)}`);
+    addPartialNote(walk, 'walk:error', `The action walk stopped early: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  if (walk.total >= MAX_ACTIONS) {
-    walk.notes.push(`The list stops at ${MAX_ACTIONS} actions. Later actions are not listed.`);
-  }
-
-  if (walk.steps > MAX_STEPS) {
-    walk.notes.push(`The list stops after ${MAX_STEPS} steps. Later actions are not listed.`);
-  }
-
-  if (walk.unread.length) {
-    walk.notes.push(`The list stopped before these sources were read, so any actions in them are not listed: ${walk.unread.join(', ')}.`);
-  }
-
-  if (walk.hiddenNotes) {
-    walk.notes.push(`${walk.hiddenNotes} more parse notes are not shown.`);
-  }
-
-  return { actions: [...walk.rows.values()], notes: walk.notes, total: walk.total };
+  return { actions: [...walk.rows.values()], notes: reportNotes(walk), total: walk.total };
 };
 
 /** Every action, chained ones included, in list order. */

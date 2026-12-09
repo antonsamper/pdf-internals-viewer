@@ -1,7 +1,13 @@
 import type { PdfObject, PdfRef as EngineRef, PdfStream } from '@libpdf/core';
 import type { ParsedDocument, XRefEntry } from 'pdf-internals-viewer/inspection';
 
-import { PdfRef, inspectionCompressedLocation, inspectionObjectLocation, inspectionReadIndirect } from 'pdf-internals-viewer/inspection';
+import {
+  PdfRef,
+  inspectionCompressedLocation,
+  inspectionObjectLocation,
+  inspectionReadIndirect,
+  inspectionResolveDecodeParms,
+} from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
@@ -90,6 +96,11 @@ const loadObject = (index: ObjectIndex, [number, entry]: IndexedEntry) => {
       index.objects.set(id, object);
       if (isStream(object)) {
         index.streams.set(id, object);
+
+        // Later byte requests run after the parsed document is released, so references are resolved now.
+        inspectionResolveDecodeParms(object, (ref) => {
+          return index.parsed.getObject(ref);
+        });
       }
     }
   } catch (error) {

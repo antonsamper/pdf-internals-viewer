@@ -55,7 +55,7 @@ const LAYERS = [
         <Offset>0x000000B8</Offset> <Selected>63 65</Selected> 3A 20 49 4E 56 2D <Selected>ce</Selected>: INV-
       </p>
     ),
-    caption: 'And the bytes: 9 bytes in 2 ranges, highlighted where they sit in the decoded stream.',
+    caption: "The word's 9 bytes sit in 2 ranges of the decoded stream.",
     label: '4 0 obj · decoded bytes',
   },
 ];

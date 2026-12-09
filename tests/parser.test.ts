@@ -146,6 +146,34 @@ describe('read-only PDF inspection', () => {
     expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([10, 20, 30, 15, 25, 35]);
   });
 
+  it.each(['predictor-ref', 'predictor-array-ref'])('applies PNG predictors from indirect /DecodeParms (%s)', async (kind) => {
+    const inspector = new PdfInspector();
+    const document = await inspector.open(filteredPdf(kind).bytes);
+
+    expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([10, 20, 30, 15, 25, 35]);
+    expect(object(document, '4 0').references).toContain('6 0');
+  });
+
+  it.each([
+    ['a missing object', 'predictor-dangling-ref'],
+    ['a stream', 'predictor-stream-ref'],
+  ])('decodes without predictor settings when /DecodeParms points at %s', async (_, kind) => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(filteredPdf(kind).bytes);
+    const result = inspector.readStream('4 0', 'decoded');
+
+    expect(result.error).toBeUndefined();
+    expect(Array.from(result.bytes)).toEqual([0, 10, 20, 30, 2, 5, 5, 5]);
+  });
+
+  it('reports predictor settings that describe empty rows instead of decoding forever', async () => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(filteredPdf('predictor-zero-columns').bytes);
+    expect(inspector.readStream('4 0', 'decoded').error).toMatch(/at least one byte per row/);
+  });
+
   it('bounds Flate output before allocating a complete oversized stream', async () => {
     const inspector = new PdfInspector();
 

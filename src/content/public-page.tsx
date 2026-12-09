@@ -260,7 +260,7 @@ q
 /Im1 Do
 Q`}</code>
       </pre>
-      <SampleLinks sample="resources" label="Fonts & resources" />
+      <SampleLinks sample="resources" label="Fonts and resources" />
       <ol>
         <li>
           Choose <strong>First page</strong>, then follow <code>/Contents</code> to object 4.
@@ -419,7 +419,7 @@ const ResourcesGuide = function ResourcesGuide() {
         resource is drawn.
       </Lead>
       <h2>Find the sample’s font and image</h2>
-      <SampleLinks sample="resources" label="Fonts & resources" />
+      <SampleLinks sample="resources" label="Fonts and resources" />
       <ol>
         <li>
           Open the sample and choose <strong>Resources</strong> in the Explorer.
@@ -614,6 +614,11 @@ const Limitations = function Limitations() {
         form fields and the outline, so a large script tree can fill the list. A note then names the sources that were not read.
         Document-level scripts are read from the <code>/Names /JavaScript</code> tree up to 32 levels deep. XFA form scripts and actions
         stored elsewhere need a search. Nothing is run, so the list cannot show what a reader would do with an action.
+      </p>
+      <p>
+        The list shows up to 200 notes about problems in the file, such as annotations that aren’t dictionaries, and counts the rest. A note
+        that says part of a source wasn’t read, such as an outline cut off after 10,000 items, is always shown at the top when it is the
+        first of its kind for that source. Later ones use the room left among the 200 notes, and a separate line counts the rest.
       </p>
       <h2>Page text search and source mapping</h2>
       <p>
