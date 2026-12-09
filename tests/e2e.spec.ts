@@ -129,11 +129,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('opens on the home page with the open, invoice and sample choices', async ({ page }) => {
-  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Open a PDF/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'See how a PDF is built' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Open a PDF\s*⌘/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Open invoice example' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^A simple page/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Fonts & resources/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Fonts and resources/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Compressed objects/ })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
   await expect(page.getByRole('navigation', { exact: true, name: 'Project' })).toBeVisible();
@@ -149,7 +149,7 @@ test('opens on the home page with the open, invoice and sample choices', async (
 test('opens the invoice from the home page and its closing button opens the file picker', async ({ page }) => {
   const chooser = page.waitForEvent('filechooser');
 
-  await page.getByRole('button', { name: 'Choose a PDF' }).click();
+  await page.getByRole('button', { exact: true, name: 'Open a PDF' }).click();
   await chooser;
   await page.getByRole('button', { name: 'Open invoice example' }).click();
   await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
@@ -193,7 +193,7 @@ test('animates the home page only while motion is allowed', async ({ page }) => 
     .toBeGreaterThan(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.reload();
-  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'See how a PDF is built' })).toBeVisible();
   expect(await runningHomeAnimations(page)).toBe(0);
   // Nothing moves, so there is nothing to pause.
   await expect(page.getByRole('button', { name: 'Pause animations' })).toBeHidden();
@@ -306,7 +306,7 @@ test('fits the home page on a phone in light and dark mode', async ({ page }) =>
   await page.setViewportSize({ height: 844, width: 390 });
   for (const mode of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: mode });
-    await expect(page.getByRole('button', { name: /^Open a PDF/ })).toBeInViewport();
+    await expect(page.getByRole('button', { name: /^Open a PDF\s*⌘/ })).toBeInViewport();
     expect(
       await page.locator('[data-welcome]').evaluate((main) => {
         return main.scrollWidth > main.clientWidth || document.documentElement.scrollWidth > innerWidth;
@@ -318,8 +318,8 @@ test('fits the home page on a phone in light and dark mode', async ({ page }) =>
 test('stacks the home page buttons at full width on a phone', async ({ page }) => {
   await page.setViewportSize({ height: 844, width: 390 });
   const groups = [
-    [page.getByRole('button', { name: /^Open a PDF/ }), page.getByRole('button', { name: 'Open invoice example' })],
-    [page.getByRole('button', { name: 'Choose a PDF' }), page.getByRole('link', { name: 'Browse the examples' })],
+    [page.getByRole('button', { name: /^Open a PDF\s*⌘/ }), page.getByRole('button', { name: 'Open invoice example' })],
+    [page.getByRole('button', { exact: true, name: 'Open a PDF' }), page.getByRole('link', { name: 'Browse the examples' })],
   ];
 
   for (const [first, second] of groups) {
@@ -352,7 +352,7 @@ test('follows home page links in place and returns to the home page', async ({ p
   await expect(page).toHaveURL(/\/features$/);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { level: 1, name: 'See the PDF behind the page' })).toBeAttached();
+  await expect(page.getByRole('heading', { level: 1, name: 'See how a PDF is built' })).toBeAttached();
   await expect
     .poll(() => {
       return home.evaluate((main) => {
@@ -514,7 +514,7 @@ test('shows document status only in an active PDF workspace', async ({ page }) =
     await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
     await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
     await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-    await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
     await expect(page.getByRole('contentinfo')).toHaveCount(0);
     await expect(page.getByRole('navigation', { exact: true, name: 'Project' })).toBeVisible();
   }
@@ -525,7 +525,7 @@ test('ends sample sessions without reopening them and preserves the current publ
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
   await expect(page.getByRole('contentinfo')).toContainText('7 objects indexed');
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toHaveCount(0);
   await upload(page, 'minimal.pdf');
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
@@ -535,7 +535,7 @@ test('ends sample sessions without reopening them and preserves the current publ
   await expect(page).toHaveURL(/\/guide$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
   await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
-  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
 });
 
@@ -558,11 +558,11 @@ test('keeps the sample query in step with the open document without adding histo
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page).toHaveURL(/\/\?sample=minimal$/);
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
   expect(await historyLength()).toBe(entries);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
 });
 
@@ -802,7 +802,7 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   });
   await page.getByRole('button', { exact: true, name: 'Cancel' }).click();
   await expect(loading).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   release();
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
@@ -1268,7 +1268,7 @@ test('uploads and replaces local PDFs while clearing stale navigation', async ({
   await expect(page.getByRole('button', { exact: true, name: 'Back' })).toBeDisabled();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toHaveCount(0);
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
-  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.alloc(0),
     mimeType: 'application/pdf',
@@ -3013,14 +3013,14 @@ test('opens only bundled samples from tutorial links and reports no hydration er
   });
 
   await page.goto('/guides/decode-pdf-streams');
-  await page.getByRole('link', { exact: true, name: 'Explore Fonts & resources' }).click();
+  await page.getByRole('link', { exact: true, name: 'Explore Fonts and resources' }).click();
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
   await page.goto('/?sample=compressed');
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
   await page.goto('/?sample=https://example.com/private.pdf');
-  await expect(page.getByRole('heading', { name: 'See the PDF behind the page' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -3036,7 +3036,7 @@ test('prerenders home and About for readers without JavaScript', async ({ browse
   const reader = await context.newPage();
 
   await reader.goto('/');
-  await expect(reader.getByRole('heading', { level: 1 })).toHaveText('See the PDF behind the page');
+  await expect(reader.getByRole('heading', { level: 1 })).toHaveText('See how a PDF is built');
   await expect(reader.getByRole('contentinfo')).toHaveCount(0);
   // Nothing could pause the home page's loops, so they don't run and the pause button is hidden.
   await expect(reader.getByRole('button', { name: 'Pause animations' })).toBeHidden();

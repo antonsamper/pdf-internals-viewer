@@ -163,7 +163,7 @@ const QUESTIONS = [
     image: 'home/actions.webp',
     label: '% /OpenAction',
     link: 'Investigate suspicious features',
-    text: 'See what runs when the document opens, which page a link leads to, and read scripts as text. Nothing is ever run.',
+    text: 'See what runs when the document opens and which page each link leads to. Scripts show as text, and nothing is ever run.',
     title: 'What does this PDF do?',
   },
   {
@@ -173,7 +173,7 @@ const QUESTIONS = [
     image: 'home/resources.webp',
     label: '% /Resources',
     link: 'Find fonts, images and attachments',
-    text: 'Every font, image, form and attachment in one list, with the pages each is available to. Save the files you need.',
+    text: 'Every font, image, form and attachment in one list, with the pages that can use each one. Save the files you need.',
     title: 'What is it made of?',
   },
 ];
