@@ -636,7 +636,7 @@ test('shows that the outline was cut short after 200 other notes, and the tip fi
   await expect(actions.getByRole('status')).toHaveText('No actions found in the sources below · 201 parse notes');
   await expect(actions.getByText('Outline: more than 10000 items. Later items are not listed.')).toBeVisible();
   await expect(actions).not.toContainText('more notes are not shown');
-  await expect(actions).toContainText('Search Keys for JS to find JavaScript actions, listed or not.');
+  await expect(actions).toContainText('Search Keys for JS to look for JavaScript actions that aren’t listed.');
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('crowded-notes-actions.png') });
   const search = page.getByRole('textbox', { exact: true, name: 'Search document' });

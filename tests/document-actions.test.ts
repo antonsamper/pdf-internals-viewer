@@ -692,7 +692,7 @@ describe('partial-read notes', () => {
     expect(many.notes.at(-1)).toBe('1,300 more notes are not shown.');
   });
 
-  it('keeps one partial-read note for each source and cause, and counts the rest on a separate line', async () => {
+  it('keeps the first partial-read note for each source and cause, and counts the ones that do not fit separately', async () => {
     // 300 dangling annotation references, then 250 junk entries, on one page.
     const annots = `/Annots [${references(900, 300)} ${'0 '.repeat(250)}]`;
     // A /Names /JavaScript chain 31 levels deep whose last node has 300 kids, each with /Kids of its own.
@@ -704,15 +704,71 @@ describe('partial-read notes', () => {
     });
     const report = await inspect(minimal('/Names << /JavaScript 10 0 R >>', annots, [...chain, ...kids]));
 
-    expect(report.notes.slice(0, 3)).toEqual([
+    // The later depth notes fill the 200-note list; 99 of them and 299 annotation notes don't fit.
+    expect(report.notes.slice(0, 4)).toEqual([
       'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 100 0 obj are not listed.',
       'Page 1 (3 0 obj): annotation 1 900 0 R could not be resolved.',
-      '598 more notes about unread parts of sources are not shown.',
+      '398 more notes about unread parts of sources are not shown.',
+      'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 101 0 obj are not listed.',
     ]);
-    expect(report.notes[3]).toBe('Page 1 (3 0 obj): annotation 301 is not a dictionary');
-    expect(report.notes.at(-2)).toBe('Page 1 (3 0 obj): annotation 500 is not a dictionary');
-    expect(report.notes.at(-1)).toBe('50 more notes are not shown.');
+    expect(report.notes.at(-2)).toBe(
+      'Document-level scripts: the tree is more than 32 levels deep, so the /Kids of 300 0 obj are not listed.'
+    );
+    expect(report.notes.at(-1)).toBe('250 more notes are not shown.');
     expect(report.notes).toHaveLength(204);
+  });
+
+  it('shows every partial-read note while the note list has room', async () => {
+    const report = await inspect(minimal('', '/Annots [30 0 R 31 0 R 32 0 R]'));
+
+    expect(report.notes).toEqual([
+      'Page 1 (3 0 obj): annotation 1 30 0 R could not be resolved.',
+      'Page 1 (3 0 obj): annotation 2 31 0 R could not be resolved.',
+      'Page 1 (3 0 obj): annotation 3 32 0 R could not be resolved.',
+    ]);
+  });
+
+  it('keeps a page whose /Annots is unreadable apart from unreadable annotations on an earlier page', async () => {
+    const report = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'],
+        [3, page(`/Annots [${references(900, 2)} ${'0 '.repeat(250)}]`)],
+        [4, page('/Annots 99 0 R')],
+      ]).bytes as Uint8Array
+    );
+
+    expect(report.notes.slice(0, 3)).toEqual([
+      'Page 1 (3 0 obj): annotation 1 900 0 R could not be resolved.',
+      'Page 2 (4 0 obj): /Annots 99 0 R could not be resolved.',
+      'Page 1 (3 0 obj): annotation 2 901 0 R could not be resolved.',
+    ]);
+    expect(report.notes.at(-1)).toBe('51 more notes are not shown.');
+  });
+
+  it('keeps the note that the walk stopped early when junk notes fill the note limit', async () => {
+    const document = await new PdfInspector().open(crowdedNotesPdf({ junk: 250, outline: 5 }).bytes, 'stopped.pdf');
+    const objects = new Map(
+      document.objects.map((object) => {
+        return [object.id, object];
+      })
+    );
+    const get = objects.get.bind(objects);
+
+    // The first outline item's lookup fails, after the page and its annotations are read.
+    objects.get = (id: string) => {
+      if (id === '10 0') {
+        throw new Error('Lookup failed.');
+      }
+
+      return get(id);
+    };
+
+    const report = documentActions(document, objects);
+
+    expect(report.notes[0]).toBe('The action walk stopped early: Lookup failed.');
+    expect(report.notes.at(-1)).toBe('50 more notes are not shown.');
+    expect(report.notes).toHaveLength(202);
   });
 
   it('keeps the other-catalogue and XFA notes when notes about junk annotations fill the note limit', async () => {

@@ -78,7 +78,8 @@ interface Origin {
   allowDestination?: boolean;
 }
 /** The sources a partial-read note can be about. */
-type NoteSource = 'xref' | 'catalogue' | 'scripts' | 'form' | 'pages' | 'fields' | 'outline' | 'destinations' | 'walk';
+/** `pages` covers a page or its whole `/Annots` array; `annotations` covers one item in it, so many bad items can't stand in for a lost page. */
+type NoteSource = 'xref' | 'catalogue' | 'scripts' | 'form' | 'pages' | 'annotations' | 'fields' | 'outline' | 'destinations' | 'walk';
 /** What cut the read short: an object that couldn't be read, an array the inspector cut, a depth, length or visit limit, and so on. */
 type NoteCause =
   | 'conflict'
@@ -98,10 +99,10 @@ type PartialKey = `${NoteSource}:${NoteCause}`;
 interface Walk {
   objects: Objects;
   rows: Map<string, PdfAction>;
-  /** Notes that say a source was only partly read. They don't count towards `MAX_NOTES`. */
+  /** The first note for each source and cause that says the source was only partly read. They don't count towards `MAX_NOTES`. */
   partial: string[];
   partialKeys: Set<PartialKey>;
-  /** Partial-read notes left out because their source and cause already have one. */
+  /** Later partial-read notes that didn't fit in the `MAX_NOTES` list. */
   hiddenPartial: number;
   notes: string[];
   noted: Set<string>;
@@ -393,18 +394,23 @@ const addNote = (walk: Walk, note: string) => {
   }
 };
 
-/** Adds a note that says part of a source was not read. The first note for each source and cause is always shown; later ones are counted. */
+/**
+ * Adds a note that says part of a source was not read. The first note for each source and cause is always shown.
+ * Later ones take the room left in the `MAX_NOTES` list, and those that don't fit get their own count.
+ */
 const addPartialNote = (walk: Walk, key: PartialKey, note: string) => {
   if (walk.noted.has(note)) {
     return;
   }
 
   walk.noted.add(note);
-  if (walk.partialKeys.has(key)) {
-    walk.hiddenPartial++;
-  } else {
+  if (!walk.partialKeys.has(key)) {
     walk.partialKeys.add(key);
     walk.partial.push(note);
+  } else if (walk.notes.length < MAX_NOTES) {
+    walk.notes.push(note);
+  } else {
+    walk.hiddenPartial++;
   }
 };
 
@@ -721,7 +727,7 @@ const addAnnotation = (walk: Walk, page: PdfObjectRecord, pageNumber: number, it
     addValueNote(
       walk,
       annotation,
-      'pages',
+      'annotations',
       `Page ${pageNumber} (${page.id} obj): annotation ${index + 1} ${annotation.note ?? 'is not a dictionary'}`
     );
 

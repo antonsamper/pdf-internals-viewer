@@ -617,8 +617,8 @@ const Limitations = function Limitations() {
       </p>
       <p>
         The list shows up to 200 notes about problems in the file, such as annotations that aren’t dictionaries, and counts the rest. Notes
-        that say part of a source wasn’t read, such as an outline cut off after 10,000 items, are always shown above the others: the first
-        for each source and cause, with a line that counts the rest.
+        that say part of a source wasn’t read, such as an outline cut off after 10,000 items, are shown above the others. The first of each
+        kind for each source is always shown; later ones use the room left among the 200 notes, and a separate line counts the rest.
       </p>
       <h2>Page text search and source mapping</h2>
       <p>

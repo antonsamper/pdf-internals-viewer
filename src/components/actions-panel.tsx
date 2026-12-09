@@ -300,8 +300,8 @@ const Coverage = ({ recovered }: { recovered: boolean }) => {
       </IssueNote>
       <IssueNote>
         XFA form scripts and actions inside other objects are not listed. A note below says when this document has an XFA form, or when a
-        source was only partly read. Search Keys for <code>JS</code> to find JavaScript actions, listed or not. XFA scripts are in the
-        form’s XML, so that search doesn’t find them.
+        source was only partly read. Search Keys for <code>JS</code> to look for JavaScript actions that aren’t listed. XFA scripts are in
+        the form’s XML, so that search doesn’t find them.
       </IssueNote>
       <IssueNote>
         Nothing is run. Targets and scripts are decoded values; check the holder’s Source or Original bytes for the stored syntax.
