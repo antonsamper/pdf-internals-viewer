@@ -42,7 +42,6 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
-      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,11 +89,12 @@ jobs:
           echo "Run code checks: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
       # The browsers job's container image must match the installed Playwright,
-      # or Playwright cannot find the browsers the image ships. The version
-      # comes from the pull request, so it may hold only characters valid in an
-      # image tag, which keeps workflow commands out of the log and the image name.
-      - name: Read Playwright version
-        id: playwright
+      # or Playwright cannot find the browsers the image ships. The image is
+      # pinned by digest, so a Playwright upgrade fails here until the image
+      # line in the browsers job names the new version and its digest. The
+      # version comes from the pull request, so it may hold only characters
+      # valid in an image tag, which keeps workflow commands out of the log.
+      - name: Check Playwright image
         if: steps.diff.outputs.code != 'false'
         run: |
           versions=$(sed -n "s/^  '@playwright\/test@\([0-9][0-9A-Za-z.-]*\)':$/\1/p" pnpm-lock.yaml | sort -u)
@@ -102,8 +102,19 @@ jobs:
             echo "::error::Expected one @playwright/test version in pnpm-lock.yaml, found: ${versions:-none}"
             exit 1
           fi
+          images=$(sed -n 's/^ *image: \(mcr\.microsoft\.com\/playwright:.*\)$/\1/p' .github/workflows/ci.yml)
+          pattern='^mcr\.microsoft\.com/playwright:v([0-9][0-9A-Za-z.-]*)-resolute@sha256:[0-9a-f]{64}$'
+          if [ "$(wc -l <<< "$images")" -ne 1 ] || ! [[ $images =~ $pattern ]]; then
+            echo "::error file=.github/workflows/ci.yml::Expected one Playwright image pinned as mcr.microsoft.com/playwright:v<version>-resolute@sha256:<digest>. See docs/BROWSERS.md."
+            exit 1
+          fi
+          pinned=${BASH_REMATCH[1]}
           echo "Playwright: $versions"
-          echo "version=$versions" >> "$GITHUB_OUTPUT"
+          echo "Image: $images"
+          if [ "$versions" != "$pinned" ]; then
+            echo "::error file=.github/workflows/ci.yml::pnpm-lock.yaml has @playwright/test $versions, but the browsers job image is pinned for $pinned. Set it to mcr.microsoft.com/playwright:v$versions-resolute@sha256:<digest>, using the digest from 'docker buildx imagetools inspect mcr.microsoft.com/playwright:v$versions-resolute'. See docs/BROWSERS.md."
+            exit 1
+          fi
   check:
     needs: changes
     if: needs.changes.outputs.code != 'false'
@@ -143,8 +154,10 @@ jobs:
     # The image ships the browsers and their system packages, so jobs don't
     # depend on the Ubuntu package mirror. Firefox needs a user that owns HOME,
     # and --ipc=host gives the browsers more shared memory than Docker's 64 MB.
+    # The digest is the multi-arch index, so the tag can't move under the job.
+    # The changes job fails if the version here differs from pnpm-lock.yaml.
     container:
-      image: mcr.microsoft.com/playwright:v${{ needs.changes.outputs.playwright }}-resolute
+      image: mcr.microsoft.com/playwright:v1.65.1-resolute@sha256:dcf385f7a31aa1cbb0a7a0c97a539142bf70480b661f89f26a774ec1fe2edd1d
       options: --user 1001 --ipc=host
     # A stalled image pull or test run fails the job instead of holding the branch queue.
     timeout-minutes: 20
