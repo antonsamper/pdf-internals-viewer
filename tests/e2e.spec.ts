@@ -2709,6 +2709,15 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
   await expect(resources).toContainText('Image export unavailable: custom decoding or image masks');
   await expect(resources).toContainText('Preview unavailable: custom decoding or image masks');
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toHaveCount(0);
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(imageExportPdf({ data: Buffer.alloc(5), height: 2, width: 2 }).bytes),
+    mimeType: 'application/pdf',
+    name: 'short.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await expect(resources).toContainText('decoded sample length does not match the image dimensions');
+  await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
 
 test('reports an attachment that cannot be decoded without saving a file', async ({ page }) => {
@@ -2753,7 +2762,7 @@ test('reports an attachment that cannot be decoded without saving a file', async
   expect(await saves()).toBe(0);
 });
 
-test('reports an image that cannot be decoded and allows another attempt', async ({ page }) => {
+test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
   const start = bytes.indexOf('stream\n', bytes.indexOf('/Subtype /Image')) + 'stream\n'.length;
 
@@ -2774,13 +2783,9 @@ test('reports an image that cannot be decoded and allows another attempt', async
   // The inspector prepares the export as soon as it opens, so the error shows before any click.
   await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
   const saves = await countSaves(page);
-  const button = page.getByRole('button', { exact: true, name: 'Download image' });
 
-  await button.click();
-  await expect(button).toBeEnabled();
-  await button.click();
-  await expect(button).toBeEnabled();
-  await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
+  // The same bytes fail the same way again, so a click could only repeat the error.
+  await expect(page.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
   expect(await saves()).toBe(0);
 });
 

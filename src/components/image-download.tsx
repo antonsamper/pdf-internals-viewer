@@ -238,7 +238,9 @@ export const ImageDownload = ({
       {showPreview && <ImagePreview error={previewError} image={state.image} objectId={object.id} />}
       <DownloadSize failed={Boolean(unavailable || state.exportError)} object={object} size={state.size} />
       <DownloadButton
-        disabled={pending || !plan}
+        // The background export gives the same answer for the same bytes, so a click after it fails could only repeat the error.
+        // A failed click stays retryable: it can fail for a one-off reason such as the browser running short of canvas memory.
+        disabled={pending || !plan || Boolean(state.exportError)}
         pending={pending}
         onClick={() => {
           return void download();
