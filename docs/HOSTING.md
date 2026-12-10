@@ -20,6 +20,16 @@ Rerunning an old `main` workflow run publishes that old commit again, so retry f
 
 Cloudflare Web Analytics is turned on in the Pages project's settings in the Cloudflare dashboard. Cloudflare adds its beacon script to each HTML page as it serves it, so the script is not in the repository or in `dist/`, and local builds and the browser tests run without it. The privacy page describes what the beacon collects; update it if this setting changes.
 
+The beacon sends a page view when a page loads and each time the address changes through the History or Navigation API, and a web-vitals report when the reader leaves that address or hides the tab. Each report carries:
+
+- The page address and the previous address, without the query or fragment, so `?sample=` names never reach Cloudflare. The document title is not sent.
+- Load timings, JavaScript heap sizes, the browser engine and version, and the operating system version.
+- Web vitals: time to first byte, first contentful paint, largest contentful paint, layout shift and the slowest interaction. The last three name an element with a selector built from its tag, `id` and classes. The largest paint also includes the element's area and, for an image, its address. The `id` values the app sets come from `useId` or a counter, never from a document.
+
+The beacon has no setting that turns off element selectors or image addresses. Because it reports an image's address, every image the app makes from a PDF, such as a page preview or an image thumbnail, must use a `blob:` URL. A `blob:` address is random and carries nothing from the file. Chromium reports the first 100 characters of a `data:` address, which would include the image's dimensions and the start of its pixel data. `img-src` leaves out `data:` so the browser blocks any `data:` image that would break this rule.
+
+With a page preview open, the largest paint can be the preview: the report then includes its random `blob:` address, its area and how long it took to draw, which vary with the document but contain none of it.
+
 ## Security headers
 
 `public/_headers` sets the response headers. Cloudflare Pages applies them, and `wrangler pages dev` applies them locally. The Vite development and preview servers ignore the file. Every path gets these headers:
@@ -32,14 +42,14 @@ Cloudflare Web Analytics is turned on in the Pages project's settings in the Clo
 | `X-Frame-Options: DENY`                            | Stops other sites from framing the pages in older browsers that ignore `frame-ancestors`.   |
 | `Cross-Origin-Opener-Policy: same-origin`          | A cross-origin page the site opens, or that opens the site, gets no handle to its window.   |
 
-The policy also covers scripts and other assets, because a worker takes its policy from its own script's response. Browsers cache `/assets/*` for a year with its headers, so a policy change that a worker depends on only reaches returning visitors once that worker's file, and so its hash, changes.
+The policy also covers scripts and other assets, because a worker takes its policy from its own script's response.
 
 | Directive                                                                    | Why                                                                                                                                                                                                                                                     |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `default-src 'self'`                                                         | Anything not listed below loads only from the site.                                                                                                                                                                                                     |
 | `script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com` | The bundle, `theme.js` and the Cloudflare Web Analytics beacon. PDFium compiles WebAssembly, which needs `'wasm-unsafe-eval'`. Nothing uses `eval`.                                                                                                     |
 | `style-src 'self'`                                                           | The built stylesheet only. React sets inline styles through the DOM, which the policy allows. Base UI would add `<style>` tags, so the app turns them off with `CSPProvider disableStyleElements`.                                                      |
-| `img-src 'self' blob: data:`                                                 | Page previews are `blob:` URLs and image thumbnails are `data:` URLs.                                                                                                                                                                                   |
+| `img-src 'self' blob:`                                                       | Page previews and image thumbnails are `blob:` URLs. The pages use no `data:` images, so the policy blocks them (see [Analytics](#analytics)).                                                                                                          |
 | `font-src 'self'`                                                            | The bundled Geist font.                                                                                                                                                                                                                                 |
 | `connect-src 'self' https://cloudflareinsights.com`                          | Samples and the PDFium `.wasm` file come from the site. The beacon posts to `https://cloudflareinsights.com/cdn-cgi/rum`, or to the site's own `/cdn-cgi/rum` if Cloudflare configures it that way. Scripts can't fetch from or send to any other host. |
 | `worker-src 'self'`                                                          | The parser and PDFium workers load from `/assets/`, not from `blob:` URLs.                                                                                                                                                                              |
@@ -50,9 +60,21 @@ The policy also covers scripts and other assets, because a worker takes its poli
 
 Browsers neither run the JSON-LD `<script type="application/ld+json">` block on each page nor check it against the policy. The site sends no `Cross-Origin-Embedder-Policy`: nothing needs cross-origin isolation, and turning it on would also enable high-resolution timers and `SharedArrayBuffer`. It sends no `Cross-Origin-Resource-Policy` either, because every file it serves is public.
 
-Cloudflare injects the beacon only in production, so local runs and the browser tests don't load it. The allowed host and endpoint are the ones in the injected tag and in `beacon.min.js`. If Cloudflare moves either one, the browser blocks the beacon and analytics stop counting, but the site keeps working. After changing the policy, check the browser console on https://pdfinternals.com for policy errors, and check that the beacon's request to `cloudflareinsights.com/cdn-cgi/rum` returns 204.
+Cloudflare injects the beacon only in production, so local runs and the browser tests don't load it. The allowed host and endpoint are the ones in the injected tag and in `beacon.min.js`. If Cloudflare moves either one, the browser blocks the beacon and analytics stop counting, but the site keeps working.
 
 The browser tests check these headers and fail on any policy violation while they use the site (see [BROWSERS.md](BROWSERS.md#what-the-suite-covers)). They run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
+
+### After changing the headers
+
+Cloudflare caches scripts, stylesheets, samples and other static files together with the headers they were served with, and a deploy doesn't refresh files whose content is unchanged. Until the cache is cleared, those files, the workers included, keep the old headers. Pages aren't cached, so they change straight away. After a deploy that changes `public/_headers`, purge the cache in the Cloudflare dashboard: pdfinternals.com, Caching, Configuration, Purge Everything. Then check that a page and a worker both send the new headers, for example with `curl -sI` on `/` and on `/assets/pdf.worker-<hash>.js`, or run the policy tests against production:
+
+```sh
+PLAYWRIGHT_BASE_URL=https://pdfinternals.com pnpm exec playwright test -g policy --browser=all
+```
+
+The tests record page views in Web Analytics. Also check the browser console on https://pdfinternals.com for policy errors, and that the beacon's request to `cloudflareinsights.com/cdn-cgi/rum` returns 204.
+
+A purge doesn't reach visitors' browsers, which cache `/assets/*` with its headers for a year. A returning visitor gets a changed policy in a worker only once that worker's file, and so its hash, changes.
 
 ## Checking locally
 
