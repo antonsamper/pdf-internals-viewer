@@ -85,7 +85,11 @@ export const imageThumbnail = async function imageThumbnail(object: PdfObjectRec
 
     context.drawImage(bitmap, 0, 0);
 
-    return canvas.toDataURL('image/png');
+    return await new Promise<Blob>((resolve, reject) => {
+      return canvas.toBlob((value) => {
+        return value ? resolve(value) : reject(new Error('The browser could not create an image preview.'));
+      }, 'image/png');
+    });
   } finally {
     bitmap.close();
     canvas.width = 0;

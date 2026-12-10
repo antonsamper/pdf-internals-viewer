@@ -1285,6 +1285,8 @@ test('browses font details, generates local image thumbnails and follows using p
   });
 
   await expect(image).toBeVisible();
+  // The analytics beacon reports the address of the largest image on screen, and a data: address would carry the image's bytes.
+  await expect(image).toHaveAttribute('src', /^blob:/);
   expect(
     await image.evaluate((element: HTMLImageElement) => {
       return element.naturalWidth;
@@ -2141,7 +2143,7 @@ test('sends the content security policy and framing headers on pages and assets'
 
     expect(headers['content-security-policy'], path).toBe(
       "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; " +
-        "img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; worker-src 'self'; " +
+        "img-src 'self' blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; worker-src 'self'; " +
         "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
     expect(headers['cross-origin-opener-policy'], path).toBe('same-origin');
