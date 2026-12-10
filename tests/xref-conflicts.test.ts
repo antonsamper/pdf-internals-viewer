@@ -33,7 +33,14 @@ const open = async (options: HybridOptions) => {
 
 const conflictWarnings = (warnings: string[]) => {
   return warnings.filter((warning) => {
-    return warning.includes('/XRefStm');
+    return warning.includes('/XRefStm cross-reference stream give different objects');
+  });
+};
+
+/** The Actions notes about conflicting entries, leaving out the PDFium rebuild note that some of these files also get. */
+const conflictNotes = (notes: string[]) => {
+  return notes.filter((note) => {
+    return note.includes('give different objects');
   });
 };
 
@@ -114,13 +121,13 @@ describe('hybrid-reference xref precedence', () => {
     ['omit', 'scripted'],
     ['free', 'plain'],
     ['omit', 'compressed'],
-  ])('uses the /XRefStm entry when the table marks the object %s, without a warning', async (table, stream) => {
+  ])('uses the /XRefStm entry when the table marks the object %s, without a conflict warning', async (table, stream) => {
     const { actions, document } = await open({ stream, table });
 
     expect(document.pages).toEqual(stream === 'scripted' ? SCRIPTED : PLAIN);
     expect(document.xrefConflicts).toBeUndefined();
     expect(conflictWarnings(document.warnings)).toEqual([]);
-    expect(actions.notes).toEqual([]);
+    expect(conflictNotes(actions.notes)).toEqual([]);
   });
 
   it('keeps an in-use table entry over a free /XRefStm entry, without a warning', async () => {
@@ -146,9 +153,11 @@ describe('hybrid-reference xref precedence', () => {
     expect(conflictWarnings(document.warnings)).toEqual([
       `Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 0 and the stream to offset ${fixture.catalogs.plain}. No object can start at the table offset, so the stream entry is used. PDFium rebuilds the cross-references for such a file instead, and may show a different object.`,
     ]);
-    expect(actions.notes).toEqual([
+    expect(conflictNotes(actions.notes)).toEqual([
       'The xref table and the /XRefStm cross-reference stream give different objects for object number 1. No object can start at the table offsets, so Actions are read from the objects in the stream. PDFium rebuilds the cross-references for such a file instead, and may run different actions.',
     ]);
+    // PDFium can't read the table's object either, and the rebuild takes the later, scripted catalogue.
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
   });
 
   it('treats a table offset that points at whitespace before the object as the same entry', async () => {

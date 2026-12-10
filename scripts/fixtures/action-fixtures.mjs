@@ -76,13 +76,16 @@ const fileWriter = () => {
     return writer;
 };
 
-/** A one-entry table subsection. `kind` is `free`, `omit` or a key of `targets`. */
+/** A free table entry. `freed` has generation 1, as for a deleted object; PDFium ignores a free entry with generation 0. */
+const FREE_ENTRIES = { free: '0000000000 00000 f ', freed: '0000000000 00001 f ' };
+
+/** A one-entry table subsection. `kind` is `free`, `freed`, `omit` or a key of `targets`. */
 const tableSubsection = (id, kind, targets) => {
     if (kind === 'omit') {
         return '';
     }
 
-    return `${id} 1\n${kind === 'free' ? '0000000000 00000 f ' : `${pad(targets[kind])} 00000 n `}\n`;
+    return `${id} 1\n${FREE_ENTRIES[kind] ?? `${pad(targets[kind])} 00000 n `}\n`;
 };
 
 /** A cross-reference stream row for object 1. `compressed` is the plain catalogue packed in object stream 4. */
@@ -150,6 +153,7 @@ const updateSection = (writer, previous, update) => {
  * A hybrid-reference file whose xref table and /XRefStm stream can give object 1, the catalogue, different objects.
  * The plain catalogue leads to a 612 by 792 page (3 0 obj). The scripted one leads to a 300 by 300 page (7 0 obj) and has a
  * JavaScript /OpenAction (8 0 obj). `table` and `stream` choose object 1's entry in each: `plain`, `scripted`, `free`, `omit`,
+ * for the table `freed` (free with generation 1),
  * for the table `broken` (offset 0) or `padded` (the plain catalogue's offset minus one), and for the stream `compressed`, the
  * plain catalogue packed in object stream 4. `update` adds a newer section, with its own
  * table entry and, when `update.stream` is set, its own /XRefStm, that points object 1 at a new copy of either catalogue.
@@ -452,4 +456,69 @@ export const attachmentScanPdf = (variant, { typed = false, files = 1000, levels
         [4, pageBody],
         ...rest,
     ]);
+};
+
+/**
+ * A file with one hybrid-reference section, for laying out copies of objects freely. `objects` lists `[key, number, body,
+ * generation]` in file order; a body array of `[number, body]` pairs makes an object stream. `table` and `stream` map object
+ * numbers to an object's key, or to `free`, or for the stream to `key.number` for an object packed in object stream `key`.
+ * Object 11 is the /XRefStm stream. `tail` is appended after the end of the file.
+ */
+export const hybridLayoutPdf = ({ objects, table, stream: entries, tail = '' }) => {
+    const writer = fileWriter();
+    const at = new Map();
+    const packed = new Map();
+
+    for (const [key, id, body, generation = 0] of objects) {
+        at.set(key, { generation, offset: writer.bytes.length });
+
+        if (Array.isArray(body)) {
+            const header = [];
+            let data = '';
+
+            body.forEach(([member, text], index) => {
+                packed.set(`${key}.${member}`, [id, index]);
+                header.push(`${member} ${data.length}`);
+                data += `${text}\n`;
+            });
+
+            const first = `${header.join(' ')} `;
+
+            writer.add(id, stream(first + data, `/Type /ObjStm /N ${body.length} /First ${first.length}`));
+        } else {
+            writer.append(`${id} ${generation} obj\n${body}\nendobj\n`);
+        }
+    }
+
+    const xrefStm = writer.bytes.length;
+    const row = (id) => {
+        const target = entries[id];
+
+        if (id === 11) {
+            return [1, xrefStm, 0];
+        }
+
+        if (packed.has(target)) {
+            return [2, ...packed.get(target)];
+        }
+
+        return at.has(target) ? [1, at.get(target).offset, at.get(target).generation] : [0, 0, 0];
+    };
+
+    addXrefStream(writer, 11, Array.from({ length: 12 }, (_, id) => { return id === 0 ? [0, 0, 65535] : row(id); }), '0 12');
+    const xref = writer.bytes.length;
+    const listed = Object.entries({ ...table, 11: 'xrefStm' }).map(([id, key]) => {
+        if (key === 'free') {
+            return `${id} 1\n0000000000 00000 f \n`;
+        }
+
+        const { generation, offset } = key === 'xrefStm' ? { generation: 0, offset: xrefStm } : at.get(key);
+
+        return `${id} 1\n${pad(offset)} ${String(generation).padStart(5, '0')} n \n`;
+    });
+
+    writer.append(`xref\n0 1\n0000000000 65535 f \n${listed.join('')}`);
+    writer.append(`trailer\n<< /Size 12 /Root 1 0 R /XRefStm ${xrefStm} >>\nstartxref\n${xref}\n%%EOF\n${tail}`);
+
+    return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };

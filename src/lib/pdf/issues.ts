@@ -55,6 +55,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     title: 'Conflicting cross-reference entries',
   },
   {
+    explanation:
+      "PDFium skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free. Without them it can't find the catalogue or any page here, so it rebuilds the cross-references by scanning the file and takes the last copy of each object. The evidence gives the object PDFium reads. The inspector uses the /XRefStm entries, as other readers do, and doesn't index the copy PDFium reads.",
+    matches: matching(/^(?:Object \d+ \d+: PDFium reads a different object|PDFium rebuild:)/),
+    severity: 'warning',
+    title: 'PDFium reads a different object',
+  },
+  {
     explanation: 'The parser rebuilt the object index. Locations and relationships may be incomplete.',
     matches: matching(/Recovered structure:/),
     severity: 'warning',

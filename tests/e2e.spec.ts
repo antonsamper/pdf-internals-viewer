@@ -767,6 +767,36 @@ test('says which catalogue a recovered file with no trailer is read from, in Act
   await page.screenshot({ animations: 'disabled', path: screenshotPath('recovered-no-trailer-issues.png') });
 });
 
+test('notes the catalogue PDFium reads after rebuilding the cross-references of a hybrid file whose table leaves it out', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(hybridConflictPdf({ stream: 'plain', table: 'omit' }).bytes),
+    mimeType: 'application/pdf',
+    name: 'hybrid-rebuild.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources below · 1 parse note');
+  await expect(actions).toContainText(
+    "Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and reads a different object for object number 1."
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-rebuild-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(issues.getByRole('heading', { name: 'PDFium reads a different object' })).toBeVisible();
+  await expect(issues).toContainText('Object 1 0: PDFium reads a different object for this number.');
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-rebuild-issues.png') });
+});
+
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();

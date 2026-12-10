@@ -12,11 +12,12 @@ import {
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
-import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
+import type { ByteRange, PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
+import { pdfiumRebuild, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
@@ -34,6 +35,7 @@ interface OpenedDocument {
   locked: boolean;
   pages: string[];
   parsed: ParsedDocument;
+  pdfiumRebuild?: PdfiumRebuild;
   recoveredCatalog?: RecoveredCatalog;
   records: Map<string, PdfObjectRecord>;
   startXref: number | undefined;
@@ -152,6 +154,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     objects: [...opened.records.values()],
     pages: opened.pages,
     recovered: parsed.recoveredViaBruteForce,
+    ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
     ...(opened.recoveredCatalog ? { recoveredCatalog: opened.recoveredCatalog } : {}),
     size: bytes.length,
     startXref: opened.startXref,
@@ -266,6 +269,13 @@ export class PdfInspector {
     }
 
     linkRecords(records);
+    // A recovered file's index already comes from a scan, and a locked one has no objects to compare. Running after indexing
+    // means the objects the check reads are already parsed.
+    const rebuild = pdfiumRebuildReport(
+      locked || parsed.recoveredViaBruteForce ? undefined : pdfiumRebuild(bytes, parsed, records.values())
+    );
+
+    warnings.push(...rebuild.warnings);
 
     return documentInfo({
       bytes,
@@ -274,6 +284,7 @@ export class PdfInspector {
       locked,
       pages: pageIds(parsed, locked, warnings),
       parsed,
+      pdfiumRebuild: rebuild.summary,
       records,
       recoveredCatalog: recovered.summary,
       startXref,

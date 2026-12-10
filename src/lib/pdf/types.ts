@@ -74,6 +74,20 @@ export interface PdfDocumentInfo {
   xrefConflicts?: XRefConflicts;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
+  /** Objects PDFium reads differently because it rebuilds the cross-references of this file and the inspector doesn't. */
+  pdfiumRebuild?: PdfiumRebuild;
+}
+export interface PdfiumRebuild {
+  /** What PDFium can't find without the `/XRefStm` entries it skips, so it rebuilds: the catalogue or any page. */
+  reason: 'root' | 'pages';
+  /** Ids of the objects the inspector uses where PDFium reads another, up to the warning limit. */
+  ids: string[];
+  /** All such object numbers, listed or not. */
+  count: number;
+  /** The catalogue PDFium reads, when the last trailer in the file names a different one. */
+  root?: string;
+  /** Set when the check stopped early or couldn't read something, so other objects may differ too. */
+  limited?: true;
 }
 export interface RecoveredCatalog {
   /**

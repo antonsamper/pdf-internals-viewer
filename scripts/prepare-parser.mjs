@@ -134,6 +134,9 @@ function inspectionResolveDecodeParms(stream, resolve) {
 }
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
+/** Sections of the latest cross-reference chain parsed so far, newest first, and the /XRefStm entries the merge used. */
+let inspectionXRefSections = 0;
+const inspectionStreamEntriesUsed = [];
 /** Where an object's syntax starts: an offset may point at whitespace before it. */
 function inspectionObjectStart(bytes, offset) {
   let at = offset;
@@ -150,7 +153,7 @@ function inspectionSameXRefEntry(a, b, bytes) {
  * A table entry whose offset can't hold an object doesn't hide the stream entry, but a disagreement is still recorded.
  * The section argument says whether the main entries came from a table or, when a cross-reference stream carries /XRefStm, a stream.
  */
-function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes, section) {
+function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes, section, sectionIndex) {
   if (combined.has(objNum)) return;
   const tableEntry = tableEntries.get(objNum);
   if (tableEntry?.type === 'uncompressed') {
@@ -159,7 +162,17 @@ function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes
     // The table loop that follows adds the table entry.
     if (usable) return;
   }
+  if (entry.type !== 'free') inspectionStreamEntriesUsed.push({ objectNumber: objNum, sectionIndex, section, tableFree: tableEntry?.type === 'free' ? tableEntry.generation : undefined });
   combined.set(objNum, entry);
+}
+/**
+ * Numbers whose entry came from a /XRefStm stream that PDFium doesn't read. It skips the stream of the oldest section, never
+ * reads /XRefStm in a cross-reference stream, and lets a table entry marked free with a non-zero generation hide the
+ * stream entry of its own section. PDFium finds no object for these numbers unless it rebuilds the cross-references.
+ */
+function inspectionReaderSkippedNumbers() {
+  const oldest = inspectionXRefSections - 1;
+  return inspectionStreamEntriesUsed.filter(used => used.section === 'stream' || used.sectionIndex === oldest || used.tableFree > 0).map(used => used.objectNumber);
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
@@ -230,13 +243,23 @@ function inspectionStreamEnd(bytes, ranges, at) {
   }
   return bytes.length;
 }
+/** The integer whose digits start at start, or -1 past 10 digits. */
+function inspectionIntegerAt(bytes, start) {
+  let value = 0;
+  for (let at = start; at < bytes.length && bytes[at] >= 48 && bytes[at] <= 57; at++) {
+    if (at - start === 10) return -1;
+    value = value * 10 + bytes[at] - 48;
+  }
+  return value;
+}
 /**
  * What a tokeniser reads as file structure, as PDFium's rebuild does: the offset of each "trailer" keyword, and each stream
  * object as the span from its "N G obj" to its "stream" keyword, which may be a cross-reference stream. Comments, strings,
  * names, dictionaries, arrays and stream data don't count. A nesting count resets at each obj, endobj and stream, so an
- * unclosed dictionary can't hide the rest of the file.
+ * unclosed dictionary can't hide the rest of the file. The optional visitor sees each "N G obj" header, at any nesting
+ * depth as PDFium's rebuild does, and each stream object, in file order.
  */
-function inspectionFileStructure(bytes, ranges) {
+function inspectionFileStructure(bytes, ranges, visit) {
   const trailers = [];
   const streams = [];
   let depth = 0;
@@ -281,6 +304,7 @@ function inspectionFileStructure(bytes, ranges) {
         continue;
       }
       if (inspectionWordIs(bytes, start, at, "obj")) {
+        if (visit && integers[0] >= 0) visit.object(integers[0], inspectionIntegerAt(bytes, integers[0]), inspectionIntegerAt(bytes, integers[1]));
         object = depth === 0 && integers[0] >= 0 ? integers[0] : -1;
         depth = 0;
       } else if (inspectionWordIs(bytes, start, at, "endobj")) {
@@ -288,6 +312,7 @@ function inspectionFileStructure(bytes, ranges) {
         depth = 0;
       } else if (inspectionWordIs(bytes, start, at, "stream")) {
         if (object !== -1) streams.push({ offset: object, end: start });
+        if (visit && object !== -1) visit.stream(object, start);
         object = -1;
         depth = 0;
         at = inspectionStreamEnd(bytes, ranges, at);
@@ -417,6 +442,94 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
 function inspectionRecoveryReport() {
   return inspectionRecovery && { ...inspectionRecovery };
 }
+/** PDFium's highest object number. Its rebuild skips headers above it. */
+const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
+/**
+ * The entries PDFium's cross-reference rebuild gives the numbers in tracked, and the /Root it reads afterwards. In file
+ * order, each "N G obj" replaces the entry for N unless that has a higher generation, and an object stream then adds its
+ * contents as compressed entries, which replace neither an entry with a non-zero generation nor one for an object stream.
+ * The last trailer or cross-reference stream dictionary with a /Root names the root. objectStream(number, offset) gives the
+ * parsed object stream that starts at offset, or null. The scan reads the file once; past a limit it stops adding entries
+ * and says which limit it reached. Object streams it decodes don't count towards the document's decoded-data total.
+ */
+function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
+  const entries = new Map();
+  const objectStreams = new Set();
+  const limited = [];
+  const decodedBefore = inspectionDecodedBytes;
+  let headers = 0;
+  let streamsRead = 0;
+  let current = null;
+  const reachLimit = (limit) => { if (!limited.includes(limit)) limited.push(limit); };
+  const readObjectStream = (number, offset) => {
+    if (++streamsRead > limits.objectStreams) return reachLimit('objectStreams');
+    if (inspectionDecodedBytes - decodedBefore > limits.decodedBytes) return reachLimit('decodedBytes');
+    try {
+      const stream = objectStream(number, offset);
+      if (!stream) return;
+      let parser = inspectionObjectStreamCache.get(stream);
+      if (!parser) {
+        parser = new ObjectStreamParser(stream);
+        parser.parse();
+        inspectionObjectStreamCache.set(stream, parser);
+      }
+      return parser.index.map(item => item.objNum);
+    } catch {
+      // PDFium may read a stream the inspector can't, so its contents are unknown rather than empty.
+      reachLimit('unreadable');
+    }
+  };
+  const visit = {
+    object(offset, number, generation) {
+      current = null;
+      if (number < 0 || generation < 0 || number > INSPECTION_MAX_READER_OBJECT_NUMBER) return;
+      if (++headers > limits.headers) return reachLimit('headers');
+      current = { offset, number };
+      if (!tracked.has(number)) return;
+      const existing = entries.get(number);
+      const gen = generation & 0xffff;
+      if (existing && existing.generation > gen) return;
+      entries.set(number, { type: 'uncompressed', offset, generation: gen });
+    },
+    stream(offset, keywordStart) {
+      if (current?.offset !== offset) return;
+      const container = current.number;
+      const dict = inspectionDictAt(bytes, offset, keywordStart, 3);
+      if (dict?.getName('Type')?.value !== 'ObjStm') return;
+      const numbers = readObjectStream(container, offset);
+      if (!numbers) return;
+      objectStreams.add(container);
+      numbers.forEach((number, index) => {
+        const existing = entries.get(number);
+        if (!tracked.has(number) || existing?.generation > 0 || objectStreams.has(number)) return;
+        entries.set(number, { type: 'compressed', streamObjNum: container, indexInStream: index, generation: 0 });
+      });
+    },
+  };
+  let root;
+  try {
+    const structure = inspectionFileStructure(bytes, inspectionStreamIndex(ranges), visit);
+    const candidates = [
+      ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
+      ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
+    ].sort((a, b) => a.offset - b.offset);
+    let read = 0;
+    for (let i = candidates.length - 1; i >= 0 && !root; i--) {
+      const found = inspectionCandidateRoot(bytes, candidates[i]);
+      if (candidates[i].kind === "stream" && !found) continue;
+      if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) {
+        reachLimit('trailers');
+        break;
+      }
+      root = found;
+    }
+  } finally {
+    inspectionDecodedBytes = decodedBefore;
+  }
+  const result = new Map();
+  for (const [number, { generation, ...entry }] of entries) result.set(number, entry.type === 'uncompressed' ? { ...entry, generation } : entry);
+  return { entries: result, root: root && { objectNumber: root.objectNumber, generation: root.generation }, limited };
+}
 const inspectionObjectStreamCache = new WeakMap();
 /** Parse a verified xref target using the engine, capturing original endobj. */
 function inspectionReadIndirect(bytes, offset, lengthResolver) {
@@ -442,7 +555,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionRebuildScan,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -520,10 +633,14 @@ for (const [shape, replacement] of [
 // The stream still supplies numbers the table omits or marks free, the normal hybrid layout, and a newer section still
 // overrides an older one. Two in-use entries that disagree are recorded so the viewer can warn about them.
 for (const [shape, replacement] of [
-  ['\t\tconst combinedXRef = /* @__PURE__ */ new Map();', '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;'],
+  [
+    '\t\tconst combinedXRef = /* @__PURE__ */ new Map();',
+    '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;\n\t\tinspectionStreamEntriesUsed.length = 0;\n\t\tinspectionXRefSections = 0;',
+  ],
+  ['\t\t\t\tconst xrefData = xrefParser.parseAt(offset);', '\t\t\t\tconst xrefData = xrefParser.parseAt(offset);\n\t\t\t\tconst inspectionSection = inspectionXRefSections++;'],
   [
     '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
-    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table");',
+    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref chain shape: ${shape.trim().slice(0, 40)}`); }
@@ -570,6 +687,10 @@ export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRe
 export function inspectionXRefConflictList():XRefConflict[];
 export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null }
 export function inspectionRecoveryReport():RecoveryRoot|null;
+export function inspectionReaderSkippedNumbers():number[];
+export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
+export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
+export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:(objectNumber:number, offset:number)=>PdfStream|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[] };
 export const inspectionMaxRecoveryTrailers:number;
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
