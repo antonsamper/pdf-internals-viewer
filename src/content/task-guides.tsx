@@ -19,9 +19,10 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         </li>
       </ol>
       <p>
-        Each attachment is listed once per stream and filename, including identified embedded streams without file specifications. The size
-        shown is the complete decoded file size where available. Resource filters persist when you inspect an object and return, and reset
-        when you open another PDF.
+        Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
+        includes file specifications in the name tree, annotations, <code>/AF</code> arrays and actions, and streams marked{' '}
+        <code>/Type /EmbeddedFile</code> that no file specification names. The size shown is the complete decoded file size where available.
+        Resource filters persist when you inspect an object and return, and reset when you open another PDF.
       </p>
       <h2>Follow the references</h2>
       <p>
@@ -48,6 +49,10 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         Downloads require supported filters and are limited to {MAX_DECODED_BYTES / 1024 / 1024} MiB per decoded file. Incomplete files are
         not downloaded. The list covers indexed objects; unavailable or unparsed objects may contain other files. An empty list does not
         prove that the PDF has no attachments.
+      </p>
+      <p>
+        If part of an object is nested too deeply or holds too many values to read, Resources says attachments may be missing and links to
+        that object. Open its <strong>Source</strong> tab and look for <code>/EF</code> entries there.
       </p>
       <p>
         For files you do not trust, continue with <a href="/guides/investigate-suspicious-features">investigating suspicious features</a>{' '}
@@ -252,7 +257,8 @@ endobj`}</code>
       <h2>Check embedded files and known strings</h2>
       <p>
         Use <a href="/guides/find-pdf-attachments">Resources → Attachments</a> to inspect embedded files and their file specifications. For
-        a known string, choose <strong>Decoded streams</strong>; for a known byte sequence, choose <strong>File hex</strong>.
+        a known string, choose <strong>Decoded streams</strong>; for a known byte sequence, choose <strong>File hex</strong>. If Resources
+        says attachments may be missing, open each object it names and check its <strong>Source</strong> for <code>/EF</code> entries.
       </p>
       <h2>Review reported issues</h2>
       <p>

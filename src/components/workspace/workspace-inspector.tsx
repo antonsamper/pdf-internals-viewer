@@ -68,7 +68,7 @@ export const WorkspaceInspector = ({
 }) => {
   const { busy, bytes, document, filename } = loader;
   const { navigate, section, selected, selection, viewports } = exploration;
-  const { downloadIndex, resourceEntries, resourceObjects } = resources;
+  const { attachmentGaps, downloadIndex, resourceEntries, resourceObjects } = resources;
   const overview = (
     <OverviewPane
       byteCount={bytes.length}
@@ -102,6 +102,7 @@ export const WorkspaceInspector = ({
   );
   const objectInspector = selected ? (
     <SelectedObjectPane
+      attachmentGaps={attachmentGaps}
       downloadIndex={downloadIndex}
       listExpansion={viewports.inspectorLists}
       objectMap={objectMap}
@@ -126,6 +127,7 @@ export const WorkspaceInspector = ({
   return (
     <InspectorPane
       actionReport={actionReport}
+      attachmentGaps={attachmentGaps}
       busy={busy}
       bytes={bytes}
       document={document}

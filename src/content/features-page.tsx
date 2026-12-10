@@ -194,7 +194,8 @@ export const FeaturesPage = function FeaturesPage() {
         <dt>Resource browser</dt>
         <dd>
           Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
-          base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows.
+          base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
+          object is past an inspection limit, it says attachments may be missing and links to that object.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>

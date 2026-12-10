@@ -3,9 +3,8 @@ import type { PdfObject } from '@libpdf/core';
 import type { PdfValue } from './types';
 
 import { byteText, refId } from './engine-objects.ts';
-import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES, MIN_ARRAY_ITEMS } from './limits.ts';
+import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_NESTING_DEPTH, MAX_OBJECT_VALUES, MIN_ARRAY_ITEMS, NESTING_LIMIT_TEXT } from './limits.ts';
 
-const MAX_NESTING_DEPTH = 60;
 const MAX_STRING_PREVIEW = 4096;
 
 type ObjectOfType<T extends PdfObject['type']> = Extract<PdfObject, { type: T }>;
@@ -227,7 +226,7 @@ const isContainer = (object: PdfObject): object is ContainerObject => {
 
 const buildValue = (object: PdfObject, references: Set<string>, budget: ValueBudget, depth: number): PdfValue => {
   if (depth > MAX_NESTING_DEPTH) {
-    return { text: '[Nesting limit reached]', type: 'raw', value: '[Nesting limit reached]' };
+    return { text: NESTING_LIMIT_TEXT, type: 'raw', value: NESTING_LIMIT_TEXT };
   }
 
   budget.remaining--;
