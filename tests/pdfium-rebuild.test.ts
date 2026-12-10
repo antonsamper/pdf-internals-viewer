@@ -1,7 +1,8 @@
+import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { hybridConflictPdf, hybridLayoutPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { hybridConflictPdf, hybridLayoutPdf, streamSectionConflictPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { compressedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
@@ -221,6 +222,96 @@ describe('objects PDFium reads after rebuilding the cross-references', () => {
     expect(actions.notes[0]).toContain('reads object 10 as the catalogue.');
   });
 
+  it('warns about an object the inspector has no entry for when an indexed object refers to it', async () => {
+    const fixture = hybridLayoutPdf({
+      objects: [['catalogue', 1, CATALOGUE.replace('8 0 R', '9 0 R')], ...OBJECTS.slice(1, 3), ['script', 9, SCRIPT_ACTION]],
+      stream: { 1: 'catalogue' },
+      table: { 2: 'pages', 3: 'page' },
+    });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['9 0'], reason: 'root' });
+    expect(rebuildWarnings(document.warnings)).toEqual([
+      `Object 9 0: PDFium reads an object for this number, and the inspector has none. Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${fixture.offsets.script}.`,
+    ]);
+    expect(actions.notes[0]).toContain('reads a different object for object number 9.');
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.title === 'PDFium reads a different object';
+      })
+    ).toMatchObject({ objectId: undefined, severity: 'warning' });
+  });
+
+  it('stays quiet about an object no indexed object refers to', async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({ ...CATALOGUE_IN_STREAM, objects: [...OBJECTS, ['orphan', 12, SCRIPT_ACTION]] }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toBeUndefined();
+  });
+
+  it('lists the objects packed in an object stream when PDFium reads a different copy of the stream', async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({
+        objects: [...OBJECTS.slice(0, 3), ['first', 5, [[8, PLAIN_ACTION]]], ['second', 5, [[8, SCRIPT_ACTION]]]],
+        stream: { 1: 'catalogue', 8: 'first.8' },
+        table: { 2: 'pages', 3: 'page', 5: 'first' },
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toEqual({ count: 2, ids: ['5 0', '8 0'], reason: 'root' });
+    expect(rebuildWarnings(document.warnings)[1]).toContain(
+      'takes the last copy, at index 0 of object stream 5 in a different copy of that object stream.'
+    );
+  });
+
+  it('warns when a cross-reference stream carries the only entry for the catalogue in its /XRefStm, which PDFium never reads', async () => {
+    const fixture = streamSectionConflictPdf({ main: 'omit' });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
+    expect(rebuildWarnings(document.warnings)[0]).toContain(
+      `takes the last copy, at offset ${fixture.catalogs.scripted}. The inspector uses the cross-reference entry, offset ${fixture.catalogs.plain}.`
+    );
+  });
+
+  it('stops decoding object streams after one that is too large, and says the check is incomplete', async () => {
+    const data = deflateSync(Buffer.alloc(33 * 1024 * 1024)).toString('latin1');
+    const large = Array.from({ length: 3 }, (_, index) => {
+      return [
+        `large${index}`,
+        20 + index,
+        `<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length ${data.length} >>\nstream\n${data}\nendstream`,
+      ];
+    });
+    const { document } = await inspect(hybridLayoutPdf({ ...CATALOGUE_IN_STREAM, objects: [...OBJECTS, ...large] }).bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'root' });
+    expect(rebuildWarnings(document.warnings)).toEqual([
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 32 MiB of decoded object streams.',
+    ]);
+  });
+
+  it('says the check is incomplete when an object stream PDFium may read is unreadable, and reads no later one', async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({
+        ...CATALOGUE_IN_STREAM,
+        objects: [
+          ...OBJECTS,
+          ['broken', 5, '<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length 8 >>\nstream\nnotflate\nendstream'],
+          ['packed', 6, [[8, SCRIPT_ACTION]]],
+        ],
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'root' });
+    expect(
+      documentIssues(document).map(({ severity, title }) => {
+        return [severity, title];
+      })
+    ).toEqual([['limitation', 'Inspection limited']]);
+  });
+
   it('does not carry the check over to the next document', async () => {
     const inspector = new PdfInspector();
 
@@ -258,6 +349,26 @@ describe('PDFium rebuild with incremental updates', () => {
     expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
     expect(rebuildWarnings(document.warnings)[0]).toContain(
       `takes the last copy, at offset ${fixture.copies.scripted}. The inspector uses the cross-reference entry, offset ${fixture.copies.plain}.`
+    );
+  });
+
+  it("warns when the catalogue is packed in an object stream whose only entry is in the oldest section's /XRefStm", async () => {
+    const fixture = hybridLayoutPdf({
+      objects: [
+        ...OBJECTS.slice(1),
+        ['script', 9, SCRIPT_ACTION],
+        ['packed', 5, [[1, CATALOGUE]]],
+        ['scripted', 1, CATALOGUE.replace('8 0 R', '9 0 R')],
+      ],
+      stream: { 5: 'packed' },
+      table: { 2: 'pages', 3: 'page', 8: 'action', 9: 'script' },
+      update: { stream: { 1: 'packed.1' }, table: {} },
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
+    expect(rebuildWarnings(document.warnings)[0]).toContain(
+      `takes the last copy, at offset ${fixture.offsets.scripted}. The inspector uses the cross-reference entry, index 0 of object stream 5.`
     );
   });
 
@@ -319,8 +430,16 @@ describe('pdfiumRebuildReport', () => {
     const report = pdfiumRebuildReport({ differences: [], limited: ['unreadable'], reason: 'pages' });
 
     expect(report.warnings[0]).toBe(
-      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not read an object stream that PDFium may read.'
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not read an object stream that PDFium may read, and read no more object streams after it.'
     );
-    expect(diagnosticIssue(report.warnings[0])).toMatchObject({ severity: 'warning', title: 'PDFium reads a different object' });
+    expect(diagnosticIssue(report.warnings[0])).toMatchObject({ severity: 'limitation', title: 'Inspection limited' });
+  });
+
+  it('reports a check that stopped on an error as incomplete', () => {
+    const report = pdfiumRebuildReport({ differences: [], error: 'boom', limited: [], reason: 'root' });
+
+    expect(report.summary).toEqual({ count: 0, ids: [], limited: true, reason: 'root' });
+    expect(report.warnings).toEqual(['PDFium rebuild: the check for objects that PDFium reads differently stopped: boom']);
+    expect(diagnosticIssue(report.warnings[0])).toMatchObject({ severity: 'limitation', title: 'Inspection limited' });
   });
 });

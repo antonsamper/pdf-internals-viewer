@@ -24,6 +24,8 @@ const matching = (pattern: RegExp) => {
   };
 };
 
+const INSPECTION_LIMITED = 'This part could not be checked by the viewer. This does not establish a defect in the PDF.';
+
 /** Checked in order; the first match classifies the diagnostic. */
 const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   {
@@ -40,8 +42,14 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     title: 'Catalogue not from the last trailer',
   },
   {
-    explanation: 'This part could not be checked by the viewer. This does not establish a defect in the PDF.',
+    explanation: INSPECTION_LIMITED,
     matches: isInspectionLimit,
+    severity: 'limitation',
+    title: 'Inspection limited',
+  },
+  {
+    explanation: INSPECTION_LIMITED,
+    matches: matching(/^PDFium rebuild: the check for objects that PDFium reads differently (?:is incomplete|stopped)/),
     severity: 'limitation',
     title: 'Inspection limited',
   },
@@ -56,8 +64,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free. Without them it can't find the catalogue or any page here, so it rebuilds the cross-references by scanning the file and takes the last copy of each object. The evidence gives the object PDFium reads. The inspector uses the /XRefStm entries, as other readers do, and doesn't index the copy PDFium reads.",
-    matches: matching(/^(?:Object \d+ \d+: PDFium reads a different object|PDFium rebuild:)/),
+      "PDFium skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. Without them it can't find the catalogue or any page here, so it rebuilds the cross-references by scanning the file and takes the last copy of each object. The evidence gives the object PDFium reads. The inspector uses the /XRefStm entries, as other readers do, and doesn't index the copy PDFium reads.",
+    matches: matching(/^(?:Object \d+ \d+: PDFium reads (?:a different object|an object)|PDFium rebuild:)/),
     severity: 'warning',
     title: 'PDFium reads a different object',
   },

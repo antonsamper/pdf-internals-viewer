@@ -179,9 +179,10 @@ export const hybridConflictPdf = ({ table = 'scripted', stream: streamKind = 'pl
 
 /**
  * A file whose newest section is a cross-reference stream that also carries /XRefStm, which PDF readers don't expect.
- * The main stream points object 1 at the scripted catalogue and the /XRefStm stream at the plain one.
+ * The main stream points object 1 at the scripted catalogue, or with `main: 'omit'` marks it free, and the /XRefStm stream
+ * points it at the plain one.
  */
-export const streamSectionConflictPdf = () => {
+export const streamSectionConflictPdf = ({ main: mainKind = 'scripted' } = {}) => {
     const writer = fileWriter();
     const offsets = new Map([
         [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
@@ -199,7 +200,7 @@ export const streamSectionConflictPdf = () => {
         }
 
         if (id === 1) {
-            return [1, catalogs.scripted, 0];
+            return mainKind === 'omit' ? [0, 0, 0] : [1, catalogs.scripted, 0];
         }
 
         if (id === 9 || id === 10) {
@@ -458,17 +459,8 @@ export const attachmentScanPdf = (variant, { typed = false, files = 1000, levels
     ]);
 };
 
-/**
- * A file with one hybrid-reference section, for laying out copies of objects freely. `objects` lists `[key, number, body,
- * generation]` in file order; a body array of `[number, body]` pairs makes an object stream. `table` and `stream` map object
- * numbers to an object's key, or to `free`, or for the stream to `key.number` for an object packed in object stream `key`.
- * Object 11 is the /XRefStm stream. `tail` is appended after the end of the file.
- */
-export const hybridLayoutPdf = ({ objects, table, stream: entries, tail = '' }) => {
-    const writer = fileWriter();
-    const at = new Map();
-    const packed = new Map();
-
+/** Writes `[key, number, body, generation]` objects, recording where each starts and where packed objects sit. */
+const layoutObjects = (writer, objects, at, packed) => {
     for (const [key, id, body, generation = 0] of objects) {
         at.set(key, { generation, offset: writer.bytes.length });
 
@@ -489,36 +481,74 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, tail = '' }) 
             writer.append(`${id} ${generation} obj\n${body}\nendobj\n`);
         }
     }
+};
 
-    const xrefStm = writer.bytes.length;
-    const row = (id) => {
-        const target = entries[id];
-
-        if (id === 11) {
-            return [1, xrefStm, 0];
+/** One xref table subsection per entry: `free`, `freed` or an object's key. */
+const layoutTable = (table, at) => {
+    return Object.entries(table).map(([id, key]) => {
+        if (key in FREE_ENTRIES) {
+            return `${id} 1\n${FREE_ENTRIES[key]}\n`;
         }
 
-        if (packed.has(target)) {
-            return [2, ...packed.get(target)];
-        }
-
-        return at.has(target) ? [1, at.get(target).offset, at.get(target).generation] : [0, 0, 0];
-    };
-
-    addXrefStream(writer, 11, Array.from({ length: 12 }, (_, id) => { return id === 0 ? [0, 0, 65535] : row(id); }), '0 12');
-    const xref = writer.bytes.length;
-    const listed = Object.entries({ ...table, 11: 'xrefStm' }).map(([id, key]) => {
-        if (key === 'free') {
-            return `${id} 1\n0000000000 00000 f \n`;
-        }
-
-        const { generation, offset } = key === 'xrefStm' ? { generation: 0, offset: xrefStm } : at.get(key);
+        const { generation, offset } = at.get(key);
 
         return `${id} 1\n${pad(offset)} ${String(generation).padStart(5, '0')} n \n`;
     });
+};
 
-    writer.append(`xref\n0 1\n0000000000 65535 f \n${listed.join('')}`);
-    writer.append(`trailer\n<< /Size 12 /Root 1 0 R /XRefStm ${xrefStm} >>\nstartxref\n${xref}\n%%EOF\n${tail}`);
+/** An /XRefStm row for an object's key, a packed `key.number`, or anything else as free. */
+const layoutRow = (target, at, packed) => {
+    if (packed.has(target)) {
+        return [2, ...packed.get(target)];
+    }
+
+    return at.has(target) ? [1, at.get(target).offset, at.get(target).generation] : [0, 0, 0];
+};
+
+/**
+ * A file with one hybrid-reference section, for laying out copies of objects freely. `objects` lists `[key, number, body,
+ * generation]` in file order; a body array of `[number, body]` pairs makes an object stream. `table` and `stream` map object
+ * numbers to an object's key, or to `free`, or for the stream to `key.number` for an object packed in object stream `key`.
+ * Object 11 is the /XRefStm stream. `update` adds a newer hybrid section the same way, whose objects may use the first
+ * section's keys and whose /XRefStm stream is object 12. `tail` is appended after the end of the file.
+ */
+export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail = '' }) => {
+    const writer = fileWriter();
+    const at = new Map();
+    const packed = new Map();
+
+    layoutObjects(writer, objects, at, packed);
+
+    const xrefStm = writer.bytes.length;
+
+    addXrefStream(writer, 11, Array.from({ length: 12 }, (_, id) => {
+        if (id === 0) {
+            return [0, 0, 65535];
+        }
+
+        return id === 11 ? [1, xrefStm, 0] : layoutRow(entries[id], at, packed);
+    }), '0 12');
+    at.set('xrefStm', { generation: 0, offset: xrefStm });
+    const xref = writer.bytes.length;
+
+    writer.append(`xref\n0 1\n0000000000 65535 f \n${layoutTable({ ...table, 11: 'xrefStm' }, at).join('')}`);
+    writer.append(`trailer\n<< /Size 12 /Root 1 0 R /XRefStm ${xrefStm} >>\nstartxref\n${xref}\n%%EOF\n`);
+
+    if (update) {
+        layoutObjects(writer, update.objects ?? [], at, packed);
+        const ids = Object.keys(update.stream ?? {}).map(Number);
+        const updateStm = writer.bytes.length;
+        const rows = [...ids.map((id) => { return layoutRow(update.stream[id], at, packed); }), [1, updateStm, 0]];
+
+        addXrefStream(writer, 12, rows, [...ids, 12].map((id) => { return `${id} 1`; }).join(' '));
+        at.set('updateStm', { generation: 0, offset: updateStm });
+        const updateXref = writer.bytes.length;
+
+        writer.append(`xref\n${layoutTable({ ...update.table, 12: 'updateStm' }, at).join('')}`);
+        writer.append(`trailer\n<< /Size 13 /Root 1 0 R /Prev ${xref} /XRefStm ${updateStm} >>\nstartxref\n${updateXref}\n%%EOF\n`);
+    }
+
+    writer.append(tail);
 
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };

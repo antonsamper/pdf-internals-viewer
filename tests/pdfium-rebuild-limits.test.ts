@@ -7,9 +7,9 @@ import { hybridLayoutPdf } from '../scripts/fixtures/action-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 
-// A small header limit keeps the fixture small. The scan counts every "N G obj", including the /XRefStm stream object.
+// Small limits keep the fixtures small. The scan counts every "N G obj", including the /XRefStm stream object.
 vi.mock('../src/lib/pdf/limits', async (importOriginal) => {
-  return { ...(await importOriginal<typeof Limits>()), MAX_REBUILD_HEADERS: 6 };
+  return { ...(await importOriginal<typeof Limits>()), MAX_REBUILD_COMPARISONS: 1, MAX_REBUILD_HEADERS: 6 };
 });
 
 const CATALOGUE = '<< /Type /Catalog /Pages 2 0 R >>';
@@ -48,5 +48,16 @@ describe('the PDFium rebuild check limit', () => {
     const document = await new PdfInspector().open(hybridLayoutPdf({ ...LAYOUT, objects: [...OBJECTS, ['scripted', 1, SCRIPTED]] }).bytes);
 
     expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
+  });
+
+  it('lists copies past the comparison limit without comparing them, and says so', async () => {
+    const document = await new PdfInspector().open(
+      hybridLayoutPdf({ ...LAYOUT, objects: [...OBJECTS, ['catalogueCopy', 1, CATALOGUE], ['pagesCopy', 2, OBJECTS[1][2]]] }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toMatchObject({ count: 1, limited: true, reason: 'root' });
+    expect(document.warnings.at(-1)).toBe(
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 byte comparisons, so some copies listed may be identical.'
+    );
   });
 });

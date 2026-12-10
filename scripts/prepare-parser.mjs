@@ -450,7 +450,8 @@ const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
  * contents as compressed entries, which replace neither an entry with a non-zero generation nor one for an object stream.
  * The last trailer or cross-reference stream dictionary with a /Root names the root. objectStream(number, offset) gives the
  * parsed object stream that starts at offset, or null. The scan reads the file once; past a limit it stops adding entries
- * and says which limit it reached. Object streams it decodes don't count towards the document's decoded-data total.
+ * and says which limit it reached, and after an object stream it can't read it decodes no more. Object streams it decodes
+ * count towards the document's decoded-data total only while it runs.
  */
 function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
   const entries = new Map();
@@ -459,14 +460,16 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
   const decodedBefore = inspectionDecodedBytes;
   let headers = 0;
   let streamsRead = 0;
+  let decoding = true;
   let current = null;
   const reachLimit = (limit) => { if (!limited.includes(limit)) limited.push(limit); };
   const readObjectStream = (number, offset) => {
+    if (!decoding) return;
     if (++streamsRead > limits.objectStreams) return reachLimit('objectStreams');
     if (inspectionDecodedBytes - decodedBefore > limits.decodedBytes) return reachLimit('decodedBytes');
     try {
       const stream = objectStream(number, offset);
-      if (!stream) return;
+      if (!stream) throw new Error('Not a stream');
       let parser = inspectionObjectStreamCache.get(stream);
       if (!parser) {
         parser = new ObjectStreamParser(stream);
@@ -474,9 +477,12 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
         inspectionObjectStreamCache.set(stream, parser);
       }
       return parser.index.map(item => item.objNum);
-    } catch {
-      // PDFium may read a stream the inspector can't, so its contents are unknown rather than empty.
-      reachLimit('unreadable');
+    } catch (error) {
+      // A decode that fails at a size limit has already inflated up to it without counting, so the scan stops decoding
+      // rather than pay that again for each stream. PDFium may read a stream the inspector can't, so its contents are
+      // unknown rather than empty.
+      decoding = false;
+      reachLimit(/inspection limit|decoded-data limit/.test(String(error?.message)) ? 'decodedBytes' : 'unreadable');
     }
   };
   const visit = {

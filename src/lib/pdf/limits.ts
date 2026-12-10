@@ -29,7 +29,10 @@ export const MAX_XREF_CONFLICT_WARNINGS = 100;
 export const MAX_REBUILD_HEADERS = 1_000_000;
 /** Object streams the PDFium rebuild check reads the contents of. Past this, it says the check is incomplete. */
 export const MAX_REBUILD_OBJECT_STREAMS = 10_000;
-/** Copies at different offsets that the PDFium rebuild check compares byte by byte. Past this, a different offset counts as a different object. */
+/**
+ * Copies at different offsets that the PDFium rebuild check compares byte by byte. Past this, a different offset counts as a
+ * different object, and the check says it may list identical copies.
+ */
 export const MAX_REBUILD_COMPARISONS = 10_000;
 /** Trailers a recovery checks for a usable `/Root`, newest first. The parser adapter sets the same limit, and a test keeps them equal. */
 export const MAX_RECOVERY_TRAILERS = 1000;
