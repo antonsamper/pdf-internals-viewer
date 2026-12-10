@@ -2067,16 +2067,26 @@ const servesHeaders = () => {
   return Boolean(process.env.PLAYWRIGHT_CLOUDFLARE || process.env.PLAYWRIGHT_BASE_URL);
 };
 
+/** A stylesheet host the policy blocks, so the collector can prove it sees violations and then ignore this one. */
+const POLICY_CONTROL_HOST = 'policy-check.invalid';
+
 /**
  * Collects Content Security Policy violations from every document the page loads, and the browser's CSP console
- * errors, which also cover workers. Call it before navigating. A negative control proves the listener works.
+ * errors. Call it before navigating. A violation inside a worker fires on the worker, not the document, and only
+ * WebKit forwards its console error, so the tests catch blocked worker requests through the features they break.
  */
 const collectPolicyViolations = async (page: Page) => {
   const violations: string[] = [];
+  let controlSeen = false;
+  const record = (violation: string) => {
+    if (violation.includes(POLICY_CONTROL_HOST)) {
+      controlSeen = true;
+    } else {
+      violations.push(violation);
+    }
+  };
 
-  await page.exposeFunction('reportPolicyViolation', (violation: string) => {
-    return violations.push(violation);
-  });
+  await page.exposeFunction('reportPolicyViolation', record);
 
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (event) => {
@@ -2088,47 +2098,28 @@ const collectPolicyViolations = async (page: Page) => {
 
   page.on('console', (message) => {
     if (message.type() === 'error' && /content.security.policy/i.test(message.text())) {
-      violations.push(message.text());
+      record(message.text());
     }
   });
 
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'See how a PDF is built' })).toBeVisible();
 
-  await page.evaluate(() => {
-    const style = document.createElement('style');
+  await page.evaluate((host) => {
+    const link = document.createElement('link');
 
-    style.textContent = '[data-policy-check] { color: red }';
-    document.head.append(style);
-  });
+    link.rel = 'stylesheet';
+    link.href = `https://${host}/control.css`;
+    document.head.append(link);
+  }, POLICY_CONTROL_HOST);
 
   await expect
     .poll(() => {
-      return violations.some((violation) => {
-        return violation.startsWith('style-src');
-      });
+      return controlSeen;
     })
     .toBe(true);
-  violations.length = 0;
 
   return violations;
-};
-
-/** The directives of a Content-Security-Policy header, keyed by name. */
-const policyDirectives = (header: string | undefined) => {
-  return new Map(
-    (header ?? '')
-      .split(';')
-      .map((directive) => {
-        return directive.trim().split(/\s+/);
-      })
-      .filter(([name]) => {
-        return name;
-      })
-      .map(([name, ...sources]) => {
-        return [name, sources.join(' ')];
-      })
-  );
 };
 
 test('sends the content security policy and framing headers on pages and assets', async ({ page }) => {
@@ -2141,21 +2132,12 @@ test('sends the content security policy and framing headers on pages and assets'
   for (const path of ['/', '/about', '/examples/large-pdf', '/missing-page', '/theme.js', '/samples/minimal.pdf', asset!]) {
     const response = await page.request.get(path);
     const headers = response.headers();
-    const policy = policyDirectives(headers['content-security-policy']);
 
-    expect(Object.fromEntries(policy), path).toEqual({
-      'base-uri': "'none'",
-      'connect-src': "'self' https://cloudflareinsights.com",
-      'default-src': "'self'",
-      'font-src': "'self'",
-      'form-action': "'none'",
-      'frame-ancestors': "'none'",
-      'img-src': "'self' blob: data:",
-      'object-src': "'none'",
-      'script-src': "'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com",
-      'style-src': "'self'",
-      'worker-src': "'self'",
-    });
+    expect(headers['content-security-policy'], path).toBe(
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; " +
+        "img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; worker-src 'self'; " +
+        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
     expect(headers['cross-origin-opener-policy'], path).toBe('same-origin');
     expect(headers['x-frame-options'], path).toBe('DENY');
   }
