@@ -151,7 +151,7 @@ export const TriageSummary = ({ rows, ...handlers }: TriageHandlers & { rows: Tr
     <section aria-labelledby="triage-heading">
       <SectionHeading id="triage-heading">Triage</SectionHeading>
       <Note>
-        Features to check in a file you don’t trust. The counts describe structure, not intent, and a zero doesn’t prove a PDF is safe.
+        Features to check in a file you don’t trust. The counts describe the file’s structure. A zero doesn’t prove a PDF is safe.
       </Note>
       <dl data-triage-summary>
         {rows.map((row) => {

@@ -18,7 +18,7 @@ import { byteText, errorMessage, isStream, refId, streamFilters } from './engine
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
-import { trailingData } from './triage.ts';
+import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
 

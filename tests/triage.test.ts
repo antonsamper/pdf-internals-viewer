@@ -12,7 +12,8 @@ import { classicPdf, compressedPdf, embeddedFilesPdf, encryptedPdf, resourcesPdf
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { attachmentScan } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { MAX_TRIAGE_IDS, trailingData, triageSummary } from '../src/lib/pdf/triage';
+import { trailingData } from '../src/lib/pdf/trailing-data';
+import { MAX_TRIAGE_IDS, triageSummary } from '../src/lib/pdf/triage';
 
 const ascii = (text: string) => {
   return new TextEncoder().encode(text);
