@@ -13,6 +13,7 @@ import { effectiveResources } from '@/lib/pdf/navigation';
 
 /** Inspector for the selected object, aware of the page the user came from. */
 export const SelectedObjectPane = ({
+  attachmentGaps,
   downloadIndex,
   listExpansion,
   objectMap,
@@ -30,6 +31,7 @@ export const SelectedObjectPane = ({
   onNavigate,
   onTabChange,
 }: {
+  attachmentGaps: string[];
   downloadIndex: Map<string, EmbeddedDownload[]>;
   listExpansion: ListExpansion;
   objectMap: Map<string, PdfObjectRecord>;
@@ -65,6 +67,7 @@ export const SelectedObjectPane = ({
       }}
       objects={objectMap}
       downloadIndex={downloadIndex}
+      attachmentGaps={attachmentGaps}
       pages={pages}
       contextPageId={
         (trail ?? []).toReversed().find((step) => {

@@ -341,3 +341,105 @@ export const crowdedNotesPdf = ({ junk = 200, outline = 10_000 } = {}) => {
         [scripted, '<< /Title (Run script) /Parent 4 0 R /A << /S /JavaScript /JS (app.alert\\("Sample bookmark script. Not run."\\);) >> >>'],
     ]);
 };
+
+const ATTACHMENT_PAGE = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R >>';
+const fileSpec = (name, streamId) => { return `<< /Type /Filespec /F (${name}) /UF (${name}) /EF << /F ${streamId} 0 R >> >>`; };
+
+/** A name-tree node `levels` deep in direct /Kids dictionaries, with one direct file specification at the bottom. */
+const nestedKids = (levels, leaf) => { return levels ? `<< /Kids [${nestedKids(levels - 1, leaf)}] >>` : `<< /Names [${leaf}] >>`; };
+
+/** Each attachment variant: the catalogue's extra entries, the page, and the other objects. `file` builds an embedded file stream. */
+const ATTACHMENT_VARIANTS = {
+    action: ({ file }) => { return [`/OpenAction << /S /Launch /F ${fileSpec('launched.bin', 10)} >>`, ATTACHMENT_PAGE, [file(10, 'launched.bin')]]; },
+    af: ({ file }) => { return ['/AF [6 0 R]', ATTACHMENT_PAGE, [[6, fileSpec('associated.txt', 10)], file(10, 'associated.txt')]]; },
+    annotation: ({ file }) => {
+        return [
+            '',
+            ATTACHMENT_PAGE.replace('>>', '/Annots [5 0 R] >>'),
+            [[5, '<< /Type /Annot /Subtype /FileAttachment /Rect [72 600 92 620] /FS 6 0 R >>'], [6, fileSpec('annotated.txt', 10)], file(10, 'annotated.txt')],
+        ];
+    },
+    chain: ({ file, levels }) => {
+        const nodes = Array.from({ length: levels }, (_, index) => {
+            return [20 + index, index === levels - 1 ? '<< /Names [(chained.txt) 6 0 R] >>' : `<< /Kids [${21 + index} 0 R] >>`];
+        });
+
+        return ['/Names << /EmbeddedFiles 20 0 R >>', ATTACHMENT_PAGE, [[6, fileSpec('chained.txt', 10)], file(10, 'chained.txt'), ...nodes]];
+    },
+    collection: ({ file }) => {
+        return [
+            '/Collection << /Type /Collection /View /D >> /PageMode /UseAttachments /Names << /EmbeddedFiles << /Names [(portfolio.txt) 6 0 R] >> >>',
+            ATTACHMENT_PAGE,
+            [[6, fileSpec('portfolio.txt', 10)], file(10, 'portfolio.txt')],
+        ];
+    },
+    depth: ({ file, levels }) => {
+        return [`/Names << /EmbeddedFiles ${nestedKids(levels, `(deep.txt) ${fileSpec('deep.txt', 10)}`)} >>`, ATTACHMENT_PAGE, [file(10, 'deep.txt')]];
+    },
+    dictionary: () => {
+        return ['/Names << /EmbeddedFiles << /Names [(empty.txt) 6 0 R] >> >>', ATTACHMENT_PAGE, [[6, fileSpec('empty.txt', 10)], [10, '<< /Length 0 >>']]];
+    },
+    limits: ({ file }) => {
+        return [
+            '/Names << /EmbeddedFiles << /Kids [5 0 R] >> >>',
+            ATTACHMENT_PAGE,
+            [[5, '<< /Limits [(a) (b)] /Names [(z.txt) 6 0 R] >>'], [6, fileSpec('z.txt', 10)], file(10, 'z.txt')],
+        ];
+    },
+    many: ({ file, files }) => {
+        const names = Array.from({ length: files }, (_, index) => {
+            const name = `file-${String(index).padStart(4, '0')}.txt`;
+
+            return `(${name}) ${fileSpec(name, 10 + index)}`;
+        });
+        const streams = Array.from({ length: files }, (_, index) => { return file(10 + index, `file-${index}.txt`); });
+
+        return [`/Names << /EmbeddedFiles << /Names [${names.join(' ')}] >> >>`, ATTACHMENT_PAGE, streams];
+    },
+    named: ({ file }) => {
+        return ['/Names << /EmbeddedFiles 5 0 R >>', ATTACHMENT_PAGE, [[5, '<< /Names [(named.txt) 6 0 R] >>'], [6, fileSpec('named.txt', 10)], file(10, 'named.txt')]];
+    },
+    omitted: ({ file }) => {
+        const filler = Array(250_000).fill(0).join(' ');
+
+        return [`/FillerA [${filler}] /FillerB [${filler}] /Names << /EmbeddedFiles << /Names [(hidden.txt) ${fileSpec('hidden.txt', 10)}] >> >>`, ATTACHMENT_PAGE, [file(10, 'hidden.txt')]];
+    },
+    values: ({ file }) => {
+        return [`/Filler [${Array(6000).fill(0).join(' ')}] /Names << /EmbeddedFiles << /Names [(late.txt) ${fileSpec('late.txt', 10)}] >> >>`, ATTACHMENT_PAGE, [file(10, 'late.txt')]];
+    },
+};
+
+/**
+ * One way a file can store an attachment, built so the attachment scan's limits and fallbacks can be checked against PDFium.
+ * The embedded file streams leave out /Type /EmbeddedFile unless `typed` is set, as an author may.
+ *
+ * - `named`: an /EmbeddedFiles name tree with an indirect file specification.
+ * - `values`: a catalogue whose 6,000-item /Filler array comes before a direct file specification in its name tree.
+ * - `omitted`: a catalogue with 500,000 filler values, past the parser's value limit, before a direct file specification.
+ * - `many`: a catalogue whose name tree lists `files` direct file specifications.
+ * - `depth`: a name tree `levels` deep in direct /Kids dictionaries, with a direct file specification at the bottom.
+ * - `chain`: a name tree `levels` deep in indirect /Kids objects.
+ * - `limits`: a name tree whose /Kids node has /Limits that leave out its only key.
+ * - `dictionary`: a file specification whose /EF /F is a dictionary, not a stream.
+ * - `annotation`, `af`, `action`: a file specification in a /FileAttachment annotation, the catalogue's /AF array or a /Launch action.
+ * - `collection`: a portfolio, with /Collection and a name tree.
+ */
+export const attachmentScanPdf = (variant, { typed = false, files = 1000, levels = 15 } = {}) => {
+    const build = ATTACHMENT_VARIANTS[variant];
+
+    if (!build) {
+        throw new Error(`Unknown attachment variant: ${variant}`);
+    }
+
+    const file = (id, name) => { return [id, stream(`Sample attachment ${name}. Plain text only.`, typed ? '/Type /EmbeddedFile' : '').toString('latin1')]; };
+
+    const [catalog, page, rest] = build({ file, files, levels });
+
+    return largeClassicPdf([
+        [1, `<< /Type /Catalog /Pages 2 0 R ${catalog} >>`],
+        [2, '<< /Type /Pages /Kids [4 0 R] /Count 1 >>'],
+        [3, stream('BT /F1 14 Tf 72 700 Td (Attachment sample) Tj ET').toString('latin1')],
+        [4, page],
+        ...rest,
+    ]);
+};

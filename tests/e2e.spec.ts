@@ -5,7 +5,13 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
-import { actionsPdf, crowdedNotesPdf, hybridConflictPdf, recoveredCatalogPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import {
+  actionsPdf,
+  attachmentScanPdf,
+  crowdedNotesPdf,
+  hybridConflictPdf,
+  recoveredCatalogPdf,
+} from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import { classicPdf, encryptedPdf, embeddedFilesPdf, imageExportPdf, pageTextSearchPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
@@ -2574,6 +2580,34 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
     fullPage: true,
     path: screenshotPath('font-download.png'),
   });
+});
+
+test('says attachments may be missing when the parser cut an object, in Resources and on the object', async ({ page }) => {
+  await page.goto('/');
+  // The file specification sits 28 /Kids levels deep, past the parser's nesting limit, where PDFium still lists it.
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(attachmentScanPdf('depth', { levels: 28 }).bytes),
+    mimeType: 'application/pdf',
+    name: 'deep-attachment.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+  const note = resources.getByRole('note');
+
+  await expect(resources.getByRole('button', { name: /^Attachments 0$/ })).toBeVisible();
+  await expect(note).toHaveText(
+    "Attachments may be missing. Part of object 1 0 obj is past the inspection limit, and files stored there directly aren't listed."
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('attachment-gap-resources.png') });
+  await resources.getByRole('button', { name: /^Attachments 0$/ }).click();
+  await expect(note).toBeVisible();
+  await note.getByRole('button', { exact: true, name: '1 0 obj' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText(
+    "Attachments may be missing. Part of this object is past the inspection limit, and files stored there directly aren't listed."
+  );
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('attachment-gap-object.png') });
 });
 
 test('finds attachments and fonts through resource categories with direct downloads', async ({ page }) => {

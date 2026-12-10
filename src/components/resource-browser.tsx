@@ -19,6 +19,60 @@ const detail = function detail(object: PdfObjectRecord, key: string) {
   return value?.text ?? 'Not specified';
 };
 
+/** Objects named in the note before it counts the rest. */
+const GAP_OBJECTS_SHOWN = 5;
+
+/** Says which objects the attachment scan couldn't read in full, so the attachment list may be short. */
+const AttachmentGapNote = ({ gaps, onNavigate }: { gaps: string[]; onNavigate: (id: string) => void }) => {
+  const shown = gaps.slice(0, GAP_OBJECTS_SHOWN);
+  const more = gaps.length - shown.length;
+  const one = gaps.length === 1;
+
+  return (
+    <p className="mb-3 text-xs leading-relaxed text-muted-foreground" role="note">
+      Attachments may be missing. {one ? 'Part of object' : 'Parts of objects'}{' '}
+      {shown.map((id, index) => {
+        return (
+          <span key={id}>
+            {index > 0 && (index === shown.length - 1 && !more ? ' and ' : ', ')}
+            <ReferenceButton
+              onClick={() => {
+                return onNavigate(id);
+              }}
+            >
+              {id} obj
+            </ReferenceButton>
+          </span>
+        );
+      })}
+      {more > 0 && ` and ${more.toLocaleString('en-US')} more`} {one ? 'is' : 'are'} past the inspection limit, and files stored there
+      directly aren't listed.
+    </p>
+  );
+};
+
+/** Notes on what the attachment list may leave out. The gap note also shows under All, where an empty Attachments count is visible. */
+const AttachmentNotes = ({
+  category,
+  gaps,
+  onNavigate,
+}: {
+  category: ResourceCategory;
+  gaps: string[];
+  onNavigate: (id: string) => void;
+}) => {
+  return (
+    <>
+      {(category === 'All' || category === 'Attachment') && gaps.length > 0 && <AttachmentGapNote gaps={gaps} onNavigate={onNavigate} />}
+      {category === 'Attachment' && (
+        <p className="mb-3 text-xs text-muted-foreground">
+          Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.
+        </p>
+      )}
+    </>
+  );
+};
+
 export const ResourceBrowser = function ResourceBrowser({
   scrollPositionRef,
   limit,
@@ -28,6 +82,7 @@ export const ResourceBrowser = function ResourceBrowser({
   extractStream,
   extractImage,
   resources,
+  attachmentGaps,
   category,
   onCategoryChange,
   filter,
@@ -42,6 +97,8 @@ export const ResourceBrowser = function ResourceBrowser({
   extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
   extractImage: (id: string) => Promise<StreamResult>;
   resources: ResourceEntry[];
+  /** Objects where attachments may be missing. See `AttachmentScan`. */
+  attachmentGaps: string[];
   category: ResourceCategory;
   onCategoryChange: (category: ResourceCategory) => void;
   filter: string;
@@ -134,11 +191,7 @@ export const ResourceBrowser = function ResourceBrowser({
           ? ' · Some page-resource links may be missing: an inspection limit was reached or references were unavailable.'
           : ''}
       </p>
-      {category === 'Attachment' && (
-        <p className="mb-3 text-xs text-muted-foreground">
-          Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.
-        </p>
-      )}
+      <AttachmentNotes category={category} gaps={attachmentGaps} onNavigate={onNavigate} />
       <div className="divide-y">
         {matching.slice(0, limit).map(({ object, kind, downloads }) => {
           const pages = access.pages.get(object.id) ?? [];
