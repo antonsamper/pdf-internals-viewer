@@ -240,6 +240,36 @@ describe('documentActions', () => {
 
     expect(chain).toHaveLength(64);
     expect(chain.at(-1)?.notes).toEqual(['The /Next chain is longer than 64 actions. Later actions are not listed.']);
+    // Only the last row notes the cut, so the report says the list is incomplete.
+    expect(report.notes).toEqual([]);
+    expect(report.partial).toBe(true);
+  });
+
+  it('marks the list partial when an action cannot be read, but not when it points to a missing object', async () => {
+    const hops = Array.from({ length: 10 }, (_, i): [number, string] => {
+      return [10 + i, `${11 + i} 0 R`];
+    });
+    const missing = await inspect(minimal('/OpenAction 9 0 R'));
+    const tooFar = await inspect(minimal('/OpenAction 10 0 R', '', [...hops, [20, '<< /S /JavaScript /JS (x;) >>']]));
+
+    expect(missing.actions[0].notes).toEqual(['9 0 R could not be resolved.']);
+    expect(missing.partial).toBeUndefined();
+    expect(tooFar.actions[0].notes).toEqual([expect.stringMatching(/^Reference chain from \d+ 0 R is too long to follow\.$/)]);
+    expect(tooFar.partial).toBe(true);
+  });
+
+  it('marks the list partial when the action cap is reached in the last source it reads', async () => {
+    const items = Array.from({ length: 5001 }, (_, i): [number, string] => {
+      const id = 10 + i;
+      const next = i < 5000 ? ` /Next ${id + 1} 0 R` : '';
+
+      return [id, `<< /Title (${i}) /Parent 9 0 R${next} /A << /S /Named /N /NextPage >> >>`];
+    });
+    const report = await inspect(minimal('/Outlines 9 0 R', '', [[9, '<< /Type /Outlines /First 10 0 R /Last 5010 0 R >>'], ...items]));
+
+    expect(report.total).toBe(5000);
+    expect(report.notes).toEqual(['The list stops at 5000 actions. Later actions are not listed.']);
+    expect(report.partial).toBe(true);
   });
 
   it('stops a /Next cycle through an indirect array', async () => {

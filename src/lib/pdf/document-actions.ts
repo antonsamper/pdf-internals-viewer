@@ -3,10 +3,13 @@ import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult, XRefConf
 import { property } from './navigation';
 import { recoveredCatalogFallback } from './recovered-catalog';
 
+/** The mark on an action that runs a script, whatever its `/S` type. */
+export const RUNS_SCRIPT = 'Runs a script';
+
 /** Action types that run code, open files or move form data. The panel marks them so they stand out. */
 const SENSITIVE_ACTIONS: Record<string, string> = {
   ImportData: 'Loads form data',
-  JavaScript: 'Runs a script',
+  JavaScript: RUNS_SCRIPT,
   Launch: 'Opens a file or app',
   SubmitForm: 'Sends form data',
 };
@@ -71,6 +74,8 @@ interface Resolved {
   value?: PdfValue;
   id?: string;
   note?: string;
+  /** Set when an object exists but couldn't be read, as opposed to a reference to a missing object. */
+  cut?: true;
 }
 interface Origin {
   trigger: string;
@@ -118,6 +123,8 @@ interface Walk {
   steps: number;
   /** Sources the document has that the walk never started because it was full. */
   unread: string[];
+  /** Set when one action, or the rest of its `/Next` chain, was cut short or couldn't be read. Only its own row notes it. */
+  cut: boolean;
   /** Page object ids and their 1-based numbers. */
   pageNumbers: Map<string, number>;
   catalog?: PdfObjectRecord;
@@ -238,7 +245,7 @@ const resolve = (value: PdfValue | undefined, objects: Objects): Resolved => {
 
   for (let hop = 0; current?.type === 'reference'; hop++) {
     if (hop >= MAX_HOPS) {
-      return { id, note: `Reference chain from ${current.ref} R is too long to follow.` };
+      return { cut: true, id, note: `Reference chain from ${current.ref} R is too long to follow.` };
     }
 
     const record = objects.get(current.ref);
@@ -252,7 +259,7 @@ const resolve = (value: PdfValue | undefined, objects: Objects): Resolved => {
   }
 
   if (current?.type === 'raw') {
-    return { id, note: `The value could not be parsed: ${shortLabel(current.text)}` };
+    return { cut: true, id, note: `The value could not be parsed: ${shortLabel(current.text)}` };
   }
 
   return { id, value: current };
@@ -515,6 +522,7 @@ const readAction = (walk: Walk, value: PdfValue, origin: Origin, key: string, ch
   const action = blankAction(origin, key, resolved.id && walk.objects.has(resolved.id) ? resolved.id : undefined);
 
   if (resolved.note || !resolved.value) {
+    walk.cut ||= Boolean(resolved.cut);
     action.notes.push(resolved.note ?? 'The action is empty.');
   } else if (resolved.id && chain.ids.includes(resolved.id)) {
     action.notes.push(cycleNote(resolved.id));
@@ -541,6 +549,7 @@ const readNext = (walk: Walk, action: PdfAction, value: PdfValue, chain: Chain) 
   }
 
   if (chain.depth >= MAX_CHAIN) {
+    walk.cut = true;
     action.notes.push(`The /Next chain is longer than ${MAX_CHAIN} actions. Later actions are not listed.`);
 
     return;
@@ -550,6 +559,7 @@ const readNext = (walk: Walk, action: PdfAction, value: PdfValue, chain: Chain) 
   const omitted = omittedNote(resolve(next, walk.objects).value, '/Next');
 
   if (omitted) {
+    walk.cut = true;
     action.notes.push(omitted);
   }
 
@@ -1560,12 +1570,12 @@ const hiddenCount = (count: number, about: string) => {
   return `${count.toLocaleString('en-US')} more ${count === 1 ? 'note' : 'notes'}${about} ${count === 1 ? 'is' : 'are'} not shown.`;
 };
 
-/** Partial-read notes and where the list stopped come first, so the notes about problems in the file can't bury them. */
-/** Whether the walk skipped part of a source or stopped at a limit. Later partial-read notes only come after a first one. */
+/** Whether the walk skipped part of a source, cut an action short or stopped at a limit. Later partial-read notes only come after a first one. */
 const partlyRead = (walk: Walk) => {
-  return walk.partial.length > 0 || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
+  return walk.cut || walk.partial.length > 0 || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
 };
 
+/** Partial-read notes and where the list stopped come first, so the notes about problems in the file can't bury them. */
 const reportNotes = (walk: Walk) => {
   const notes = [...walk.partial];
 
@@ -1606,6 +1616,7 @@ const pageNumbers = (pages: string[]) => {
 /** Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline. Nothing is run. */
 export const documentActions = function documentActions(document: PdfDocumentInfo, objects: Objects): PdfActionReport {
   const walk: Walk = {
+    cut: false,
     hiddenNotes: 0,
     hiddenPartial: 0,
     noted: new Set(),

@@ -619,7 +619,7 @@ test('counts features to check in the overview and links each count to what it c
   // The fixture's unresolvable annotation leaves part of a page unread, so the action counts are minimums.
   await expect(row('scripts')).toHaveText('At least 4');
   await expect(row('launch')).toHaveText('At least 1');
-  await expect(row('other-files')).toHaveText('None found');
+  await expect(row('other-files')).toHaveText('At least 0');
   await expect(row('attachments')).toHaveText('0');
   await expect(row('after-eof')).toHaveText('8 B');
   await expect(page.getByText('a zero doesn’t prove a PDF is safe')).toBeVisible();
@@ -630,6 +630,9 @@ test('counts features to check in the overview and links each count to what it c
 
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('hidden-attachment.pdf'));
   await expect(page.locator('[data-filename]')).toContainText('hidden-attachment.pdf');
+  // A filter left in Resources would hide the attachment the count links to.
+  await sections.getByRole('button', { name: /^Resources/ }).click();
+  await page.getByLabel('Filter resources').fill('no such resource');
   await sections.getByRole('button', { name: /^Overview/ }).click();
   await expect(row('scripts')).toHaveText('0');
   await expect(row('after-eof')).toHaveText('0 B');
@@ -638,6 +641,8 @@ test('counts features to check in the overview and links each count to what it c
     'aria-pressed',
     'true'
   );
+  await expect(page.getByLabel('Filter resources')).toHaveValue('');
+  await expect(page.getByRole('article', { name: /^Attachment / }).first()).toBeVisible();
 
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(encryptedPdf().bytes),

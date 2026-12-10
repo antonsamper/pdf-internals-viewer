@@ -10,10 +10,12 @@ import { Note } from '@/components/inspector/notes';
 import { SectionHeading } from '@/components/inspector/pane';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { size } from '@/components/workspace/types';
+import { cn } from '@/lib/utils';
 
 export interface TriageHandlers {
   onCategoryChange: (category: ResourceCategory) => void;
   onChooseSection: (section: 'actions' | 'resources') => void;
+  onFilterChange: (filter: string) => void;
   onNavigate: (id: string) => void;
   onSelectRange: (range: ByteRange) => void;
 }
@@ -33,7 +35,7 @@ const countText = (row: TriageRow) => {
     return count;
   }
 
-  return row.count ? `At least ${count}` : 'None found';
+  return `At least ${count}`;
 };
 
 const TargetLink = ({
@@ -48,7 +50,7 @@ const TargetLink = ({
   onClick: () => void;
 }) => {
   return (
-    <ReferenceButton className={className} aria-label={label} onClick={onClick}>
+    <ReferenceButton className={cn('narrow:min-h-11', className)} aria-label={label} onClick={onClick}>
       {children}
       <ArrowUpRight size={13} aria-hidden="true" />
     </ReferenceButton>
@@ -90,6 +92,8 @@ const RowValue = ({ handlers, row }: { handlers: TriageHandlers; row: TriageRow 
     if (target.type === 'range') {
       handlers.onSelectRange(target.range);
     } else if (target.type === 'attachments') {
+      // A filter typed earlier could hide every attachment the count links to.
+      handlers.onFilterChange('');
       handlers.onCategoryChange('Attachment');
       handlers.onChooseSection('resources');
     } else {
@@ -160,7 +164,8 @@ export const TriageSummary = ({ rows, ...handlers }: TriageHandlers & { rows: Tr
         </Note>
       )}
       <Note className="mt-3">
-        Action counts cover what the Actions panel reads. To find a script nothing points to, search Keys for <code>JS</code>.
+        Action counts cover what the Actions panel reads. To find a script nothing points to, search Keys for{' '}
+        <code className="text-caption leading-[inherit]">JS</code>.
       </Note>
     </section>
   );

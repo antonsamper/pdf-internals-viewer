@@ -47,6 +47,7 @@ export interface OverviewPaneProps {
   unlockError: string | null;
   unlocking: boolean;
   onCategoryChange: (category: ResourceCategory) => void;
+  onFilterChange: (filter: string) => void;
   onChooseSection: (section: Section) => void;
   onFollowReference: (id: string, path?: string[]) => void;
   onNavigate: (id: string, tab?: 'properties', section?: Section) => void;
@@ -260,6 +261,7 @@ const TriageOverview = ({
   objectMap,
   onCategoryChange,
   onChooseSection,
+  onFilterChange,
   onNavigate,
   onSelectRange,
 }: DocumentProps) => {
@@ -272,6 +274,7 @@ const TriageOverview = ({
       rows={rows}
       onCategoryChange={onCategoryChange}
       onChooseSection={onChooseSection}
+      onFilterChange={onFilterChange}
       onNavigate={(id) => {
         return onNavigate(id);
       }}

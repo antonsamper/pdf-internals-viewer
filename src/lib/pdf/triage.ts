@@ -2,7 +2,8 @@ import type { PdfAction, PdfActionReport } from './document-actions';
 import type { EmbeddedDownload } from './downloads';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, PdfValue, TrailingData } from './types';
 
-import { flattenActions } from './document-actions';
+import { resolveValue } from './content-stream';
+import { flattenActions, RUNS_SCRIPT } from './document-actions';
 import { property } from './navigation';
 
 /** What a triage count links to. */
@@ -63,33 +64,6 @@ export const trailingData = function trailingData(bytes: Uint8Array): TrailingDa
   return start < bytes.length ? { eof, range: { end: bytes.length, start } } : { eof };
 };
 
-const resolve = (value: PdfValue | undefined, objects: Objects) => {
-  const seen = new Set<string>();
-
-  while (value?.type === 'reference' && !seen.has(value.ref)) {
-    seen.add(value.ref);
-    value = objects.get(value.ref)?.value;
-  }
-
-  return value?.type === 'reference' ? undefined : value;
-};
-
-/** The object that holds the `/XFA` entry: the interactive form when it is indirect, otherwise the catalogue. */
-const xfaHolder = (document: PdfDocumentInfo, objects: Objects): string | undefined => {
-  const catalog = document.catalogId ? objects.get(document.catalogId) : undefined;
-  const form = catalog && property(catalog.value, 'AcroForm');
-
-  if (!catalog || !form || !property(resolve(form, objects) ?? catalog.value, 'XFA')) {
-    return undefined;
-  }
-
-  return form.type === 'reference' ? form.ref : catalog.id;
-};
-
-const isAdditional = (action: PdfAction) => {
-  return action.entry === '/AA' || action.entry.startsWith('/AA ');
-};
-
 const objectRow = (key: string, label: string, detail: string, ids: string[]): TriageRow => {
   return {
     count: ids.length,
@@ -100,8 +74,46 @@ const objectRow = (key: string, label: string, detail: string, ids: string[]): T
   };
 };
 
+const isDictionary = (value: PdfValue | undefined): value is Extract<PdfValue, { type: 'dictionary' | 'stream' }> => {
+  return value?.type === 'dictionary' || value?.type === 'stream';
+};
+
+/** Links the object that holds `/XFA`: the interactive form when it is indirect, otherwise the catalogue. */
+const xfaRow = (document: PdfDocumentInfo, objects: Objects): TriageRow => {
+  const row = objectRow('xfa', 'XFA form', '/AcroForm /XFA', []);
+  const catalog = document.catalogId ? objects.get(document.catalogId) : undefined;
+
+  if (!catalog || !isDictionary(catalog.value)) {
+    return { ...row, minimum: true };
+  }
+
+  const form = property(catalog.value, 'AcroForm');
+
+  if (!form) {
+    return row;
+  }
+
+  const resolved = resolveValue(form, objects);
+
+  // A missing, looping or unparsable /AcroForm may hold /XFA where the inspector can't see it.
+  if (!isDictionary(resolved)) {
+    return { ...row, minimum: true };
+  }
+
+  return property(resolved, 'XFA')
+    ? objectRow('xfa', 'XFA form', '/AcroForm /XFA', [form.type === 'reference' ? form.ref : catalog.id])
+    : row;
+};
+
+const isAdditional = (action: PdfAction) => {
+  return action.entry === '/AA' || action.entry.startsWith('/AA ');
+};
+
 const actionRows = (report: PdfActionReport): TriageRow[] => {
   const all = flattenActions(report.actions);
+  const scripts = all.filter((action) => {
+    return action.sensitive === RUNS_SCRIPT;
+  }).length;
   const ofType = (...types: string[]) => {
     const wanted = new Set(types);
 
@@ -116,7 +128,7 @@ const actionRows = (report: PdfActionReport): TriageRow[] => {
   const rows: [string, string, string, number][] = [
     ['opening', 'Run when the document opens', '/OpenAction and document-level scripts', opening],
     ['additional', 'Additional actions', '/AA entries', report.actions.filter(isAdditional).length],
-    ['scripts', 'Scripts', '/JavaScript actions', ofType('JavaScript')],
+    ['scripts', 'Scripts', '/JavaScript actions and other /JS scripts', scripts],
     ['launch', 'Launch actions', '/Launch', ofType('Launch')],
     ['form-data', 'Form data actions', '/SubmitForm and /ImportData', ofType('SubmitForm', 'ImportData')],
     ['web-links', 'Web links', '/URI actions', ofType('URI')],
@@ -148,7 +160,7 @@ const attachmentRow = (downloads: Map<string, EmbeddedDownload[]>, gaps: string[
 
   return {
     count: streams.size,
-    detail: 'Streams named by /EF',
+    detail: 'Streams named by /EF or typed /EmbeddedFile',
     key: 'attachments',
     label: 'Embedded files',
     ...(gaps.length ? { minimum: true as const } : {}),
@@ -203,7 +215,6 @@ export const triageSummary = function triageSummary({
     ];
   }
 
-  const xfa = xfaHolder(document, objects);
   const objectStreams = [...objects.values()]
     .filter((object) => {
       return object.kind === 'ObjStm';
@@ -215,7 +226,7 @@ export const triageSummary = function triageSummary({
   return [
     ...actionRows(actions),
     attachmentRow(downloads, attachmentGaps),
-    objectRow('xfa', 'XFA form', '/AcroForm /XFA', xfa ? [xfa] : []),
+    xfaRow(document, objects),
     objectRow('object-streams', 'Object streams', '/Type /ObjStm', objectStreams),
     trailing,
   ];

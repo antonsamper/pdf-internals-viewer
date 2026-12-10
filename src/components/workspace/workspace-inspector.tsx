@@ -88,6 +88,7 @@ export const WorkspaceInspector = ({
       unlocking={loader.unlocking}
       onCategoryChange={onCategoryChange}
       onChooseSection={exploration.chooseSection}
+      onFilterChange={onFilterChange}
       onFollowReference={exploration.followReference}
       onNavigate={navigate}
       onOpenFile={onOpenFile}

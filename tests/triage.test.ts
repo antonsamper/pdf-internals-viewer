@@ -8,7 +8,7 @@ import { actionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { openingActionPdf } from '../scripts/fixtures/example-fixtures.mjs';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { classicPdf, compressedPdf, encryptedPdf, resourcesPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { classicPdf, compressedPdf, embeddedFilesPdf, encryptedPdf, resourcesPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { attachmentScan } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
@@ -166,12 +166,12 @@ describe('triageSummary', () => {
     ).toEqual([
       ['Run when the document opens', '/OpenAction and document-level scripts'],
       ['Additional actions', '/AA entries'],
-      ['Scripts', '/JavaScript actions'],
+      ['Scripts', '/JavaScript actions and other /JS scripts'],
       ['Launch actions', '/Launch'],
       ['Form data actions', '/SubmitForm and /ImportData'],
       ['Web links', '/URI actions'],
       ['Links to other files', '/GoToR and /GoToE'],
-      ['Embedded files', 'Streams named by /EF'],
+      ['Embedded files', 'Streams named by /EF or typed /EmbeddedFile'],
       ['XFA form', '/AcroForm /XFA'],
       ['Object streams', '/Type /ObjStm'],
       ['Data after the end', 'Bytes past the last %%EOF, after whitespace'],
@@ -185,6 +185,18 @@ describe('triageSummary', () => {
     expect(action.opening.count).toBe(1);
     expect(destination.opening.count).toBe(0);
     expect(destination.opening.target).toBeUndefined();
+  });
+
+  it('counts every action the Actions panel marks as running a script', async () => {
+    const rows = byKey(
+      await rowsOf(
+        minimal(
+          '/Names << /JavaScript << /Names [(no-type) << /JS (a;) >>] >> >> /OpenAction << /S /Rendition /JS (b;) /Next << /S /JavaScript /JS (c;) >> >>'
+        )
+      )
+    );
+
+    expect(rows.scripts).toMatchObject({ count: 3, target: { type: 'actions' } });
   });
 
   it('counts remote and embedded go-to actions, and an /AA entry the walk could not read', async () => {
@@ -231,6 +243,12 @@ describe('triageSummary', () => {
     expect(rows.attachments.minimum).toBeUndefined();
   });
 
+  it('counts embedded files but not embedded fonts', async () => {
+    const rows = byKey(await rowsOf(embeddedFilesPdf().bytes));
+
+    expect(rows.attachments).toMatchObject({ count: 1, target: { type: 'attachments' } });
+  });
+
   it('counts a stream named by two file specifications once', async () => {
     const rows = byKey(
       await rowsOf(
@@ -262,7 +280,7 @@ describe('triageSummary', () => {
     expect(none.xfa.target).toBeUndefined();
   });
 
-  it('finds no XFA form when the /AcroForm reference loops or the catalogue is missing', async () => {
+  it('shows the XFA count as a minimum when the /AcroForm or the catalogue cannot be read', async () => {
     const looping = byKey(
       await rowsOf(
         minimal('/AcroForm 4 0 R', [
@@ -271,10 +289,19 @@ describe('triageSummary', () => {
         ])
       )
     );
+    const missing = byKey(await rowsOf(minimal('/AcroForm 9 0 R')));
     const document = await open(minimal('/AcroForm << /XFA 5 0 R >>'));
 
-    expect(looping.xfa.count).toBe(0);
-    expect(byKey(summarise({ ...document, catalogId: undefined })).xfa.count).toBe(0);
+    expect(looping.xfa).toMatchObject({ count: 0, minimum: true });
+    expect(missing.xfa).toMatchObject({ count: 0, minimum: true });
+    expect(byKey(summarise({ ...document, catalogId: undefined })).xfa).toMatchObject({ count: 0, minimum: true });
+    expect(byKey(summarise({ ...document, catalogId: '9 0' })).xfa).toMatchObject({ count: 0, minimum: true });
+  });
+
+  it('reads /XFA only from the interactive form, not from the catalogue itself', async () => {
+    const rows = byKey(await rowsOf(minimal('/XFA 5 0 R')));
+
+    expect(rows.xfa).toEqual({ count: 0, detail: '/AcroForm /XFA', key: 'xfa', label: 'XFA form' });
   });
 
   it('lists object streams and links the first few', async () => {
@@ -311,6 +338,16 @@ describe('triageSummary', () => {
       key: 'after-eof',
       label: 'Data after the end',
       target: { range: { end: bytes.length, start: original.length + 1 }, type: 'range' },
+    });
+  });
+
+  it('shows no trailing data as zero bytes, with nothing to link', async () => {
+    expect(byKey(await rowsOf(minimal('')))['after-eof']).toEqual({
+      bytes: true,
+      count: 0,
+      detail: 'Bytes past the last %%EOF, after whitespace',
+      key: 'after-eof',
+      label: 'Data after the end',
     });
   });
 
