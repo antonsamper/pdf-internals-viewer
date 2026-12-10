@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { AttachmentGapNote } from '@/components/resource-browser';
+import { AttachmentGapNote } from '@/components/attachment-gap-note';
 
 const note = (gaps: string[]) => {
   return renderToStaticMarkup(
