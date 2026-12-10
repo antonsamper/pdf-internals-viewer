@@ -518,15 +518,20 @@ const Privacy = function Privacy() {
       </p>
       <h2>Analytics</h2>
       <p>
-        The site uses Cloudflare Web Analytics to count page views and measure how quickly pages load. Its script sends Cloudflare the page
-        address, the page you came from, and performance data from your browser, including which page elements were slow to appear.
-        Cloudflare also receives your browser, operating system, device type and country with the request. It says it discards your IP
+        The site uses Cloudflare Web Analytics to count page views and measure how quickly pages load. Its script sends Cloudflare a report
+        when a page loads, when you move to another page of the site and when you leave. Each report has the page address and the page you
+        came from, both without the parts after a <code>?</code> or <code>#</code>, so the name of an open sample is never sent. It also has
+        load timings, your browser and operating system versions, how much memory the page uses, and the page elements that were slowest to
+        appear, moved the most or responded most slowly. The script names an element by its HTML tag and class names, and an image by its
+        address as well. Cloudflare also receives your browser, device type and country with the request. It says it discards your IP
         address and does not track visitors across sites. The script sets no cookies and stores nothing in your browser.{' '}
         <a href="https://developers.cloudflare.com/speed/observatory/rum-beacon/">Cloudflare lists the data the script collects</a>.
       </p>
       <p>
-        Your PDF never reaches the analytics. The address bar only shows public page addresses and the names of bundled samples, never a
-        local file, its name or anything inside it.
+        Your PDF never reaches the analytics: the reports contain no file name, no page title and nothing from inside the file. The address
+        bar only shows public page addresses and the names of bundled samples, never a local file or its name. If a page preview or image
+        thumbnail is the largest thing on screen, the report includes its size on screen, how long it took to draw and its address. That
+        address is a random <code>blob:</code> address that works only in your browser and contains nothing from the file.
       </p>
       <ArticleSource>
         Implementation: <a href={`${PROJECT_URL}/blob/main/src/lib/pdf/bookmark-storage.ts`}>bookmark storage</a> and{' '}

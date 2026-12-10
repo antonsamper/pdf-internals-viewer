@@ -200,19 +200,19 @@ export const ImageDownload = ({
           return;
         }
 
-        let image: string | undefined;
+        let thumbnail: Blob | undefined;
         let previewError: string | undefined;
 
         if (showPreview) {
           try {
-            image = await imageThumbnail(object, file.blob);
+            thumbnail = await imageThumbnail(object, file.blob);
           } catch (reason) {
             previewError = message(reason);
           }
         }
 
         if (active) {
-          setState({ image, previewError, size: file.blob.size });
+          setState({ image: thumbnail && URL.createObjectURL(thumbnail), previewError, size: file.blob.size });
         }
       } catch (reason) {
         if (active) {
@@ -229,6 +229,18 @@ export const ImageDownload = ({
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- effect reloads the thumbnail when any of these inputs change.
   }, [object, extractImage, showPreview, visible]);
+
+  // The browser reports an image's address to performance observers, including the analytics beacon. A data: address
+  // would carry the start of the image's bytes, so the thumbnail gets a random blob: address, freed once it's replaced.
+  useEffect(() => {
+    const url = state.image;
+
+    return () => {
+      if (url) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [state.image]);
 
   const previewError = unavailable ?? state.previewError;
   const downloadError = error ?? state.exportError;
