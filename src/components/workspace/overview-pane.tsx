@@ -3,7 +3,10 @@ import type { ComponentProps, ReactNode } from 'react';
 import { ArrowUpRight, FileCode2, Files, FolderOpen, Image, LockKeyhole } from 'lucide-react';
 import { useMemo } from 'react';
 
+import type { PdfActionReport } from '@/lib/pdf/document-actions';
+import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { PdfIssue } from '@/lib/pdf/issues';
+import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
@@ -13,11 +16,13 @@ import { IssueNote, Note } from '@/components/inspector/notes';
 import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/inspector/pane';
 import { Warning } from '@/components/inspector/warning';
 import { IssueSummary } from '@/components/issues-panel';
+import { TriageSummary } from '@/components/triage-summary';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ValueView } from '@/components/value-view';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { pageRotationSummary } from '@/lib/pdf/page-rotation';
+import { triageSummary } from '@/lib/pdf/triage';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { cn } from '@/lib/utils';
 
@@ -26,8 +31,11 @@ import type { Section } from './types';
 import { size } from './types';
 
 export interface OverviewPaneProps {
+  actionReport: PdfActionReport;
+  attachmentGaps: string[];
   byteCount: number;
   document: PdfDocumentInfo | null;
+  downloadIndex: Map<string, EmbeddedDownload[]>;
   filename: string;
   inspectionError: string | null;
   issues: PdfIssue[];
@@ -38,6 +46,7 @@ export interface OverviewPaneProps {
   section: Section;
   unlockError: string | null;
   unlocking: boolean;
+  onCategoryChange: (category: ResourceCategory) => void;
   onChooseSection: (section: Section) => void;
   onFollowReference: (id: string, path?: string[]) => void;
   onNavigate: (id: string, tab?: 'properties', section?: Section) => void;
@@ -243,6 +252,34 @@ const ExploreSection = ({ document, objects, resourceObjects, onNavigate, onPrev
   );
 };
 
+const TriageOverview = ({
+  actionReport,
+  attachmentGaps,
+  document,
+  downloadIndex,
+  objectMap,
+  onCategoryChange,
+  onChooseSection,
+  onNavigate,
+  onSelectRange,
+}: DocumentProps) => {
+  const rows = useMemo(() => {
+    return triageSummary({ actions: actionReport, attachmentGaps, document, downloads: downloadIndex, objects: objectMap });
+  }, [actionReport, attachmentGaps, document, downloadIndex, objectMap]);
+
+  return (
+    <TriageSummary
+      rows={rows}
+      onCategoryChange={onCategoryChange}
+      onChooseSection={onChooseSection}
+      onNavigate={(id) => {
+        return onNavigate(id);
+      }}
+      onSelectRange={onSelectRange}
+    />
+  );
+};
+
 const IssuesOverview = ({ document, issues, onChooseSection }: DocumentProps) => {
   return (
     <section className="mt-5 border-t py-3.5 text-small leading-[1.7]">
@@ -282,7 +319,10 @@ export const OverviewPane = (props: OverviewPaneProps) => {
           {section === 'structure' ? (
             <StructureSection {...props} document={document} />
           ) : (
-            <ExploreSection {...props} document={document} />
+            <>
+              <ExploreSection {...props} document={document} />
+              <TriageOverview {...props} document={document} />
+            </>
           )}
           <IssuesOverview {...props} document={document} />
         </>

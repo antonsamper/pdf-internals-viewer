@@ -62,6 +62,8 @@ export interface PdfActionReport {
   notes: string[];
   /** The number of actions, chained ones included. */
   total: number;
+  /** Set when a source was only partly read or a walk limit was reached, so the list may miss actions. */
+  partial?: true;
 }
 
 type Objects = Map<string, PdfObjectRecord>;
@@ -1559,6 +1561,11 @@ const hiddenCount = (count: number, about: string) => {
 };
 
 /** Partial-read notes and where the list stopped come first, so the notes about problems in the file can't bury them. */
+/** Whether the walk skipped part of a source or stopped at a limit. Later partial-read notes only come after a first one. */
+const partlyRead = (walk: Walk) => {
+  return walk.partial.length > 0 || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
+};
+
 const reportNotes = (walk: Walk) => {
   const notes = [...walk.partial];
 
@@ -1636,7 +1643,12 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     addPartialNote(walk, 'walk:error', `The action walk stopped early: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  return { actions: [...walk.rows.values()], notes: reportNotes(walk), total: walk.total };
+  return {
+    actions: [...walk.rows.values()],
+    notes: reportNotes(walk),
+    total: walk.total,
+    ...(partlyRead(walk) ? { partial: true as const } : {}),
+  };
 };
 
 /** Every action, chained ones included, in list order. */

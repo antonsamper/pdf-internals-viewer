@@ -518,6 +518,7 @@ describe('documentActions', () => {
     const report = documentActions(document, objects);
 
     expect(report.total).toBe(5000);
+    expect(report.partial).toBe(true);
     expect(report.actions.at(-1)?.context).toBe('Link annotation on page 50');
     expect(report.notes).toEqual([
       'The list stops at 5000 actions. Later actions are not listed.',
@@ -632,6 +633,7 @@ describe('documentActions', () => {
       'The list stops after 500000 steps. Later actions are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
     ]);
+    expect(report?.partial).toBe(true);
     // The full walk takes several seconds; the budget keeps the whole transfer well under the 15-second request limit.
     // Mutation testing instruments every branch, which makes the walk several times slower, so it skips the budget.
     if (!process.env.STRYKER_MUTATOR_WORKER) {
@@ -673,6 +675,7 @@ describe('partial-read notes', () => {
     const report = await inspect(crowdedNotesPdf().bytes);
 
     expect(report.total).toBe(0);
+    expect(report.partial).toBe(true);
     expect(report.notes).toHaveLength(201);
     expect(report.notes[0]).toBe('Outline: more than 10000 items. Later items are not listed.');
     expect(report.notes[1]).toBe('Page 1 (3 0 obj): annotation 1 is not a dictionary');

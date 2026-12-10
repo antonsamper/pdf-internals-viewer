@@ -38,13 +38,13 @@ const documentItems = function* documentItems(document: PdfDocumentInfo): Genera
 
   // Built last, so on a large document the walk runs under a later batch request's timeout, not the parse's.
   // A locked document lists no actions. Unlocking opens it again, which builds them.
-  const { actions, notes, total } = document.locked ? NO_ACTIONS : documentActions(document, objectMap);
+  const { actions, notes, partial, total } = document.locked ? NO_ACTIONS : documentActions(document, objectMap);
 
   for (const action of actions) {
     yield { action, type: 'action' };
   }
 
-  yield { notes, total, type: 'action-summary' };
+  yield { notes, ...(partial ? { partial } : {}), total, type: 'action-summary' };
 };
 
 export interface InspectionIndexes {
@@ -84,6 +84,7 @@ export type DocumentTransferItem =
   | {
       type: 'action-summary';
       notes: string[];
+      partial?: true;
       total: number;
     };
 /** Keep each response small; a single oversized record is sent on its own.
@@ -269,6 +270,11 @@ export class DocumentReceiver {
         case 'action-summary':
           this.indexes.actions.notes = item.notes;
           this.indexes.actions.total = item.total;
+
+          if (item.partial) {
+            this.indexes.actions.partial = true;
+          }
+
           break;
       }
     }
