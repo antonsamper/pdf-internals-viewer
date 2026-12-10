@@ -73,6 +73,8 @@ it('builds the actions report in the sender and leaves it empty while the docume
 
   expect(report?.total).toBeGreaterThan(0);
   expect(report?.notes.length).toBeGreaterThan(0);
+  // An annotation it can't resolve leaves part of a page unread.
+  expect(report?.partial).toBe(true);
   expect(transferred({ ...document, locked: true }).indexes?.actions).toEqual({ actions: [], notes: [], total: 0 });
 });
 

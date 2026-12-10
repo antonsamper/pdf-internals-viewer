@@ -74,6 +74,14 @@ export interface PdfDocumentInfo {
   xrefConflicts?: XRefConflicts;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
+  trailingData?: TrailingData;
+}
+/** The file's last `%%EOF` marker and the bytes after it. */
+export interface TrailingData {
+  /** Offset of the last `%%EOF`. Unset when the file has none. */
+  eof?: number;
+  /** From the first byte after `%%EOF` that isn't PDF whitespace to the end of the file. Unset when there is none. */
+  range?: ByteRange;
 }
 export interface RecoveredCatalog {
   /**

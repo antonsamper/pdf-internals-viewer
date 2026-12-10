@@ -41,7 +41,7 @@ export const FeaturesPage = function FeaturesPage() {
         <dt>Document overview</dt>
         <dd>
           PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference format and the encryption
-          status, with shortcuts to the catalogue, the first page and the page preview.
+          status, with shortcuts to the catalogue, the first page and the page preview. The triage counts sit below them.
         </dd>
       </dl>
       <p>
@@ -219,6 +219,13 @@ export const FeaturesPage = function FeaturesPage() {
           <code>/XRefStm</code> stream give the same object number different objects, so a reader may run other actions. Others say when the
           file has more than one catalogue and which one Actions reads, and when a rebuilt file's last trailer names no usable catalogue. A
           note says when a source was read only in part, however many other notes the file causes.
+        </dd>
+        <dt>Triage</dt>
+        <dd>
+          Counts in the document overview of what to check in a file you don’t trust: actions that run when the document opens,{' '}
+          <code>/AA</code> entries, scripts, launch actions, form data actions, web links, links to other files, embedded files, an XFA
+          form, object streams and bytes after the last <code>%%EOF</code>. Each count links to Actions, the attachments in Resources, the
+          object or the byte range. A count from a source that was only partly read is shown as a minimum. The counts give no verdict.
         </dd>
         <dt>Go-to targets</dt>
         <dd>Go-to actions show the page they lead to, including named destinations, with a link to the page object.</dd>
