@@ -640,6 +640,11 @@ const Limitations = function Limitations() {
         stored elsewhere need a search. Nothing is run, so the list cannot show what a reader would do with an action.
       </p>
       <p>
+        The triage counts in the document overview come from the Actions list and the attachment list, so they have the same limits. They
+        show as a minimum when part of what they count wasn’t read, such as an action chain cut short or an <code>/AcroForm</code> that
+        can’t be parsed. While a document is locked, only the bytes after the last <code>%%EOF</code> are counted.
+      </p>
+      <p>
         The list shows up to 200 notes about problems in the file, such as annotations that aren’t dictionaries, and counts the rest. A note
         that says part of a source wasn’t read, such as an outline cut off after 10,000 items, is always shown at the top when it is the
         first of its kind for that source. Later ones use the room left among the 200 notes, and a separate line counts the rest.

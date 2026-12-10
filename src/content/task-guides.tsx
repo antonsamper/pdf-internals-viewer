@@ -179,6 +179,19 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         Look for scripts, automatic actions, launch actions, and embedded files, then follow their references to understand what the PDF
         contains.
       </Lead>
+      <h2>Start with the triage counts</h2>
+      <p>
+        The <strong>Triage</strong> section of the document overview counts what this guide looks for: actions that run when the document
+        opens, <code>/AA</code> entries, scripts, launch and form data actions, web links, links to other files, embedded files, an XFA
+        form, object streams and data after the last <code>%%EOF</code>. Select a count to open Actions, the attachments in Resources, the
+        object, or the bytes in the hex view. The action counts come from the Actions list, so they miss what it misses, as the next
+        sections explain. A count that reads <strong>At least</strong> comes from a source that was only partly read. A zero doesn’t prove a
+        PDF is safe.
+      </p>
+      <p>
+        Bytes after the last <code>%%EOF</code> aren’t part of the PDF’s structure, and most readers ignore them. They can be padding, or
+        another file appended to this one, such as a ZIP archive. Whitespace after the marker isn’t counted.
+      </p>
       <h2>List the actions</h2>
       <ol>
         <li>

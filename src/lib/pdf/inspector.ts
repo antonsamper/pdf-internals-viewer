@@ -19,6 +19,7 @@ import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES } fr
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumRebuild, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
+import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
 
@@ -159,6 +160,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     size: bytes.length,
     startXref: opened.startXref,
     trailer,
+    trailingData: trailingData(bytes),
     version: parsed.version,
     warnings: [...new Set([...opened.warnings, ...parsed.warnings])],
     ...(opened.xrefConflicts ? { xrefConflicts: opened.xrefConflicts } : {}),

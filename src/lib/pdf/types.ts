@@ -76,6 +76,7 @@ export interface PdfDocumentInfo {
   recoveredCatalog?: RecoveredCatalog;
   /** Objects PDFium reads differently because it rebuilds the cross-references of this file and the inspector doesn't. */
   pdfiumRebuild?: PdfiumRebuild;
+  trailingData?: TrailingData;
 }
 export interface PdfiumRebuild {
   /** What PDFium can't find without the `/XRefStm` entries it skips, so it rebuilds: the catalogue or any page. */
@@ -88,6 +89,13 @@ export interface PdfiumRebuild {
   root?: string;
   /** Set when the check stopped early or couldn't read something, so other objects may differ too. */
   limited?: true;
+}
+/** The file's last `%%EOF` marker and the bytes after it. */
+export interface TrailingData {
+  /** Offset of the last `%%EOF`. Unset when the file has none. */
+  eof?: number;
+  /** From the first byte after `%%EOF` that isn't PDF whitespace to the end of the file. Unset when there is none. */
+  range?: ByteRange;
 }
 export interface RecoveredCatalog {
   /**

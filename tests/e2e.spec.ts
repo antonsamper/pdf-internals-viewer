@@ -600,6 +600,60 @@ test('summarizes page rotation in the document overview', async ({ page }) => {
   }
 });
 
+test('counts features to check in the overview and links each count to what it counts', async ({ page }) => {
+  const triage = page.locator('[data-triage-summary]');
+  const row = (key: string) => {
+    return triage.locator(`[data-triage="${key}"] dd`);
+  };
+
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.concat([Buffer.from(actionsPdf().bytes), Buffer.from('PK\x03\x04tail')]),
+    mimeType: 'application/pdf',
+    name: 'actions.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await expect(page.getByRole('heading', { name: 'Triage' })).toBeVisible();
+  // The fixture's unresolvable annotation leaves part of a page unread, so the action counts are minimums.
+  await expect(row('scripts')).toHaveText('At least 4');
+  await expect(row('launch')).toHaveText('At least 1');
+  await expect(row('other-files')).toHaveText('At least 0');
+  await expect(row('attachments')).toHaveText('0');
+  await expect(row('after-eof')).toHaveText('8 B');
+  await expect(page.getByText('a zero doesn’t prove a PDF is safe')).toBeVisible();
+  await row('after-eof').getByRole('button').click();
+  await expect(page.locator('[data-hex-status]')).toContainText('8 bytes selected');
+  await row('scripts').getByRole('button').click();
+  await expect(page.getByRole('region', { name: 'PDF actions' })).toBeVisible();
+
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('hidden-attachment.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('hidden-attachment.pdf');
+  // A filter left in Resources would hide the attachment the count links to.
+  await sections.getByRole('button', { name: /^Resources/ }).click();
+  await page.getByLabel('Filter resources').fill('no such resource');
+  await sections.getByRole('button', { name: /^Overview/ }).click();
+  await expect(row('scripts')).toHaveText('0');
+  await expect(row('after-eof')).toHaveText('0 B');
+  await row('attachments').getByRole('button').click();
+  await expect(page.getByRole('group', { name: 'Resource categories' }).getByRole('button', { name: /^Attachments/ })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await expect(page.getByLabel('Filter resources')).toHaveValue('');
+  await expect(page.getByRole('article', { name: /^Attachment / }).first()).toBeVisible();
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(encryptedPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'locked.pdf',
+  });
+  await expect(page.locator('[data-filename]')).toContainText('locked.pdf');
+  await sections.getByRole('button', { name: /^Overview/ }).click();
+  await expect(row('locked')).toHaveText('Locked');
+});
+
 test('lists document actions without running them, with notes and an empty state', async ({ page }) => {
   const dialogs: string[] = [];
 
