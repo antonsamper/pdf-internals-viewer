@@ -5,6 +5,7 @@ import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog
 import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
+import { AttachmentGapNote, AttachmentNote } from '@/components/attachment-gap-note';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
 import { ReferenceButton } from '@/components/inspector/reference-button';
@@ -19,6 +20,26 @@ const detail = function detail(object: PdfObjectRecord, key: string) {
   return value?.text ?? 'Not specified';
 };
 
+/** Notes on what the attachment list may leave out. The gap note also shows under All, where an empty Attachments count is visible. */
+const AttachmentNotes = ({
+  category,
+  gaps,
+  onNavigate,
+}: {
+  category: ResourceCategory;
+  gaps: string[];
+  onNavigate: (id: string) => void;
+}) => {
+  return (
+    <>
+      {(category === 'All' || category === 'Attachment') && gaps.length > 0 && <AttachmentGapNote gaps={gaps} onNavigate={onNavigate} />}
+      {category === 'Attachment' && (
+        <AttachmentNote>Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.</AttachmentNote>
+      )}
+    </>
+  );
+};
+
 export const ResourceBrowser = function ResourceBrowser({
   scrollPositionRef,
   limit,
@@ -28,6 +49,7 @@ export const ResourceBrowser = function ResourceBrowser({
   extractStream,
   extractImage,
   resources,
+  attachmentGaps,
   category,
   onCategoryChange,
   filter,
@@ -42,6 +64,8 @@ export const ResourceBrowser = function ResourceBrowser({
   extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
   extractImage: (id: string) => Promise<StreamResult>;
   resources: ResourceEntry[];
+  /** Objects where attachments may be missing. See `AttachmentScan`. */
+  attachmentGaps: string[];
   category: ResourceCategory;
   onCategoryChange: (category: ResourceCategory) => void;
   filter: string;
@@ -134,11 +158,7 @@ export const ResourceBrowser = function ResourceBrowser({
           ? ' · Some page-resource links may be missing: an inspection limit was reached or references were unavailable.'
           : ''}
       </p>
-      {category === 'Attachment' && (
-        <p className="mb-3 text-xs text-muted-foreground">
-          Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.
-        </p>
-      )}
+      <AttachmentNotes category={category} gaps={attachmentGaps} onNavigate={onNavigate} />
       <div className="divide-y">
         {matching.slice(0, limit).map(({ object, kind, downloads }) => {
           const pages = access.pages.get(object.id) ?? [];

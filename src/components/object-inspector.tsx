@@ -21,7 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValueView } from '@/components/value-view';
-import { embeddedDownloads } from '@/lib/pdf/downloads';
+import { attachmentScan } from '@/lib/pdf/downloads';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { objectName, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
@@ -417,18 +417,22 @@ const nonStreamTab = (tab: InspectorTab) => {
 };
 
 const ObjectDownloads = ({
+  attachmentGaps,
   downloadIndex,
   object,
   objects,
   extractImage,
   extractStream,
-}: Pick<ObjectInspectorProps, 'downloadIndex' | 'object' | 'extractImage' | 'extractStream'> & {
+}: Pick<ObjectInspectorProps, 'attachmentGaps' | 'downloadIndex' | 'object' | 'extractImage' | 'extractStream'> & {
   objects: Map<string, PdfObjectRecord>;
 }) => {
-  const downloads = useMemo(() => {
-    return downloadIndex ?? embeddedDownloads(objects);
-  }, [objects, downloadIndex]);
-  const assets = downloads.get(object.id) ?? [];
+  const scan = useMemo(() => {
+    return downloadIndex ? { downloads: downloadIndex, gaps: attachmentGaps ?? [] } : attachmentScan(objects);
+  }, [objects, downloadIndex, attachmentGaps]);
+  const gaps = useMemo(() => {
+    return new Set(scan.gaps);
+  }, [scan]);
+  const assets = scan.downloads.get(object.id) ?? [];
 
   return (
     <>
@@ -438,6 +442,11 @@ const ObjectDownloads = ({
         </div>
       )}
       {assets.length > 0 && <EmbeddedDownloads key={object.id} object={object} assets={assets} extractStream={extractStream} />}
+      {gaps.has(object.id) && (
+        <Note className="mx-5.5">
+          Attachments may be missing. Part of this object is past the inspection limit, and files stored there directly aren't listed.
+        </Note>
+      )}
     </>
   );
 };
@@ -490,6 +499,8 @@ interface ObjectInspectorProps {
     inheritedFrom?: string;
   };
   downloadIndex?: Map<string, EmbeddedDownload[]>;
+  /** Objects where attachments may be missing, from the same scan as `downloadIndex`. */
+  attachmentGaps?: string[];
   objects?: Map<string, PdfObjectRecord>;
   pages?: string[];
   contextPageId?: string;
@@ -575,6 +586,7 @@ export const ObjectInspector = function ObjectInspector({
   resources,
   objects,
   downloadIndex,
+  attachmentGaps,
   pages = [],
   contextPageId,
   textMatchRanges,
@@ -597,6 +609,7 @@ export const ObjectInspector = function ObjectInspector({
     <section className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Object inspector">
       <ObjectHeader object={object} summary={summary} />
       <ObjectDownloads
+        attachmentGaps={attachmentGaps}
         downloadIndex={downloadIndex}
         object={object}
         objects={known}

@@ -3,13 +3,15 @@ import { useMemo } from 'react';
 import type { ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
-import { embeddedDownloads } from '@/lib/pdf/downloads';
+import { attachmentScan } from '@/lib/pdf/downloads';
 import { resourceCatalog } from '@/lib/pdf/resource-catalog';
 
 /** Embedded-file and resource indexes, preferring those the parser worker already built. */
 export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Map<string, PdfObjectRecord>) => {
-  const downloadIndex = useMemo(() => {
-    return document?.indexes ? new Map(document.indexes.downloads) : embeddedDownloads(objectMap);
+  const { downloads: downloadIndex, gaps: attachmentGaps } = useMemo(() => {
+    return document?.indexes
+      ? { downloads: new Map(document.indexes.downloads), gaps: document.indexes.attachmentGaps }
+      : attachmentScan(objectMap);
   }, [document, objectMap]);
   const resourceEntries = useMemo<ResourceEntry[]>(() => {
     return document?.indexes
@@ -26,5 +28,5 @@ export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Ma
     });
   }, [resourceEntries]);
 
-  return { downloadIndex, resourceEntries, resourceObjects };
+  return { attachmentGaps, downloadIndex, resourceEntries, resourceObjects };
 };

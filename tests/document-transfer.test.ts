@@ -3,12 +3,12 @@ import { expect, it, vi } from 'vitest';
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
-import { actionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { actionsPdf, attachmentScanPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error shared JavaScript fixture generator
 import { embeddedFilesPdf, compressedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { DocumentReceiver, DocumentTransfer, TRANSFER_BATCH_CHARACTERS } from '../src/lib/pdf/document-transfer';
-import { embeddedDownloads } from '../src/lib/pdf/downloads';
+import { attachmentScan, embeddedDownloads } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
 
@@ -42,6 +42,7 @@ it.each([embeddedFilesPdf, compressedPdf, actionsPdf])(
     );
 
     expect(indexes?.downloads).toEqual([...embeddedDownloads(objects)]);
+    expect(indexes?.attachmentGaps).toEqual([]);
     expect(indexes?.resources).toEqual(
       resourceCatalog(objects).map(({ object, ...entry }) => {
         return {
@@ -53,6 +54,18 @@ it.each([embeddedFilesPdf, compressedPdf, actionsPdf])(
     expect(indexes?.actions).toEqual(documentActions(document, objects));
   }
 );
+
+it('sends the objects where attachments may be missing', async () => {
+  const document = await new PdfInspector().open(attachmentScanPdf('depth', { levels: 28 }).bytes);
+  const objects = new Map(
+    document.objects.map((object) => {
+      return [object.id, object];
+    })
+  );
+
+  expect(transferred(document).indexes?.attachmentGaps).toEqual(['1 0']);
+  expect(attachmentScan(objects).gaps).toEqual(['1 0']);
+});
 
 it('builds the actions report in the sender and leaves it empty while the document is locked', async () => {
   const document = await new PdfInspector().open(actionsPdf().bytes);

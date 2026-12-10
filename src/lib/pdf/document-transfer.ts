@@ -4,7 +4,7 @@ import type { ResourceEntry } from './resource-catalog';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
 
 import { documentActions } from './document-actions';
-import { embeddedDownloads } from './downloads';
+import { attachmentScan } from './downloads';
 import { resourceCatalog } from './resource-catalog';
 const NO_ACTIONS: PdfActionReport = { actions: [], notes: [], total: 0 };
 const documentItems = function* documentItems(document: PdfDocumentInfo): Generator<DocumentTransferItem> {
@@ -16,17 +16,21 @@ const documentItems = function* documentItems(document: PdfDocumentInfo): Genera
       return [object.id, object];
     })
   );
-  const downloads = embeddedDownloads(objectMap);
-  const resources = resourceCatalog(objectMap, downloads);
 
   yield { document: header, type: 'document' };
   for (const object of objects) {
     yield { object, type: 'object' };
   }
 
+  // Built after the objects are sent, so a slow scan runs under a later batch request's timeout, not the parse's.
+  const { downloads, gaps } = attachmentScan(objectMap);
+  const resources = resourceCatalog(objectMap, downloads);
+
   for (const entry of downloads) {
     yield { entry, type: 'download' };
   }
+
+  yield { gaps, type: 'attachment-gaps' };
 
   for (const { object, ...entry } of resources) {
     yield { entry: { ...entry, objectId: object.id }, type: 'resource' };
@@ -45,6 +49,8 @@ const documentItems = function* documentItems(document: PdfDocumentInfo): Genera
 
 export interface InspectionIndexes {
   downloads: [string, EmbeddedDownload[]][];
+  /** Objects where attachments may be missing. See `AttachmentScan`. */
+  attachmentGaps: string[];
   resources: (Omit<ResourceEntry, 'object'> & {
     objectId: string;
   })[];
@@ -62,6 +68,10 @@ export type DocumentTransferItem =
   | {
       type: 'download';
       entry: InspectionIndexes['downloads'][number];
+    }
+  | {
+      type: 'attachment-gaps';
+      gaps: string[];
     }
   | {
       type: 'resource';
@@ -227,7 +237,12 @@ export class DocumentReceiver {
   }
   private header: Omit<PdfDocumentInfo, 'objects' | 'indexes'> | undefined;
   private objects: PdfObjectRecord[] = [];
-  private indexes: InspectionIndexes = { actions: { actions: [], notes: [], total: 0 }, downloads: [], resources: [] };
+  private indexes: InspectionIndexes = {
+    actions: { actions: [], notes: [], total: 0 },
+    attachmentGaps: [],
+    downloads: [],
+    resources: [],
+  };
   accept(items: DocumentTransferItem[]): void {
     for (const item of items) {
       switch (item.type) {
@@ -241,6 +256,9 @@ export class DocumentReceiver {
           break;
         case 'download':
           this.indexes.downloads.push(item.entry);
+          break;
+        case 'attachment-gaps':
+          this.indexes.attachmentGaps = item.gaps;
           break;
         case 'resource':
           this.indexes.resources.push(item.entry);
