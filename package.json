@@ -68,7 +68,7 @@
     "react-doctor": "^0.9.23",
     "typescript": "~7.0.2",
     "vite": "^8",
-    "vitest": "^5.1.1",
+    "vitest": "^5.1.2",
     "wrangler": "4.160.1"
   },
   "lint-staged": {
