@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
+import { attachmentScanPdf } from '../scripts/fixtures/action-fixtures.mjs';
+// @ts-expect-error shared JavaScript fixture generator
 import { embeddedFilesPdf, classicPdf, oversizedDecodedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
-import { downloadFilename, embeddedDownloads } from '../src/lib/pdf/downloads';
+import { attachmentScan, downloadFilename, embeddedDownloads } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
 
 describe('embedded file extraction', () => {
   it('exports complete binary data beyond the display limit and resolves Unicode attachment filenames', async () => {
@@ -147,5 +150,156 @@ describe('embedded file extraction', () => {
 
       expect(embeddedDownloads(objects).get('1 0')?.[0].filename).toBe(`Example.${extension}`);
     }
+  });
+});
+
+/** The attachment scan of a crafted file, and the filenames the Attachments list shows for it. */
+const scanFixture = async (variant: string, options?: object) => {
+  const document = await new PdfInspector().open(attachmentScanPdf(variant, options).bytes);
+  const objects = new Map(
+    document.objects.map((object) => {
+      return [object.id, object];
+    })
+  );
+  const scan = attachmentScan(objects);
+  const listed = resourceCatalog(objects, scan.downloads)
+    .filter((entry) => {
+      return entry.kind === 'Attachment';
+    })
+    .flatMap((entry) => {
+      return entry.downloads.map((asset) => {
+        return asset.filename;
+      });
+    });
+
+  return { ...scan, listed };
+};
+
+describe('attachment scan limits', () => {
+  it('finds an embedded file through /EF when its stream has no /Type', async () => {
+    const scan = await scanFixture('named');
+
+    expect(scan.listed).toEqual(['named.txt']);
+    expect(scan.downloads.get('6 0')?.[0]).toMatchObject({ filename: 'named.txt', streamId: '10 0' });
+    expect(scan.gaps).toEqual([]);
+  });
+
+  it('finds a file specification after the 5,000 values the first scan reads in one object', async () => {
+    const scan = await scanFixture('values');
+
+    expect(scan.listed).toEqual(['late.txt']);
+    expect(scan.downloads.get('10 0')).toEqual([{ filename: 'late.txt', kind: 'attachment', streamId: '10 0', subset: false }]);
+    expect(scan.gaps).toEqual([]);
+  });
+
+  it('finds every file specification in a name tree too long for the first scan', async () => {
+    const scan = await scanFixture('many', { files: 1000 });
+
+    expect(scan.listed).toHaveLength(1000);
+    expect(new Set(scan.listed)).toContain('file-0999.txt');
+  });
+
+  it('finds a file specification nested deeper than the first scan reads', async () => {
+    expect((await scanFixture('depth', { levels: 14 })).listed).toEqual(['deep.txt']);
+    const scan = await scanFixture('depth', { levels: 15 });
+
+    expect(scan.listed).toEqual(['deep.txt']);
+    expect(scan.gaps).toEqual([]);
+  });
+
+  it('lists a /Type /EmbeddedFile stream that no file specification names', async () => {
+    const document = await new PdfInspector().open(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [4, '<< /Type /EmbeddedFile /Length 2 >>\nstream\nhi\nendstream'],
+      ]).bytes
+    );
+    const objects = new Map(
+      document.objects.map((object) => {
+        return [object.id, object];
+      })
+    );
+
+    expect(embeddedDownloads(objects).get('4 0')).toEqual([
+      { filename: 'attachment-4-0.bin', kind: 'attachment', streamId: '4 0', subset: false },
+    ]);
+  });
+
+  it('names the object when the parser left out values past its value limit', async () => {
+    const scan = await scanFixture('omitted');
+
+    expect(scan.listed).toEqual([]);
+    expect(scan.gaps).toEqual(['1 0']);
+  });
+
+  it('names the object when the parser cut one array past its item limit', async () => {
+    const scan = await scanFixture('items');
+
+    expect(scan.listed).toEqual([]);
+    expect(scan.gaps).toEqual(['1 0']);
+  });
+
+  it('names a file found by the second scan from its file specification, not as a bare stream', async () => {
+    const scan = await scanFixture('values', { typed: true });
+
+    expect(scan.listed).toEqual(['late.txt']);
+    expect(scan.downloads.get('10 0')).toHaveLength(1);
+  });
+
+  // PDFium lists these names too, but has no file to extract for them.
+  it.each(['dictionary', 'hop'])('lists nothing for a file specification whose /EF entry is not a stream (%s)', async (variant) => {
+    const scan = await scanFixture(variant);
+
+    expect(scan.listed).toEqual([]);
+    expect(scan.gaps).toEqual([]);
+  });
+
+  it('names the object when the parser cut a value past its nesting limit', async () => {
+    expect((await scanFixture('depth', { levels: 27 })).listed).toEqual(['deep.txt']);
+    const scan = await scanFixture('depth', { levels: 28 });
+
+    expect(scan.listed).toEqual([]);
+    expect(scan.gaps).toEqual(['1 0']);
+  });
+
+  it.each([
+    ['annotation', 'annotated.txt'],
+    ['af', 'associated.txt'],
+    ['action', 'launched.bin'],
+    ['collection', 'portfolio.txt'],
+    ['limits', 'z.txt'],
+    ['chain', 'chained.txt'],
+  ])('lists the file specification in a %s', async (variant, filename) => {
+    const scan = await scanFixture(variant, { levels: 40 });
+
+    expect(scan.listed).toEqual([filename]);
+    expect(scan.gaps).toEqual([]);
+  });
+
+  it('lists each stream once from the second scan, however many file specifications name it', async () => {
+    const specs = Array.from({ length: 2000 }, (_, index) => {
+      return `(f${index}) << /F (f${index}.txt) /EF << /F 4 0 R >> >>`;
+    });
+    const document = await new PdfInspector().open(
+      classicPdf([
+        [
+          1,
+          `<< /Type /Catalog /Pages 2 0 R /Filler [${Array(6000).fill(0).join(' ')}] /Names << /EmbeddedFiles << /Names [${specs.join(' ')}] >> >> >>`,
+        ],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        [4, '<< /Length 2 >>\nstream\nhi\nendstream'],
+      ]).bytes
+    );
+    const index = embeddedDownloads(
+      new Map(
+        document.objects.map((object) => {
+          return [object.id, object];
+        })
+      )
+    );
+
+    expect(index.get('4 0')).toEqual([{ filename: 'f0.txt', kind: 'attachment', streamId: '4 0', subset: false }]);
+    expect(index.has('1 0')).toBe(false);
   });
 });

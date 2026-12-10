@@ -55,6 +55,7 @@ export interface InspectorPaneProps {
   previewSearch: PdfPreviewProps['search'];
   resourceCategory: ResourceCategory;
   resourceEntries: ResourceEntry[];
+  attachmentGaps: string[];
   resourceFilter: string;
   scrollPositionRef: ScrollPosition;
   section: Section;
@@ -271,6 +272,7 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         extractStream={props.extractStream}
         extractImage={props.extractImage}
         resources={props.resourceEntries}
+        attachmentGaps={props.attachmentGaps}
         category={props.resourceCategory}
         onCategoryChange={props.onCategoryChange}
         filter={props.resourceFilter}

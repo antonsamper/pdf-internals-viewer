@@ -18,6 +18,7 @@ import {
   MAX_DANGLING_WARNINGS,
   MAX_DOCUMENT_DANGLING_WARNINGS,
   MAX_OBJECT_VALUES,
+  MAX_NESTING_DEPTH,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
@@ -615,6 +616,15 @@ const Limitations = function Limitations() {
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
         not page text search. Font or image availability does not prove page usage. Resource lists cover indexed objects; unparsed objects
         can contain additional resources.
+      </p>
+      <p>
+        The attachment list reads every file specification with an <code>/EF</code> entry in the indexed objects: in the{' '}
+        <code>/EmbeddedFiles</code> name tree, <code>/FileAttachment</code> annotations, <code>/AF</code> arrays, actions and portfolios. It
+        finds an embedded file stream through <code>/EF</code> even when the stream has no <code>/Type /EmbeddedFile</code>. Values nested
+        more than {MAX_NESTING_DEPTH} levels deep, or past the {MAX_ARRAY_ITEMS.toLocaleString('en-US')} items kept for one array or the{' '}
+        {MAX_OBJECT_VALUES.toLocaleString('en-US')} values kept for one object, aren't read, so a file specification stored directly in them
+        isn't listed. Resources and the object's view then say that attachments may be missing. In an object with more than 5,000 values or
+        32 levels of nesting, a stream that several file specifications name is listed once, under its first filename.
       </p>
       <p>
         Actions lists actions from the catalogue, pages, page annotations, form fields and outline, up to 5,000 actions and 64 steps in a{' '}

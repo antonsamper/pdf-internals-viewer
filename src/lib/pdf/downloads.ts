@@ -1,6 +1,15 @@
 import type { PdfObjectRecord, PdfValue } from './types';
 
+import { NESTING_LIMIT_TEXT } from './limits';
 import { property } from './navigation';
+
+/**
+ * Values and depth the first attachment scan reads in one object. An object it cuts short is searched again, flat.
+ * Both stay below the parser's value and nesting limits, so every object the parser cut is searched again and can be named as a gap.
+ */
+const SCAN_VALUES = 5000;
+const SCAN_DEPTH = 32;
+
 /** PDF names are untrusted filenames, never paths. */
 export const downloadFilename = (value: string, fallback: string): string => {
   const leaf = value.split(/[\\/]/).pop() ?? '';
@@ -14,7 +23,8 @@ export const downloadFilename = (value: string, fallback: string): string => {
   return clean || fallback;
 };
 
-export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
+/** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
+export const attachmentScan = (objects: Map<string, PdfObjectRecord>): AttachmentScan => {
   const index = new Map<string, EmbeddedDownload[]>();
   const resolve = (value: PdfValue | undefined): PdfValue | undefined => {
     const seen = new Set<string>();
@@ -51,12 +61,28 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
     index.set(id, list);
   };
 
-  const addAsset = (ownerId: string, asset: EmbeddedDownload) => {
-    add(ownerId, asset);
-    add(asset.streamId, asset);
+  const hasAttachment = (id: string) => {
+    return Boolean(
+      index.get(id)?.some((item) => {
+        return item.kind === 'attachment';
+      })
+    );
   };
 
-  const addFileSpecification = (ownerId: string, value: PdfValue) => {
+  /**
+   * Without an owner, an attachment is listed under its stream only, and only if the stream has none yet.
+   * So an object with any number of file specifications adds at most one row per stream it names.
+   */
+  const addAsset = (ownerId: string | undefined, asset: EmbeddedDownload) => {
+    if (ownerId) {
+      add(ownerId, asset);
+      add(asset.streamId, asset);
+    } else if (!hasAttachment(asset.streamId)) {
+      add(asset.streamId, asset);
+    }
+  };
+
+  const addFileSpecification = (ownerId: string | undefined, value: PdfValue) => {
     const ef = resolve(property(value, 'EF'));
 
     if (ef?.type !== 'dictionary') {
@@ -91,6 +117,45 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
     }
   };
 
+  // /EF dictionaries the second scan has read. Many file specifications can share one, and a repeat can't add a row.
+  const rescanned = new Set<PdfValue>();
+  const rescanFileSpecification = (value: PdfValue) => {
+    const ef = resolve(property(value, 'EF'));
+
+    if (ef && !rescanned.has(ef)) {
+      rescanned.add(ef);
+      addFileSpecification(undefined, value);
+    }
+  };
+
+  /**
+   * Reads every value of an object the first scan cut short, with a stack instead of recursion, so no depth limit applies.
+   * Returns whether the parser left part of the object out, where a file specification could still be hidden.
+   */
+  const rescanAttachments = (value: PdfValue) => {
+    const stack = [value];
+    let partial = false;
+
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      if (next.type === 'raw') {
+        partial ||= next.value === NESTING_LIMIT_TEXT;
+      } else if (next.type === 'array') {
+        partial ||= Boolean(next.omitted);
+        for (let i = next.items.length - 1; i >= 0; i--) {
+          stack.push(next.items[i]);
+        }
+      } else if (next.type === 'dictionary' || next.type === 'stream') {
+        rescanFileSpecification(next);
+
+        for (let i = next.entries.length - 1; i >= 0; i--) {
+          stack.push(next.entries[i].value);
+        }
+      }
+    }
+
+    return partial;
+  };
+
   const addFontFiles = (ownerId: string, value: PdfValue, name: string | undefined) => {
     for (const key of ['FontFile', 'FontFile2', 'FontFile3']) {
       const ref = property(value, key);
@@ -116,11 +181,16 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
     }
   };
 
+  const cut: PdfObjectRecord[] = [];
+
   for (const object of objects.values()) {
     // Direct file specifications may live inside name trees, annotations, or /AF arrays.
-    let remaining = 5000;
+    let remaining = SCAN_VALUES;
+    let cutShort = false;
     const scanAttachments = (value: PdfValue, depth: number) => {
-      if (remaining-- <= 0 || depth > 32) {
+      if (remaining-- <= 0 || depth > SCAN_DEPTH) {
+        cutShort = true;
+
         return;
       }
 
@@ -128,6 +198,7 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
       if (value.type === 'array') {
         for (const child of value.items) {
           if (remaining <= 0) {
+            cutShort = true;
             break;
           }
 
@@ -136,6 +207,7 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
       } else if (value.type === 'dictionary' || value.type === 'stream') {
         for (const entry of value.entries) {
           if (remaining <= 0) {
+            cutShort = true;
             break;
           }
 
@@ -145,6 +217,10 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
     };
 
     scanAttachments(object.value, 0);
+    if (cutShort) {
+      cut.push(object);
+    }
+
     const walkFont = (input: PdfValue | undefined, fontName: string | undefined, seen: Set<PdfValue>) => {
       const value = resolve(input);
 
@@ -169,14 +245,17 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
     walkFont(object.value, undefined, new Set());
   }
 
+  // After every first scan, so a file specification found there keeps its owner.
+  const gaps = cut
+    .filter((object) => {
+      return rescanAttachments(object.value);
+    })
+    .map((object) => {
+      return object.id;
+    });
+
   for (const object of objects.values()) {
-    if (
-      object.stream &&
-      text(property(object.value, 'Type')) === 'EmbeddedFile' &&
-      !index.get(object.id)?.some((item) => {
-        return item.kind === 'attachment';
-      })
-    ) {
+    if (object.stream && text(property(object.value, 'Type')) === 'EmbeddedFile' && !hasAttachment(object.id)) {
       add(object.id, {
         filename: `attachment-${object.id.replace(/ /g, '-')}.bin`,
         kind: 'attachment',
@@ -186,7 +265,11 @@ export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
     }
   }
 
-  return index;
+  return { downloads: index, gaps };
+};
+
+export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
+  return attachmentScan(objects).downloads;
 };
 
 const fontExtension = (key: string, subtype: string | undefined) => {
@@ -210,4 +293,9 @@ export interface EmbeddedDownload {
   filename: string;
   kind: 'attachment' | 'font';
   subset: boolean;
+}
+export interface AttachmentScan {
+  downloads: Map<string, EmbeddedDownload[]>;
+  /** Objects with properties the parser left out, past a value or nesting limit. A file specification stored in them directly isn't listed. */
+  gaps: string[];
 }

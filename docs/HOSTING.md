@@ -42,7 +42,7 @@ With a page preview open, the largest paint can be the preview: the report then 
 | `X-Frame-Options: DENY`                            | Stops other sites from framing the pages in older browsers that ignore `frame-ancestors`.   |
 | `Cross-Origin-Opener-Policy: same-origin`          | A cross-origin page the site opens, or that opens the site, gets no handle to its window.   |
 
-The policy also covers scripts and other assets, because a worker takes its policy from its own script's response. Browsers cache `/assets/*` for a year with its headers, so a policy change that a worker depends on only reaches returning visitors once that worker's file, and so its hash, changes.
+The policy also covers scripts and other assets, because a worker takes its policy from its own script's response.
 
 | Directive                                                                    | Why                                                                                                                                                                                                                                                     |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,9 +60,21 @@ The policy also covers scripts and other assets, because a worker takes its poli
 
 Browsers neither run the JSON-LD `<script type="application/ld+json">` block on each page nor check it against the policy. The site sends no `Cross-Origin-Embedder-Policy`: nothing needs cross-origin isolation, and turning it on would also enable high-resolution timers and `SharedArrayBuffer`. It sends no `Cross-Origin-Resource-Policy` either, because every file it serves is public.
 
-Cloudflare injects the beacon only in production, so local runs and the browser tests don't load it. The allowed host and endpoint are the ones in the injected tag and in `beacon.min.js`. If Cloudflare moves either one, the browser blocks the beacon and analytics stop counting, but the site keeps working. After changing the policy, check the browser console on https://pdfinternals.com for policy errors, and check that the beacon's request to `cloudflareinsights.com/cdn-cgi/rum` returns 204.
+Cloudflare injects the beacon only in production, so local runs and the browser tests don't load it. The allowed host and endpoint are the ones in the injected tag and in `beacon.min.js`. If Cloudflare moves either one, the browser blocks the beacon and analytics stop counting, but the site keeps working.
 
 The browser tests check these headers and fail on any policy violation while they use the site (see [BROWSERS.md](BROWSERS.md#what-the-suite-covers)). They run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
+
+### After changing the headers
+
+Cloudflare caches scripts, stylesheets, samples and other static files together with the headers they were served with, and a deploy doesn't refresh files whose content is unchanged. Until the cache is cleared, those files, the workers included, keep the old headers. Pages aren't cached, so they change straight away. After a deploy that changes `public/_headers`, purge the cache in the Cloudflare dashboard: pdfinternals.com, Caching, Configuration, Purge Everything. Then check that a page and a worker both send the new headers, for example with `curl -sI` on `/` and on `/assets/pdf.worker-<hash>.js`, or run the policy tests against production:
+
+```sh
+PLAYWRIGHT_BASE_URL=https://pdfinternals.com pnpm exec playwright test -g policy --browser=all
+```
+
+The tests record page views in Web Analytics. Also check the browser console on https://pdfinternals.com for policy errors, and that the beacon's request to `cloudflareinsights.com/cdn-cgi/rum` returns 204.
+
+A purge doesn't reach visitors' browsers, which cache `/assets/*` with its headers for a year. A returning visitor gets a changed policy in a worker only once that worker's file, and so its hash, changes.
 
 ## Checking locally
 
