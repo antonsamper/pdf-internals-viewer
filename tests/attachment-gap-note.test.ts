@@ -4,15 +4,28 @@ import { describe, expect, it } from 'vitest';
 
 import { AttachmentGapNote } from '@/components/attachment-gap-note';
 
+/** The note's text. React escapes `<` in text, so every `<` opens a tag. */
 const note = (gaps: string[]) => {
-  return renderToStaticMarkup(
+  let inTag = false;
+  let visible = '';
+  const markup = renderToStaticMarkup(
     createElement(AttachmentGapNote, {
       gaps,
       onNavigate: () => {
         return undefined;
       },
     })
-  ).replace(/<[^>]+>/g, '');
+  );
+
+  for (const character of markup) {
+    if (character === '<' || character === '>') {
+      inTag = character === '<';
+    } else if (!inTag) {
+      visible += character;
+    }
+  }
+
+  return visible;
 };
 
 describe('attachment gap note', () => {
