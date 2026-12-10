@@ -510,6 +510,10 @@ const Privacy = function Privacy() {
         device. Your browser also loads an analytics script from Cloudflare, described below.
       </p>
       <p>
+        The site sends a Content Security Policy with every page. It tells your browser to load scripts from and connect to only this site
+        and Cloudflare’s analytics, and to block any other host.
+      </p>
+      <p>
         Please remove sensitive information before sharing examples in <a href={`${PROJECT_URL}/issues`}>GitHub feedback</a>.
       </p>
       <h2>Analytics</h2>

@@ -20,6 +20,40 @@ Rerunning an old `main` workflow run publishes that old commit again, so retry f
 
 Cloudflare Web Analytics is turned on in the Pages project's settings in the Cloudflare dashboard. Cloudflare adds its beacon script to each HTML page as it serves it, so the script is not in the repository or in `dist/`, and local builds and the browser tests run without it. The privacy page describes what the beacon collects; update it if this setting changes.
 
+## Security headers
+
+`public/_headers` sets the response headers. Cloudflare Pages applies them, and `wrangler pages dev` applies them locally. The Vite development and preview servers ignore the file. Every path gets these headers:
+
+| Header                                             | Why                                                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `X-Content-Type-Options: nosniff`                  | Browsers use the declared content type instead of guessing it.                              |
+| `Referrer-Policy: strict-origin-when-cross-origin` | Other sites see only the origin, never a full address.                                      |
+| `Content-Security-Policy`                          | Limits what the pages can load and where they can connect. The directives are listed below. |
+| `X-Frame-Options: DENY`                            | Stops other sites from framing the pages in older browsers that ignore `frame-ancestors`.   |
+| `Cross-Origin-Opener-Policy: same-origin`          | A cross-origin page the site opens, or that opens the site, gets no handle to its window.   |
+
+The policy also covers scripts and other assets, because a worker takes its policy from its own script's response. Browsers cache `/assets/*` for a year with its headers, so a policy change that a worker depends on only reaches returning visitors once that worker's file, and so its hash, changes.
+
+| Directive                                                                    | Why                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default-src 'self'`                                                         | Anything not listed below loads only from the site.                                                                                                                                                                                                     |
+| `script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com` | The bundle, `theme.js` and the Cloudflare Web Analytics beacon. PDFium compiles WebAssembly, which needs `'wasm-unsafe-eval'`. Nothing uses `eval`.                                                                                                     |
+| `style-src 'self'`                                                           | The built stylesheet only. React sets inline styles through the DOM, which the policy allows. Base UI would add `<style>` tags, so the app turns them off with `CSPProvider disableStyleElements`.                                                      |
+| `img-src 'self' blob: data:`                                                 | Page previews are `blob:` URLs and image thumbnails are `data:` URLs.                                                                                                                                                                                   |
+| `font-src 'self'`                                                            | The bundled Geist font.                                                                                                                                                                                                                                 |
+| `connect-src 'self' https://cloudflareinsights.com`                          | Samples and the PDFium `.wasm` file come from the site. The beacon posts to `https://cloudflareinsights.com/cdn-cgi/rum`, or to the site's own `/cdn-cgi/rum` if Cloudflare configures it that way. Scripts can't fetch from or send to any other host. |
+| `worker-src 'self'`                                                          | The parser and PDFium workers load from `/assets/`, not from `blob:` URLs.                                                                                                                                                                              |
+| `object-src 'none'`                                                          | No plugins.                                                                                                                                                                                                                                             |
+| `base-uri 'none'`                                                            | An injected `<base>` tag can't redirect relative URLs.                                                                                                                                                                                                  |
+| `form-action 'none'`                                                         | Forms are handled in the page and never submit.                                                                                                                                                                                                         |
+| `frame-ancestors 'none'`                                                     | No site, this one included, can frame the pages.                                                                                                                                                                                                        |
+
+Browsers neither run the JSON-LD `<script type="application/ld+json">` block on each page nor check it against the policy. The site sends no `Cross-Origin-Embedder-Policy`: nothing needs cross-origin isolation, and turning it on would also enable high-resolution timers and `SharedArrayBuffer`. It sends no `Cross-Origin-Resource-Policy` either, because every file it serves is public.
+
+Cloudflare injects the beacon only in production, so local runs and the browser tests don't load it. The allowed host and endpoint are the ones in the injected tag and in `beacon.min.js`. If Cloudflare moves either one, the browser blocks the beacon and analytics stop counting, but the site keeps working. After changing the policy, check the browser console on https://pdfinternals.com for policy errors, and check that the beacon's request to `cloudflareinsights.com/cdn-cgi/rum` returns 204.
+
+The browser tests check these headers and fail on any policy violation while they use the site (see [BROWSERS.md](BROWSERS.md#what-the-suite-covers)). They run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
+
 ## Checking locally
 
 After `pnpm run build`:

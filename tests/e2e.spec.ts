@@ -1,7 +1,7 @@
 import type { Locator, Page, Route } from '@playwright/test';
 
 import { test, expect } from '@playwright/test';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
@@ -2061,6 +2061,186 @@ test('renders a local EmbedPDF preview without external requests or runtime erro
   expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+const servesHeaders = () => {
+  return Boolean(process.env.PLAYWRIGHT_CLOUDFLARE || process.env.PLAYWRIGHT_BASE_URL);
+};
+
+/** A stylesheet host the policy blocks, so the collector can prove it sees violations and then ignore this one. */
+const POLICY_CONTROL_HOST = 'policy-check.invalid';
+
+/**
+ * Collects Content Security Policy violations from every document the page loads, and the browser's CSP console
+ * errors. Call it before navigating. A violation inside a worker fires on the worker, not the document, and only
+ * WebKit forwards its console error, so the tests catch blocked worker requests through the features they break.
+ */
+const collectPolicyViolations = async (page: Page) => {
+  const violations: string[] = [];
+  let controlSeen = false;
+  const record = (violation: string) => {
+    if (violation.includes(POLICY_CONTROL_HOST)) {
+      controlSeen = true;
+    } else {
+      violations.push(violation);
+    }
+  };
+
+  await page.exposeFunction('reportPolicyViolation', record);
+
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (event) => {
+      const report = (window as typeof window & { reportPolicyViolation: (violation: string) => void }).reportPolicyViolation;
+
+      report(`${event.effectiveDirective} blocked ${event.blockedURI || 'inline content'} in ${event.sourceFile || event.documentURI}`);
+    });
+  });
+
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /content.security.policy/i.test(message.text())) {
+      record(message.text());
+    }
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1, name: 'See how a PDF is built' })).toBeVisible();
+
+  await page.evaluate((host) => {
+    const link = document.createElement('link');
+
+    link.rel = 'stylesheet';
+    link.href = `https://${host}/control.css`;
+    document.head.append(link);
+  }, POLICY_CONTROL_HOST);
+
+  await expect
+    .poll(() => {
+      return controlSeen;
+    })
+    .toBe(true);
+
+  return violations;
+};
+
+test('sends the content security policy and framing headers on pages and assets', async ({ page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
+  // Workers take their policy from their own script's response, so hashed assets need it too.
+  const home = await (await page.request.get('/')).text();
+  const asset = home.match(/\/assets\/[\w-]+\.js/)?.[0];
+
+  expect(asset).toBeDefined();
+  for (const path of ['/', '/about', '/examples/large-pdf', '/missing-page', '/theme.js', '/samples/minimal.pdf', asset!]) {
+    const response = await page.request.get(path);
+    const headers = response.headers();
+
+    expect(headers['content-security-policy'], path).toBe(
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; " +
+        "img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; worker-src 'self'; " +
+        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    expect(headers['cross-origin-opener-policy'], path).toBe('same-origin');
+    expect(headers['x-frame-options'], path).toBe('DENY');
+  }
+});
+
+test('walks every public page and opens every sample without a policy violation', async ({ page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
+  test.setTimeout(120000);
+  const violations = await collectPolicyViolations(page);
+  const sitemap = await (await page.request.get('/sitemap.xml')).text();
+  const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, location]) => {
+    return new URL(location).pathname;
+  });
+
+  expect(paths.length).toBeGreaterThan(20);
+  for (const path of [...paths, '/missing-page']) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1 }).first(), path).toBeVisible();
+  }
+
+  const samples = (await readdir(resolve('public/samples'))).filter((file) => {
+    return file.endsWith('.pdf');
+  });
+
+  expect(samples.length).toBeGreaterThan(10);
+  for (const file of samples) {
+    await page.goto(`/?sample=${file.replace(/\.pdf$/, '')}`);
+    await expect(page.locator('[data-filename]'), file).toContainText(file);
+    await expect(page.getByRole('contentinfo'), file).toContainText('objects indexed');
+  }
+
+  expect(violations).toEqual([]);
+});
+
+test('previews, searches page text, exports an image and downloads a stream without a policy violation', async ({ page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
+  test.setTimeout(120000);
+  await cacheEngineAssets(page);
+  const violations = await collectPolicyViolations(page);
+
+  await upload(page, 'minimal.pdf');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  const preview = page.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' });
+
+  await expect(preview).toBeVisible({ timeout: 60000 });
+  await expect
+    .poll(() => {
+      return preview.evaluate((element: HTMLImageElement) => {
+        return element.complete && element.naturalWidth > 0;
+      });
+    })
+    .toBe(true);
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(pageTextSearchPdf(true).bytes),
+    mimeType: 'application/pdf',
+    name: 'split-text.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('1 text match');
+  await page.keyboard.press('Escape');
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(imageExportPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'images.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('button', { name: /^Images 1$/ }).click();
+  await expect(resources.getByRole('img', { name: /^Image object/ })).toBeVisible();
+  const [image] = await Promise.all([
+    page.waitForEvent('download'),
+    resources.getByRole('button', { exact: true, name: 'Download image' }).click(),
+  ]);
+
+  expect(image.suggestedFilename()).toBe('image-6-0.png');
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(embeddedFilesPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'embedded.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'Document catalogue' })
+    .click();
+  await page.getByRole('button', { exact: true, name: '5 0 R' }).first().click();
+  await page.getByRole('button', { exact: true, name: '6 0 R' }).first().click();
+  const [attachment] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { exact: true, name: 'Download attachment' }).click(),
+  ]);
+
+  expect(attachment.suggestedFilename()).toBe('report.txt');
+  expect(violations).toEqual([]);
 });
 
 test('uses pane navigation at mobile widths without horizontal page overflow', async ({ page }) => {

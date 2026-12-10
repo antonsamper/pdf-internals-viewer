@@ -1,6 +1,13 @@
+# The policy covers every path, not only pages: a worker takes its policy from its own script's
+# response, and the PDFium worker needs 'wasm-unsafe-eval' and connect-src for its .wasm file.
+# Cloudflare Web Analytics loads its beacon from static.cloudflareinsights.com and posts to
+# cloudflareinsights.com/cdn-cgi/rum, or to the site's own /cdn-cgi/rum. See docs/HOSTING.md.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Frame-Options: DENY
+  Cross-Origin-Opener-Policy: same-origin
 
 /
   Cache-Control: no-cache

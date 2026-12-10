@@ -1,3 +1,4 @@
+import { CSPProvider } from '@base-ui/react/csp-provider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Selection } from '@/components/workspace/types';
@@ -260,96 +261,99 @@ const PdfWorkspace = ({
   );
 
   return (
-    <TooltipProvider delay={250}>
-      <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground" data-app-shell="" {...drop.handlers}>
-        <input
-          ref={input}
-          type="file"
-          accept=".pdf,application/pdf"
-          hidden
-          aria-label="Open local PDF"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
+    // Base UI's inline <style> tags would break the style-src policy in public/_headers.
+    <CSPProvider disableStyleElements>
+      <TooltipProvider delay={250}>
+        <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground" data-app-shell="" {...drop.handlers}>
+          <input
+            ref={input}
+            type="file"
+            accept=".pdf,application/pdf"
+            hidden
+            aria-label="Open local PDF"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
 
-            if (file) {
-              void loader.open(file);
-            }
+              if (file) {
+                void loader.open(file);
+              }
 
-            event.target.value = '';
-          }}
-        />
-        <WorkspaceHeader
-          busy={busy}
-          byteCount={bytes.length}
-          filename={filename}
-          path={path}
-          onClose={endSession}
-          onFollowLink={followLink}
-          onHome={() => {
-            if (document) {
-              navigate(null, 'properties', 'overview');
-            }
-          }}
-          onOpenFile={openFile}
-        />
-        {loader.error && (
-          <ErrorBanner
-            message={loader.error}
-            onDismiss={() => {
-              return loader.setError(null);
+              event.target.value = '';
             }}
           />
-        )}
-        <WorkspaceContent
-          about={about}
-          empty={
-            <HomePage
-              onFollowLink={followLink}
-              onOpenFile={openFile}
-              onSample={(file) => {
-                return void loader.sample(file);
+          <WorkspaceHeader
+            busy={busy}
+            byteCount={bytes.length}
+            filename={filename}
+            path={path}
+            onClose={endSession}
+            onFollowLink={followLink}
+            onHome={() => {
+              if (document) {
+                navigate(null, 'properties', 'overview');
+              }
+            }}
+            onOpenFile={openFile}
+          />
+          {loader.error && (
+            <ErrorBanner
+              message={loader.error}
+              onDismiss={() => {
+                return loader.setError(null);
               }}
             />
-          }
-          path={path}
-          showWorkspace={bytes.length > 0 || busy}
-          workspace={
-            <>
-              <WorkspaceToolbar
-                busy={busy}
-                canGoBack={exploration.canGoBack}
-                canGoForward={exploration.canGoForward}
-                search={search}
-                section={section}
-                trail={selection.trail}
-                onSelectStep={exploration.selectTrailStep}
-                onTravel={exploration.travel}
+          )}
+          <WorkspaceContent
+            about={about}
+            empty={
+              <HomePage
+                onFollowLink={followLink}
+                onOpenFile={openFile}
+                onSample={(file) => {
+                  return void loader.sample(file);
+                }}
               />
-              <SearchResultsPanel search={search} textSource={textSource} />
-              {busy && <OpeningProgress onCancel={endSession} />}
-              <WorkspaceLayout
-                bytes={byteView}
-                explorer={explorer}
-                inspector={inspector}
-                mobilePane={mobilePane}
-                narrow={narrow}
-                onMobilePane={setMobilePane}
-              />
-            </>
-          }
-          onFollowLink={followLink}
-        />
-        <WorkspaceFooter
-          busy={busy}
-          byteCount={bytes.length}
-          document={document}
-          objectCount={objects.length}
-          path={path}
-          onFollowLink={followLink}
-        />
-        {drop.dragging && <DropOverlay />}
-      </div>
-    </TooltipProvider>
+            }
+            path={path}
+            showWorkspace={bytes.length > 0 || busy}
+            workspace={
+              <>
+                <WorkspaceToolbar
+                  busy={busy}
+                  canGoBack={exploration.canGoBack}
+                  canGoForward={exploration.canGoForward}
+                  search={search}
+                  section={section}
+                  trail={selection.trail}
+                  onSelectStep={exploration.selectTrailStep}
+                  onTravel={exploration.travel}
+                />
+                <SearchResultsPanel search={search} textSource={textSource} />
+                {busy && <OpeningProgress onCancel={endSession} />}
+                <WorkspaceLayout
+                  bytes={byteView}
+                  explorer={explorer}
+                  inspector={inspector}
+                  mobilePane={mobilePane}
+                  narrow={narrow}
+                  onMobilePane={setMobilePane}
+                />
+              </>
+            }
+            onFollowLink={followLink}
+          />
+          <WorkspaceFooter
+            busy={busy}
+            byteCount={bytes.length}
+            document={document}
+            objectCount={objects.length}
+            path={path}
+            onFollowLink={followLink}
+          />
+          {drop.dragging && <DropOverlay />}
+        </div>
+      </TooltipProvider>
+    </CSPProvider>
   );
 };
 
