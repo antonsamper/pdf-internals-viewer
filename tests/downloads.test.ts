@@ -247,8 +247,9 @@ describe('attachment scan limits', () => {
     expect(scan.downloads.get('10 0')).toHaveLength(1);
   });
 
-  it('lists nothing for a file specification whose /EF entry is not a stream', async () => {
-    const scan = await scanFixture('dictionary');
+  // PDFium lists these names too, but has no file to extract for them.
+  it.each(['dictionary', 'hop'])('lists nothing for a file specification whose /EF entry is not a stream (%s)', async (variant) => {
+    const scan = await scanFixture(variant);
 
     expect(scan.listed).toEqual([]);
     expect(scan.gaps).toEqual([]);

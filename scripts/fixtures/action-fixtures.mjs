@@ -379,6 +379,9 @@ const ATTACHMENT_VARIANTS = {
     dictionary: () => {
         return ['/Names << /EmbeddedFiles << /Names [(empty.txt) 6 0 R] >> >>', ATTACHMENT_PAGE, [[6, fileSpec('empty.txt', 10)], [10, '<< /Length 0 >>']]];
     },
+    hop: ({ file }) => {
+        return ['/Names << /EmbeddedFiles << /Names [(hop.txt) 6 0 R] >> >>', ATTACHMENT_PAGE, [[6, fileSpec('hop.txt', 11)], [11, '10 0 R'], file(10, 'hop.txt')]];
+    },
     items: ({ file }) => {
         const filler = Array(250_000).fill(0).join(' ');
 
@@ -427,6 +430,7 @@ const ATTACHMENT_VARIANTS = {
  * - `chain`: a name tree `levels` deep in indirect /Kids objects.
  * - `limits`: a name tree whose /Kids node has /Limits that leave out its only key.
  * - `dictionary`: a file specification whose /EF /F is a dictionary, not a stream.
+ * - `hop`: a file specification whose /EF /F names an object that is only a reference to the stream.
  * - `annotation`, `af`, `action`: a file specification in a /FileAttachment annotation, the catalogue's /AF array or a /Launch action.
  * - `collection`: a portfolio, with /Collection and a name tree.
  */
