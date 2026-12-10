@@ -16,13 +16,15 @@ const documentItems = function* documentItems(document: PdfDocumentInfo): Genera
       return [object.id, object];
     })
   );
-  const { downloads, gaps } = attachmentScan(objectMap);
-  const resources = resourceCatalog(objectMap, downloads);
 
   yield { document: header, type: 'document' };
   for (const object of objects) {
     yield { object, type: 'object' };
   }
+
+  // Built after the objects are sent, so a slow scan runs under a later batch request's timeout, not the parse's.
+  const { downloads, gaps } = attachmentScan(objectMap);
+  const resources = resourceCatalog(objectMap, downloads);
 
   for (const entry of downloads) {
     yield { entry, type: 'download' };

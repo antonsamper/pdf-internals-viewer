@@ -379,6 +379,11 @@ const ATTACHMENT_VARIANTS = {
     dictionary: () => {
         return ['/Names << /EmbeddedFiles << /Names [(empty.txt) 6 0 R] >> >>', ATTACHMENT_PAGE, [[6, fileSpec('empty.txt', 10)], [10, '<< /Length 0 >>']]];
     },
+    items: ({ file }) => {
+        const filler = Array(250_000).fill(0).join(' ');
+
+        return [`/Names << /EmbeddedFiles << /Names [${filler} (cut.txt) ${fileSpec('cut.txt', 10)}] >> >>`, ATTACHMENT_PAGE, [file(10, 'cut.txt')]];
+    },
     limits: ({ file }) => {
         return [
             '/Names << /EmbeddedFiles << /Kids [5 0 R] >> >>',
@@ -416,6 +421,7 @@ const ATTACHMENT_VARIANTS = {
  * - `named`: an /EmbeddedFiles name tree with an indirect file specification.
  * - `values`: a catalogue whose 6,000-item /Filler array comes before a direct file specification in its name tree.
  * - `omitted`: a catalogue with 500,000 filler values, past the parser's value limit, before a direct file specification.
+ * - `items`: a name tree /Names array with 250,000 filler items, the parser's per-array limit, before a direct file specification.
  * - `many`: a catalogue whose name tree lists `files` direct file specifications.
  * - `depth`: a name tree `levels` deep in direct /Kids dictionaries, with a direct file specification at the bottom.
  * - `chain`: a name tree `levels` deep in indirect /Kids objects.
@@ -433,13 +439,13 @@ export const attachmentScanPdf = (variant, { typed = false, files = 1000, levels
 
     const file = (id, name) => { return [id, stream(`Sample attachment ${name}. Plain text only.`, typed ? '/Type /EmbeddedFile' : '').toString('latin1')]; };
 
-    const [catalog, page, rest] = build({ file, files, levels });
+    const [catalog, pageBody, rest] = build({ file, files, levels });
 
     return largeClassicPdf([
         [1, `<< /Type /Catalog /Pages 2 0 R ${catalog} >>`],
         [2, '<< /Type /Pages /Kids [4 0 R] /Count 1 >>'],
         [3, stream('BT /F1 14 Tf 72 700 Td (Attachment sample) Tj ET').toString('latin1')],
-        [4, page],
+        [4, pageBody],
         ...rest,
     ]);
 };

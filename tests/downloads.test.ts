@@ -233,6 +233,27 @@ describe('attachment scan limits', () => {
     expect(scan.gaps).toEqual(['1 0']);
   });
 
+  it('names the object when the parser cut one array past its item limit', async () => {
+    const scan = await scanFixture('items');
+
+    expect(scan.listed).toEqual([]);
+    expect(scan.gaps).toEqual(['1 0']);
+  });
+
+  it('names a file found by the second scan from its file specification, not as a bare stream', async () => {
+    const scan = await scanFixture('values', { typed: true });
+
+    expect(scan.listed).toEqual(['late.txt']);
+    expect(scan.downloads.get('10 0')).toHaveLength(1);
+  });
+
+  it('lists nothing for a file specification whose /EF entry is not a stream', async () => {
+    const scan = await scanFixture('dictionary');
+
+    expect(scan.listed).toEqual([]);
+    expect(scan.gaps).toEqual([]);
+  });
+
   it('names the object when the parser cut a value past its nesting limit', async () => {
     expect((await scanFixture('depth', { levels: 27 })).listed).toEqual(['deep.txt']);
     const scan = await scanFixture('depth', { levels: 28 });

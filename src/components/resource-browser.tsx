@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'react';
+
 import { Image as ImageIcon, Paperclip, Type, Shapes, Layers } from 'lucide-react';
 import { useMemo } from 'react';
 
@@ -13,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { property } from '@/lib/pdf/navigation';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
+import { cn } from '@/lib/utils';
 const detail = function detail(object: PdfObjectRecord, key: string) {
   const value = property(object.value, key);
 
@@ -22,14 +25,18 @@ const detail = function detail(object: PdfObjectRecord, key: string) {
 /** Objects named in the note before it counts the rest. */
 const GAP_OBJECTS_SHOWN = 5;
 
+const AttachmentNote = ({ className, ...props }: ComponentProps<'p'>) => {
+  return <p className={cn('mb-3 text-xs leading-relaxed text-muted-foreground', className)} {...props} />;
+};
+
 /** Says which objects the attachment scan couldn't read in full, so the attachment list may be short. */
-const AttachmentGapNote = ({ gaps, onNavigate }: { gaps: string[]; onNavigate: (id: string) => void }) => {
+export const AttachmentGapNote = ({ gaps, onNavigate }: { gaps: string[]; onNavigate: (id: string) => void }) => {
   const shown = gaps.slice(0, GAP_OBJECTS_SHOWN);
   const more = gaps.length - shown.length;
   const one = gaps.length === 1;
 
   return (
-    <p className="mb-3 text-xs leading-relaxed text-muted-foreground" role="note">
+    <AttachmentNote role="note">
       Attachments may be missing. {one ? 'Part of object' : 'Parts of objects'}{' '}
       {shown.map((id, index) => {
         return (
@@ -47,7 +54,7 @@ const AttachmentGapNote = ({ gaps, onNavigate }: { gaps: string[]; onNavigate: (
       })}
       {more > 0 && ` and ${more.toLocaleString('en-US')} more`} {one ? 'is' : 'are'} past the inspection limit, and files stored there
       directly aren't listed.
-    </p>
+    </AttachmentNote>
   );
 };
 
@@ -65,9 +72,7 @@ const AttachmentNotes = ({
     <>
       {(category === 'All' || category === 'Attachment') && gaps.length > 0 && <AttachmentGapNote gaps={gaps} onNavigate={onNavigate} />}
       {category === 'Attachment' && (
-        <p className="mb-3 text-xs text-muted-foreground">
-          Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.
-        </p>
+        <AttachmentNote>Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.</AttachmentNote>
       )}
     </>
   );

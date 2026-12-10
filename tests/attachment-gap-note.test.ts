@@ -1,0 +1,32 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import { AttachmentGapNote } from '@/components/resource-browser';
+
+const note = (gaps: string[]) => {
+  return renderToStaticMarkup(
+    createElement(AttachmentGapNote, {
+      gaps,
+      onNavigate: () => {
+        return undefined;
+      },
+    })
+  ).replace(/<[^>]+>/g, '');
+};
+
+describe('attachment gap note', () => {
+  it('names one object', () => {
+    expect(note(['1 0'])).toBe(
+      'Attachments may be missing. Part of object 1 0 obj is past the inspection limit, and files stored there directly aren&#x27;t listed.'
+    );
+  });
+
+  it('joins several objects and counts those past the first five', () => {
+    expect(note(['1 0', '2 0'])).toContain('Parts of objects 1 0 obj and 2 0 obj are past the inspection limit');
+    expect(note(['1 0', '2 0', '3 0'])).toContain('Parts of objects 1 0 obj, 2 0 obj and 3 0 obj are past');
+    expect(note(['1 0', '2 0', '3 0', '4 0', '5 0', '6 0', '7 0'])).toContain(
+      'Parts of objects 1 0 obj, 2 0 obj, 3 0 obj, 4 0 obj, 5 0 obj and 2 more are past'
+    );
+  });
+});

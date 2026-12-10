@@ -3,7 +3,10 @@ import type { PdfObjectRecord, PdfValue } from './types';
 import { NESTING_LIMIT_TEXT } from './limits';
 import { property } from './navigation';
 
-/** Values and depth the first attachment scan reads in one object. An object it cuts short is searched again, flat. */
+/**
+ * Values and depth the first attachment scan reads in one object. An object it cuts short is searched again, flat.
+ * Both stay below the parser's value and nesting limits, so every object the parser cut is searched again and can be named as a gap.
+ */
 const SCAN_VALUES = 5000;
 const SCAN_DEPTH = 32;
 
@@ -114,6 +117,17 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     }
   };
 
+  // /EF dictionaries the second scan has read. Many file specifications can share one, and a repeat can't add a row.
+  const rescanned = new Set<PdfValue>();
+  const rescanFileSpecification = (value: PdfValue) => {
+    const ef = resolve(property(value, 'EF'));
+
+    if (ef && !rescanned.has(ef)) {
+      rescanned.add(ef);
+      addFileSpecification(undefined, value);
+    }
+  };
+
   /**
    * Reads every value of an object the first scan cut short, with a stack instead of recursion, so no depth limit applies.
    * Returns whether the parser left part of the object out, where a file specification could still be hidden.
@@ -131,7 +145,8 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
           stack.push(next.items[i]);
         }
       } else if (next.type === 'dictionary' || next.type === 'stream') {
-        addFileSpecification(undefined, next);
+        rescanFileSpecification(next);
+
         for (let i = next.entries.length - 1; i >= 0; i--) {
           stack.push(next.entries[i].value);
         }

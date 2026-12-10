@@ -429,6 +429,9 @@ const ObjectDownloads = ({
   const scan = useMemo(() => {
     return downloadIndex ? { downloads: downloadIndex, gaps: attachmentGaps ?? [] } : attachmentScan(objects);
   }, [objects, downloadIndex, attachmentGaps]);
+  const gaps = useMemo(() => {
+    return new Set(scan.gaps);
+  }, [scan]);
   const assets = scan.downloads.get(object.id) ?? [];
 
   return (
@@ -439,7 +442,7 @@ const ObjectDownloads = ({
         </div>
       )}
       {assets.length > 0 && <EmbeddedDownloads key={object.id} object={object} assets={assets} extractStream={extractStream} />}
-      {scan.gaps.includes(object.id) && (
+      {gaps.has(object.id) && (
         <Note className="mx-5.5">
           Attachments may be missing. Part of this object is past the inspection limit, and files stored there directly aren't listed.
         </Note>
