@@ -604,8 +604,12 @@ const Limitations = function Limitations() {
         In a hybrid-reference file, the xref table and its <code>/XRefStm</code> cross-reference stream can give the same object number
         different objects. The inspector uses the object from the table, as PDFium does, unless no object can start at the table offset, and
         lists the conflict in Issues and Actions. The other object is not indexed, so a reader that uses it may show content or actions the
-        inspector does not list. PDFium ignores the <code>/XRefStm</code> stream of a file with no incremental updates and rebuilds the
-        cross-references when the table lacks an object it needs, so it can read a different object even when the two entries agree.
+        inspector does not list. PDFium also skips some <code>/XRefStm</code> entries: those of the oldest section, those in a
+        cross-reference stream, and those whose number the same section’s table marks free with a non-zero generation. When that leaves it
+        without the catalogue or any page, PDFium rebuilds the cross-references by scanning the file and reads the last copy of each object.
+        The inspector keeps the <code>/XRefStm</code> entries and lists each object PDFium reads differently in Issues and Actions, but does
+        not index those copies, so Keys search does not find them. A file whose cross-references give the catalogue no entry at all opens
+        without a catalogue, while PDFium may rebuild it and read one.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}

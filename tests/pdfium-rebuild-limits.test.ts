@@ -1,0 +1,63 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import type * as Limits from '../src/lib/pdf/limits';
+
+// @ts-expect-error Node ESM fixture generators have no declaration file.
+import { hybridLayoutPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { documentActions } from '../src/lib/pdf/document-actions';
+import { PdfInspector } from '../src/lib/pdf/inspector';
+
+// Small limits keep the fixtures small. The scan counts every "N G obj", including the /XRefStm stream object.
+vi.mock('../src/lib/pdf/limits', async (importOriginal) => {
+  return { ...(await importOriginal<typeof Limits>()), MAX_REBUILD_COMPARISONS: 1, MAX_REBUILD_HEADERS: 6 };
+});
+
+const CATALOGUE = '<< /Type /Catalog /Pages 2 0 R >>';
+const SCRIPTED = '<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.alert\\(1\\);) >> >>';
+const OBJECTS = [
+  ['catalogue', 1, CATALOGUE],
+  ['pages', 2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+  ['page', 3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+];
+const LAYOUT = { stream: { 1: 'catalogue' }, table: { 2: 'pages', 3: 'page' } };
+
+describe('the PDFium rebuild check limit', () => {
+  it('says the check is incomplete when padding headers come before the copy PDFium reads', async () => {
+    const padding = Array.from({ length: 5 }, (_, index) => {
+      return [`padding${index}`, 20 + index, 'null'];
+    });
+    const fixture = hybridLayoutPdf({ ...LAYOUT, objects: [...OBJECTS, ...padding, ['scripted', 1, SCRIPTED]] });
+    const document = await new PdfInspector().open(fixture.bytes);
+    const notes = documentActions(
+      document,
+      new Map(
+        document.objects.map((object) => {
+          return [object.id, object];
+        })
+      )
+    ).notes;
+
+    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'root' });
+    expect(document.warnings).toEqual([
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 6 object headers.',
+    ]);
+    expect(notes[0]).toContain('The check stopped early, so other objects may differ too.');
+  });
+
+  it('finds the later copy when the file stays within the limit', async () => {
+    const document = await new PdfInspector().open(hybridLayoutPdf({ ...LAYOUT, objects: [...OBJECTS, ['scripted', 1, SCRIPTED]] }).bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
+  });
+
+  it('lists copies past the comparison limit without comparing them, and says so', async () => {
+    const document = await new PdfInspector().open(
+      hybridLayoutPdf({ ...LAYOUT, objects: [...OBJECTS, ['catalogueCopy', 1, CATALOGUE], ['pagesCopy', 2, OBJECTS[1][2]]] }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toMatchObject({ count: 1, limited: true, reason: 'root' });
+    expect(document.warnings.at(-1)).toBe(
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 byte comparisons, so some copies listed may be identical.'
+    );
+  });
+});

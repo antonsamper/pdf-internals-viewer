@@ -1,4 +1,4 @@
-import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
+import type { PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
 import { property } from './navigation';
 import { recoveredCatalogFallback } from './recovered-catalog';
@@ -92,6 +92,7 @@ type NoteSource = 'xref' | 'catalogue' | 'scripts' | 'form' | 'pages' | 'annotat
  */
 type NoteCause =
   | 'conflict'
+  | 'rebuild'
   | 'fallback'
   | 'others'
   | 'unreadable'
@@ -1528,6 +1529,29 @@ const conflictNote = (conflicts: XRefConflicts) => {
   return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(conflicts, sources)}`;
 };
 
+const REBUILD_REASON: Record<PdfiumRebuild['reason'], string> = {
+  pages: 'any page',
+  root: 'the catalogue',
+};
+
+/** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
+const rebuildNote = (rebuild: PdfiumRebuild) => {
+  const cause = `Without the /XRefStm entries it skips, PDFium can't find ${REBUILD_REASON[rebuild.reason]}, so it rebuilds the cross-references by scanning the file`;
+  const read = [
+    ...(rebuild.count
+      ? [`a different object for ${rebuild.count === 1 ? 'object number' : 'object numbers'} ${numberList(rebuild.ids, rebuild.count)}`]
+      : []),
+    ...(rebuild.root ? [`object ${rebuild.root.split(' ')[0]} as the catalogue`] : []),
+  ];
+  const found = read.length ? ` and reads ${NUMBER_LIST.format(read)}` : '';
+  const limited = rebuild.limited ? ' The check stopped early, so other objects may differ too.' : '';
+
+  return (
+    `${cause}${found}. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
+    "The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+  );
+};
+
 /** Catalogues other than the one read. A file can hold decoys that no trailer names. */
 const otherCatalogues = (document: PdfDocumentInfo, objects: Objects) => {
   if (!document.catalogId) {
@@ -1633,6 +1657,10 @@ export const documentActions = function documentActions(document: PdfDocumentInf
 
   if (document.xrefConflicts) {
     addPartialNote(walk, 'xref:conflict', conflictNote(document.xrefConflicts));
+  }
+
+  if (document.pdfiumRebuild) {
+    addPartialNote(walk, 'xref:rebuild', rebuildNote(document.pdfiumRebuild));
   }
 
   const fallback = recoveredCatalogFallback(document.recoveredCatalog, document.catalogId, 'Actions');

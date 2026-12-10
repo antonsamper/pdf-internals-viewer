@@ -1,10 +1,11 @@
-import type { XRefConflict, XRefEntry } from 'pdf-internals-viewer/inspection';
+import type { RebuildEntry, XRefConflict, XRefEntry } from 'pdf-internals-viewer/inspection';
 
 import type { XRefConflicts } from './types';
 
 import { MAX_XREF_CONFLICT_WARNINGS } from './limits.ts';
 
-const entryText = (entry: XRefEntry) => {
+/** Where an entry points, such as "offset 120" or "index 0 of object stream 4". */
+export const entryText = (entry: XRefEntry | RebuildEntry) => {
   if (entry.type === 'compressed') {
     return `index ${entry.indexInStream} of object stream ${entry.streamObjNum}`;
   }
