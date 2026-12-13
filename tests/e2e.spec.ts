@@ -908,6 +908,12 @@ test('shows operators and keys named after inherited object properties as unknow
     errors.push(error.message);
   });
 
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      errors.push(message.text());
+    }
+  });
+
   await openInheritedNames(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   const properties = page.getByRole('tabpanel', { exact: true, name: 'Properties' });
@@ -929,6 +935,8 @@ test('shows operators and keys named after inherited object properties as unknow
   }
 
   await expect(decoded).toContainText('Select font /__proto__ at size 24.');
+  // Panel boundaries catch render errors and log them to the console, so a crash would show there, not as a page error.
+  await expect(page.locator('[data-panel-failure]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -991,6 +999,8 @@ test('keeps the rest of the workspace working when one panel fails', async ({ pa
   await expect(failure).toBeVisible();
   await failure.getByRole('button', { exact: true, name: 'Show properties' }).click();
   await expect(page.getByRole('tab', { exact: true, name: 'Properties' })).toHaveAttribute('aria-selected', 'true');
+  // Inactive tab panels unmount, so leaving the tab clears its failure.
+  await expect(page.locator('[data-panel-failure]')).toHaveCount(0);
   await expect(page.getByRole('tabpanel', { exact: true, name: 'Properties' })).toContainText('/Length');
   await page.getByRole('tab', { exact: true, name: 'Raw stream' }).click();
   await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).toContainText('Hello, PDF internals.');
