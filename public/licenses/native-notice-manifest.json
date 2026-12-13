@@ -1,9 +1,9 @@
 {
-  "recordedAt": "2026-11-27",
+  "recordedAt": "2026-12-13",
   "status": "verified-source-superset",
   "scope": "Conservative exact-source and toolchain notice superset, not a supplier-issued binary SBOM",
-  "wasmSha256": "98a6d887fe314928b66c21f969380180645bb4b74ce3e697fc03fca7a15a7986",
-  "runtimeCommit": "7f399f838df31a96393fdac0f8faa0ef30468f68",
+  "wasmSha256": "dde08fd23e7852d8b83748feffb10c806106eb2f4be883733789a996f12dd01c",
+  "runtimeCommit": "d70edea379fbd6e40cd4748d0ee7029e72bbe00e",
   "emscriptenCommit": "437140d149d9c977ffc8b09dbaf9b0f5a02db190",
   "components": [
     "abseil",
@@ -37,7 +37,7 @@
       "component": "pdfium",
       "sha256": "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9",
       "source": {
-        "url": "https://github.com/embedpdf/runtime/blob/7f399f838df31a96393fdac0f8faa0ef30468f68/LICENSE",
+        "url": "https://github.com/embedpdf/runtime/blob/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/LICENSE",
         "sha256": "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9",
         "extraction": "Complete supplied text"
       }
@@ -47,7 +47,7 @@
       "component": "pdfium",
       "sha256": "1d03c44d3af36ccffe2586e0bb0f8471223b71ce2e38069725d1da7859fc5b5d",
       "source": {
-        "url": "https://github.com/embedpdf/runtime/blob/7f399f838df31a96393fdac0f8faa0ef30468f68/NOTICE",
+        "url": "https://github.com/embedpdf/runtime/blob/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/NOTICE",
         "sha256": "1d03c44d3af36ccffe2586e0bb0f8471223b71ce2e38069725d1da7859fc5b5d",
         "extraction": "Complete supplied text"
       }
@@ -57,7 +57,7 @@
       "component": "pdfium",
       "sha256": "6c08af23e1951b7058957cafd600a21d9d50a020c600c3276df69ba0b89631cf",
       "source": {
-        "url": "https://github.com/embedpdf/embed-pdf-viewer/blob/9af4d9ee755d6e5c20a8055654e895a81b95fb83/NOTICE",
+        "url": "https://github.com/embedpdf/embed-pdf-viewer/blob/909b4f2b6c5d501b41d9a93fc6799e936ce03aa9/NOTICE",
         "sha256": "6c08af23e1951b7058957cafd600a21d9d50a020c600c3276df69ba0b89631cf",
         "extraction": "Complete supplied text"
       }
@@ -145,7 +145,7 @@
       "component": "zlib",
       "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
       "source": {
-        "url": "https://chromium.googlesource.com/chromium/src/third_party/zlib.git/+/9f9f52c60a14e8e772fb561029ae0a121fef7609/LICENSE?format=TEXT",
+        "url": "https://chromium.googlesource.com/chromium/src/third_party/zlib.git/+/02826dbec8efeccfcd8960142c75fd704f0ddd03/LICENSE?format=TEXT",
         "encoding": "base64",
         "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
         "extraction": "Complete supplied text",
@@ -195,11 +195,11 @@
     {
       "file": "public/licenses/native/zlib-zlib.h.txt",
       "component": "zlib",
-      "sha256": "33fd641c9f3b0e0be64bc78fea9e94807674cdd70c48477599226cb8956565fe",
+      "sha256": "2935ca50d86084237a0a7910914c0b1609b2d102dd3dd21ef006b6c3d0326fb2",
       "source": {
-        "url": "https://chromium.googlesource.com/chromium/src/third_party/zlib.git/+/9f9f52c60a14e8e772fb561029ae0a121fef7609/zlib.h?format=TEXT",
+        "url": "https://chromium.googlesource.com/chromium/src/third_party/zlib.git/+/02826dbec8efeccfcd8960142c75fd704f0ddd03/zlib.h?format=TEXT",
         "encoding": "base64",
-        "sha256": "0ff41598d145693759a8322bb90bc4f2c57dcdcb3635fdf5b2195bf13df15b54",
+        "sha256": "38a3793ea85d720e0d8451f8e321c345bee60f26d990dd4ad422ffb1fb3dc973",
         "extraction": "Original C comment blocks matching copyright/license/permission/warranty/public-domain/copied-from; exact unchanged comment bytes, joined with blank lines",
         "licenseChoice": "Zlib",
         "coverageEvidence": "DEPS zlib_revision; archive inflate/deflate objects; preserveheadercopyright"
@@ -327,7 +327,7 @@
       "component": "agg",
       "sha256": "c5663042e0adaa89a68897599f93350e606bd51cfdf5be15d8825d15aeb964eb",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/agg23/agg_array.h",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/agg23/agg_array.h",
         "encoding": "raw",
         "sha256": "05f7077b756f2c4f515245566bf84c1215552e633848fe3c4de3535a9c1d07f2",
         "extraction": "Original leading // copyright/license comment header before first #ifndef, unchanged bytes",
@@ -340,7 +340,7 @@
       "component": "bigint",
       "sha256": "32759d1397d8f7b9e15ece146e4038b22b90e93b4935b5a840bcef4d2ba5ea55",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/bigint/LICENSE",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/bigint/LICENSE",
         "encoding": "raw",
         "sha256": "32759d1397d8f7b9e15ece146e4038b22b90e93b4935b5a840bcef4d2ba5ea55",
         "extraction": "Complete supplied text",
@@ -366,7 +366,7 @@
       "component": "lcms",
       "sha256": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/lcms/src/LICENSE",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/lcms/src/LICENSE",
         "encoding": "raw",
         "sha256": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31",
         "extraction": "Complete supplied text",
@@ -392,7 +392,7 @@
       "component": "openjpeg",
       "sha256": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/libopenjpeg/src/LICENSE",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/libopenjpeg/src/LICENSE",
         "encoding": "raw",
         "sha256": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
         "extraction": "Complete supplied text",
@@ -405,7 +405,7 @@
       "component": "libtiff",
       "sha256": "91a66ab36f6b9dd3db1b0984f5e17c4c8fc079d79ec7ac13e38e4f25997b440a",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/libtiff/src/t4.h",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/libtiff/src/t4.h",
         "encoding": "raw",
         "sha256": "68fea8b3e6ac6f9c02395de1ac7759686d82c773024caa9c112784dfa967cae5",
         "extraction": "Original C comment blocks matching copyright/license/permission/warranty/public-domain/copied-from; exact unchanged comment bytes, joined with blank lines",
@@ -418,7 +418,7 @@
       "component": "fp16",
       "sha256": "c91377adafa2f498211a4fe017788e20c38892124673860f068f2919c289193d",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/fp16/LICENSE",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/fp16/LICENSE",
         "encoding": "raw",
         "sha256": "c91377adafa2f498211a4fe017788e20c38892124673860f068f2919c289193d",
         "extraction": "Complete supplied text",
@@ -431,7 +431,7 @@
       "component": "agg",
       "sha256": "0e16f9c2285583269242e94c6f502de0c9910dfcbbc7b386e236cdf29ecd4333",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/agg23/copying",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/agg23/copying",
         "encoding": "raw",
         "sha256": "0e16f9c2285583269242e94c6f502de0c9910dfcbbc7b386e236cdf29ecd4333",
         "extraction": "Complete supplied text",
@@ -444,7 +444,7 @@
       "component": "openjpeg",
       "sha256": "c5ab0890a737c2dfa7ba675036554f6d17741d98629b0c2a145354d00617e6b2",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/libopenjpeg/src/openjpeg.c",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/libopenjpeg/src/openjpeg.c",
         "encoding": "raw",
         "sha256": "688b555f028531033d7cdc500dffe981cd0c826fc07833b1980a64bbde175250",
         "extraction": "Original C comment blocks matching copyright/license/permission/warranty/public-domain/copied-from; exact unchanged comment bytes, joined with blank lines",
@@ -470,7 +470,7 @@
       "component": "lcms",
       "sha256": "f212299301e36d2373a1d7e835432ca34dca80cc9cfce3fed08aeb6c8c8738d9",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/lcms/src/include/lcms2.h",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/lcms/src/include/lcms2.h",
         "encoding": "raw",
         "sha256": "fca5c8c6c65f51b64478bbcf52aff5c9757b6f8c3fa2a872751e8833a8978434",
         "extraction": "Original leading // copyright/license comment header before first #ifndef, unchanged bytes",
@@ -483,7 +483,7 @@
       "component": "libtiff",
       "sha256": "0e27c2382d7b8147972bbb746e04059a1152c8d0fda9d03ef1399d1a433c4ade",
       "source": {
-        "url": "https://raw.githubusercontent.com/embedpdf/runtime/7f399f838df31a96393fdac0f8faa0ef30468f68/third_party/libtiff/src/LICENSE.md",
+        "url": "https://raw.githubusercontent.com/embedpdf/runtime/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/third_party/libtiff/src/LICENSE.md",
         "encoding": "raw",
         "sha256": "0e27c2382d7b8147972bbb746e04059a1152c8d0fda9d03ef1399d1a433c4ade",
         "extraction": "Complete supplied text",
@@ -805,11 +805,11 @@
     {
       "file": "public/licenses/pdfium-archive-coverage.json",
       "component": "pdfium",
-      "sha256": "1c82cc3c371f6bc4e2ae5f7a598bb5a32c4b183c673cedd451efdaa7ce70646f",
+      "sha256": "76582c93c1c49af1e411d46a2857a13b2bb31768a59b3631c7e47aece07943f3",
       "source": {
         "description": "All 597 distinct external archive object names mapped to exact DEPS-pinned source trees; not proof of final linkage or header-only coverage"
       }
     }
   ],
-  "bundleSha256": "0fe37ba1afc5fe3291dc6aa560a28d1abb7e497b3dcf8a062b9a83f63f51e21a"
+  "bundleSha256": "14ea4e82b632609541c417f572e29b98d194efadc1fbb781c178f469df7fd6fd"
 }

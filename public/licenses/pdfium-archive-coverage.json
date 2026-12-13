@@ -586,7 +586,7 @@
       {
         "component": "zlib",
         "path": "adler32.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       },
       {
         "component": "freetype",
@@ -840,7 +840,7 @@
       {
         "component": "zlib",
         "path": "compress.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "conditions.o": [
@@ -938,7 +938,7 @@
       {
         "component": "zlib",
         "path": "cpu_features.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "crc.o": [
@@ -952,7 +952,7 @@
       {
         "component": "zlib",
         "path": "crc32.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       },
       {
         "component": "freetype",
@@ -1055,7 +1055,7 @@
       {
         "component": "zlib",
         "path": "deflate.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "demangle.o": [
@@ -1388,28 +1388,28 @@
       {
         "component": "zlib",
         "path": "gzclose.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "gzlib.o": [
       {
         "component": "zlib",
         "path": "gzlib.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "gzread.o": [
       {
         "component": "zlib",
         "path": "gzread.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "gzwrite.o": [
       {
         "component": "zlib",
         "path": "gzwrite.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "hashtablez_sampler.o": [
@@ -1923,14 +1923,14 @@
       {
         "component": "zlib",
         "path": "infback.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "inffast.o": [
       {
         "component": "zlib",
         "path": "inffast.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       },
       {
         "component": "freetype",
@@ -1942,12 +1942,12 @@
       {
         "component": "zlib",
         "path": "contrib/optimizations/inflate.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       },
       {
         "component": "zlib",
         "path": "inflate.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       },
       {
         "component": "freetype",
@@ -1959,7 +1959,7 @@
       {
         "component": "zlib",
         "path": "inftrees.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       },
       {
         "component": "freetype",
@@ -3412,7 +3412,7 @@
       {
         "component": "zlib",
         "path": "trees.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "truetype.o": [
@@ -3895,7 +3895,7 @@
       {
         "component": "zlib",
         "path": "uncompr.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       }
     ],
     "unifiedcache.o": [
@@ -4334,7 +4334,7 @@
       {
         "component": "zlib",
         "path": "zutil.c",
-        "revision": "9f9f52c60a14e8e772fb561029ae0a121fef7609"
+        "revision": "02826dbec8efeccfcd8960142c75fd704f0ddd03"
       },
       {
         "component": "freetype",
