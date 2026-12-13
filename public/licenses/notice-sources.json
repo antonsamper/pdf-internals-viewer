@@ -58,21 +58,21 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "@embedpdf/engine@3.4.0",
+      "key": "@embedpdf/engine@3.6.0",
       "name": "@embedpdf/engine",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0"
     },
     {
-      "key": "@embedpdf/core-fonts@3.4.0",
+      "key": "@embedpdf/core-fonts@3.6.0",
       "name": "@embedpdf/core-fonts",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0"
     },
     {
-      "key": "@embedpdf/engine-core@3.4.0",
+      "key": "@embedpdf/engine-core@3.6.0",
       "name": "@embedpdf/engine-core",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0"
     },
     {
@@ -88,9 +88,9 @@
       "declaredLicense": "Apache-2.0"
     },
     {
-      "key": "@embedpdf/engine-runtime@3.4.0",
+      "key": "@embedpdf/engine-runtime@3.6.0",
       "name": "@embedpdf/engine-runtime",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0"
     },
     {
@@ -100,15 +100,15 @@
       "declaredLicense": "Apache-2.0"
     },
     {
-      "key": "@embedpdf/engine-runtime-wasm32@3.4.0",
+      "key": "@embedpdf/engine-runtime-wasm32@3.6.0",
       "name": "@embedpdf/engine-runtime-wasm32",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0"
     },
     {
-      "key": "@embedpdf/engine-services@3.4.0",
+      "key": "@embedpdf/engine-services@3.6.0",
       "name": "@embedpdf/engine-services",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0"
     },
     {
@@ -280,14 +280,14 @@
     },
     {
       "package": "@embedpdf/core-fonts",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/core-fonts/LICENSE",
       "sha256": "1267d31e07547ce02f96b823350c0427c09af4224a920a5f428f7a478b6608c4"
     },
     {
       "package": "@embedpdf/core-fonts",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/core-fonts/THIRD_PARTY_NOTICES",
       "sha256": "bf3009e0652bf67f05e4082167f0a5ec27e506c717d982722eac877a9a925def"
@@ -308,49 +308,49 @@
     },
     {
       "package": "@embedpdf/engine-core",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/engine-core/LICENSE",
       "sha256": "1267d31e07547ce02f96b823350c0427c09af4224a920a5f428f7a478b6608c4"
     },
     {
       "package": "@embedpdf/engine-runtime-wasm32",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/engine-runtime-wasm32/LICENSE",
       "sha256": "1267d31e07547ce02f96b823350c0427c09af4224a920a5f428f7a478b6608c4"
     },
     {
       "package": "@embedpdf/engine-runtime-wasm32",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/engine-runtime-wasm32/NOTICE.md",
       "sha256": "26c72b14c7fcc052666e7a36e7f89ae3e001d0676aee9f8c8f2cf0224ccd9a00"
     },
     {
       "package": "@embedpdf/engine-runtime",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/engine-runtime/LICENSE",
       "sha256": "1267d31e07547ce02f96b823350c0427c09af4224a920a5f428f7a478b6608c4"
     },
     {
       "package": "@embedpdf/engine-runtime",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/engine-runtime/NOTICE.md",
       "sha256": "362ccd6e5f57831d107843a208286e0096e6498561282e3114ce2b8e798e1acc"
     },
     {
       "package": "@embedpdf/engine-services",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/engine-services/LICENSE",
       "sha256": "1267d31e07547ce02f96b823350c0427c09af4224a920a5f428f7a478b6608c4"
     },
     {
       "package": "@embedpdf/engine",
-      "version": "3.4.0",
+      "version": "3.6.0",
       "declaredLicense": "Apache-2.0",
       "source": "@embedpdf/engine/LICENSE",
       "sha256": "1267d31e07547ce02f96b823350c0427c09af4224a920a5f428f7a478b6608c4"
@@ -591,17 +591,17 @@
     "notices": [
       {
         "file": "public/licenses/embedpdf-runtime-pdfium-license.txt",
-        "source": "https://github.com/embedpdf/runtime/blob/7f399f838df31a96393fdac0f8faa0ef30468f68/LICENSE",
+        "source": "https://github.com/embedpdf/runtime/blob/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/LICENSE",
         "sha256": "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"
       },
       {
         "file": "public/licenses/embedpdf-runtime-NOTICE.txt",
-        "source": "https://github.com/embedpdf/runtime/blob/7f399f838df31a96393fdac0f8faa0ef30468f68/NOTICE",
+        "source": "https://github.com/embedpdf/runtime/blob/d70edea379fbd6e40cd4748d0ee7029e72bbe00e/NOTICE",
         "sha256": "1d03c44d3af36ccffe2586e0bb0f8471223b71ce2e38069725d1da7859fc5b5d"
       },
       {
         "file": "public/licenses/embedpdf-NOTICE.txt",
-        "source": "https://github.com/embedpdf/embed-pdf-viewer/blob/9af4d9ee755d6e5c20a8055654e895a81b95fb83/NOTICE",
+        "source": "https://github.com/embedpdf/embed-pdf-viewer/blob/909b4f2b6c5d501b41d9a93fc6799e936ce03aa9/NOTICE",
         "sha256": "6c08af23e1951b7058957cafd600a21d9d50a020c600c3276df69ba0b89631cf"
       }
     ],
