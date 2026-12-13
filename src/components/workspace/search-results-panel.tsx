@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, ChevronUp, Eye, FileCode2, Search } from 'lu
 
 import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 
+import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { SearchResultsPopover } from '@/components/search-results-popover';
 import { Button } from '@/components/ui/button';
 import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES } from '@/lib/pdf/limits';
@@ -497,8 +498,14 @@ export const SearchResultsPanel = ({ search, textSource }: { search: Search; tex
         data-hold-height={searching || showPrevious || undefined}
         onKeyDown={stepWithArrows(search)}
       >
-        <ResultsHeader search={search} />
-        <ResultsBody search={search} textSource={textSource} />
+        <PanelBoundary
+          label="search results"
+          resetKey={`${search.resultsScope} ${search.resultsQuery}`}
+          moveOn={{ label: 'Clear search', onClick: search.clear }}
+        >
+          <ResultsHeader search={search} />
+          <ResultsBody search={search} textSource={textSource} />
+        </PanelBoundary>
       </section>
     </SearchResultsPopover>
   );

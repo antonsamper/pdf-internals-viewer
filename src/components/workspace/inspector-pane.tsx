@@ -14,6 +14,7 @@ import { ActionsPanel } from '@/components/actions-panel';
 import { LoadingMessage } from '@/components/inspector/loading-message';
 import { Notice } from '@/components/inspector/notes';
 import { PaneHeading } from '@/components/inspector/pane';
+import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { IssuesPanel } from '@/components/issues-panel';
 import { ObjectComparison } from '@/components/object-comparison';
 import { ResourceBrowser } from '@/components/resource-browser';
@@ -71,6 +72,7 @@ export interface InspectorPaneProps {
   onActionLimitChange: (limit: number) => void;
   onIssueLimitChange: (limit: number) => void;
   onNavigate: (id: string) => void;
+  onOverview: () => void;
   onPageChange: (page: number) => void;
   onPin: (id: string | null) => void;
   onPreviewChange: (preview: boolean) => void;
@@ -159,20 +161,18 @@ const PaneActions = (props: InspectorPaneProps) => {
 
 const SelectedObjectView = ({ inspectorContent, objectMap, pinnedId, selected, onNavigate, onPin }: InspectorPaneProps) => {
   const pinned = pinnedId ? objectMap.get(pinnedId) : undefined;
+  const unpin = () => {
+    return onPin(null);
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden [&>section]:flex-1">
       {pinned ? (
         <ResizablePanelGroup orientation="vertical">
           <ResizablePanel defaultSize="40%" minSize="20%">
-            <ObjectComparison
-              pinned={pinned}
-              current={selected!}
-              onUnpin={() => {
-                return onPin(null);
-              }}
-              onNavigate={onNavigate}
-            />
+            <PanelBoundary label="the comparison" resetKey={`${pinned.id} ${selected!.id}`} moveOn={{ label: 'Unpin', onClick: unpin }}>
+              <ObjectComparison pinned={pinned} current={selected!} onUnpin={unpin} onNavigate={onNavigate} />
+            </PanelBoundary>
           </ResizablePanel>
           <ResizableHandle
             withHandle
@@ -309,6 +309,10 @@ const InspectorBody = (props: InspectorPaneProps) => {
   return overview;
 };
 
+const overviewShown = ({ busy, preview, section, selected }: InspectorPaneProps) => {
+  return !busy && !preview && !selected && section === 'overview';
+};
+
 export const InspectorPane = (props: InspectorPaneProps) => {
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy}>
@@ -324,7 +328,13 @@ export const InspectorPane = (props: InspectorPaneProps) => {
           </button>
         </Notice>
       )}
-      <InspectorBody {...props} />
+      <PanelBoundary
+        label="this view"
+        resetKey={[props.filename, props.busy, props.preview, props.selected?.id, props.section].join(' ')}
+        moveOn={overviewShown(props) ? undefined : { label: 'Show overview', onClick: props.onOverview }}
+      >
+        <InspectorBody {...props} />
+      </PanelBoundary>
     </main>
   );
 };

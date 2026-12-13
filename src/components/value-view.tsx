@@ -10,6 +10,7 @@ import { Note } from '@/components/inspector/notes';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { keyExplanation } from '@/lib/pdf/name-labels';
 import { itemCount, moreItems } from '@/lib/pdf/value-tree';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useListFocus } from '@/lib/use-list-focus';
@@ -70,6 +71,8 @@ const ReferenceValue = ({ value, ...context }: ValueContext & { value: Extract<P
 
 /** A dictionary key, with an explanation for the common ones. */
 const EntryKey = ({ name }: { name: string }) => {
+  const explanation = keyExplanation(name);
+
   return (
     <div
       className={cn(
@@ -78,12 +81,12 @@ const EntryKey = ({ name }: { name: string }) => {
       )}
     >
       <span>/{name}</span>
-      {explanations[name] && (
+      {explanation && (
         <Tooltip>
           <TooltipTrigger aria-label={`Explain /${name}`} className="inline-flex bg-transparent p-0 text-muted-foreground opacity-70">
             <Info size={12} />
           </TooltipTrigger>
-          <TooltipContent>{explanations[name]}</TooltipContent>
+          <TooltipContent>{explanation}</TooltipContent>
         </Tooltip>
       )}
     </div>
@@ -173,7 +176,7 @@ const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfVa
   const { store, update } = useListExpansion(context.expansion);
   // Object ids and decoded names can hold spaces, so the parts are joined with a character neither can.
   const key = [...context.ancestors, ...context.path].join('\u0000');
-  const shown = store.arrays[key] ?? { head: ARRAY_ITEMS_SHOWN, tail: 0 };
+  const shown = store.arrays.get(key) ?? { head: ARRAY_ITEMS_SHOWN, tail: 0 };
   const { length } = value.items;
   const hidden = Math.max(0, length - shown.head - shown.tail);
   const step = Math.min(ARRAY_ITEMS_SHOWN, hidden);
@@ -190,7 +193,7 @@ const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfVa
     }
 
     update((target) => {
-      target.arrays[key] = next;
+      target.arrays.set(key, next);
     });
   };
 
@@ -327,19 +330,4 @@ const PROVENANCE_LABELS: Record<PdfObjectRecord['provenance']['type'], string> =
   decoded: 'Decoded object-stream member',
   file: 'Original-file object',
   unknown: 'Source location unknown',
-};
-const explanations: Record<string, string> = {
-  Contents: 'Drawing instructions used to construct this page. May point to one stream or an array of streams.',
-  Filter: 'The decoding filters applied to this stream, in the order needed to decode it.',
-  Font: 'Named font resources used by content streams.',
-  Kids: 'Child nodes in the page tree. References may lead to pages or intermediate nodes.',
-  Length: 'The stored length of the stream data, in bytes. May be an indirect reference.',
-  MediaBox: 'The page boundary rectangle, measured in PDF user-space units.',
-  Pages: 'The root of the page tree.',
-  Parent: 'The parent node in the page tree. Page attributes may be inherited from ancestors.',
-  Prev: 'The original byte offset of the preceding cross-reference section.',
-  Resources: 'Fonts, images, and other named resources available to this page or form.',
-  Root: 'The document catalogue: the starting point for exploring the logical document.',
-  Type: 'The kind of object this dictionary describes.',
-  XObject: 'Named external objects, such as images and reusable form content.',
 };

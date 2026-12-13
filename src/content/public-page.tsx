@@ -623,6 +623,10 @@ const Limitations = function Limitations() {
         can contain additional resources.
       </p>
       <p>
+        If a view fails on part of a file, it shows the error in its place with a Try again button, and usually a way to another view. The
+        rest of the workspace keeps working. The error is logged only to your browser’s console.
+      </p>
+      <p>
         The attachment list reads every file specification with an <code>/EF</code> entry in the indexed objects: in the{' '}
         <code>/EmbeddedFiles</code> name tree, <code>/FileAttachment</code> annotations, <code>/AF</code> arrays, actions and portfolios. It
         finds an embedded file stream through <code>/EF</code> even when the stream has no <code>/Type /EmbeddedFile</code>. Values nested

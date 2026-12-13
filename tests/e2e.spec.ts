@@ -13,7 +13,15 @@ import {
   recoveredCatalogPdf,
 } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
-import { classicPdf, encryptedPdf, embeddedFilesPdf, imageExportPdf, pageTextSearchPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import {
+  classicPdf,
+  encryptedPdf,
+  embeddedFilesPdf,
+  imageExportPdf,
+  inheritedNamesPdf,
+  INHERITED_NAMES,
+  pageTextSearchPdf,
+} from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
   await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
@@ -882,6 +890,123 @@ test('follows page references, reads stream representations, and navigates histo
     fullPage: true,
     path: screenshotPath('desktop.png'),
   });
+});
+
+const openInheritedNames = async (page: Page) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(inheritedNamesPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'inherited-names.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('6 objects indexed');
+};
+
+test('shows operators and keys named after inherited object properties as unknown names', async ({ page }) => {
+  const errors: string[] = [];
+
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+  });
+
+  await openInheritedNames(page);
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const properties = page.getByRole('tabpanel', { exact: true, name: 'Properties' });
+
+  for (const name of INHERITED_NAMES) {
+    await expect(properties.getByText(`/${name}`, { exact: true }).first()).toBeVisible();
+    await expect(properties.getByRole('button', { name: `Explain /${name}` })).toHaveCount(0);
+  }
+
+  await expect(properties.getByRole('button', { exact: true, name: 'Explain /Type' }).first()).toBeVisible();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+  for (const name of INHERITED_NAMES) {
+    const row = decoded.locator('li').filter({ has: page.getByText(name, { exact: true }) });
+
+    await expect(row).toContainText('Unknown or unsupported operator; inspect the decoded bytes.');
+  }
+
+  await expect(decoded).toContainText('Select font /__proto__ at size 24.');
+  expect(errors).toEqual([]);
+});
+
+test('keeps the rest of the workspace working when one panel fails', async ({ page }) => {
+  const errors: string[] = [];
+  const logged: string[] = [];
+
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+  });
+
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      logged.push(message.text());
+    }
+  });
+  // Corrupt the worker's decoded text for 4 0 obj, so the Decoded tab throws while rendering. The app has no test hook for this.
+
+  await page.addInitScript(() => {
+    const listen = Worker.prototype.addEventListener;
+
+    Worker.prototype.addEventListener = function (this: Worker, type: string, listener: unknown, options?: unknown) {
+      if (type !== 'message' || typeof listener !== 'function') {
+        return listen.call(this, type, listener as EventListener, options as AddEventListenerOptions);
+      }
+
+      return listen.call(
+        this,
+        type,
+        function (this: Worker, event: Event) {
+          const { data } = event as MessageEvent;
+
+          if (data?.type === 'stream' && data.result?.mode === 'decoded' && data.result.objectId === '4 0') {
+            return listener.call(this, new MessageEvent('message', { data: { ...data, result: { ...data.result, text: null } } }));
+          }
+
+          return listener.call(this, event);
+        },
+        options as AddEventListenerOptions
+      );
+    } as typeof Worker.prototype.addEventListener;
+  });
+
+  await page.reload();
+  await openMinimal(page);
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const failure = page.getByRole('alert', { exact: true, name: "Couldn't show the Decoded tab" });
+
+  await expect(failure).toBeVisible();
+  await expect(failure).toContainText('The rest of the workspace still works');
+  await failure.getByText('Technical details', { exact: true }).click();
+  await expect(failure.locator('pre')).not.toBeEmpty();
+  // The tab list, the explorer, the original bytes and the search form stay mounted.
+  await expect(page.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
+  await expect(page.locator('[data-hex-byte][data-selected]').first()).toBeVisible();
+  await expect(page.getByRole('textbox', { exact: true, name: 'Search document' })).toBeEditable();
+  await failure.getByRole('button', { exact: true, name: 'Try again' }).click();
+  await expect(failure).toBeVisible();
+  await failure.getByRole('button', { exact: true, name: 'Show properties' }).click();
+  await expect(page.getByRole('tab', { exact: true, name: 'Properties' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { exact: true, name: 'Properties' })).toContainText('/Length');
+  await page.getByRole('tab', { exact: true, name: 'Raw stream' }).click();
+  await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).toContainText('Hello, PDF internals.');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^All objects/ })
+    .click();
+  await page
+    .getByRole('button', { name: /^\W*5\s+0\b/ })
+    .first()
+    .click();
+  await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
+  await expect(page.getByRole('alert', { name: /^Couldn't show/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+  // React logs the caught error to the console.
+  expect(logged.length).toBeGreaterThan(0);
 });
 
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {

@@ -7,15 +7,15 @@ import type { ScrollPosition } from './scroll-restoration';
  * Mutable visit-local storage, like ScrollPosition.
  */
 export type ListExpansion = {
-  /** Shown items of each long array, by object and path: the first `head` and the last `tail`. */
-  arrays: Record<string, { head: number; tail: number }>;
+  /** Shown items of each long array, by object and path: the first `head` and the last `tail`. Paths hold document keys, hence a Map. */
+  arrays: Map<string, { head: number; tail: number }>;
   warnings?: number;
   /** An expanded warning list scrolls on its own, above the tabs. */
   warningsScroll: ScrollPosition;
 };
 
 export const newListExpansion = (): ListExpansion => {
-  return { arrays: {}, warningsScroll: {} };
+  return { arrays: new Map(), warningsScroll: {} };
 };
 
 /** The visit's list expansion, or a component-local one when there is no visit, and a way to change it and rerender. */
