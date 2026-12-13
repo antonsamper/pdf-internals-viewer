@@ -1,3 +1,13 @@
 # Keep all upstream detectors enabled; do not allowlist real credentials.
 [extend]
 useDefault = true
+
+# The EmbedPDF payload key is a public content hash that names a GitHub
+# release, but its field name and entropy match the generic API key rule.
+[[allowlists]]
+description = "EmbedPDF runtime payload key"
+targetRules = ["generic-api-key"]
+paths = ['''^public/licenses/embedpdf-runtime-provenance\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"payloadKey": "[0-9a-f]{16}",?$''']
+condition = "AND"

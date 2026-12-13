@@ -18,8 +18,8 @@ importers:
         specifier: ^1.9.0
         version: 1.9.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@embedpdf/engine':
-        specifier: 3.4.0
-        version: 3.4.0
+        specifier: 3.6.0
+        version: 3.6.0
       '@fontsource-variable/geist':
         specifier: ^5.3.0
         version: 5.3.0
@@ -467,70 +467,70 @@ packages:
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
 
-  '@embedpdf/core-fonts@3.4.0':
-    resolution: {integrity: sha512-vgyJpFlQBQEXCE40I3IoHfxp7St63dV0xXpAJPDaqYyLhQSanvfEdXYYcp+hy+IGoJUz/jbffojMqA7XERfNzg==}
+  '@embedpdf/core-fonts@3.6.0':
+    resolution: {integrity: sha512-g12n8+wpdaWapI1pIg6H0ljt5t5iqcSZ1PKKNuMD9e/UW2sfaf1rx3XJMMXOKUXrDtXkOpTt/7CCAtZZSOmCMw==}
 
   '@embedpdf/default-fallback-fonts@1.0.1':
     resolution: {integrity: sha512-Z9qeQ2mfjyhjmhLG4+LtTa/78LepJf8uVsE3d2vs741HKOi4/Ki8jyTEcRM/gPdPeCz98d9dXV6428C81A718Q==}
 
-  '@embedpdf/engine-core@3.4.0':
-    resolution: {integrity: sha512-mdhRNkiOku5KLYM5EuGuV2YOYpcry0wpWmHHUxWmX2UHF36j9VP/OvIQso2d8ntemtNC3oFO3ja/q9iHVEuzOQ==}
+  '@embedpdf/engine-core@3.6.0':
+    resolution: {integrity: sha512-1aG6B7I1i+3kkgn5AoaXIodi5a8QHHWh6szM/P60SoOFoQ9ueg4t/6no2fNDsXRr1uenGJzpLjQLKzUn8vN40w==}
 
-  '@embedpdf/engine-runtime-darwin-arm64@3.4.0':
-    resolution: {integrity: sha512-2xUjmYN9ro5b61sMrOCA354sKVfDDJdeOtew4ZLIM/znbLaPT45DeMbZ0G/FOmCB0Lhgi1eFFQxwGiGkvPvEYw==}
+  '@embedpdf/engine-runtime-darwin-arm64@3.6.0':
+    resolution: {integrity: sha512-xQwzejKGrMxXPjsI8BAkwVNyP/wvAe7nv8JVSyj7dS4emv+kyt2QPmVXIo6tERB+YhwZBwS3Bnstk5ghzl0e0w==}
     cpu: [arm64]
     os: [darwin]
 
-  '@embedpdf/engine-runtime-darwin-x64@3.4.0':
-    resolution: {integrity: sha512-NWTlR6kqhIywKm4LRDbuaVeFhTNvTwvw8U8nTMEK7SwYQtlAHpP2WHGXkCJPEBnFy8G3SgAz+VKL5dOK07r0Yw==}
+  '@embedpdf/engine-runtime-darwin-x64@3.6.0':
+    resolution: {integrity: sha512-9I0GbgcBaFiz/4npEQXKt2BrxMjIDILy2KHzOQTd9huw+VKVBjZcullPqzTvsl0+fVIaMJuDQevuYlLtc2Tg4A==}
     cpu: [x64]
     os: [darwin]
 
-  '@embedpdf/engine-runtime-linux-arm64@3.4.0':
-    resolution: {integrity: sha512-bXi6wgg+mnR53PuKmzxZMLY9yREdj2JJI50Mou1bi8ziU8ElbHUDmVlP/C+qjU3Fb4zlEQHGlISNXOwMK/boww==}
+  '@embedpdf/engine-runtime-linux-arm64@3.6.0':
+    resolution: {integrity: sha512-jjqE7tEz4H/nBRwScv7+lAtqLNPN6ybiQDnPnpZ/T9AcKx1opbIDwjqjSZPgo/IGcNt+TawqvWPV0oc6Um5r7A==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@embedpdf/engine-runtime-linux-x64@3.4.0':
-    resolution: {integrity: sha512-Ja5ESLP6+kST8sSWKbfAVxQd3z2Gwhru8evLXv89/8e8kJO0tAOpR1AxH+iDlbsr4h9MJE5yoUSUxT4g5qqa7A==}
+  '@embedpdf/engine-runtime-linux-x64@3.6.0':
+    resolution: {integrity: sha512-2xPLoi1lmXSntUjEH4urPJ/ogmKaXXMT0B6dK7Cqz6IohMPoYVwxxty9+mHUtCLW6o8aihzJ8t/VJiaXhM5DIg==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@embedpdf/engine-runtime-linuxmusl-arm64@3.4.0':
-    resolution: {integrity: sha512-GzaP9ldd8bC/2pAuR39hhRM1ujW4QvkyTue/+TjpsVJ99z8IBI3CSB2hDRMPY4rvhBEDK0aWWdUaybm1klanpg==}
+  '@embedpdf/engine-runtime-linuxmusl-arm64@3.6.0':
+    resolution: {integrity: sha512-rFk8nB4bIQauJra3QUOxxF7LLNb0T49jg4bzlxvF00dp5V4ngz9+KYCf7xTU7RpYeLkrFhDVwrKUmdNDRzWrvQ==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@embedpdf/engine-runtime-linuxmusl-x64@3.4.0':
-    resolution: {integrity: sha512-P8OYm95z8fv5mirVfU2MOYXuPxoFnZ2cwCzG1JR/gGECNOHQlp44hF8UrpsD9JZ9KZS4Qfi26qZngV1wuiXdzQ==}
+  '@embedpdf/engine-runtime-linuxmusl-x64@3.6.0':
+    resolution: {integrity: sha512-bZZtZuKF9AUQgnznSbQlTh4I5QfY3MQyf0PnZK/EVCp89CiqqAVcf+2unwOB+QYReaP7ySGRJHzMeRB7cmnRaQ==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@embedpdf/engine-runtime-wasm32@3.4.0':
-    resolution: {integrity: sha512-vTg6WZvyWDS81vtZmsVyiiUQ529y/i3iBlCZIBOkWt9ik/WB1OcfpBEbDQnS7P7uBYoIBNv4f1+x4EM6pG8iTA==}
+  '@embedpdf/engine-runtime-wasm32@3.6.0':
+    resolution: {integrity: sha512-6+odcgwc3VOPOqI4nmFZSA2VlvvoLnmbP6ppcXQ9aNUJsCl/kr6Tsbk+M/w2i4cv06czPLzgweVUNVc0+09NYA==}
 
-  '@embedpdf/engine-runtime-win32-arm64@3.4.0':
-    resolution: {integrity: sha512-PJLUkwYIlhhRx3dIwbKSQJV99/7Vt1MlADeDoafIDQXIqB06EHD+4vC4Qf/78hF8twQc4+303aBmm98+6YTrIA==}
+  '@embedpdf/engine-runtime-win32-arm64@3.6.0':
+    resolution: {integrity: sha512-4pauSlvXqV2ohdlmVi7c6WbjvVksz0dYSdq2N7oh8L+FoJ0IdOTMG5iBdP/8FRcmku9RmY5bNsj7o9JdA97Fhg==}
     cpu: [arm64]
     os: [win32]
 
-  '@embedpdf/engine-runtime-win32-x64@3.4.0':
-    resolution: {integrity: sha512-kKnxGo5kZIWrXYTJCpG5t/sZX5JFZ4S4T3GnpifBnzqDstJltTJMTWpvVF3SCwKMbkB2veNleZIIbJ6tlzu2XA==}
+  '@embedpdf/engine-runtime-win32-x64@3.6.0':
+    resolution: {integrity: sha512-kRPb+pE25UcyyILUUpg67zYbE1IhuksG5C19ev/w+6q7DZ+kiJKxBCTnwFzMsLfy5D6PGYwno5M8YEsayHh9uw==}
     cpu: [x64]
     os: [win32]
 
-  '@embedpdf/engine-runtime@3.4.0':
-    resolution: {integrity: sha512-4XCHhGt3JDQ1mklaC8K8CSYqms02PdQJ711NAWFzhlk1oN/hLxhXLAS/t/ryuycpUT+Zp1wMQfJlZMwAdbPhyA==}
+  '@embedpdf/engine-runtime@3.6.0':
+    resolution: {integrity: sha512-PcqnHCTPDJKpiX2TWkdhKHUU8c4HFA3bYL94oNOu+lpPqPm/mebHKFYukEWcaEVr6sURKg09duR9Q5fp4mU8XQ==}
 
-  '@embedpdf/engine-services@3.4.0':
-    resolution: {integrity: sha512-3lTSLdGFmexxqQSqG6eb4a7z8A0YZWMkCwF3eO0rE6kM0rba7I5xszG0iJT3JCh3toemaydllW1zYKlpPn6d8g==}
+  '@embedpdf/engine-services@3.6.0':
+    resolution: {integrity: sha512-65AcmxA0I0FFfx9cpimrc+pcpaaUeRBIkyoE2jBHOtPdS+jgCULpTxa7g2+zJcx4kpl1TafJ0JvngcTDAJo7oQ==}
 
-  '@embedpdf/engine@3.4.0':
-    resolution: {integrity: sha512-sIL9P92whJMaTLzPUArN258fgbTM0AlY3OSFurlajjqM2M+Qsa+tXK7Au8qS64ag+ib1peL5/T3iyKLiQDHQXw==}
+  '@embedpdf/engine@3.6.0':
+    resolution: {integrity: sha512-iQ47YExAR7w9cHDAgb4EqccoYdYDyJVpxlWX/T8b7GTz+21aCVHFT/mGqvqcdFvHV1QlTf1Z/3OjBVe5tMw8jQ==}
 
   '@emnapi/core@1.11.2':
     resolution: {integrity: sha512-TC8MkTuZUtcTSiFeuC0ksCh9QIJ5+F21MvZ4Wn4ORfYaFJ/0dsiudv5tVkejgwZlwQ39jL9WWDe2lz8x0WglOA==}
@@ -4060,70 +4060,70 @@ snapshots:
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
 
-  '@embedpdf/core-fonts@3.4.0':
+  '@embedpdf/core-fonts@3.6.0':
     dependencies:
-      '@embedpdf/engine-core': 3.4.0
+      '@embedpdf/engine-core': 3.6.0
 
   '@embedpdf/default-fallback-fonts@1.0.1': {}
 
-  '@embedpdf/engine-core@3.4.0':
+  '@embedpdf/engine-core@3.6.0':
     dependencies:
       zod: 4.6.7
 
-  '@embedpdf/engine-runtime-darwin-arm64@3.4.0':
+  '@embedpdf/engine-runtime-darwin-arm64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime-darwin-x64@3.4.0':
+  '@embedpdf/engine-runtime-darwin-x64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime-linux-arm64@3.4.0':
+  '@embedpdf/engine-runtime-linux-arm64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime-linux-x64@3.4.0':
+  '@embedpdf/engine-runtime-linux-x64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime-linuxmusl-arm64@3.4.0':
+  '@embedpdf/engine-runtime-linuxmusl-arm64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime-linuxmusl-x64@3.4.0':
+  '@embedpdf/engine-runtime-linuxmusl-x64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime-wasm32@3.4.0': {}
+  '@embedpdf/engine-runtime-wasm32@3.6.0': {}
 
-  '@embedpdf/engine-runtime-win32-arm64@3.4.0':
+  '@embedpdf/engine-runtime-win32-arm64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime-win32-x64@3.4.0':
+  '@embedpdf/engine-runtime-win32-x64@3.6.0':
     optional: true
 
-  '@embedpdf/engine-runtime@3.4.0':
+  '@embedpdf/engine-runtime@3.6.0':
     dependencies:
       detect-libc: 2.1.2
     optionalDependencies:
-      '@embedpdf/engine-runtime-darwin-arm64': 3.4.0
-      '@embedpdf/engine-runtime-darwin-x64': 3.4.0
-      '@embedpdf/engine-runtime-linux-arm64': 3.4.0
-      '@embedpdf/engine-runtime-linux-x64': 3.4.0
-      '@embedpdf/engine-runtime-linuxmusl-arm64': 3.4.0
-      '@embedpdf/engine-runtime-linuxmusl-x64': 3.4.0
-      '@embedpdf/engine-runtime-wasm32': 3.4.0
-      '@embedpdf/engine-runtime-win32-arm64': 3.4.0
-      '@embedpdf/engine-runtime-win32-x64': 3.4.0
+      '@embedpdf/engine-runtime-darwin-arm64': 3.6.0
+      '@embedpdf/engine-runtime-darwin-x64': 3.6.0
+      '@embedpdf/engine-runtime-linux-arm64': 3.6.0
+      '@embedpdf/engine-runtime-linux-x64': 3.6.0
+      '@embedpdf/engine-runtime-linuxmusl-arm64': 3.6.0
+      '@embedpdf/engine-runtime-linuxmusl-x64': 3.6.0
+      '@embedpdf/engine-runtime-wasm32': 3.6.0
+      '@embedpdf/engine-runtime-win32-arm64': 3.6.0
+      '@embedpdf/engine-runtime-win32-x64': 3.6.0
 
-  '@embedpdf/engine-services@3.4.0':
+  '@embedpdf/engine-services@3.6.0':
     dependencies:
-      '@embedpdf/core-fonts': 3.4.0
-      '@embedpdf/engine-core': 3.4.0
-      '@embedpdf/engine-runtime': 3.4.0
+      '@embedpdf/core-fonts': 3.6.0
+      '@embedpdf/engine-core': 3.6.0
+      '@embedpdf/engine-runtime': 3.6.0
 
-  '@embedpdf/engine@3.4.0':
+  '@embedpdf/engine@3.6.0':
     dependencies:
-      '@embedpdf/core-fonts': 3.4.0
+      '@embedpdf/core-fonts': 3.6.0
       '@embedpdf/default-fallback-fonts': 1.0.1
-      '@embedpdf/engine-core': 3.4.0
-      '@embedpdf/engine-runtime': 3.4.0
-      '@embedpdf/engine-runtime-wasm32': 3.4.0
-      '@embedpdf/engine-services': 3.4.0
+      '@embedpdf/engine-core': 3.6.0
+      '@embedpdf/engine-runtime': 3.6.0
+      '@embedpdf/engine-runtime-wasm32': 3.6.0
+      '@embedpdf/engine-services': 3.6.0
 
   '@emnapi/core@1.11.2':
     dependencies:

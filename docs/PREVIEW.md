@@ -1,6 +1,6 @@
 # Page preview
 
-`src/components/pdf-preview.tsx` renders a small, read-only page preview with EmbedPDF Engine 3.4.0, using the app's own controls: previous and next page, and zoom from 50% to 200%. The preview is an image, so it does not support text selection, annotation editing or picking rendered content to find its PDF object.
+`src/components/pdf-preview.tsx` renders a small, read-only page preview with EmbedPDF Engine 3.6.0, using the app's own controls: previous and next page, and zoom from 50% to 200%. The preview is an image, so it does not support text selection, annotation editing or picking rendered content to find its PDF object.
 
 ## Privacy
 

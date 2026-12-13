@@ -7,7 +7,7 @@
 | App            | React 19, Vite 8, TypeScript 7                                                                                  |
 | UI             | Tailwind CSS 4, shadcn/ui components on Base UI, Lucide icons, Geist font                                       |
 | PDF inspection | `@libpdf/core` 0.5.3, pinned exactly                                                                            |
-| Page preview   | `@embedpdf/engine` 3.4.0 (PDFium compiled to WebAssembly), pinned exactly                                       |
+| Page preview   | `@embedpdf/engine` 3.6.0 (PDFium compiled to WebAssembly), pinned exactly                                       |
 | Tests          | Vitest, Playwright, StrykerJS for [mutation testing](MUTATION.md)                                               |
 | Code quality   | Oxlint, Oxfmt, React Doctor, Husky for the pre-commit and commit-msg hooks, lint-staged for the pre-commit hook |
 | Lint plugins   | `@stylistic/eslint-plugin` 6.0.1, loaded through Oxlint's `jsPlugins`, pinned exactly                           |
