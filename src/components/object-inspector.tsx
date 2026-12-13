@@ -14,6 +14,7 @@ import { ImageDownload } from '@/components/image-download';
 import { LoadingMessage } from '@/components/inspector/loading-message';
 import { Note } from '@/components/inspector/notes';
 import { PaneBody, SectionHeading } from '@/components/inspector/pane';
+import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { SourceCode } from '@/components/inspector/source-code';
 import { Warning } from '@/components/inspector/warning';
@@ -389,25 +390,61 @@ type StreamTabProps = Pick<
   stream?: StreamResult;
 };
 
+const TAB_NAMES: Record<InspectorTab, string> = { decoded: 'Decoded', properties: 'Properties', raw: 'Raw stream', source: 'Source' };
+
+/** Keeps a failure inside one tab, so the tab list stays usable. The Properties tab offers Source, every other tab Properties. */
+const TabBoundary = ({
+  children,
+  objectId,
+  tab,
+  onTabChange,
+}: Pick<ObjectInspectorProps, 'onTabChange'> & { children: ReactNode; objectId: string; tab: InspectorTab }) => {
+  const other = tab === 'properties' ? 'source' : 'properties';
+
+  return (
+    <PanelBoundary
+      inline
+      label={`the ${TAB_NAMES[tab]} tab`}
+      resetKey={objectId}
+      moveOn={{
+        label: `Show ${TAB_NAMES[other].toLowerCase()}`,
+        onClick: () => {
+          return onTabChange(other);
+        },
+      }}
+    >
+      {children}
+    </PanelBoundary>
+  );
+};
+
 const StreamTab = ({
   filters,
   mode,
   scroll,
+  onTabChange,
   ...props
-}: StreamTabProps & { filters: string[]; mode: 'raw' | 'decoded'; scroll: Partial<ReturnType<typeof useScrollRestoration>> }) => {
+}: StreamTabProps &
+  Pick<ObjectInspectorProps, 'onTabChange'> & {
+    filters: string[];
+    mode: 'raw' | 'decoded';
+    scroll: Partial<ReturnType<typeof useScrollRestoration>>;
+  }) => {
   return (
     <TabsContent value={mode} render={<PaneBody />} {...scroll}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-detail leading-[inherit]">
-        <span>{mode === 'raw' ? 'Stored stream bytes' : 'Decoded stream bytes'}</span>
-        <Badge variant="outline" className="text-micro leading-[calc(4/3)]">
-          {filters.join(' → ') || 'No filters'}
-        </Badge>
-      </div>
-      <Note>
-        Each byte is shown as a Latin-1 character. This does not extract text from the rendered page.{' '}
-        {mode === 'decoded' && 'Decoded offsets differ from original file offsets.'}
-      </Note>
-      <StreamContent mode={mode} {...props} />
+      <TabBoundary objectId={props.object.id} tab={mode} onTabChange={onTabChange}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-detail leading-[inherit]">
+          <span>{mode === 'raw' ? 'Stored stream bytes' : 'Decoded stream bytes'}</span>
+          <Badge variant="outline" className="text-micro leading-[calc(4/3)]">
+            {filters.join(' → ') || 'No filters'}
+          </Badge>
+        </div>
+        <Note>
+          Each byte is shown as a Latin-1 character. This does not extract text from the rendered page.{' '}
+          {mode === 'decoded' && 'Decoded offsets differ from original file offsets.'}
+        </Note>
+        <StreamContent mode={mode} {...props} />
+      </TabBoundary>
     </TabsContent>
   );
 };
@@ -636,20 +673,24 @@ export const ObjectInspector = function ObjectInspector({
           )}
         </TabsList>
         <TabsContent value="properties" render={<PaneBody />} {...scrollFor('properties')}>
-          <PropertiesContent
-            listExpansion={listExpansion}
-            links={relationships}
-            object={object}
-            objects={objects}
-            pages={pages}
-            resources={resources}
-            onInspect={onInspect}
-            onNavigate={onNavigate}
-          />
+          <TabBoundary objectId={object.id} tab="properties" onTabChange={onTabChange}>
+            <PropertiesContent
+              listExpansion={listExpansion}
+              links={relationships}
+              object={object}
+              objects={objects}
+              pages={pages}
+              resources={resources}
+              onInspect={onInspect}
+              onNavigate={onNavigate}
+            />
+          </TabBoundary>
         </TabsContent>
         <TabsContent value="source" render={<PaneBody />} {...scrollFor('source')}>
-          <Note>{SOURCE_NOTES[object.provenance.type] ?? SOURCE_NOTES.unknown}</Note>
-          <SourceCode>{object.source}</SourceCode>
+          <TabBoundary objectId={object.id} tab="source" onTabChange={onTabChange}>
+            <Note>{SOURCE_NOTES[object.provenance.type] ?? SOURCE_NOTES.unknown}</Note>
+            <SourceCode>{object.source}</SourceCode>
+          </TabBoundary>
         </TabsContent>
         {object.stream &&
           (['raw', 'decoded'] as const).map((mode) => {
@@ -668,6 +709,7 @@ export const ObjectInspector = function ObjectInspector({
                 textMatchRanges={textMatchRanges}
                 onFollowLink={onFollowLink}
                 onNavigate={onNavigate}
+                onTabChange={onTabChange}
               />
             );
           })}

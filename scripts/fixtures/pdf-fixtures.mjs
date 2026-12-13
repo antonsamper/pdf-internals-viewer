@@ -320,3 +320,21 @@ const baseObjects = () => { return [
 ]; };
 
 export const minimalPdf = () => { return classicPdf(baseObjects()); };
+
+/** Names that plain JavaScript objects inherit, used as content-stream operators, dictionary keys, a resource name and a filter name. */
+export const INHERITED_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf'];
+
+export const inheritedNamesPdf = () => {
+    const objects = baseObjects();
+    const keys = INHERITED_NAMES.map((name) => { return `/${name} (${name} value)`; }).join(' ');
+
+    objects[1][1] = '<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /__proto__ 5 0 R /constructor 5 0 R >> >> >>';
+    const others = keys.replace('/__proto__ (__proto__ value) ', '');
+
+    objects[2][1] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /__proto__ << ${keys} >> ${others} >>`;
+    objects[3][1] = stream(`q\n${INHERITED_NAMES.join('\n')}\nQ\nBT\n/__proto__ 24 Tf\n72 700 Td\n(Inherited names) Tj\nET\n`);
+    objects.push([6, stream('opaque', `/Filter /constructor /Type /__proto__ /Subtype /toString ${keys}`)]);
+    objects[0][1] = '<< /Type /Catalog /Pages 2 0 R /Names << /__proto__ 6 0 R >> /valueOf 6 0 R >>';
+
+    return classicPdf(objects);
+};

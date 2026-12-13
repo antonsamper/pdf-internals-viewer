@@ -178,6 +178,10 @@ export const WorkspaceInspector = ({
       onNavigate={(id) => {
         return navigate(id);
       }}
+      onOverview={() => {
+        onPreviewChange(false);
+        navigate(null, 'properties', 'overview');
+      }}
       onPageChange={onPageChange}
       onPin={onPin}
       onPreviewChange={onPreviewChange}

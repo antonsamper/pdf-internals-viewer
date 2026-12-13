@@ -3,6 +3,7 @@ import type { ByteRange } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { HexView } from '@/components/hex-view';
+import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { TextSourceBytes } from '@/components/text-source-bytes';
 
 /** Original bytes: the plain hex dump, or the highlighted text source of a search hit. */
@@ -23,17 +24,24 @@ export const BytePane = ({
   textSource: TextSource | null;
   onByteSelect: (offset: number) => void;
 }) => {
-  return textSource ? (
-    <TextSourceBytes
-      key={`${revealKey}-${activeResult}-${textSource.id}-${textSource.ranges[0]?.start ?? 'candidate'}`}
-      source={textSource}
-      revealKey={revealKey}
-      bytes={bytes}
-      originalRange={range}
-      scrollPositionRef={scrollPositionRef}
-      onByteSelect={onByteSelect}
-    />
-  ) : (
-    <HexView bytes={bytes} revealKey={revealKey} scrollPositionRef={scrollPositionRef} range={range} onByteSelect={onByteSelect} />
+  // A new selection or search hit gives the bytes a fresh try after a failure.
+  const resetKey = `${revealKey} ${activeResult} ${textSource?.id} ${range?.start}-${range?.end}`;
+
+  return (
+    <PanelBoundary label="the original bytes" resetKey={resetKey}>
+      {textSource ? (
+        <TextSourceBytes
+          key={`${revealKey}-${activeResult}-${textSource.id}-${textSource.ranges[0]?.start ?? 'candidate'}`}
+          source={textSource}
+          revealKey={revealKey}
+          bytes={bytes}
+          originalRange={range}
+          scrollPositionRef={scrollPositionRef}
+          onByteSelect={onByteSelect}
+        />
+      ) : (
+        <HexView bytes={bytes} revealKey={revealKey} scrollPositionRef={scrollPositionRef} range={range} onByteSelect={onByteSelect} />
+      )}
+    </PanelBoundary>
   );
 };

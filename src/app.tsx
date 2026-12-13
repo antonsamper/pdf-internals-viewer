@@ -6,6 +6,7 @@ import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { SitePath } from '@/lib/site-content';
 
 import { HomePage } from '@/components/home/home-page';
+import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { BytePane } from '@/components/workspace/byte-pane';
 import { DropOverlay } from '@/components/workspace/drop-overlay';
@@ -183,41 +184,50 @@ const PdfWorkspace = ({
   });
 
   const resources = useResourceIndex(document, objectMap);
+  const showOverview = {
+    label: 'Show overview',
+    onClick: () => {
+      setPreview(false);
+      navigate(null, 'properties', 'overview');
+    },
+  };
   const explorer = (
-    <ExplorerPane
-      actionTotal={document && !document.locked ? actionReport.total : undefined}
-      bookmarks={bookmarks.bookmarks}
-      bookmarksSaved={bookmarks.saved}
-      document={document}
-      issues={loader.issues}
-      issueSeverity={loader.issueSeverity}
-      objectMap={objectMap}
-      objectScroll={objectScroll}
-      objects={objects}
-      pageTreeState={pageTreeState}
-      resourceObjects={resources.resourceObjects}
-      section={section}
-      selectedId={selection.id}
-      onChooseSection={(next) => {
-        exploration.chooseSection(next);
-        setObjectScroll(0);
-      }}
-      onNavigate={(id) => {
-        return navigate(id);
-      }}
-      onNoteBookmark={bookmarks.setNote}
-      onPageNavigate={(id, trail) => {
-        exploration.visit({ id, section: 'pages', tab: 'properties', trail });
-        setMobilePane('inspector');
-      }}
-      onPageTreeChange={setPageTreeState}
-      onRemoveBookmark={bookmarks.remove}
-      onScroll={setObjectScroll}
-      onVisitBookmark={(saved: Selection) => {
-        exploration.visit(saved);
-        setMobilePane(saved.range ? 'bytes' : 'inspector');
-      }}
-    />
+    <PanelBoundary label="the explorer" resetKey={`${filename} ${section}`} moveOn={showOverview}>
+      <ExplorerPane
+        actionTotal={document && !document.locked ? actionReport.total : undefined}
+        bookmarks={bookmarks.bookmarks}
+        bookmarksSaved={bookmarks.saved}
+        document={document}
+        issues={loader.issues}
+        issueSeverity={loader.issueSeverity}
+        objectMap={objectMap}
+        objectScroll={objectScroll}
+        objects={objects}
+        pageTreeState={pageTreeState}
+        resourceObjects={resources.resourceObjects}
+        section={section}
+        selectedId={selection.id}
+        onChooseSection={(next) => {
+          exploration.chooseSection(next);
+          setObjectScroll(0);
+        }}
+        onNavigate={(id) => {
+          return navigate(id);
+        }}
+        onNoteBookmark={bookmarks.setNote}
+        onPageNavigate={(id, trail) => {
+          exploration.visit({ id, section: 'pages', tab: 'properties', trail });
+          setMobilePane('inspector');
+        }}
+        onPageTreeChange={setPageTreeState}
+        onRemoveBookmark={bookmarks.remove}
+        onScroll={setObjectScroll}
+        onVisitBookmark={(saved: Selection) => {
+          exploration.visit(saved);
+          setMobilePane(saved.range ? 'bytes' : 'inspector');
+        }}
+      />
+    </PanelBoundary>
   );
   const { byteReveal, textSource } = reveal;
   const byteView = (
@@ -232,32 +242,34 @@ const PdfWorkspace = ({
     />
   );
   const inspector = (
-    <WorkspaceInspector
-      actionReport={actionReport}
-      bookmarks={bookmarks}
-      exploration={exploration}
-      loader={loader}
-      notice={notice}
-      objectMap={objectMap}
-      objects={objects}
-      pinnedId={pinnedId}
-      preview={preview}
-      previewPage={previewPage}
-      resourceCategory={resourceCategory}
-      resourceFilter={resourceFilter}
-      resources={resources}
-      search={search}
-      textSource={textSource}
-      onCategoryChange={setResourceCategory}
-      onFilterChange={setResourceFilter}
-      onFollowLink={followLink}
-      onMobilePane={setMobilePane}
-      onNotice={setNotice}
-      onOpenFile={openFile}
-      onPageChange={setPreviewPage}
-      onPin={setPinnedId}
-      onPreviewChange={setPreview}
-    />
+    <PanelBoundary label="the inspector" resetKey={`${filename} ${section} ${selection.id}`} moveOn={showOverview}>
+      <WorkspaceInspector
+        actionReport={actionReport}
+        bookmarks={bookmarks}
+        exploration={exploration}
+        loader={loader}
+        notice={notice}
+        objectMap={objectMap}
+        objects={objects}
+        pinnedId={pinnedId}
+        preview={preview}
+        previewPage={previewPage}
+        resourceCategory={resourceCategory}
+        resourceFilter={resourceFilter}
+        resources={resources}
+        search={search}
+        textSource={textSource}
+        onCategoryChange={setResourceCategory}
+        onFilterChange={setResourceFilter}
+        onFollowLink={followLink}
+        onMobilePane={setMobilePane}
+        onNotice={setNotice}
+        onOpenFile={openFile}
+        onPageChange={setPreviewPage}
+        onPin={setPinnedId}
+        onPreviewChange={setPreview}
+      />
+    </PanelBoundary>
   );
 
   return (

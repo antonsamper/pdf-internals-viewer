@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
+import { connectionLabel } from '@/lib/pdf/name-labels';
 import { effectiveResources, property } from '@/lib/pdf/navigation';
 import { cn } from '@/lib/utils';
 const TreeIntro = ({ children }: { children: ReactNode }) => {
@@ -129,7 +130,7 @@ const dictionaryChildren = (
       const name = entry.key.replace(/^\//, '');
 
       return {
-        label: labels[name] ? `${labels[name]} · /${name}` : `/${name}`,
+        label: connectionLabel(name),
         segment: `/${name}`,
         value: entry.value,
       };
@@ -439,17 +440,6 @@ export const PageTree = ({
   );
 };
 
-const labels: Record<string, string> = {
-  Annots: 'Annotations',
-  ColorSpace: 'Colour spaces',
-  Contents: 'Content streams',
-  ExtGState: 'Graphics states',
-  Font: 'Fonts',
-  Pattern: 'Patterns',
-  Resources: 'Resources',
-  Shading: 'Shadings',
-  XObject: 'Images & forms',
-};
 const dictionary = (value: PdfValue) => {
   return value.type === 'dictionary' || value.type === 'stream';
 };

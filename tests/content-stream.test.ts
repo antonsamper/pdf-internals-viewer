@@ -83,12 +83,41 @@ describe('content instruction interpretation', () => {
     expect(contentInstructions('q Q q Q', 2).incomplete).toBe(true);
   });
 
+  it('explains operators named after inherited object properties as unknown', () => {
+    // Every property a plain object inherits, such as __proto__, constructor, toString, hasOwnProperty and valueOf.
+    const inherited = Object.getOwnPropertyNames(Object.prototype);
+    const parsed = contentInstructions(inherited.join('\n'));
+
+    expect(
+      parsed.instructions.map((row) => {
+        return row.operator;
+      })
+    ).toEqual(inherited);
+    for (const instruction of parsed.instructions) {
+      expect(explainInstruction(instruction)).toBe('Unknown or unsupported operator; inspect the decoded bytes.');
+      expect(resourceCategory(instruction.operator, 0, 1)).toBeUndefined();
+    }
+  });
+
   it('bounds deeply nested values and operand-heavy inputs', () => {
     expect(contentInstructions('['.repeat(12000) + '0' + ']'.repeat(12000) + ' TJ').instructions[0].operator).toBe('TJ');
     const parsed = contentInstructions('1 '.repeat(20000) + 'm');
 
     expect(parsed.incomplete).toBe(true);
     expect(parsed.instructions[0].tokens.length).toBeLessThanOrEqual(5000);
+  });
+});
+
+describe('resource names that plain objects inherit', () => {
+  it('resolves a resource named __proto__ like any other name, and finds no inherited ones', () => {
+    const font = record('8 0', dict({ BaseFont: name('Helvetica') }));
+    const fonts: PdfValue = { entries: [{ key: '/__proto__', value: ref(font.id) }], text: '<<>>', type: 'dictionary' };
+    const context = { id: '3 0', label: 'Page 1', path: ['/Resources'], resources: dict({ Font: fonts }) };
+    const map = new Map([[font.id, font]]);
+
+    expect(namedResource(context, 'Font', '/__proto__', map)?.id).toBe(font.id);
+    expect(namedResource(context, 'Font', '/constructor', map)).toBeUndefined();
+    expect(namedResource(context, 'Font', '/toString', map)).toBeUndefined();
   });
 });
 

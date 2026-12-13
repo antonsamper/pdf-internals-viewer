@@ -36,7 +36,8 @@ export const FeaturesPage = function FeaturesPage() {
         <dt>Damaged files</dt>
         <dd>
           When the parser has to recover a damaged cross-reference table, the status bar says Recovered structure and Issues reports it.
-          When a file can’t be parsed at all, its original bytes can still be inspected.
+          When a file can’t be parsed at all, its original bytes can still be inspected. If one view fails on part of a file, it says so in
+          place with Try again, and the other panels keep working.
         </dd>
         <dt>Document overview</dt>
         <dd>

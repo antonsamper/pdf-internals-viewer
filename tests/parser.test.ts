@@ -21,6 +21,8 @@ import {
   encryptedPdf,
   classicPdf,
   oversizedDecodedPdf,
+  inheritedNamesPdf,
+  INHERITED_NAMES,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
@@ -122,6 +124,28 @@ describe('read-only PDF inspection', () => {
     expect(object(document, '2 0').references).toContain('5 0');
     expect(object(document, '6 0').label).toContain('Image');
     expect(fixture.bytes).toEqual(original);
+  });
+
+  it('keeps keys, types and filters named after inherited object properties as ordinary names', async () => {
+    const inspector = new PdfInspector();
+    const document = await inspector.open(inheritedNamesPdf().bytes);
+    const keys = (id: string) => {
+      const { value } = object(document, id);
+
+      return value.type === 'dictionary' || value.type === 'stream'
+        ? value.entries.map((entry) => {
+            return entry.key;
+          })
+        : [];
+    };
+
+    expect(keys('3 0')).toEqual(expect.arrayContaining(INHERITED_NAMES));
+    expect(object(document, '6 0').kind).toBe('__proto__');
+    expect(object(document, '6 0').stream?.filters).toEqual(['constructor']);
+    expect(inspector.readStream('6 0', 'decoded').error).toBe(
+      'Decoded inspection does not support /constructor. Raw stream bytes remain available.'
+    );
+    expect(inspector.readStream('4 0', 'decoded').text).toContain(INHERITED_NAMES.join('\n'));
   });
 
   it('decodes chained ASCIIHex/Flate filters', async () => {

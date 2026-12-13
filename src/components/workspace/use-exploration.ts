@@ -75,7 +75,7 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     if (next.id && next.id === selection.id) {
       const lists = viewports.inspectorLists;
 
-      entry.inspectorLists = { arrays: { ...lists.arrays }, warnings: lists.warnings, warningsScroll: { ...lists.warningsScroll } };
+      entry.inspectorLists = { arrays: new Map(lists.arrays), warnings: lists.warnings, warningsScroll: { ...lists.warningsScroll } };
     }
 
     setViewportHistory(viewportHistory.slice(0, historyIndex + 1).concat(entry));
