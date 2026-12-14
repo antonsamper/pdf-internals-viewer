@@ -254,48 +254,77 @@ export const resolveValue = function resolveValue(
   return value;
 };
 
-const containsContent = function containsContent(
-  value: PdfValue | undefined,
-  id: string,
-  objects: Map<string, PdfObjectRecord>,
-  seen = new Set<string>(),
-  depth = 0
-): boolean {
-  // A Contents entry may itself be an indirect array. Bound recursion on malformed files.
-  if (!value || seen.size > 64 || depth > 64) {
-    return false;
+/** The references a value lists, looking inside arrays nested directly in it but not into the objects it references. */
+const listedReferences = function listedReferences(value: PdfValue | undefined): string[] {
+  const references: string[] = [];
+  const pending = value ? [value] : [];
+
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (next.type === 'reference') {
+      references.push(next.ref);
+    } else if (next.type === 'array') {
+      for (const item of next.items) {
+        pending.push(item);
+      }
+    }
   }
 
-  if (value.type === 'reference') {
-    return referenceContainsContent(value.ref, id, objects, seen, depth);
-  }
-
-  return (
-    value.type === 'array' &&
-    value.items.some((item) => {
-      return containsContent(item, id, objects, new Set(seen), depth + 1);
-    })
-  );
+  return references;
 };
 
-const referenceContainsContent = function referenceContainsContent(
-  ref: string,
-  id: string,
-  objects: Map<string, PdfObjectRecord>,
-  seen: Set<string>,
-  depth: number
-): boolean {
-  if (ref === id) {
-    return true;
+/**
+ * The objects that lead to a content stream from the given references, the stream included. One walk reads each object once,
+ * recording which objects list it, then traces the stream back through those lists.
+ */
+const referencesReaching = function referencesReaching(id: string, starts: string[], objects: Map<string, PdfObjectRecord>): Set<string> {
+  const owners = new Map<string, Set<string>>();
+  const visited = new Set<string>();
+  const pending = [...starts];
+
+  for (let ref = pending.pop(); ref !== undefined; ref = pending.pop()) {
+    if (ref === id || visited.has(ref)) {
+      continue;
+    }
+
+    visited.add(ref);
+
+    for (const child of listedReferences(objects.get(ref)?.value)) {
+      owners.set(child, (owners.get(child) ?? new Set()).add(ref));
+      pending.push(child);
+    }
   }
 
-  if (seen.has(ref)) {
-    return false;
+  const reaching = new Set([id]);
+
+  for (const ref of reaching) {
+    for (const owner of owners.get(ref) ?? []) {
+      reaching.add(owner);
+    }
   }
 
-  seen.add(ref);
+  return reaching;
+};
 
-  return containsContent(objects.get(ref)?.value, id, objects, seen, depth + 1);
+/**
+ * Which pages reach a content stream through their `/Contents`, by index. A `/Contents` entry may be an indirect array, and
+ * pages can share those arrays or list one many times, so the pages share one walk.
+ */
+const pagesDrawing = function pagesDrawing(id: string, pages: string[], objects: Map<string, PdfObjectRecord>): boolean[] {
+  const roots = new Map<string, string[]>();
+
+  for (const page of new Set(pages)) {
+    const value = objects.get(page)?.value;
+
+    roots.set(page, value ? listedReferences(property(value, 'Contents')) : []);
+  }
+
+  const reaching = referencesReaching(id, [...roots.values()].flat(), objects);
+
+  return pages.map((page) => {
+    return (roots.get(page) ?? []).some((ref) => {
+      return reaching.has(ref);
+    });
+  });
 };
 
 export const resourceContexts = function resourceContexts(
@@ -329,10 +358,11 @@ export const resourceContexts = function resourceContexts(
     ];
   }
 
+  const drawing = pagesDrawing(object.id, pages, objects);
   const contexts = pages.flatMap((id, index) => {
     const page = objects.get(id);
 
-    if (!page || !containsContent(property(page.value, 'Contents'), object.id, objects)) {
+    if (!page || !drawing[index]) {
       return [];
     }
 
