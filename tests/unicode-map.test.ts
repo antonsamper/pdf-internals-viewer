@@ -210,7 +210,6 @@ const toUnicodeStreams = async (folder: string) => {
     return name.endsWith('.pdf');
   })) {
     const inspector = new PdfInspector();
-    // oxlint-disable-next-line react-doctor/async-await-in-loop -- one inspector per file, read in turn.
     const document = await inspector.open(new Uint8Array(readFileSync(join(folder, file))));
     const refs = new Set(
       document.objects.flatMap((object) => {
@@ -221,7 +220,6 @@ const toUnicodeStreams = async (folder: string) => {
     );
 
     for (const ref of refs) {
-      // oxlint-disable-next-line react-doctor/async-await-in-loop -- one stream at a time from the same inspector.
       texts.push((await inspector.readStream(ref, 'decoded')).text);
     }
   }

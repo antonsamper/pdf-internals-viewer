@@ -994,7 +994,7 @@ test('searches page text promptly when three fonts share a 256 KiB digit-only To
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   const results = page.getByRole('region', { exact: true, name: 'Search results' });
 
-  // A backtracking ToUnicode parser holds the main thread for about 30 seconds per font here.
+  // A backtracking ToUnicode parser holds the main thread for about 6 seconds per font here, 17 seconds in all.
   await expect(results).toContainText('1 text match', { timeout: 10_000 });
   await expect(results.getByRole('button', { name: /Show bytes/ })).toHaveCount(1);
 });
