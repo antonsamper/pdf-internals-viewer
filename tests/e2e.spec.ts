@@ -1083,10 +1083,15 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
   const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
 
-  await expect(failure).toContainText('engine failed to boot');
-  await expect(failure).toContainText('PDF Internals may have been updated since this page opened.');
+  await expect(failure).toContainText("The preview couldn't start. PDF Internals may have been updated since this page opened.");
   await expect(failure).toContainText('You will need to open your PDF again.');
   await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toBeVisible();
+  // The engine's message is for developers, so it stays folded away until asked for.
+  const details = failure.locator('pre');
+
+  await expect(details).toBeHidden();
+  await failure.getByText('Technical details', { exact: true }).click();
+  await expect(details).toContainText('engine failed to boot');
 });
 
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {

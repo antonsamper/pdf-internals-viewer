@@ -106,26 +106,43 @@ const PreviewToolbar = ({
   );
 };
 
-/** `engineFailed` offers a reload: the engine's worker or wasm file may belong to a build that a deploy has since replaced. */
-const PreviewError = ({ engineFailed, error }: { engineFailed: boolean; error: string }) => {
+const PreviewError = ({ error }: { error: string }) => {
   return (
     <div role="alert" className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
       <FileWarning className="size-6 text-muted-foreground" aria-hidden="true" />
       <p className="text-sm font-medium">Page preview unavailable</p>
       <p className="text-xs leading-relaxed break-words text-muted-foreground">{error}</p>
-      {engineFailed && <p className="text-xs leading-relaxed text-muted-foreground">{reloadAdvice(window.location.search)}</p>}
       <p className="text-xs leading-relaxed text-muted-foreground">You can continue exploring the objects and original bytes.</p>
-      {engineFailed && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            window.location.reload();
-          }}
-        >
-          Reload page
-        </Button>
-      )}
+    </div>
+  );
+};
+
+/**
+ * The engine's own message is written for developers, so it sits under Technical details. Its worker or wasm file may
+ * belong to a build that a deploy has since replaced, so the way forward is a reload.
+ */
+const EngineStartError = ({ error }: { error: string }) => {
+  return (
+    <div role="alert" className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
+      <FileWarning className="size-6 text-muted-foreground" aria-hidden="true" />
+      <p className="text-sm font-medium">Page preview unavailable</p>
+      <p className="text-xs leading-relaxed text-muted-foreground">The preview couldn't start. {reloadAdvice(window.location.search)}</p>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          window.location.reload();
+        }}
+      >
+        Reload page
+      </Button>
+      <p className="text-xs leading-relaxed text-muted-foreground">You can continue exploring the objects and original bytes.</p>
+      <details className="w-full text-xs text-muted-foreground">
+        <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring">
+          Technical details
+        </summary>
+        <pre className="mt-2.5 rounded-[5px] bg-muted p-3 text-left [overflow-wrap:anywhere] whitespace-pre-wrap">{error}</pre>
+      </details>
     </div>
   );
 };
@@ -398,7 +415,11 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
 
       <div className="relative min-h-0 flex-1 overflow-auto bg-muted/40 p-5" aria-busy={opening || rendering}>
         {error ? (
-          <PreviewError engineFailed={engineFailed} error={error} />
+          engineFailed ? (
+            <EngineStartError error={error} />
+          ) : (
+            <PreviewError error={error} />
+          )
         ) : imageUrl ? (
           <PreviewImage
             alt={`${fileName}, page ${currentPage}`}
