@@ -1529,15 +1529,37 @@ const conflictNote = (conflicts: XRefConflicts) => {
   return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(conflicts, sources)}`;
 };
 
-const REBUILD_REASON: Record<PdfiumRebuild['reason'], string> = {
+const REBUILD_REASON: Record<'pages' | 'root', string> = {
   pages: 'any page',
   root: 'the catalogue',
 };
 
+/** Why PDFium reads other objects, as the start of a sentence that ends with what it reads. */
+const rebuildCause = (reason: PdfiumRebuild['reason']) => {
+  if (reason === 'older-root') {
+    return "The cross-references give the catalogue no in-use entry, but PDFium doesn't apply the entry that marks it free";
+  }
+
+  return reason === 'unlisted-root'
+    ? 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file'
+    : `Without the /XRefStm entries it skips, PDFium can't find ${REBUILD_REASON[reason]}, so it rebuilds the cross-references by scanning the file`;
+};
+
+/** The catalogue PDFium reads when the cross-references give it no in-use entry. */
+const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
+  if (!rebuild.catalogue) {
+    return [];
+  }
+
+  return [
+    `${rebuild.reason === 'older-root' ? 'an older' : 'an unindexed'} copy of object ${rebuild.catalogue.split(' ')[0]} as the catalogue`,
+  ];
+};
+
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
 const rebuildNote = (rebuild: PdfiumRebuild) => {
-  const cause = `Without the /XRefStm entries it skips, PDFium can't find ${REBUILD_REASON[rebuild.reason]}, so it rebuilds the cross-references by scanning the file`;
   const read = [
+    ...rebuildCatalogue(rebuild),
     ...(rebuild.count
       ? [`a different object for ${rebuild.count === 1 ? 'object number' : 'object numbers'} ${numberList(rebuild.ids, rebuild.count)}`]
       : []),
@@ -1547,7 +1569,7 @@ const rebuildNote = (rebuild: PdfiumRebuild) => {
   const limited = rebuild.limited ? ' The check stopped early, so other objects may differ too.' : '';
 
   return (
-    `${cause}${found}. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
+    `${rebuildCause(rebuild.reason)}${found}. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
     "The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
   );
 };

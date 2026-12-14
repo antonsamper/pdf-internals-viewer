@@ -608,8 +608,9 @@ const Limitations = function Limitations() {
         cross-reference stream, and those whose number the same section’s table marks free with a non-zero generation. When that leaves it
         without the catalogue or any page, PDFium rebuilds the cross-references by scanning the file and reads the last copy of each object.
         The inspector keeps the <code>/XRefStm</code> entries and lists each object PDFium reads differently in Issues and Actions, but does
-        not index those copies, so Keys search does not find them. A file whose cross-references give the catalogue no entry at all opens
-        without a catalogue, while PDFium may rebuild it and read one.
+        not index those copies, so Keys search does not find them. A file whose cross-references give the catalogue no in-use entry, for
+        example because the xref table marks it free, opens without a catalogue. PDFium still reads one, usually after rebuilding the
+        cross-references. Issues and Actions say which copy it reads, and the inspector doesn’t index that copy either.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}

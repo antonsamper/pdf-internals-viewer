@@ -246,6 +246,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         Keys search do not show. Issues gives the offset of each copy PDFium reads; go to that offset in the Hex view to read it.
       </p>
       <p>
+        A note also appears when the cross-references give the catalogue no in-use entry, for example because the xref table marks it free.
+        The inspector then has no catalogue, so Actions lists nothing from it, but PDFium still reads a copy, usually the last one in the
+        file, and may run its <code>/OpenAction</code>. Issues gives that copy’s offset; go to it in the Hex view to read it.
+      </p>
+      <p>
         A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the
         others, which it does not read. In a file whose cross-references were rebuilt, a reader that picks another catalogue may run
         different actions, so inspect the others too.

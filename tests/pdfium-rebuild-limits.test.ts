@@ -44,6 +44,34 @@ describe('the PDFium rebuild check limit', () => {
     expect(notes[0]).toContain('The check stopped early, so other objects may differ too.');
   });
 
+  it('says the check is incomplete when the catalogue has no in-use entry and its copy is past the header limit', async () => {
+    const padding = Array.from({ length: 5 }, (_, index) => {
+      return [`padding${index}`, 20 + index, 'null'];
+    });
+    const fixture = hybridLayoutPdf({
+      objects: [...OBJECTS.slice(1), ...padding, ['scripted', 1, SCRIPTED]],
+      stream: { 1: 'free' },
+      table: { 2: 'pages', 3: 'page' },
+    });
+    const document = await new PdfInspector().open(fixture.bytes);
+    const notes = documentActions(
+      document,
+      new Map(
+        document.objects.map((object) => {
+          return [object.id, object];
+        })
+      )
+    ).notes;
+
+    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'unlisted-root' });
+    expect(document.warnings).toEqual([
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 6 object headers.',
+    ]);
+    expect(notes[0]).toBe(
+      "The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The check stopped early, so other objects may differ too. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+    );
+  });
+
   it('finds the later copy when the file stays within the limit', async () => {
     const document = await new PdfInspector().open(hybridLayoutPdf({ ...LAYOUT, objects: [...OBJECTS, ['scripted', 1, SCRIPTED]] }).bytes);
 

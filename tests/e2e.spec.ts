@@ -9,6 +9,7 @@ import {
   actionsPdf,
   attachmentScanPdf,
   crowdedNotesPdf,
+  freedCatalogPdf,
   hybridConflictPdf,
   recoveredCatalogPdf,
 } from '../scripts/fixtures/action-fixtures.mjs';
@@ -860,6 +861,39 @@ test('notes the catalogue PDFium reads after rebuilding the cross-references of 
   await expect(issues.getByRole('heading', { name: 'PDFium reads a different object' })).toBeVisible();
   await expect(issues).toContainText('Object 1 0: PDFium reads a different object for this number.');
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-rebuild-issues.png') });
+});
+
+test('notes the catalogue PDFium reads by rebuilding when the xref table marks the catalogue free', async ({ page }) => {
+  const fixture = freedCatalogPdf();
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'freed-catalogue.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file and reads an unindexed copy of object 1 as the catalogue.'
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-catalogue-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'Catalogue without a cross-reference entry' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText(
+    `Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium rebuilds the cross-references by scanning the file and reads the last copy, at offset ${fixture.catalogs.scripted}.`
+  );
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-catalogue-issues.png') });
 });
 
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
