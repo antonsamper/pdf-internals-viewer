@@ -179,10 +179,10 @@ function inspectionReaderSkippedNumbers() {
   return inspectionStreamEntriesUsed.filter(used => used.section === 'stream' || used.sectionIndex === oldest || used.tableFree > 0).map(used => used.objectNumber);
 }
 /**
- * The entry PDFium ends up with for a number after loading the latest cross-reference chain, or undefined when no section
- * gives it one, and whether every section parsed, as PDFium may read a section the inspector can't. PDFium reads the sections oldest first into one table. Before that, while it follows /Prev from the newest
- * section, it reads each cross-reference stream section, so a stream's entries are read twice and an older one's first
- * after a newer one's. Then it reads the oldest table and, for each newer section, its /XRefStm stream and then its table,
+ * The entry PDFium ends up with for a number after loading the latest cross-reference chain, none when no section gives it
+ * one, and whether every section parsed, as PDFium may read a section the inspector can't. PDFium reads the sections oldest
+ * first into one table. Before that, while it follows /Prev from the newest section, it reads each cross-reference stream
+ * section, so a stream's entries are read twice and an older one's first after a newer one's. Then it reads the oldest table and, for each newer section, its /XRefStm stream and then its table,
  * or its cross-reference stream. A free entry replaces the entry before it, except a table's free entry with generation 0,
  * which PDFium ignores. An in-use entry doesn't replace one with a higher generation, and a packed one doesn't replace one
  * with a non-zero generation.
