@@ -10,17 +10,35 @@ import { property } from './navigation';
 const SCAN_VALUES = 5000;
 const SCAN_DEPTH = 32;
 
+/** Loops, not `/^[.\s]+|[.\s]+$/g`: its trailing half backtracks quadratically when a long run of spaces is followed by another character. */
+const trimDotsAndSpaces = (value: string) => {
+  const trimmable = (char: string) => {
+    return char === '.' || /\s/.test(char);
+  };
+
+  let start = 0;
+  let end = value.length;
+
+  while (start < end && trimmable(value[start])) {
+    start++;
+  }
+
+  while (end > start && trimmable(value[end - 1])) {
+    end--;
+  }
+
+  return value.slice(start, end);
+};
+
 /** PDF names are untrusted filenames, never paths. */
 export const downloadFilename = (value: string, fallback: string): string => {
   const leaf = value.split(/[\\/]/).pop() ?? '';
   const clean = leaf
     // Strip control characters supplied by the document's filename.
     // oxlint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, '_')
-    .replace(/^[.\s]+|[.\s]+$/g, '')
-    .slice(0, 180);
+    .replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, '_');
 
-  return clean || fallback;
+  return trimDotsAndSpaces(clean).slice(0, 180) || fallback;
 };
 
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
