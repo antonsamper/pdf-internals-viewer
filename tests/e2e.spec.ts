@@ -1040,6 +1040,48 @@ test('keeps the rest of the workspace working when one panel fails', async ({ pa
   expect(logged.length).toBeGreaterThan(0);
 });
 
+test('offers a reload when a deploy has removed the preview code, and the reload reopens the sample', async ({ page }) => {
+  const missing = '**/assets/pdf-preview-*.js';
+
+  await cacheEngineAssets(page);
+
+  // A tab opened before a deploy asks for the previous build's file names, which no longer exist.
+  await page.route(missing, (route) => {
+    return route.fulfill({ body: 'Not found', status: 404 });
+  });
+
+  await page.getByRole('button', { name: 'Open invoice example' }).click();
+  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  const failure = page.getByRole('alert', { exact: true, name: "Couldn't load this view" });
+
+  await expect(failure).toContainText('PDF Internals may have been updated since this page opened.');
+  await expect(failure).toContainText('The sample opens again after the reload.');
+  await expect(failure.getByRole('button', { exact: true, name: 'Try again' })).toHaveCount(0);
+  await page.unroute(missing);
+  await failure.getByRole('button', { exact: true, name: 'Reload page' }).click();
+  await expect(page).toHaveURL(/\?sample=find-text-source$/);
+  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { exact: true, name: 'find-text-source.pdf, page 1' })).toBeVisible();
+});
+
+test('offers a reload when the preview engine cannot start, and says a local file must be opened again', async ({ page }) => {
+  await page.route('**/assets/embedpdf-worker-*.js', (route) => {
+    return route.fulfill({ body: 'Not found', status: 404 });
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+
+  await expect(failure).toContainText('engine failed to boot');
+  await expect(failure).toContainText('PDF Internals may have been updated since this page opened.');
+  await expect(failure).toContainText('You will need to open your PDF again.');
+  await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toBeVisible();
+});
+
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {
   // Each element reaches the token by a different route: a utility, a utility on a button, the
   // hex row the byte buttons inherit from, and the base-layer `code, pre` rule.
@@ -4707,7 +4749,9 @@ test('page text search blames the engine, not the file, when the engine fails to
   await expect(results).toContainText('The page text engine did not load within 2 minutes. Check your connection and search again.');
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   release();
-  await expect(results).toContainText('The page text engine could not load. Check your connection and search again.');
+  await expect(results).toContainText(
+    'The page text engine could not load. Check your connection and search again. If PDF Internals was updated since this page opened, reload the page.'
+  );
   await expect(results).not.toContainText('smaller PDF');
 });
 

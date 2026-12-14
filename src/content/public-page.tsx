@@ -624,7 +624,9 @@ const Limitations = function Limitations() {
       </p>
       <p>
         If a view fails on part of a file, it shows the error in its place with a Try again button, and usually a way to another view. The
-        rest of the workspace keeps working. The error is logged only to your browser’s console.
+        rest of the workspace keeps working. The error is logged only to your browser’s console. If PDF Internals was updated after you
+        opened the page, a view that loads on first use, such as the page preview, asks you to reload instead. A sample opens again after
+        the reload; a local file has to be opened again.
       </p>
       <p>
         The attachment list reads every file specification with an <code>/EF</code> entry in the indexed objects: in the{' '}

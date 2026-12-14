@@ -6,20 +6,20 @@ import { ChevronLeft, ChevronRight, FileWarning, LoaderCircle, ZoomIn, ZoomOut }
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
 const errorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : 'The PDF rendering engine could not open this document.';
 };
 
 /** The opened document, if it belongs to these bytes. A new file shows as opening until its own document arrives. */
 const currentDocument = (openedPreview: OpenedPreview | null, bytes: Uint8Array) => {
-  const opened = openedPreview?.bytes === bytes ? openedPreview : null;
+  if (openedPreview?.bytes !== bytes) {
+    return { document: null, engineFailed: false, error: null, opening: true, pages: EMPTY_PAGES };
+  }
 
-  return {
-    document: opened?.document ?? null,
-    error: opened?.error ?? null,
-    opening: opened === null,
-    pages: opened?.pages ?? EMPTY_PAGES,
-  };
+  const { document, engineFailed, error, pages } = openedPreview;
+
+  return { document, engineFailed, error, opening: false, pages };
 };
 
 /** The rendered image, if it is for the current document, page and zoom. */
@@ -106,13 +106,26 @@ const PreviewToolbar = ({
   );
 };
 
-const PreviewError = ({ error }: { error: string }) => {
+/** `engineFailed` offers a reload: the engine's worker or wasm file may belong to a build that a deploy has since replaced. */
+const PreviewError = ({ engineFailed, error }: { engineFailed: boolean; error: string }) => {
   return (
     <div role="alert" className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
       <FileWarning className="size-6 text-muted-foreground" aria-hidden="true" />
       <p className="text-sm font-medium">Page preview unavailable</p>
       <p className="text-xs leading-relaxed break-words text-muted-foreground">{error}</p>
+      {engineFailed && <p className="text-xs leading-relaxed text-muted-foreground">{reloadAdvice(window.location.search)}</p>}
       <p className="text-xs leading-relaxed text-muted-foreground">You can continue exploring the objects and original bytes.</p>
+      {engineFailed && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            window.location.reload();
+          }}
+        >
+          Reload page
+        </Button>
+      )}
     </div>
   );
 };
@@ -193,7 +206,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
   const [localPage, setLocalPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const firstHighlight = useRef<SVGPolygonElement | null>(null);
-  const { document, error: openError, opening, pages } = currentDocument(openedPreview, bytes);
+  const { document, engineFailed, error: openError, opening, pages } = currentDocument(openedPreview, bytes);
   const currentPage = Math.max(1, Math.min(pageNumber ?? localPage, Math.max(1, pages.length)));
   const renderIdentity = useMemo(() => {
     return { document, page: currentPage, zoom };
@@ -272,6 +285,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
         setOpenedPreview({
           bytes,
           document: openedDoc,
+          engineFailed: false,
           error: listed.pages.length === 0 ? 'This PDF has no renderable pages.' : null,
           pages: listed.pages,
         });
@@ -281,6 +295,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
           setOpenedPreview({
             bytes,
             document: null,
+            engineFailed: isEngineStartFailure(reason),
             error: errorMessage(reason),
             pages: EMPTY_PAGES,
           });
@@ -383,7 +398,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
 
       <div className="relative min-h-0 flex-1 overflow-auto bg-muted/40 p-5" aria-busy={opening || rendering}>
         {error ? (
-          <PreviewError error={error} />
+          <PreviewError engineFailed={engineFailed} error={error} />
         ) : imageUrl ? (
           <PreviewImage
             alt={`${fileName}, page ${currentPage}`}
@@ -411,6 +426,7 @@ type PreviewPages = Awaited<ReturnType<PreviewDocument['pages']['list']>>['pages
 type OpenedPreview = {
   bytes: Uint8Array;
   document: PreviewDocument | null;
+  engineFailed: boolean;
   pages: PreviewPages;
   error: string | null;
 };

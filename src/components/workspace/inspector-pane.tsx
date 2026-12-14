@@ -20,6 +20,7 @@ import { ObjectComparison } from '@/components/object-comparison';
 import { ResourceBrowser } from '@/components/resource-browser';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
+import { loadAppFile } from '@/lib/app-files';
 import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
@@ -29,7 +30,9 @@ const PaneAction = ({ className, ...props }: ComponentProps<typeof Button>) => {
 };
 
 const PdfPreview = lazy(() => {
-  return import('@/components/pdf-preview').then((module) => {
+  return loadAppFile(() => {
+    return import('@/components/pdf-preview');
+  }).then((module) => {
     return {
       default: module.PdfPreview,
     };
