@@ -1,6 +1,7 @@
 import { ENGINE_LOAD_TIMEOUT_MS } from './limits';
 
-export const ENGINE_LOAD_FAILED = 'The page text engine could not load. Check your connection and search again.';
+export const ENGINE_LOAD_FAILED =
+  'The page text engine could not load. Check your connection and search again. If PDF Internals was updated since this page opened, reload the page.';
 export const ENGINE_LOAD_SLOW = `The page text engine did not load within ${ENGINE_LOAD_TIMEOUT_MS / 60_000} minutes. Check your connection and search again.`;
 
 /** Settles with `request`, or rejects with `message` after `ms` and calls `onTimeout`. */
