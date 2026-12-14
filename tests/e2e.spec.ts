@@ -954,7 +954,7 @@ test('lists the instructions of a content stream with a 256 KiB number that ends
   await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
   const rows = page.getByRole('list', { name: 'Content stream instructions' }).getByRole('listitem');
 
-  // The lexer used to hold the main thread for about 10 seconds on this token. A shorter timeout than the default catches that.
+  // A backtracking number check holds the main thread for about 10 seconds on this token, so the timeout is shorter than the default.
   await expect(rows).toHaveCount(3, { timeout: 4000 });
   await expect(rows.nth(1)).toContainText('Unknown or unsupported operator; inspect the decoded bytes.');
   await expect(rows.nth(1).locator('code')).toHaveText(`${'1'.repeat(LONG_NUMBER_DIGITS)}a`);

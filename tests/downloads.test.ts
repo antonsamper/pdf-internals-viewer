@@ -138,7 +138,7 @@ describe('embedded file extraction', () => {
     const started = performance.now();
     const filename = downloadFilename(`a${' '.repeat(256 * 1024)}b`, 'fallback.bin');
 
-    // The old pattern took about 40 seconds.
+    // A backtracking trailing-trim pattern takes about 40 seconds here.
     expect(performance.now() - started).toBeLessThan(1000);
     expect(filename).toBe(`a${' '.repeat(179)}`);
   });

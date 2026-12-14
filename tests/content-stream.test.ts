@@ -199,7 +199,7 @@ describe('number tokens', () => {
     const number = contentInstructions(`${run} w`);
     const elapsed = performance.now() - started;
 
-    // The old pattern took about 30 seconds on each of the first two.
+    // A backtracking number pattern takes about 30 seconds on each of the first two.
     expect(elapsed).toBeLessThan(1000);
     expect(letter.instructions[0].tokens[0]).toMatchObject({ end: 256 * 1024, kind: 'operator' });
     expect(point.instructions[0].tokens[0].kind).toBe('operator');

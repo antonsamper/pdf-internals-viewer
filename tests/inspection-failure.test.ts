@@ -77,7 +77,7 @@ describe('inspection failure hints', () => {
     const started = performance.now();
     const result = inspectionFailure(`Unknown filter: ${'exceed '.repeat(40_000)}`);
 
-    // The old pattern took about 6 seconds.
+    // A backtracking `exceeds? .*limit` pattern takes about 6 seconds here.
     expect(performance.now() - started).toBeLessThan(1000);
     expect(result.title).toBe('PDF structure could not be read');
   });
