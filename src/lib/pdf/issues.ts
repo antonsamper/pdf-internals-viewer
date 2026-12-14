@@ -64,7 +64,14 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. Without them it can't find the catalogue or any page here, so it rebuilds the cross-references by scanning the file and takes the last copy of each object. The evidence gives the object PDFium reads. The inspector uses the /XRefStm entries, as other readers do, and doesn't index the copy PDFium reads.",
+      "The inspector reads no catalogue, so it lists no pages and no catalogue actions. PDFium still reads one. If none of the entries it applies gives the catalogue, it rebuilds the cross-references by scanning the file and takes the last copy. Because it ignores an xref table's free entry with generation 0 and some /XRefStm entries, it may instead keep an older entry. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
+    matches: matching(/^Object \d+ \d+: the cross-references give the catalogue no in-use entry/),
+    severity: 'warning',
+    title: 'Catalogue without a cross-reference entry',
+  },
+  {
+    explanation:
+      "PDFium rebuilds the cross-references of this file by scanning it, and takes the last copy of each object. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
     matches: matching(/^(?:Object \d+ \d+: PDFium reads (?:a different object|an object)|PDFium rebuild:)/),
     severity: 'warning',
     title: 'PDFium reads a different object',

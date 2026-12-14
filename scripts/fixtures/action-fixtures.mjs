@@ -217,6 +217,107 @@ export const streamSectionConflictPdf = ({ main: mainKind = 'scripted' } = {}) =
     return { bytes: new Uint8Array(writer.bytes), catalogs };
 };
 
+/** Rows for a cross-reference stream with /W [1 4 2], as `/Index` pairs and data, from `[id, row]` pairs in ascending order. */
+const streamRows = (rows) => {
+    return { data: Buffer.concat(rows.map(([, row]) => { return xrefRow(row); })), index: rows.map(([id]) => { return `${id} 1`; }).join(' ') };
+};
+
+/** A cross-reference stream row for object 1: `free` (generation 0), `freed` (generation 1) or a catalogue's key. */
+const freedCatalogRow = (kind, catalogs) => {
+    return kind in FREE_ENTRIES ? [0, 0, kind === 'freed' ? 1 : 0] : [1, catalogs[kind].offset, catalogs[kind].generation];
+};
+
+/** Object 1's xref table subsection, or nothing for `omit`. */
+const freedCatalogSubsection = (kind, catalogs) => {
+    if (kind === 'omit') {
+        return '';
+    }
+
+    if (kind in FREE_ENTRIES) {
+        return `1 1\n${FREE_ENTRIES[kind]}\n`;
+    }
+
+    return `1 1\n${pad(catalogs[kind].offset)} ${String(catalogs[kind].generation).padStart(5, '0')} n \n`;
+};
+
+/** Writes a cross-reference stream object with `[id, row]` rows, and returns its offset. */
+const addRowsStream = (writer, id, rows, extra) => {
+    const at = writer.bytes.length;
+    const { data, index } = streamRows([...rows, [id, [1, at, 0]]].toSorted((a, b) => { return a[0] - b[0]; }));
+
+    writer.add(id, Buffer.concat([ascii(`<< /Type /XRef /Index [${index}] /W [1 4 2] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
+
+    return at;
+};
+
+/** A cross-reference stream section of `freedCatalogPdf`. The first section also marks object 0 free. */
+const freedCatalogStream = (writer, { catalogs, index, others, section, trailer }) => {
+    const rows = [
+        ...(index === 0 ? [[0, [0, 0, 65535]]] : []),
+        ...(section.catalogue === 'omit' ? [] : [[1, freedCatalogRow(section.catalogue, catalogs)]]),
+        ...others.map(([id, offset]) => { return [id, [1, offset, 0]]; }),
+    ];
+
+    return addRowsStream(writer, 9 + index, rows, ` /Type /XRef${trailer}`);
+};
+
+/** An xref table section of `freedCatalogPdf`, with an /XRefStm stream for a `hybrid` one. */
+const freedCatalogTable = (writer, { catalogs, index, others, section, size, trailer }) => {
+    const { catalogue, format, xrefStm } = section;
+    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, xrefStm === 'omit' ? [] : [[1, freedCatalogRow(xrefStm, catalogs)]], ` /Size ${size}`) : undefined;
+    const listed = [...others, ...(stm === undefined ? [] : [[9 + index, stm]])].map(([id, offset]) => { return `${id} 1\n${pad(offset)} 00000 n \n`; });
+    const zero = index === 0 ? '0 1\n0000000000 65535 f \n' : '';
+    const at = writer.bytes.length;
+
+    writer.append(`xref\n${zero}${freedCatalogSubsection(catalogue, catalogs)}${listed.join('')}`);
+    writer.append(`trailer\n<<${trailer}${stm === undefined ? '' : ` /XRefStm ${stm}`} >>\n`);
+
+    return at;
+};
+
+/**
+ * A file whose cross-reference sections can all leave the catalogue, object 1, without an in-use entry. By default it holds
+ * the plain catalogue (612 by 792 page) and then the scripted one (300 by 300 page, JavaScript /OpenAction), so a reader that
+ * rebuilds the cross-references by scanning reads the scripted one. `copies` lists the catalogue copies to write, in file
+ * order, as `[key, generation]`. `sections`, oldest first, gives each section's `format`, `table`, `stream` or `hybrid`, and
+ * object 1's entry: `free` (generation 0), `freed` (generation 1), `omit` or a copy's key. A hybrid section's table takes
+ * `catalogue` and its /XRefStm stream takes `xrefStm`. The first section also lists the other objects. Section `i` uses
+ * object `9 + i` for a stream.
+ */
+export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]] } = {}) => {
+    const writer = fileWriter();
+    const offsets = new Map([
+        [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
+        [3, writer.add(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>')],
+        [6, writer.add(6, '<< /Type /Pages /Kids [7 0 R] /Count 1 >>')],
+        [7, writer.add(7, '<< /Type /Page /Parent 6 0 R /MediaBox [0 0 300 300] >>')],
+        [8, writer.add(8, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>')],
+    ]);
+    const bodies = { plain: PLAIN_CATALOG, scripted: SCRIPTED_CATALOG };
+    const catalogs = {};
+
+    for (const [key, generation] of copies) {
+        catalogs[key] = { generation, offset: writer.bytes.length };
+        writer.append(`1 ${generation} obj\n${bodies[key]}\nendobj\n`);
+    }
+
+    const size = 9 + sections.length;
+    let previous;
+
+    sections.forEach((section, index) => {
+        const others = index === 0 ? [...offsets] : [];
+        const trailer = ` /Size ${size} /Root 1 0 R${previous === undefined ? '' : ` /Prev ${previous}`}`;
+        const at = section.format === 'stream'
+            ? freedCatalogStream(writer, { catalogs, index, others, section, trailer })
+            : freedCatalogTable(writer, { catalogs, index, others, section, size, trailer });
+
+        writer.append(`startxref\n${at}\n%%EOF\n`);
+        previous = at;
+    });
+
+    return { bytes: new Uint8Array(writer.bytes), catalogs: Object.fromEntries(Object.entries(catalogs).map(([key, { offset }]) => { return [key, offset]; })) };
+};
+
 const RECOVERY_ROOTS = { compressed: '10 0 R', missing: '99 0 R', page: '3 0 R', plain: '1 0 R', scripted: '4 0 R', untyped: '11 0 R' };
 
 /** One trailer for `recoveredCatalogPdf`: a `trailer` keyword, a cross-reference stream dictionary, or neither. */

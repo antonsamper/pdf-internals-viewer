@@ -137,6 +137,8 @@ const inspectionXRefConflicts = [];
 /** Sections of the latest cross-reference chain parsed so far, newest first, and the /XRefStm entries the merge used. */
 let inspectionXRefSections = 0;
 const inspectionStreamEntriesUsed = [];
+/** Each section of the latest cross-reference chain, newest first: a table or a stream, its entries and its /XRefStm entries. */
+const inspectionSectionEntries = [];
 /** Where an object's syntax starts: an offset may point at whitespace before it. */
 function inspectionObjectStart(bytes, offset) {
   let at = offset;
@@ -173,6 +175,45 @@ function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes
 function inspectionReaderSkippedNumbers() {
   const oldest = inspectionXRefSections - 1;
   return inspectionStreamEntriesUsed.filter(used => used.section === 'stream' || used.sectionIndex === oldest || used.tableFree > 0).map(used => used.objectNumber);
+}
+/**
+ * The entry PDFium ends up with for a number after loading the latest cross-reference chain, or undefined when no section
+ * gives it one. PDFium reads the sections oldest first into one table. Before that, while it follows /Prev from the newest
+ * section, it reads each cross-reference stream section, so a stream's entries are read twice and an older one's first
+ * after a newer one's. Then it reads the oldest table and, for each newer section, its /XRefStm stream and then its table,
+ * or its cross-reference stream. A free entry replaces the entry before it, except a table's free entry with generation 0,
+ * which PDFium ignores. An in-use entry doesn't replace one with a higher generation, and a packed one doesn't replace one
+ * with a non-zero generation.
+ */
+function inspectionReaderEntry(objectNumber) {
+  const sections = inspectionSectionEntries.slice().reverse();
+  const last = sections.length - 1;
+  let current;
+  const generation = (entry) => entry.type === 'compressed' ? 0 : entry.generation;
+  const read = (entries, table) => {
+    const entry = entries?.get(objectNumber);
+    if (!entry) return;
+    if (entry.type === 'free') {
+      if (!table || entry.generation > 0) current = entry;
+      return;
+    }
+    const floor = current ? generation(current) : 0;
+    if (entry.type === 'uncompressed' ? floor <= entry.generation : floor === 0) current = entry;
+  };
+  if (last < 0) return undefined;
+  if (sections[last].kind === 'stream') read(sections[last].entries, false);
+  for (let i = last - 1; i >= 0; i--) if (sections[i].kind === 'stream') read(sections[i].entries, false);
+  if (sections[0].kind === 'table') read(sections[0].entries, true);
+  for (let i = 1; i <= last; i++) {
+    const section = sections[i];
+    if (section.kind === 'stream') {
+      read(section.entries, false);
+    } else {
+      read(section.xrefStm, false);
+      read(section.entries, true);
+    }
+  }
+  return current && { ...current };
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
@@ -561,7 +602,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionRebuildScan,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -641,12 +682,12 @@ for (const [shape, replacement] of [
 for (const [shape, replacement] of [
   [
     '\t\tconst combinedXRef = /* @__PURE__ */ new Map();',
-    '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;\n\t\tinspectionStreamEntriesUsed.length = 0;\n\t\tinspectionXRefSections = 0;',
+    '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;\n\t\tinspectionStreamEntriesUsed.length = 0;\n\t\tinspectionSectionEntries.length = 0;\n\t\tinspectionXRefSections = 0;',
   ],
-  ['\t\t\t\tconst xrefData = xrefParser.parseAt(offset);', '\t\t\t\tconst xrefData = xrefParser.parseAt(offset);\n\t\t\t\tconst inspectionSection = inspectionXRefSections++;'],
+  ['\t\t\t\tconst xrefData = xrefParser.parseAt(offset);', '\t\t\t\tconst xrefData = xrefParser.parseAt(offset);\n\t\t\t\tconst inspectionSection = inspectionXRefSections++;\n\t\t\t\tinspectionSectionEntries.push({ kind: xrefData.trailer.type === "stream" ? "stream" : "table", entries: xrefData.entries });'],
   [
     '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
-    '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
+    '\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStm = stmData.entries;\n\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref chain shape: ${shape.trim().slice(0, 40)}`); }
@@ -694,6 +735,7 @@ export function inspectionXRefConflictList():XRefConflict[];
 export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
+export function inspectionReaderEntry(objectNumber:number):XRefEntry|undefined;
 export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
 export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:(objectNumber:number, offset:number)=>PdfStream|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[] };

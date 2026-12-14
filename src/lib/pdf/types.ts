@@ -79,11 +79,17 @@ export interface PdfDocumentInfo {
   trailingData?: TrailingData;
 }
 export interface PdfiumRebuild {
-  /** What PDFium can't find without the `/XRefStm` entries it skips, so it rebuilds: the catalogue or any page. */
-  reason: 'root' | 'pages';
-  /** Ids of the objects the inspector uses where PDFium reads another, up to the warning limit. */
+  /**
+   * Why PDFium reads objects the inspector doesn't. `root` and `pages`: without the `/XRefStm` entries it skips, it can't
+   * find the catalogue or any page, so it rebuilds the cross-references. `unlisted-root`: the cross-references give the
+   * catalogue no in-use entry, so it rebuilds them. `older-root`: they give it none, but PDFium keeps an older entry.
+   */
+  reason: 'root' | 'pages' | 'unlisted-root' | 'older-root';
+  /** The catalogue PDFium reads, for a file whose cross-references give the catalogue no in-use entry. */
+  catalogue?: string;
+  /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
   ids: string[];
-  /** All such object numbers, listed or not. */
+  /** All such other object numbers, listed or not. */
   count: number;
   /** The catalogue PDFium reads, when the last trailer in the file names a different one. */
   root?: string;
