@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { PdfObjectRecord } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared plain JS fixture generator
-import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { classicPdf, digitToUnicodePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { pageTextSourceList, stringBytes, unicodeMap, pageContentIds } from '../src/lib/pdf/page-text';
+import { pageTextSearchState, pageTextSourceList, stringBytes, unicodeMap, pageContentIds } from '../src/lib/pdf/page-text';
 const fixture = (content: string, compressed = false, font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', cmap?: string) => {
   const data = compressed ? deflateSync(Buffer.from(content, 'latin1')) : Buffer.from(content, 'latin1');
   const stream = Buffer.concat([
@@ -439,5 +439,112 @@ describe('page text source mapping', () => {
     const { bytes, results } = await sources('BT /F1 12 Tf 14 TL 1 2 (Hello) " ET', 'Hello');
 
     expect(selected(bytes, results[0].originalRanges!)).toEqual(['Hello']);
+  });
+});
+
+/** The page of a PDF whose fonts F2 to F4 share the digit-only ToUnicode stream 6, and a reader that counts its parses. */
+const digitToUnicodePage = async () => {
+  const inspector = new PdfInspector();
+  const document = await inspector.open(digitToUnicodePdf(3).bytes);
+  const objects = new Map(
+    document.objects.map((object) => {
+      return [object.id, object];
+    })
+  );
+  const reads: string[] = [];
+  let parses = 0;
+  const readStream = async (id: string) => {
+    const stream = await inspector.readStream(id, 'decoded');
+
+    reads.push(id);
+
+    // The parser reads `text` once, so counting reads of it counts parses.
+    return {
+      ...stream,
+      get text() {
+        parses += id === '6 0' ? 1 : 0;
+
+        return stream.text;
+      },
+    };
+  };
+
+  return {
+    objects,
+    page: objects.get('3 0')!,
+    parses: () => {
+      return parses;
+    },
+    readStream,
+    reads,
+  };
+};
+
+describe('ToUnicode maps during one search', () => {
+  it('parses a map that several fonts and pages share once per search', async () => {
+    const { objects, page, parses, readStream } = await digitToUnicodePage();
+    const search = (state = pageTextSearchState()) => {
+      return pageTextSourceList(
+        page,
+        objects,
+        'Hello',
+        readStream,
+        false,
+        () => {
+          return false;
+        },
+        state
+      );
+    };
+
+    const state = pageTextSearchState();
+    const first = await search(state);
+
+    await search(state);
+    expect(parses()).toBe(1);
+    expect(first.sources).toHaveLength(1);
+    expect(first.sources[0].ranges).toHaveLength(1);
+    await search();
+    expect(parses()).toBe(2);
+  });
+
+  it('maps the page in well under a second when its fonts share 256 KiB of digits as a ToUnicode map', async () => {
+    const { objects, page, readStream } = await digitToUnicodePage();
+    const started = performance.now();
+    const list = await pageTextSourceList(page, objects, 'Hello', readStream, false, () => {
+      return false;
+    });
+
+    // The old parser took about 33 seconds for each font.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(list.sources[0].ranges).toHaveLength(1);
+  });
+
+  it('stops before the next font once a pause lets the search be cancelled', async () => {
+    const { objects, page, readStream, reads } = await digitToUnicodePage();
+    let pauses = 0;
+    let cancelled = false;
+    const list = await pageTextSourceList(
+      page,
+      objects,
+      'Hello',
+      readStream,
+      false,
+      () => {
+        return cancelled;
+      },
+      {
+        // The Cancel click lands during the pause before the third font, F3.
+        pause: async () => {
+          pauses++;
+          cancelled = pauses === 3;
+        },
+        unicodeMaps: new Map(),
+      }
+    );
+
+    expect(list.sources).toEqual([]);
+    expect(pauses).toBe(3);
+    expect(reads).toEqual(['6 0']);
   });
 });

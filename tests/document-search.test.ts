@@ -585,6 +585,66 @@ describe('page text search', () => {
     ).toHaveLength(1);
   });
 
+  it('parses a ToUnicode map that several fonts on several pages share once per search', async () => {
+    const cmap = '1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0001> <0004> <0074> endbfrange';
+    const file = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /Resources << /Font << /F1 6 0 R /F2 7 0 R /F3 8 0 R >> >> >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>'],
+      [4, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>'],
+      [5, stream('BT /F2 12 Tf 72 700 Td <0001000200030004> Tj ET')],
+      [6, '<< /Type /Font /Subtype /Type0 /BaseFont /A /ToUnicode 9 0 R >>'],
+      [7, '<< /Type /Font /Subtype /Type0 /BaseFont /B /ToUnicode 9 0 R >>'],
+      [8, '<< /Type /Font /Subtype /Type0 /BaseFont /C /ToUnicode 9 0 R >>'],
+      [9, stream(cmap)],
+    ]);
+    const inspector = new PdfInspector();
+    const document = await inspector.open(file.bytes);
+    let parses = 0;
+    const readStream = async (id: string, mode: 'raw' | 'decoded') => {
+      const result = await inspector.readStream(id, mode);
+
+      // The parser reads `text` once, so counting reads of it counts parses.
+      return {
+        ...result,
+        get text() {
+          parses += id === '9 0' ? 1 : 0;
+
+          return result.text;
+        },
+      };
+    };
+
+    const search = async () => {
+      engineFinds([hit(3), hit(4)]);
+
+      return runDocumentSearch(
+        request('pageText', {
+          document,
+          objectMap: new Map(
+            document.objects.map((object) => {
+              return [object.id, object];
+            })
+          ),
+          objects: document.objects,
+          readStream,
+          term: 'tuvw',
+        })
+      );
+    };
+
+    const outcome = await search();
+
+    expect(parses).toBe(1);
+    expect(
+      outcome?.found.map((result) => {
+        return result.pageText?.sources[0]?.ranges.length;
+      })
+    ).toEqual([1, 1]);
+    await search();
+    expect(parses).toBe(2);
+  });
+
   it("numbers pages as the engine does, and by the document's page order when it doesn't say", async () => {
     const file = await pageTextFile();
 

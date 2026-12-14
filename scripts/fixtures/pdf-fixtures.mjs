@@ -373,3 +373,25 @@ export const nestedContentsPdf = () => {
 
     return classicPdf(objects);
 };
+
+/** A ToUnicode stream that decodes to digits only, at the 256 KiB a stream read for page text holds before it is cut short. */
+export const DIGIT_TO_UNICODE_BYTES = 256 * 1024;
+
+/**
+ * A page that draws its text in Helvetica and also lists `fonts` other fonts that share one digit-only ToUnicode stream,
+ * so page-text search reads that stream for every one of them.
+ */
+export const digitToUnicodePdf = (fonts = 3) => {
+    const objects = baseObjects();
+    const shared = 6;
+    const ids = Array.from({ length: fonts }, (_, index) => { return shared + 1 + index; });
+    const names = ids.map((id, index) => { return `/F${index + 2} ${id} 0 R`; }).join(' ');
+
+    objects[1][1] = `<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R ${names} >> >> >>`;
+    objects.push([shared, stream('1'.repeat(DIGIT_TO_UNICODE_BYTES), '', true)]);
+    for (const id of ids) {
+        objects.push([id, `<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /ToUnicode ${shared} 0 R >>`]);
+    }
+
+    return classicPdf(objects);
+};

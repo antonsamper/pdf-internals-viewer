@@ -71,4 +71,6 @@ The mapper supports:
 - fixed-width `/ToUnicode` CMaps with `bfchar` and `bfrange` mappings, including multibyte codes and ligatures;
 - literal and hexadecimal strings, escapes, and strings split across `TJ` arrays, with large negative `TJ` adjustments treated as possible word spaces.
 
+The mapper runs on the main thread, and the worker decodes the streams it asks for. It reads each `/ToUnicode` map in one pass, and parses a map once per search however many fonts and pages share it. Between fonts and between content streams it lets the browser handle input once it has run for 10 ms, so cancelling a search takes effect before the next font.
+
 Unfiltered, unencrypted streams highlight the exact bytes in the original file. Compressed or encrypted streams highlight decoded bytes and only the containing stream in the original file; no original offsets are invented. Search stops at 500 matches, and mapping at 100 source locations per page. A page that reaches that limit says its source list is incomplete; matches and streams after the limit are not listed. There is no OCR.

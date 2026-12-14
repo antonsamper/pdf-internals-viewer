@@ -16,6 +16,7 @@ import {
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import {
   classicPdf,
+  digitToUnicodePdf,
   encryptedPdf,
   embeddedFilesPdf,
   imageExportPdf,
@@ -1012,6 +1013,24 @@ test('lists the instructions of a content stream behind indirect arrays that eac
   await expect(rows).toHaveCount(5, { timeout: 4000 });
   await expect(page.getByText('Page 1 resources.')).toBeVisible();
   await expect(rows.nth(1)).toContainText('Select font /F1 at size 24.');
+});
+
+test('searches page text promptly when three fonts share a 256 KiB digit-only ToUnicode map', async ({ page }) => {
+  await cacheEngineAssets(page);
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(digitToUnicodePdf(3).bytes),
+    mimeType: 'application/pdf',
+    name: 'digit-to-unicode.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('9 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  // A backtracking ToUnicode parser holds the main thread for about 6 seconds per font here, 17 seconds in all.
+  await expect(results).toContainText('1 text match', { timeout: 10_000 });
+  await expect(results.getByRole('button', { name: /Show bytes/ })).toHaveCount(1);
 });
 
 test('keeps the rest of the workspace working when one panel fails', async ({ page }) => {
