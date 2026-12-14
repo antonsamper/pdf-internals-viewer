@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 
+import { nestedContentsPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import {
   contentInstructions,
   explainInstruction,
@@ -10,6 +11,8 @@ import {
   resourceCategory,
   resourceContexts,
 } from '../src/lib/pdf/content-stream';
+import { PdfInspector } from '../src/lib/pdf/inspector';
+import { property } from '../src/lib/pdf/navigation';
 
 const dict = (entries: Record<string, PdfValue>): PdfValue => {
   return {
@@ -312,5 +315,236 @@ describe('content resource provenance', () => {
     expect(resourceCategory(undefined, 0, 1)).toBeUndefined();
     expect(resourceCategory('constructor', 0, 1)).toBeUndefined();
     expect(resourceCategory('toString', 0, 1)).toBeUndefined();
+  });
+});
+
+const array = (items: PdfValue[]): PdfValue => {
+  return { items, text: '[]', type: 'array' };
+};
+
+const contentStream = (id: string): PdfObjectRecord => {
+  return { ...record(id, dict({})), value: { entries: [], text: '<<>>', type: 'stream' } };
+};
+
+const objectMap = (records: PdfObjectRecord[]) => {
+  return new Map(
+    records.map((object) => {
+      return [object.id, object];
+    })
+  );
+};
+
+const contextIds = (id: string, objects: Map<string, PdfObjectRecord>, pages: string[]) => {
+  return resourceContexts(objects.get(id) ?? record(id, dict({})), objects, pages).map((context) => {
+    return context.id;
+  });
+};
+
+/** The page check `resourceContexts` used before each object was read once: it copied the visited set for every array item. */
+const legacyContains = (
+  value: PdfValue | undefined,
+  id: string,
+  objects: Map<string, PdfObjectRecord>,
+  seen = new Set<string>(),
+  depth = 0
+): boolean => {
+  if (!value || seen.size > 64 || depth > 64) {
+    return false;
+  }
+
+  if (value.type === 'reference') {
+    return legacyReference(value.ref, id, objects, seen, depth);
+  }
+
+  return (
+    value.type === 'array' &&
+    value.items.some((item) => {
+      return legacyContains(item, id, objects, new Set(seen), depth + 1);
+    })
+  );
+};
+
+const legacyReference = (target: string, id: string, objects: Map<string, PdfObjectRecord>, seen: Set<string>, depth: number): boolean => {
+  if (target === id) {
+    return true;
+  }
+
+  if (seen.has(target)) {
+    return false;
+  }
+
+  seen.add(target);
+
+  return legacyContains(objects.get(target)?.value, id, objects, seen, depth + 1);
+};
+
+const legacyIds = (id: string, objects: Map<string, PdfObjectRecord>, pages: string[]) => {
+  return pages.filter((page) => {
+    const value = objects.get(page)?.value;
+
+    return value && legacyContains(property(value, 'Contents'), id, objects);
+  });
+};
+
+/** Pages that list a few content streams and indirect arrays, which reference each other, repeat entries and form cycles. */
+const randomContents = (seed: number) => {
+  let state = seed;
+  const next = (limit: number) => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+
+    return Math.floor(state / 65_536) % limit;
+  };
+
+  const ids = ['10 0', '11 0', '12 0', '13 0', '14 0', '15 0', '16 0', '17 0'];
+  const entry = (): PdfValue => {
+    const value = ref(ids[next(ids.length)]);
+
+    return next(5) ? value : array([value]);
+  };
+
+  const entries = () => {
+    return Array.from({ length: next(4) }, entry);
+  };
+
+  const records = ids.map((id, index) => {
+    return index < 3 ? contentStream(id) : record(id, next(6) ? array(entries()) : entry());
+  });
+  const pages = ['1 0', '2 0', '3 0'].map((id) => {
+    return record(id, dict({ Contents: next(3) ? array(entries()) : entry() }));
+  });
+
+  return {
+    objects: objectMap([...records, ...pages]),
+    pages: pages.map((page) => {
+      return page.id;
+    }),
+  };
+};
+
+const fanOut = (id: string) => {
+  return array(
+    Array.from({ length: 16 }, () => {
+      return ref(id);
+    })
+  );
+};
+
+describe('pages that draw a content stream', () => {
+  const first = contentStream('10 0');
+  const second = contentStream('11 0');
+  const shared = record('20 0', array([ref(first.id), ref('21 0')]));
+  const nested = record('21 0', ref('22 0'));
+  const cycle = record('22 0', array([ref(second.id), ref(shared.id), ref('21 0')]));
+  const pageA = record('1 0', dict({ Contents: array([ref(first.id), ref(first.id)]) }));
+  const pageB = record('2 0', dict({ Contents: ref(shared.id) }));
+  const pageC = record('3 0', dict({ Contents: array([array([ref(shared.id)]), ref(first.id), ref(shared.id)]) }));
+  const pageD = record('4 0', dict({ Contents: ref('99 0') }));
+  const objects = objectMap([first, second, shared, nested, cycle, pageA, pageB, pageC, pageD]);
+  const pages = [pageA.id, pageB.id, pageC.id, pageD.id, pageB.id];
+
+  it('lists the same pages as before for shared, repeated and cyclic /Contents graphs', () => {
+    expect(contextIds(first.id, objects, pages)).toEqual(['1 0', '2 0', '3 0', '2 0']);
+    expect(contextIds(second.id, objects, pages)).toEqual(['2 0', '3 0', '2 0']);
+    expect(contextIds(cycle.id, objects, pages)).toEqual(['2 0', '3 0', '2 0']);
+
+    for (const id of [first.id, second.id, shared.id, nested.id, cycle.id, '99 0']) {
+      expect(contextIds(id, objects, pages), id).toEqual(legacyIds(id, objects, pages));
+    }
+
+    expect(
+      resourceContexts(first, objects, pages, pageC.id).map((context) => {
+        return context.id;
+      })
+    ).toEqual(['3 0', '1 0', '2 0', '2 0']);
+  });
+
+  it('lists the same pages as before for generated /Contents graphs', () => {
+    for (let seed = 1; seed <= 2000; seed++) {
+      const generated = randomContents(seed);
+
+      for (const id of generated.objects.keys()) {
+        expect(contextIds(id, generated.objects, generated.pages), `seed ${seed}, ${id}`).toEqual(
+          legacyIds(id, generated.objects, generated.pages)
+        );
+      }
+    }
+  });
+
+  it('finds a stream after many others in one array, and at the end of a long chain of indirect arrays', () => {
+    const streams = Array.from({ length: 100 }, (_, index) => {
+      return contentStream(`${index + 10} 0`);
+    });
+    const list = record(
+      '200 0',
+      array(
+        streams.map((stream) => {
+          return ref(stream.id);
+        })
+      )
+    );
+    const chain = Array.from({ length: 100 }, (_, index) => {
+      return record(`${index + 300} 0`, array([index < 99 ? ref(`${index + 301} 0`) : ref(streams[99].id)]));
+    });
+    const graph = objectMap([
+      ...streams,
+      list,
+      ...chain,
+      record('1 0', dict({ Contents: ref(list.id) })),
+      record('2 0', dict({ Contents: ref(chain[0].id) })),
+    ]);
+
+    expect(contextIds(streams[99].id, graph, ['1 0', '2 0'])).toEqual(['1 0', '2 0']);
+    expect(contextIds(streams[0].id, graph, ['1 0', '2 0'])).toEqual(['1 0']);
+  });
+
+  it('reads each object in a /Contents graph at most once, however often pages and arrays list it', () => {
+    const reads = new Map<string, number>();
+
+    class CountingMap extends Map<string, PdfObjectRecord> {
+      override get(id: string) {
+        reads.set(id, (reads.get(id) ?? 0) + 1);
+
+        return super.get(id);
+      }
+    }
+
+    const chain = Array.from({ length: 8 }, (_, index) => {
+      return record(`${index + 20} 0`, index < 7 ? fanOut(`${index + 21} 0`) : fanOut(second.id));
+    });
+    const pageIds = Array.from({ length: 50 }, (_, index) => {
+      return `${index + 100} 0`;
+    });
+    const graph = new CountingMap([
+      ...objectMap([first, second, ...chain]),
+      ...pageIds.map((id): [string, PdfObjectRecord] => {
+        return [id, record(id, dict({ Contents: array([ref(chain[0].id), ref(first.id), ref(chain[3].id)]) }))];
+      }),
+    ]);
+
+    expect(contextIds(first.id, graph, pageIds)).toEqual(pageIds);
+    // The first read of the stream is the test's own lookup of the object it asks about.
+    expect(
+      [
+        first.id,
+        second.id,
+        ...chain.map((object) => {
+          return object.id;
+        }),
+      ].map((id) => {
+        return reads.get(id) ?? 0;
+      })
+    ).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  });
+
+  it('finds the pages of a stream behind eight indirect arrays that each list the next 16 times in well under a second', async () => {
+    const document = await new PdfInspector().open(nestedContentsPdf().bytes);
+    const graph = objectMap(document.objects);
+    const started = performance.now();
+    const ids = contextIds('4 0', graph, document.pages);
+    const elapsed = performance.now() - started;
+
+    // Copying the visited set for each array item walked 16 ** 7 paths here, which took about 20 seconds.
+    expect(elapsed).toBeLessThan(1000);
+    expect(ids).toEqual(['3 0']);
   });
 });

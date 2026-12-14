@@ -22,6 +22,7 @@ import {
   INHERITED_NAMES,
   LONG_NUMBER_DIGITS,
   longNumberPdf,
+  nestedContentsPdf,
   pageTextSearchPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
@@ -959,6 +960,24 @@ test('lists the instructions of a content stream with a 256 KiB number that ends
   await expect(rows.nth(1)).toContainText('Unknown or unsupported operator; inspect the decoded bytes.');
   await expect(rows.nth(1).locator('code')).toHaveText(`${'1'.repeat(LONG_NUMBER_DIGITS)}a`);
   await expect(rows.nth(2)).toContainText('Restore the graphics state.');
+});
+
+test('lists the instructions of a content stream behind indirect arrays that each reference the next 16 times', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(nestedContentsPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'nested-contents.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('13 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const rows = page.getByRole('list', { name: 'Content stream instructions' }).getByRole('listitem');
+
+  // Finding the page by copying the visited set for each array item held the main thread for about 17 seconds on this file.
+  await expect(rows).toHaveCount(5, { timeout: 4000 });
+  await expect(page.getByText('Page 1 resources.')).toBeVisible();
+  await expect(rows.nth(1)).toContainText('Select font /F1 at size 24.');
 });
 
 test('keeps the rest of the workspace working when one panel fails', async ({ page }) => {

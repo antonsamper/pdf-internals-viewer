@@ -349,3 +349,27 @@ export const longNumberPdf = () => {
 
     return classicPdf(objects);
 };
+
+/** Indirect arrays chained at the start of the page's `/Contents`, and how many times each references the next. */
+const NESTED_CONTENTS_DEPTH = 8;
+const NESTED_CONTENTS_FAN_OUT = 16;
+
+/**
+ * A page whose `/Contents` starts with a chain of indirect arrays that each reference the next many times, then lists its
+ * content stream. The last array is empty, so the chain draws nothing.
+ */
+export const nestedContentsPdf = () => {
+    const objects = baseObjects();
+    const first = 6;
+    const last = first + NESTED_CONTENTS_DEPTH - 1;
+
+    objects[2][1] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${first} 0 R 4 0 R] >>`;
+
+    for (let id = first; id < last; id++) {
+        objects.push([id, `[${` ${id + 1} 0 R`.repeat(NESTED_CONTENTS_FAN_OUT)} ]`]);
+    }
+
+    objects.push([last, '[]']);
+
+    return classicPdf(objects);
+};
