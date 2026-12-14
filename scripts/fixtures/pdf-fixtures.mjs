@@ -338,3 +338,14 @@ export const inheritedNamesPdf = () => {
 
     return classicPdf(objects);
 };
+
+/** A content stream that decodes to a digit run ending in a letter, filling the 256 KiB the Decoded tab shows. */
+export const LONG_NUMBER_DIGITS = 256 * 1024 - 6;
+
+export const longNumberPdf = () => {
+    const objects = baseObjects();
+
+    objects[3][1] = stream(`q\n${'1'.repeat(LONG_NUMBER_DIGITS)}a\nQ\n`, '', true);
+
+    return classicPdf(objects);
+};

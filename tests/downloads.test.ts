@@ -98,6 +98,51 @@ describe('embedded file extraction', () => {
     expect(downloadFilename('report\u202etxt.exe', 'fallback.bin')).toBe('report_txt.exe');
   });
 
+  it('trims dots and spaces from filenames as the old pattern did', () => {
+    // The function before the trim became a loop. Its trailing pattern backtracks quadratically, so it only sees short names.
+    const legacy = (value: string, fallback: string) => {
+      const clean = (value.split(/[\\/]/).pop() ?? '')
+        // oxlint-disable-next-line no-control-regex
+        .replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, '_')
+        .replace(/^[.\s]+|[.\s]+$/g, '')
+        .slice(0, 180);
+
+      return clean || fallback;
+    };
+
+    const alphabet = ['.', ' ', '\u00a0', '\u2028', '\ufeff', '\u0001', '/', 'a'];
+    let level = [''];
+    let names = [''];
+
+    for (let size = 1; size <= 6; size++) {
+      level = level.flatMap((prefix) => {
+        return alphabet.map((char) => {
+          return prefix + char;
+        });
+      });
+
+      names = names.concat(level);
+    }
+
+    const spaces = ' '.repeat(2000);
+
+    names.push(`${spaces}a${spaces}b${spaces}`, `.${'a'.repeat(300)}.`, `${spaces}${'a'.repeat(300)}`);
+    const differences = names.filter((name) => {
+      return downloadFilename(name, 'fallback.bin') !== legacy(name, 'fallback.bin');
+    });
+
+    expect(differences).toEqual([]);
+  });
+
+  it('cleans a filename with a long run of spaces in well under a second', () => {
+    const started = performance.now();
+    const filename = downloadFilename(`a${' '.repeat(256 * 1024)}b`, 'fallback.bin');
+
+    // The old pattern took about 40 seconds.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(filename).toBe(`a${' '.repeat(179)}`);
+  });
+
   it('names font files by their font file key and subtype', () => {
     const name = (value: string): PdfValue => {
       return { text: `/${value}`, type: 'name', value };

@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 
-import { contentInstructions, explainInstruction, namedResource, resourceCategory, resourceContexts } from '../src/lib/pdf/content-stream';
+import {
+  contentInstructions,
+  explainInstruction,
+  isNumberToken,
+  namedResource,
+  resourceCategory,
+  resourceContexts,
+} from '../src/lib/pdf/content-stream';
 
 const dict = (entries: Record<string, PdfValue>): PdfValue => {
   return {
@@ -105,6 +112,102 @@ describe('content instruction interpretation', () => {
 
     expect(parsed.incomplete).toBe(true);
     expect(parsed.instructions[0].tokens.length).toBeLessThanOrEqual(5000);
+  });
+});
+
+// The number check the lexer used before, kept to show the scan classes every token the same way. Its backtracking is quadratic, so it only sees short tokens.
+const legacyNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+/** Every string up to `length` characters long over `alphabet`, the empty string included. */
+const strings = (alphabet: string[], length: number): string[] => {
+  let level = [''];
+  let all = [''];
+
+  for (let size = 1; size <= length; size++) {
+    level = level.flatMap((prefix) => {
+      return alphabet.map((char) => {
+        return prefix + char;
+      });
+    });
+
+    all = all.concat(level);
+  }
+
+  return all;
+};
+
+describe('number tokens', () => {
+  it('classes every short token over signs, points, digits, exponents and letters as the old pattern did', () => {
+    // ٣ is an Arabic-Indic digit, which `\d` without the u flag does not match.
+    const tokens = strings(['+', '-', '.', '0', '7', 'e', 'E', 'a', '٣'], 6);
+    const differences = tokens.filter((token) => {
+      return isNumberToken(token) !== legacyNumber.test(token);
+    });
+
+    expect(tokens.length).toBeGreaterThan(500_000);
+    expect(differences).toEqual([]);
+  });
+
+  it('classes hand-picked and longer tokens as the old pattern did', () => {
+    const digits = '1'.repeat(4000);
+    const tokens = [
+      '',
+      '0',
+      '-0',
+      '+17',
+      '17.',
+      '.5',
+      '-.5',
+      '+.',
+      '-',
+      '+',
+      '.',
+      '..5',
+      '1.2.3',
+      '1e5',
+      '1E-5',
+      '0x1F',
+      '5-',
+      '--5',
+      '+-5',
+      ' 5',
+      '5 ',
+      '١٢',
+      '１２',
+      'true',
+      'null',
+      digits,
+      `-${digits}.${digits}`,
+      `${digits}a`,
+      `${digits}.`,
+      `.${digits}`,
+      `${digits}.${digits}a`,
+      `${digits}..`,
+      `a${digits}`,
+    ];
+
+    for (const token of tokens) {
+      expect(isNumberToken(token), JSON.stringify(token.slice(0, 20))).toBe(legacyNumber.test(token));
+    }
+  });
+
+  it('lexes a 256 KiB digit run that ends in a letter in well under a second', () => {
+    const run = '1'.repeat(256 * 1024 - 1);
+    const started = performance.now();
+    const letter = contentInstructions(`${run}a`);
+    const point = contentInstructions(`${run.slice(1)}.a`);
+    const number = contentInstructions(`${run} w`);
+    const elapsed = performance.now() - started;
+
+    // The old pattern took about 30 seconds on each of the first two.
+    expect(elapsed).toBeLessThan(1000);
+    expect(letter.instructions[0].tokens[0]).toMatchObject({ end: 256 * 1024, kind: 'operator' });
+    expect(point.instructions[0].tokens[0].kind).toBe('operator');
+    expect(
+      number.instructions[0].tokens.map((token) => {
+        return token.kind;
+      })
+    ).toEqual(['number', 'operator']);
   });
 });
 

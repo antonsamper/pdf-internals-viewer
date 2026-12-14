@@ -13,6 +13,19 @@ const isWorkerFailure = function isWorkerFailure(message: string): boolean {
   return message === WORKER_FAILED || message.startsWith(`${WORKER_FAILED} `);
 };
 
+/**
+ * Whether a line says "exceed" or "exceeds", then later "limit" or "budget".
+ * Parser messages can quote document text, and `/exceeds? .*\b(limit|budget)\b/` backtracks quadratically on a line that repeats "exceed ".
+ * The first "exceed" on a line leaves the most text after it, so checking from there gives the same answer.
+ */
+const reportsLimit = function reportsLimit(message: string): boolean {
+  return message.split(/[\n\r\u2028\u2029]/).some((line) => {
+    const exceeds = /exceeds? /i.exec(line);
+
+    return !!exceeds && /\b(?:limit|budget)\b/i.test(line.slice(exceeds.index + exceeds[0].length));
+  });
+};
+
 export const inspectionFailure = function inspectionFailure(message?: string): {
   title: string;
   explanation: string;
@@ -35,7 +48,7 @@ export const inspectionFailure = function inspectionFailure(message?: string): {
     };
   }
 
-  if (message && /exceeds? .*\b(limit|budget)\b/i.test(message)) {
+  if (message && reportsLimit(message)) {
     return {
       explanation: 'This document exceeds a processing or memory limit in the viewer.',
       suggestion: 'Try a smaller document. The technical details below identify the limit.',
