@@ -1041,7 +1041,8 @@ test('keeps the rest of the workspace working when one panel fails', async ({ pa
 });
 
 test('offers a reload when a deploy has removed the preview code, and the reload reopens the sample', async ({ page }) => {
-  const missing = '**/assets/pdf-preview-*.js';
+  // The built chunk, or the source module on the dev server.
+  const missing = /\/(?:assets\/pdf-preview-[\w-]+\.js|src\/components\/pdf-preview\.tsx)(?:\?|$)/;
 
   await cacheEngineAssets(page);
 
@@ -1067,7 +1068,8 @@ test('offers a reload when a deploy has removed the preview code, and the reload
 });
 
 test('offers a reload when the preview engine cannot start, and says a local file must be opened again', async ({ page }) => {
-  await page.route('**/assets/embedpdf-worker-*.js', (route) => {
+  // Matches the built worker in /assets/ and the package's own file on the dev server.
+  await page.route('**/embedpdf-worker*.js', (route) => {
     return route.fulfill({ body: 'Not found', status: 404 });
   });
 
