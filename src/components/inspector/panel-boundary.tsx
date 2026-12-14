@@ -4,6 +4,7 @@ import { TriangleAlert } from 'lucide-react';
 import { Component } from 'react';
 
 import { ActionButton, ActionRow } from '@/components/inspector/actions';
+import { AppFileError, reloadAdvice } from '@/lib/app-files';
 import { cn } from '@/lib/utils';
 
 interface PanelBoundaryProps {
@@ -35,17 +36,23 @@ const PanelFailure = ({
   moveOn,
   onRetry,
 }: Omit<PanelBoundaryProps, 'children' | 'resetKey'> & { error: unknown; onRetry: () => void }) => {
+  // Trying again can't load a file the deploy removed, so the only way forward is a reload.
+  const missingFile = error instanceof AppFileError;
+  const title = `${missingFile ? "Couldn't load" : "Couldn't show"} ${label}`;
+
   return (
     <section
       role="alert"
-      aria-label={`Couldn't show ${label}`}
+      aria-label={title}
       className={cn(!inline && 'h-full min-h-0 flex-1 overflow-auto p-5.5 max-w480:p-4.5')}
       data-panel-failure=""
     >
       <TriangleAlert size={24} className="text-muted-foreground" aria-hidden="true" />
-      <h2 className="mt-3.5 mb-3 text-subheading font-[550]">Couldn't show {label}</h2>
+      <h2 className="mt-3.5 mb-3 text-subheading font-[550]">{title}</h2>
       <p className="mb-3 max-w-[65ch] text-small leading-[1.8] text-muted-foreground">
-        This view hit an error while showing this file. The rest of the workspace still works, and the error stays in this browser.
+        {missingFile
+          ? reloadAdvice(window.location.search)
+          : 'This view hit an error while showing this file. The rest of the workspace still works, and the error stays in this browser.'}
       </p>
       <details className="my-5 text-small">
         <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring">
@@ -54,7 +61,17 @@ const PanelFailure = ({
         <pre className="mt-2.5 rounded-[5px] bg-muted p-3 [overflow-wrap:anywhere] whitespace-pre-wrap">{errorText(error)}</pre>
       </details>
       <ActionRow>
-        <ActionButton onClick={onRetry}>Try again</ActionButton>
+        {missingFile ? (
+          <ActionButton
+            onClick={() => {
+              window.location.reload();
+            }}
+          >
+            Reload page
+          </ActionButton>
+        ) : (
+          <ActionButton onClick={onRetry}>Try again</ActionButton>
+        )}
         {moveOn && <ActionButton onClick={moveOn.onClick}>{moveOn.label}</ActionButton>}
       </ActionRow>
     </section>

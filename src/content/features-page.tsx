@@ -37,7 +37,8 @@ export const FeaturesPage = function FeaturesPage() {
         <dd>
           When the parser has to recover a damaged cross-reference table, the status bar says Recovered structure and Issues reports it.
           When a file can’t be parsed at all, its original bytes can still be inspected. If one view fails on part of a file, it says so in
-          place with Try again, and the other panels keep working.
+          place with Try again, and the other panels keep working. If PDF Internals was updated after you opened the page, it asks you to
+          reload instead.
         </dd>
         <dt>Document overview</dt>
         <dd>
@@ -218,9 +219,9 @@ export const FeaturesPage = function FeaturesPage() {
           Actions from the catalogue, document-level scripts, pages, annotations, form fields and the outline, with what triggers each one,
           such as When the document opens. Scripts, launch actions and form submissions are flagged. A note says when the xref table and its{' '}
           <code>/XRefStm</code> stream give the same object number different objects, so a reader may run other actions, and when PDFium
-          would rebuild a hybrid file’s cross-references and read different objects. Others say when the file has more than one catalogue
-          and which one Actions reads, and when a rebuilt file's last trailer names no usable catalogue. A note says when a source was read
-          only in part, however many other notes the file causes.
+          would rebuild a hybrid file’s cross-references and read different objects, or read a catalogue that the cross-references mark free
+          or leave out. Others say when the file has more than one catalogue and which one Actions reads, and when a rebuilt file's last
+          trailer names no usable catalogue. A note says when a source was read only in part, however many other notes the file causes.
         </dd>
         <dt>Triage</dt>
         <dd>

@@ -9,6 +9,7 @@ import {
   actionsPdf,
   attachmentScanPdf,
   crowdedNotesPdf,
+  freedCatalogPdf,
   hybridConflictPdf,
   recoveredCatalogPdf,
 } from '../scripts/fixtures/action-fixtures.mjs';
@@ -863,6 +864,39 @@ test('notes the catalogue PDFium reads after rebuilding the cross-references of 
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-rebuild-issues.png') });
 });
 
+test('notes the catalogue PDFium reads by rebuilding when the xref table marks the catalogue free', async ({ page }) => {
+  const fixture = freedCatalogPdf();
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'freed-catalogue.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file and reads an unindexed copy of object 1 as the catalogue.'
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-catalogue-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'Catalogue without a cross-reference entry' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText(
+    `Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium rebuilds the cross-references by scanning the file and reads the last copy, at offset ${fixture.catalogs.scripted}.`
+  );
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-catalogue-issues.png') });
+});
+
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -1076,6 +1110,60 @@ test('keeps the rest of the workspace working when one panel fails', async ({ pa
   expect(errors).toEqual([]);
   // React logs the caught error to the console.
   expect(logged.length).toBeGreaterThan(0);
+});
+
+test('offers a reload when a deploy has removed the preview code, and the reload reopens the sample', async ({ page }) => {
+  // The built chunk, or the source module on the dev server.
+  const missing = /\/(?:assets\/pdf-preview-[\w-]+\.js|src\/components\/pdf-preview\.tsx)(?:\?|$)/;
+
+  await cacheEngineAssets(page);
+
+  // A tab opened before a deploy asks for the previous build's file names, which no longer exist.
+  await page.route(missing, (route) => {
+    return route.fulfill({ body: 'Not found', status: 404 });
+  });
+
+  await page.getByRole('button', { name: 'Open invoice example' }).click();
+  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  const failure = page.getByRole('alert', { exact: true, name: "Couldn't load this view" });
+
+  await expect(failure).toContainText('PDF Internals may have been updated since this page opened.');
+  await expect(failure).toContainText('The sample opens again after the reload.');
+  await expect(failure.getByRole('button', { exact: true, name: 'Try again' })).toHaveCount(0);
+  await failure.getByRole('button', { exact: true, name: 'Show overview' }).click();
+  await expect(page.locator('[data-panel-failure]')).toHaveCount(0);
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  // React.lazy keeps the failed load, so the preview offers the reload again.
+  await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toBeVisible();
+  await page.unroute(missing);
+  await failure.getByRole('button', { exact: true, name: 'Reload page' }).click();
+  await expect(page).toHaveURL(/\?sample=find-text-source$/);
+  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { exact: true, name: 'find-text-source.pdf, page 1' })).toBeVisible();
+});
+
+test('offers a reload when the preview engine cannot start, and says a local file must be opened again', async ({ page }) => {
+  // Matches the built worker in /assets/ and the package's own file on the dev server.
+  await page.route('**/embedpdf-worker*.js', (route) => {
+    return route.fulfill({ body: 'Not found', status: 404 });
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+
+  await expect(failure).toContainText("The preview couldn't start. PDF Internals may have been updated since this page opened.");
+  await expect(failure).toContainText('You will need to open your PDF again.');
+  await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toBeVisible();
+  // The engine's message is for developers, so it stays folded away until asked for.
+  const details = failure.locator('pre');
+
+  await expect(details).toBeHidden();
+  await failure.getByText('Technical details', { exact: true }).click();
+  await expect(details).toContainText('engine failed to boot');
 });
 
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {
@@ -4745,7 +4833,9 @@ test('page text search blames the engine, not the file, when the engine fails to
   await expect(results).toContainText('The page text engine did not load within 2 minutes. Check your connection and search again.');
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   release();
-  await expect(results).toContainText('The page text engine could not load. Check your connection and search again.');
+  await expect(results).toContainText(
+    'The page text engine could not load. Check your connection and search again. If PDF Internals was updated since this page opened, reload the page.'
+  );
   await expect(results).not.toContainText('smaller PDF');
 });
 

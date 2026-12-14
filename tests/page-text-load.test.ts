@@ -99,7 +99,7 @@ describe('page text search code loading', () => {
     const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
 
     await expect(runDocumentSearch(request())).rejects.toThrow(
-      'The page text engine could not load. Check your connection and search again.'
+      'The page text engine could not load. Check your connection and search again. If PDF Internals was updated since this page opened, reload the page.'
     );
   });
 
