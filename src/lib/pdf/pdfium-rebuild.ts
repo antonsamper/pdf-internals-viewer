@@ -25,8 +25,11 @@ import { entryText } from './xref-conflicts.ts';
 /** Why PDFium reads objects the inspector doesn't. */
 type RebuildReason = PdfiumRebuild['reason'];
 
-/** Why the check is incomplete: a limit of the scan, or too many copies to compare byte by byte. */
-type CheckLimit = RebuildLimit | 'comparisons';
+/**
+ * Why the check is incomplete: a limit of the scan, too many copies to compare byte by byte, or a cross-reference section
+ * the inspector couldn't parse, which may hold the entry PDFium keeps for the catalogue.
+ */
+type CheckLimit = RebuildLimit | 'comparisons' | 'sections';
 
 type UsedEntry = Exclude<XRefEntry, { type: 'free' }>;
 
@@ -37,13 +40,13 @@ interface Difference {
   pdfium: RebuildEntry;
 }
 
-/** What PDFium reads differently after a rebuild, for a file where the inspector uses entries PDFium skips. */
+/** What PDFium reads differently after it rebuilds the cross-references, or keeps an older entry for the catalogue. */
 export interface RebuildCheck {
   reason: RebuildReason;
   differences: Difference[];
   /** The catalogue PDFium reads, when the last trailer in the file names a different one. */
   root?: string;
-  /** The trailer's catalogue number, for a file whose cross-references give it no in-use entry. */
+  /** The trailer's catalogue number, for a file whose cross-references give it no in-use entry and whose last trailer names it too. */
   catalogue?: number;
   limited: CheckLimit[];
   error?: string;
@@ -366,7 +369,6 @@ const rebuildCheck = (
       limited: tooMany ? [...scan.limited, 'comparisons'] : scan.limited,
       reason,
       ...(pdfiumRoot ? { root: pdfiumRoot } : {}),
-      ...(catalogue === undefined ? {} : { catalogue }),
     };
   } catch (error) {
     return { differences: [], error: errorMessage(error), limited: [], reason };
@@ -382,6 +384,11 @@ const holdsObject = (bytes: Uint8Array, offset: number, objectNumber: number) =>
   }
 };
 
+/** Whether PDFium reads the object through the entry it keeps: an in-use entry whose offset holds the object, or a packed one. */
+const keptEntry = (bytes: Uint8Array, objectNumber: number, kept: XRefEntry | undefined): kept is UsedEntry => {
+  return kept?.type === 'compressed' || (kept?.type === 'uncompressed' && holdsObject(bytes, kept.offset, objectNumber));
+};
+
 /**
  * For a catalogue the cross-references give no in-use entry, what PDFium reads instead. PDFium may still have an entry: it
  * ignores an xref table's free entry with generation 0 and the `/XRefStm` entries it skips, and then keeps an older entry.
@@ -393,18 +400,25 @@ const catalogueWithoutEntry = (
   catalogue: number,
   skips: (objectNumber: number) => boolean
 ): RebuildCheck | undefined => {
-  const kept = inspectionReaderEntry(catalogue);
+  const { complete, entry: kept } = inspectionReaderEntry(catalogue);
 
-  if (kept?.type === 'compressed' || (kept?.type === 'uncompressed' && holdsObject(file.bytes, kept.offset, catalogue))) {
+  if (complete && keptEntry(file.bytes, catalogue, kept)) {
     return { catalogue, differences: [{ objectNumber: catalogue, pdfium: kept }], limited: [], reason: 'older-root' };
   }
 
   const check = rebuildCheck(file, 'unlisted-root', skips, catalogue);
+  const limited: CheckLimit[] = complete ? check.limited : [...check.limited, 'sections'];
   const found = check.differences.some(({ objectNumber }) => {
     return objectNumber === catalogue;
   });
 
-  return found || check.root || check.limited.length || check.error ? check : undefined;
+  if (!found && !check.root && !limited.length && !check.error) {
+    return undefined;
+  }
+
+  // When the last trailer in the file names another catalogue, PDFium reads that one, and the copy found for this number is
+  // only an object PDFium reads differently.
+  return { ...check, limited, ...(check.root ? {} : { catalogue }) };
 };
 
 /** Whether the inspector has an in-use cross-reference entry for a number. */
@@ -445,6 +459,7 @@ const LIMIT_TEXT: Record<CheckLimit, string> = {
   decodedBytes: `it reached the inspection limit of ${MAX_DECODED_BYTES / 1024 / 1024} MiB of decoded object streams`,
   headers: `it reached the inspection limit of ${MAX_REBUILD_HEADERS.toLocaleString('en-US')} object headers`,
   objectStreams: `it reached the inspection limit of ${MAX_REBUILD_OBJECT_STREAMS.toLocaleString('en-US')} object streams`,
+  sections: 'the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue an entry',
   trailers: `it reached the inspection limit of ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers`,
   unreadable: 'the inspector could not read an object stream that PDFium may read, and read no more object streams after it',
 };

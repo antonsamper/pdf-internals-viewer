@@ -22,7 +22,7 @@ const inspect = async (bytes: Uint8Array) => {
   return { actions: documentActions(document, objects), document };
 };
 
-type Section = { format: 'table' | 'stream' | 'hybrid'; catalogue: string; xrefStm?: string };
+type Section = { format: 'table' | 'stream' | 'hybrid'; catalogue: string; xrefStm?: string; unsized?: boolean };
 
 const table = (catalogue: string): Section => {
   return { catalogue, format: 'table' };
@@ -105,6 +105,50 @@ describe('a catalogue the cross-references give no in-use entry', () => {
     ]);
     expect(actions.notes[0]).toBe(OLDER_NOTE);
     expect(catalogueIssue(document)).toMatchObject({ severity: 'warning' });
+  });
+
+  it('names a packed older entry PDFium keeps', async () => {
+    const { document } = await inspect(
+      freedCatalogPdf({
+        copies: [
+          ['packed', 0],
+          ['scripted', 0],
+        ],
+        sections: [stream('packed'), table('free')],
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild?.reason).toBe('older-root');
+    expect(document.warnings).toEqual([
+      "Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium doesn't apply the entry that marks it free and reads an older entry, at index 0 of object stream 5.",
+    ]);
+  });
+
+  it('names the rebuilt copy and says the check is incomplete when a section PDFium reads does not parse', async () => {
+    const fixture = freedCatalogPdf({ sections: [table('plain'), { ...hybrid('free', 'free'), unsized: true }] });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'unlisted-root' });
+    expect(document.warnings.slice(1)).toEqual([
+      rebuildWarning(fixture.catalogs.scripted),
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue an entry.',
+    ]);
+    expect(actions.notes[0]).toContain('The check stopped early, so other objects may differ too.');
+  });
+
+  it('names the catalogue the last trailer gives after a rebuild, rather than the copy of the trailer /Root', async () => {
+    const fixture = freedCatalogPdf({
+      sections: [table('freed')],
+      tail: '20 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n<< /Size 21 /Root 20 0 R >>\n',
+    });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'unlisted-root', root: '20 0' });
+    expect(document.warnings).toEqual([
+      `Object 1 0: PDFium reads an object for this number, and the inspector has none. The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file and takes the last copy, at offset ${fixture.catalogs.scripted}.`,
+      'PDFium rebuild: after the rebuild, PDFium reads object 20 0 as the catalogue, because the last trailer in the file names it.',
+    ]);
+    expect(actions.notes[0]).toContain('reads a different object for object number 1 and object 20 as the catalogue.');
   });
 
   it('rebuilds when a free entry with generation 1 comes after the one with generation 0', async () => {

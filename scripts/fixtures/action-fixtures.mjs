@@ -224,7 +224,11 @@ const streamRows = (rows) => {
 
 /** A cross-reference stream row for object 1: `free` (generation 0), `freed` (generation 1) or a catalogue's key. */
 const freedCatalogRow = (kind, catalogs) => {
-    return kind in FREE_ENTRIES ? [0, 0, kind === 'freed' ? 1 : 0] : [1, catalogs[kind].offset, catalogs[kind].generation];
+    if (kind in FREE_ENTRIES) {
+        return [0, 0, kind === 'freed' ? 1 : 0];
+    }
+
+    return kind === 'packed' ? [2, 5, 0] : [1, catalogs[kind].offset, catalogs[kind].generation];
 };
 
 /** Object 1's xref table subsection, or nothing for `omit`. */
@@ -263,8 +267,8 @@ const freedCatalogStream = (writer, { catalogs, index, others, section, trailer 
 
 /** An xref table section of `freedCatalogPdf`, with an /XRefStm stream for a `hybrid` one. */
 const freedCatalogTable = (writer, { catalogs, index, others, section, size, trailer }) => {
-    const { catalogue, format, xrefStm } = section;
-    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, xrefStm === 'omit' ? [] : [[1, freedCatalogRow(xrefStm, catalogs)]], ` /Size ${size}`) : undefined;
+    const { catalogue, format, unsized, xrefStm } = section;
+    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, xrefStm === 'omit' ? [] : [[1, freedCatalogRow(xrefStm, catalogs)]], unsized ? '' : ` /Size ${size}`) : undefined;
     const listed = [...others, ...(stm === undefined ? [] : [[9 + index, stm]])].map(([id, offset]) => { return `${id} 1\n${pad(offset)} 00000 n \n`; });
     const zero = index === 0 ? '0 1\n0000000000 65535 f \n' : '';
     const at = writer.bytes.length;
@@ -281,10 +285,12 @@ const freedCatalogTable = (writer, { catalogs, index, others, section, size, tra
  * rebuilds the cross-references by scanning reads the scripted one. `copies` lists the catalogue copies to write, in file
  * order, as `[key, generation]`. `sections`, oldest first, gives each section's `format`, `table`, `stream` or `hybrid`, and
  * object 1's entry: `free` (generation 0), `freed` (generation 1), `omit` or a copy's key. A hybrid section's table takes
- * `catalogue` and its /XRefStm stream takes `xrefStm`. The first section also lists the other objects. Section `i` uses
- * object `9 + i` for a stream.
+ * `catalogue` and its /XRefStm stream takes `xrefStm`; `unsized` leaves out that stream's /Size, which PDFium reads without
+ * and the inspector can't. The first section also lists the other objects. Section `i` uses object `9 + i` for a stream.
+ * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to. `tail` is appended
+ * after the last section.
  */
-export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]] } = {}) => {
+export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]], tail = '' } = {}) => {
     const writer = fileWriter();
     const offsets = new Map([
         [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
@@ -298,7 +304,12 @@ export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'tab
 
     for (const [key, generation] of copies) {
         catalogs[key] = { generation, offset: writer.bytes.length };
-        writer.append(`1 ${generation} obj\n${bodies[key]}\nendobj\n`);
+
+        if (key === 'packed') {
+            offsets.set(5, writer.add(5, stream(`1 0 ${PLAIN_CATALOG}\n`, '/Type /ObjStm /N 1 /First 4')));
+        } else {
+            writer.append(`1 ${generation} obj\n${bodies[key]}\nendobj\n`);
+        }
     }
 
     const size = 9 + sections.length;
@@ -314,6 +325,8 @@ export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'tab
         writer.append(`startxref\n${at}\n%%EOF\n`);
         previous = at;
     });
+
+    writer.append(tail);
 
     return { bytes: new Uint8Array(writer.bytes), catalogs: Object.fromEntries(Object.entries(catalogs).map(([key, { offset }]) => { return [key, offset]; })) };
 };

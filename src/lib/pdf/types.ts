@@ -74,7 +74,7 @@ export interface PdfDocumentInfo {
   xrefConflicts?: XRefConflicts;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
-  /** Objects PDFium reads differently because it rebuilds the cross-references of this file and the inspector doesn't. */
+  /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps an older entry for the catalogue. */
   pdfiumRebuild?: PdfiumRebuild;
   trailingData?: TrailingData;
 }
@@ -85,7 +85,7 @@ export interface PdfiumRebuild {
    * catalogue no in-use entry, so it rebuilds them. `older-root`: they give it none, but PDFium keeps an older entry.
    */
   reason: 'root' | 'pages' | 'unlisted-root' | 'older-root';
-  /** The catalogue PDFium reads, for a file whose cross-references give the catalogue no in-use entry. */
+  /** The copy of the trailer's catalogue PDFium reads, for a file whose cross-references give the catalogue no in-use entry. */
   catalogue?: string;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
   ids: string[];
