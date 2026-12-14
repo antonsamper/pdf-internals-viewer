@@ -6,6 +6,7 @@ import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from './types
 import { contentInstructions, resolveValue } from './content-stream';
 import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES } from './limits';
 import { effectiveResources, property } from './navigation';
+import { timeSlice } from './time-slice';
 const hexStringBytes = (text: string, start: number): EncodedByte[] => {
   const digits = [...text.matchAll(/[\da-f]/gi)].map((match) => {
     return {
@@ -99,6 +100,199 @@ const clean = (hex: string) => {
   return hex.replace(/\s/g, '').toUpperCase();
 };
 
+/** Whitespace as JavaScript's `\s` and `trim()` define it. */
+const isSpace = (char: string | undefined) => {
+  return char !== undefined && /\s/.test(char);
+};
+
+const isDigit = (char: string | undefined) => {
+  return char !== undefined && char >= '0' && char <= '9';
+};
+
+const isHexOrSpace = (char: string) => {
+  return /[\da-f\s]/i.test(char);
+};
+
+const skipSpace = (text: string, at: number) => {
+  let next = at;
+
+  while (isSpace(text[next])) {
+    next++;
+  }
+
+  return next;
+};
+
+/** The `<…>` hex string that starts at `at`: its digits and spaces, and the index after its `>`. */
+const hexAt = (text: string, at: number): { hex: string; end: number } | undefined => {
+  if (text[at] !== '<') {
+    return undefined;
+  }
+
+  let end = at + 1;
+
+  while (end < text.length && isHexOrSpace(text[end])) {
+    end++;
+  }
+
+  return end > at + 1 && text[end] === '>' ? { end: end + 1, hex: text.slice(at + 1, end) } : undefined;
+};
+
+/** The hex strings in `text`, or undefined unless it holds only hex strings and whitespace. */
+const hexList = (text: string): string[] | undefined => {
+  const list: string[] = [];
+
+  for (let at = skipSpace(text, 0); at < text.length;) {
+    const item = hexAt(text, at);
+
+    if (!item) {
+      return undefined;
+    }
+
+    list.push(item.hex);
+    at = skipSpace(text, item.end);
+  }
+
+  return list;
+};
+
+interface CmapBlock {
+  /** The digits before `begin`, as written. */
+  count: string;
+  kind: string;
+  body: string;
+}
+
+/** The digits that, with whitespace after them, come right before the `begin` at `at`, and no earlier than `from`. */
+const countBefore = (text: string, at: number, from: number) => {
+  let spaces = at;
+
+  while (spaces > from && isSpace(text[spaces - 1])) {
+    spaces--;
+  }
+
+  let digits = spaces;
+
+  while (digits > from && isDigit(text[digits - 1])) {
+    digits--;
+  }
+
+  return spaces < at && digits < spaces ? text.slice(digits, spaces) : undefined;
+};
+
+/**
+ * The `<count> begin<kind> … end<kind>` blocks in `text`, matched as `/(\d+)\s+begin(kind)([\s\S]*?)end\2/g` would match
+ * them, in one pass. That pattern backtracks quadratically on a long digit run or many unterminated blocks.
+ */
+const cmapBlocks = (text: string, kinds: string[]): CmapBlock[] => {
+  const blocks: CmapBlock[] = [];
+  const unterminated = new Set<string>();
+  let from = 0;
+
+  for (let at = text.indexOf('begin'); at >= 0; at = text.indexOf('begin', at + 1)) {
+    const kind = kinds.find((candidate) => {
+      return text.startsWith(candidate, at + 5);
+    });
+
+    if (!kind || unterminated.has(kind)) {
+      continue;
+    }
+
+    const count = countBefore(text, at, from);
+
+    if (count === undefined) {
+      continue;
+    }
+
+    const bodyStart = at + 5 + kind.length;
+    const end = text.indexOf(`end${kind}`, bodyStart);
+
+    // No later block of this kind can end either.
+    if (end < 0) {
+      unterminated.add(kind);
+      continue;
+    }
+
+    blocks.push({ body: text.slice(bodyStart, end), count, kind });
+    from = end + 3 + kind.length;
+    at = from - 1;
+  }
+
+  return blocks;
+};
+
+interface CmapRow {
+  first: string;
+  /** The last code of a bfrange row; a bfchar row has none. */
+  last?: string;
+  /** A bfchar row's target, or the target of a bfrange row's first code. */
+  target?: string;
+  /** What a bfrange row lists between `[` and `]`. */
+  targets?: string;
+}
+
+/** The `[…]` or `<…>` destination of a bfrange row that starts at `at`. */
+const rangeDestination = (body: string, at: number): { row: Partial<CmapRow>; end: number } | undefined => {
+  if (body[at] === '[') {
+    const close = body.indexOf(']', at + 1);
+
+    return close < 0 ? undefined : { end: close + 1, row: { targets: body.slice(at + 1, close) } };
+  }
+
+  const target = hexAt(body, at);
+
+  return target && { end: target.end, row: { target: target.hex } };
+};
+
+/** The rows of a bfchar or bfrange block, or undefined unless the block holds only rows and whitespace. */
+const blockRows = (body: string, kind: string): CmapRow[] | undefined => {
+  const rows: CmapRow[] = [];
+
+  for (let at = skipSpace(body, 0); at < body.length;) {
+    const first = hexAt(body, at);
+    const second = first && hexAt(body, skipSpace(body, first.end));
+
+    if (!second) {
+      return undefined;
+    }
+
+    if (kind === 'bfchar') {
+      rows.push({ first: first.hex, target: second.hex });
+      at = skipSpace(body, second.end);
+      continue;
+    }
+
+    const destination = rangeDestination(body, skipSpace(body, second.end));
+
+    if (!destination) {
+      return undefined;
+    }
+
+    rows.push({ first: first.hex, last: second.hex, ...destination.row });
+    at = skipSpace(body, destination.end);
+  }
+
+  return rows;
+};
+
+/** Every `<…> <…>` pair in a code space range block, skipping anything else, as a global match would find them. */
+const codeSpacePairs = (body: string): [string, string][] => {
+  const pairs: [string, string][] = [];
+
+  for (let at = body.indexOf('<'); at >= 0;) {
+    const low = hexAt(body, at);
+    const high = low && hexAt(body, skipSpace(body, low.end));
+
+    if (high) {
+      pairs.push([low.hex, high.hex]);
+    }
+
+    at = body.indexOf('<', high ? high.end : at + 1);
+  }
+
+  return pairs;
+};
+
 const MAX_MAPPINGS = 65536;
 
 type CodeMap = Map<string, string>;
@@ -131,20 +325,20 @@ const addMapping = (result: CodeMap, key: string, target: string) => {
 };
 
 /** The target hex for each code in a bfrange row; undefined when the destination is malformed. */
-const rangeTargets = (row: RegExpMatchArray, count: number): ((index: number) => string | undefined) | undefined => {
-  if (row[5] !== undefined) {
-    const array = [...row[5].matchAll(/<([\da-f\s]+)>/gi)];
+const rangeTargets = (row: CmapRow, count: number): ((index: number) => string | undefined) | undefined => {
+  if (row.targets !== undefined) {
+    const array = hexList(row.targets);
 
-    if (array.length !== count || row[5].replace(/<([\da-f\s]+)>/gi, '').trim()) {
+    if (!array || array.length !== count) {
       return undefined;
     }
 
     return (index) => {
-      return clean(array[index][1]);
+      return clean(array[index]);
     };
   }
 
-  const base = clean(row[4]);
+  const base = clean(row.target!);
 
   if (!isTarget(base)) {
     return undefined;
@@ -157,9 +351,9 @@ const rangeTargets = (row: RegExpMatchArray, count: number): ((index: number) =>
   };
 };
 
-const addRange = (result: CodeMap, row: RegExpMatchArray) => {
-  const first = clean(row[1]);
-  const last = clean(row[2]);
+const addRange = (result: CodeMap, row: CmapRow) => {
+  const first = clean(row.first);
+  const last = clean(row.last!);
 
   if (!isCode(first) || first.length !== last.length) {
     return false;
@@ -190,17 +384,15 @@ const addRange = (result: CodeMap, row: RegExpMatchArray) => {
   return true;
 };
 
-const addBlock = (result: CodeMap, block: RegExpMatchArray) => {
-  const chars = block[2] === 'bfchar';
-  const pattern = chars ? /<([\da-f\s]+)>\s*<([\da-f\s]+)>/gi : /<([\da-f\s]+)>\s*<([\da-f\s]+)>\s*(<([\da-f\s]+)>|\[([\s\S]*?)\])/gi;
-  const rows = [...block[3].matchAll(pattern)];
+const addBlock = (result: CodeMap, block: CmapBlock) => {
+  const rows = blockRows(block.body, block.kind);
 
-  if (rows.length !== Number(block[1]) || block[3].replace(pattern, '').trim()) {
+  if (!rows || rows.length !== Number(block.count)) {
     return false;
   }
 
   return rows.every((row) => {
-    return chars ? addMapping(result, clean(row[1]), clean(row[2])) : addRange(result, row);
+    return row.last === undefined ? addMapping(result, clean(row.first), clean(row.target!)) : addRange(result, row);
   });
 };
 
@@ -219,9 +411,9 @@ const hasOneCodeWidth = (text: string, result: CodeMap) => {
   const width = [...widths][0];
 
   // Never guess a shorter code or reinterpret part of an unknown multibyte glyph.
-  for (const block of text.matchAll(/\d+\s+begincodespacerange([\s\S]*?)endcodespacerange/g)) {
-    for (const pair of block[1].matchAll(/<([\da-f\s]+)>\s*<([\da-f\s]+)>/gi)) {
-      if (clean(pair[1]).length !== width || clean(pair[2]).length !== width) {
+  for (const block of cmapBlocks(text, ['codespacerange'])) {
+    for (const [low, high] of codeSpacePairs(block.body)) {
+      if (clean(low).length !== width || clean(high).length !== width) {
         return false;
       }
     }
@@ -234,11 +426,11 @@ const hasOneCodeWidth = (text: string, result: CodeMap) => {
 export const unicodeMap = (source: string): Map<string, string> | undefined => {
   const text = source.replace(/%[^\r\n]*/g, '');
 
-  if (/usecmap/.test(text)) {
+  if (text.includes('usecmap')) {
     return undefined;
   }
 
-  const blocks = [...text.matchAll(/(\d+)\s+begin(bfchar|bfrange)([\s\S]*?)end\2/g)];
+  const blocks = cmapBlocks(text, ['bfchar', 'bfrange']);
 
   if (!blocks.length || blocks.length !== (text.match(/\bbegin(?:bfchar|bfrange)\b/g) ?? []).length) {
     return undefined;
@@ -258,7 +450,8 @@ export const unicodeMap = (source: string): Map<string, string> | undefined => {
 };
 
 const mapDecoder = (map: CodeMap): Decoder => {
-  const width = [...map.keys()][0].length / 2;
+  // Every key has the same width, and a map can hold 65,536 of them.
+  const width = map.keys().next().value!.length / 2;
 
   return (bytes) => {
     let text = '';
@@ -550,15 +743,22 @@ export const pageContentIds = (page: PdfObjectRecord, objects: Map<string, PdfOb
 };
 
 type ReadDecoded = (id: string, mode: 'decoded') => Promise<StreamResult>;
-const toUnicodeMap = async (font: PdfValue | undefined, readStream: ReadDecoded) => {
-  const unicode = font && property(font, 'ToUnicode');
 
-  if (unicode?.type !== 'reference') {
-    return undefined;
-  }
+/** What one page-text search shares across the pages it maps. */
+export interface PageTextSearchState {
+  /** Parsed ToUnicode maps by stream object id, so a map that several fonts or pages use is parsed once. */
+  unicodeMaps: Map<string, Promise<CodeMap | undefined>>;
+  /** Lets the browser handle input once the search has held the main thread for a while. */
+  pause: () => Promise<void>;
+}
 
+export const pageTextSearchState = (): PageTextSearchState => {
+  return { pause: timeSlice(), unicodeMaps: new Map() };
+};
+
+const readUnicodeMap = async (id: string, readStream: ReadDecoded) => {
   try {
-    const stream = await readStream(unicode.ref, 'decoded');
+    const stream = await readStream(id, 'decoded');
 
     return !stream.error && !stream.truncated ? unicodeMap(stream.text) : undefined;
   } catch {
@@ -566,12 +766,27 @@ const toUnicodeMap = async (font: PdfValue | undefined, readStream: ReadDecoded)
   }
 };
 
+const toUnicodeMap = (font: PdfValue | undefined, readStream: ReadDecoded, state: PageTextSearchState) => {
+  const unicode = font && property(font, 'ToUnicode');
+
+  if (unicode?.type !== 'reference') {
+    return undefined;
+  }
+
+  if (!state.unicodeMaps.has(unicode.ref)) {
+    state.unicodeMaps.set(unicode.ref, readUnicodeMap(unicode.ref, readStream));
+  }
+
+  return state.unicodeMaps.get(unicode.ref);
+};
+
 /** A decoder for each page font resource name; null when the search was cancelled. */
 const pageFonts = async (
   page: PdfObjectRecord,
   objects: Map<string, PdfObjectRecord>,
   readStream: ReadDecoded,
-  cancelled: () => boolean
+  cancelled: () => boolean,
+  state: PageTextSearchState
 ): Promise<Map<string, Decoder | undefined> | null> => {
   const resources = resolveValue(effectiveResources(page, objects)?.value, objects);
   const fontDict = resolveValue(resources && property(resources, 'Font'), objects);
@@ -582,13 +797,14 @@ const pageFonts = async (
   }
 
   for (const entry of fontDict.entries) {
+    await state.pause();
     if (cancelled()) {
       return null;
     }
 
     const font = resolveValue(entry.value, objects);
 
-    fonts.set(`/${entry.key}`, decoder(font, await toUnicodeMap(font, readStream)));
+    fonts.set(`/${entry.key}`, decoder(font, await toUnicodeMap(font, readStream, state)));
   }
 
   return fonts;
@@ -654,9 +870,10 @@ export const pageTextSourceList = async (
   term: string,
   readStream: ReadDecoded,
   encrypted: boolean,
-  cancelled: () => boolean
+  cancelled: () => boolean,
+  state = pageTextSearchState()
 ): Promise<PageTextSourceList> => {
-  const fonts = await pageFonts(page, objects, readStream, cancelled);
+  const fonts = await pageFonts(page, objects, readStream, cancelled, state);
 
   if (!fonts) {
     return { contentsLimited: false, limited: false, sources: [] };
@@ -668,6 +885,7 @@ export const pageTextSourceList = async (
   let read = 0;
 
   for (const id of contentIds) {
+    await state.pause();
     if (cancelled()) {
       return { contentsLimited: false, limited: false, sources: [] };
     }

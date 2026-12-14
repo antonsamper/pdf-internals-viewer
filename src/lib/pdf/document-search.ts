@@ -5,7 +5,7 @@ import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@
 
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from '@/lib/pdf/engine-load';
 import { ENGINE_LOAD_TIMEOUT_MS } from '@/lib/pdf/limits';
-import { pageTextSourceList } from '@/lib/pdf/page-text';
+import { pageTextSearchState, pageTextSourceList } from '@/lib/pdf/page-text';
 import { byteSearchSnippet } from '@/lib/pdf/search-snippet';
 
 export type SearchResult = {
@@ -136,6 +136,8 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     return streamCache.get(id)!;
   };
 
+  const state = pageTextSearchState();
+
   const found: SearchResult[] = [];
 
   for (const hit of pageSearch.hits) {
@@ -152,9 +154,17 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     }
 
     // oxlint-disable-next-line react-doctor/async-await-in-loop -- sequential: every page reads streams through the shared cache and must stop as soon as the search is cancelled.
-    const list = await pageTextSourceList(page, objectMap, term, cachedRead, document.encrypted, () => {
-      return !isCurrent();
-    });
+    const list = await pageTextSourceList(
+      page,
+      objectMap,
+      term,
+      cachedRead,
+      document.encrypted,
+      () => {
+        return !isCurrent();
+      },
+      state
+    );
 
     list.sources.sort((a, b) => {
       return Number(Boolean(b.ranges.length)) - Number(Boolean(a.ranges.length));
