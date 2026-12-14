@@ -206,11 +206,34 @@ class ContentLexer {
   }
 }
 const bareTokenKind = function bareTokenKind(raw: string): ContentToken['kind'] {
-  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) {
+  if (isNumberToken(raw)) {
     return 'number';
   }
 
   return /^(true|false|null)$/.test(raw) ? 'value' : 'operator';
+};
+
+/**
+ * An optional sign, then ASCII digits with at most one decimal point and at least one digit.
+ * A single pass: a pattern like `\d+\.?\d*` backtracks quadratically on a long digit run that ends in a letter.
+ */
+export const isNumberToken = function isNumberToken(raw: string): boolean {
+  let digits = 0;
+  let point = false;
+
+  for (let index = raw[0] === '+' || raw[0] === '-' ? 1 : 0; index < raw.length; index++) {
+    const code = raw.charCodeAt(index);
+
+    if (code >= 48 && code <= 57) {
+      digits++;
+    } else if (code === 46 && !point) {
+      point = true;
+    } else {
+      return false;
+    }
+  }
+
+  return digits > 0;
 };
 
 export const resolveValue = function resolveValue(
