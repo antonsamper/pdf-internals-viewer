@@ -1059,6 +1059,11 @@ test('offers a reload when a deploy has removed the preview code, and the reload
   await expect(failure).toContainText('PDF Internals may have been updated since this page opened.');
   await expect(failure).toContainText('The sample opens again after the reload.');
   await expect(failure.getByRole('button', { exact: true, name: 'Try again' })).toHaveCount(0);
+  await failure.getByRole('button', { exact: true, name: 'Show overview' }).click();
+  await expect(page.locator('[data-panel-failure]')).toHaveCount(0);
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  // React.lazy keeps the failed load, so the preview offers the reload again.
+  await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toBeVisible();
   await page.unroute(missing);
   await failure.getByRole('button', { exact: true, name: 'Reload page' }).click();
   await expect(page).toHaveURL(/\?sample=find-text-source$/);

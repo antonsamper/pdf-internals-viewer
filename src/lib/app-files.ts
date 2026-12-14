@@ -10,8 +10,8 @@ export class AppFileError extends Error {
 }
 
 /**
- * Runs a dynamic import and rejects with an `AppFileError` when its file doesn't load. The browser keeps a failed import,
- * so trying it again in the same page fails the same way.
+ * Runs a dynamic import and rejects with an `AppFileError` when its file doesn't load. `React.lazy` keeps the rejection,
+ * and a file a deploy removed stays missing, so only a reload loads the part again.
  */
 export const loadAppFile = <T>(load: () => Promise<T>): Promise<T> => {
   return load().catch((error: unknown) => {
