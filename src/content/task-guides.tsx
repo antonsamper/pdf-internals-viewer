@@ -251,9 +251,9 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         file, and may run its <code>/OpenAction</code>. Issues gives that copy’s offset; go to it in the Hex view to read it.
       </p>
       <p>
-        The same happens when an older section marks the catalogue free with a higher generation than the newer entry that lists it in use.
-        Actions reads the catalogue the newer entry gives, but PDFium keeps the free entry and reads another copy. Issues names it under
-        PDFium reads a different catalogue.
+        The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the
+        catalogue free with a higher generation than the entry that lists it in use. Actions reads the catalogue the in-use entry gives, but
+        PDFium keeps the free entry and reads another copy. Issues names it under PDFium reads a different catalogue.
       </p>
       <p>
         A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the

@@ -131,7 +131,7 @@ describe('a catalogue the cross-references give no in-use entry', () => {
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'unlisted-root' });
     expect(document.warnings.slice(1)).toEqual([
       rebuildWarning(fixture.catalogs.scripted),
-      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue a different entry.',
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may change the entry PDFium keeps for the catalogue.',
     ]);
     expect(actions.notes[0]).toContain('The check stopped early, so other objects may differ too.');
   });
@@ -314,7 +314,7 @@ describe('an in-use catalogue entry that PDFium keeps free', () => {
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'freed-root' });
     expect(document.warnings.slice(-2)).toEqual([
       freedWarning({ inspector: fixture.catalogs.plain, read: `offset ${fixture.catalogs.scripted}` }),
-      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue a different entry.',
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may change the entry PDFium keeps for the catalogue.',
     ]);
     expect(actions.notes[0]).toContain('The check stopped early, so other objects may differ too.');
   });

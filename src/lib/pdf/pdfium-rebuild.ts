@@ -504,7 +504,8 @@ const LIMIT_TEXT: Record<CheckLimit, string> = {
   decodedBytes: `it reached the inspection limit of ${MAX_DECODED_BYTES / 1024 / 1024} MiB of decoded object streams`,
   headers: `it reached the inspection limit of ${MAX_REBUILD_HEADERS.toLocaleString('en-US')} object headers`,
   objectStreams: `it reached the inspection limit of ${MAX_REBUILD_OBJECT_STREAMS.toLocaleString('en-US')} object streams`,
-  sections: 'the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue a different entry',
+  sections:
+    'the inspector could not parse a cross-reference section that PDFium may read, which may change the entry PDFium keeps for the catalogue',
   trailers: `it reached the inspection limit of ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers`,
   unreadable: 'the inspector could not read an object stream that PDFium may read, and read no more object streams after it',
 };
