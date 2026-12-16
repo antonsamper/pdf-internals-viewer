@@ -19,6 +19,7 @@ import {
   digitToUnicodePdf,
   encryptedPdf,
   embeddedFilesPdf,
+  flateChainPdf,
   imageExportPdf,
   inheritedNamesPdf,
   INHERITED_NAMES,
@@ -27,6 +28,7 @@ import {
   nestedContentsPdf,
   pageSizesPdf,
   pageTextSearchPdf,
+  predictorPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
   await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
@@ -930,6 +932,45 @@ test('follows page references, reads stream representations, and navigates histo
     path: screenshotPath('desktop.png'),
   });
 });
+
+for (const [label, name, bytes, message, chain] of [
+  [
+    'malformed predictor settings',
+    'zero-columns.pdf',
+    predictorPdf('/Predictor 2 /Columns 0').bytes,
+    'Predictor /Columns must be a positive integer, not 0.',
+    'FlateDecode',
+  ],
+  [
+    'a filter chain past the limit',
+    'long-chain.pdf',
+    flateChainPdf(9).bytes,
+    'Decoded inspection stops at chains of 8 filters, and this stream lists 9.',
+    `${Array.from({ length: 8 }, () => {
+      return 'FlateDecode';
+    }).join(' → ')} → 1 more`,
+  ],
+] as const) {
+  test(`reports ${label} in Decoded and keeps the raw bytes`, async ({ page }) => {
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(bytes),
+      mimeType: 'application/pdf',
+      name,
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    await page.getByRole('button', { exact: true, name: 'First page' }).click();
+    await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+    await expect(page.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
+    await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+    const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+    await expect(decoded).toContainText(message);
+    await expect(decoded.getByText(chain, { exact: true })).toBeVisible();
+    await page.getByRole('tab', { exact: true, name: 'Raw stream' }).click();
+    await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).toBeVisible();
+    await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).not.toContainText(message);
+  });
+}
 
 const openInheritedNames = async (page: Page) => {
   await page.getByLabel('Open local PDF').setInputFiles({

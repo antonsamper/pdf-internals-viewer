@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValueView } from '@/components/value-view';
 import { attachmentScan } from '@/lib/pdf/downloads';
+import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { objectName, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
@@ -418,6 +419,19 @@ const TabBoundary = ({
   );
 };
 
+/** A stream may list hundreds of thousands of filters, and one text node that long takes seconds to lay out. */
+const FilterChain = ({ filters }: { filters: string[] }) => {
+  const shown = filters.slice(0, MAX_FILTER_CHAIN);
+  const more = filters.length - shown.length;
+
+  return (
+    <Badge variant="outline" className="text-micro leading-[calc(4/3)]">
+      {shown.join(' → ') || 'No filters'}
+      {more > 0 && ` → ${more.toLocaleString('en-US')} more`}
+    </Badge>
+  );
+};
+
 const StreamTab = ({
   filters,
   mode,
@@ -435,9 +449,7 @@ const StreamTab = ({
       <TabBoundary objectId={props.object.id} tab={mode} onTabChange={onTabChange}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-detail leading-[inherit]">
           <span>{mode === 'raw' ? 'Stored stream bytes' : 'Decoded stream bytes'}</span>
-          <Badge variant="outline" className="text-micro leading-[calc(4/3)]">
-            {filters.join(' → ') || 'No filters'}
-          </Badge>
+          <FilterChain filters={filters} />
         </div>
         <Note>
           Each byte is shown as a Latin-1 character. This does not extract text from the rendered page.{' '}

@@ -1,5 +1,5 @@
 import { ArticleActions, Lead } from '@/components/prose';
-import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_INPUT_BYTES, MAX_OBJECTS } from '@/lib/pdf/limits';
+import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_INPUT_BYTES, MAX_OBJECTS } from '@/lib/pdf/limits';
 import { ALL_SAMPLES, PRIVACY_SUMMARY } from '@/lib/site-content';
 
 const MiB = 1024 * 1024;
@@ -114,7 +114,8 @@ export const FeaturesPage = function FeaturesPage() {
         <dt>Raw stream and Decoded</dt>
         <dd>
           The stored bytes and the decoded bytes of every stream, with its filter chain. The inspector decodes Flate, ASCIIHex and ASCII85,
-          including chains of them, up to {MAX_DECODED_BYTES / MiB} MiB per stream. Other filters keep the raw view.
+          alone or in chains of up to {MAX_FILTER_CHAIN}, and up to {MAX_DECODED_BYTES / MiB} MiB per stream. Other filters keep the raw
+          view.
         </dd>
         <dt>Readable instructions</dt>
         <dd>

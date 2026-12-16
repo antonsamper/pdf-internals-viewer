@@ -59,6 +59,7 @@ let inspectionDecodedBytes = 0;
 const inspectionObjectLocations = new Map();
 function inspectionResetDecodedCache() {
   inspectionDecodedCache = new WeakMap();
+  inspectionDecodeFailures = new WeakMap();
   inspectionDecodedBytes = 0;
 }
 /** The locations belong to one document's indexing: clear them before parsing it and once its records are built. */
@@ -68,31 +69,79 @@ function inspectionClearObjectLocations() {
 function inspectionObjectLocation(objectNumber, generation) {
   return inspectionObjectLocations.get(objectNumber + ' ' + generation);
 }
+/**
+ * Each failed decode, with its error, so a later request for the same stream throws that error again instead of decoding it.
+ * A failure at the document total also keeps that total: the rebuild scan lowers the total when it finishes, and a stream
+ * that failed above the lower total is decoded again.
+ */
+let inspectionDecodeFailures = new WeakMap();
+/** Decodes started, for tests that check a failure isn't decoded again. */
+let inspectionDecodeAttempts = 0;
+function inspectionDecodeAttemptCount() {
+  return inspectionDecodeAttempts;
+}
+const INSPECTION_MAX_FILTERS = 8;
+const INSPECTION_DECODE_FILTERS = ['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85'];
 PdfStream.prototype.getDecodedData = function() {
   const cached = inspectionDecodedCache.get(this);
   if (cached) return cached;
-  const filters = this.get('Filter');
-  const names = !filters ? [] : filters.type === 'name' ? [filters.value] : filters.type === 'array' ? filters.toArray().map(filter => filter.value) : ['unknown'];
-  for (const name of names) {
-    if (!['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85'].includes(name)) throw new Error('Unsupported inspection stream filter: /' + name);
+  const failure = inspectionDecodeFailures.get(this);
+  if (failure && (failure.total === undefined || inspectionDecodedBytes >= failure.total)) throw failure.error;
+  let total;
+  try {
+    const filters = this.get('Filter');
+    const count = filters?.type === 'array' ? filters.length : 1;
+    if (count > INSPECTION_MAX_FILTERS) throw new Error('This stream lists ' + count + ' filters; decoding stops at chains of ' + INSPECTION_MAX_FILTERS + '.');
+    const names = !filters ? [] : filters.type === 'name' ? [filters.value] : filters.type === 'array' ? filters.toArray().map(filter => filter.value) : ['unknown'];
+    for (const name of names) {
+      if (!INSPECTION_DECODE_FILTERS.includes(name)) throw new Error('Unsupported inspection stream filter: /' + name);
+    }
+    inspectionDecodeAttempts++;
+    const decoded = inspectionDecodeOriginal.call(this);
+    if (decoded.length > INSPECTION_MAX_DECODED) throw new Error('Decoded stream exceeds the 32 MiB inspection limit');
+    if (inspectionDecodedBytes + decoded.length > 128 * 1024 * 1024) {
+      total = inspectionDecodedBytes;
+      throw new Error('Document reached the 128 MiB total decoded-data limit');
+    }
+    inspectionDecodedCache.set(this, decoded);
+    inspectionDecodedBytes += decoded.length;
+    return decoded;
+  } catch (error) {
+    // A RangeError can come from memory pressure or the stack, so the same stream may decode later.
+    if (!(error instanceof RangeError)) inspectionDecodeFailures.set(this, { error, total });
+    throw error;
   }
-  const decoded = inspectionDecodeOriginal.call(this);
-  if (decoded.length > INSPECTION_MAX_DECODED) throw new Error('Decoded stream exceeds the 32 MiB inspection limit');
-  if (inspectionDecodedBytes + decoded.length > 128 * 1024 * 1024) throw new Error('Document reached the 128 MiB total decoded-data limit');
-  inspectionDecodedCache.set(this, decoded);
-  inspectionDecodedBytes += decoded.length;
-  return decoded;
 };
-// Settings whose rows hold no bytes make the TIFF predictor loop forever and the PNG one return nothing.
+/**
+ * The engine reads only a direct number from /DecodeParms and uses its default for anything else, so a reference or a name
+ * would decode with the wrong settings. The inspector doesn't resolve references inside the parameters either: the engine
+ * decodes object and cross-reference streams while it parses, before references can be resolved. Null counts as absent, as
+ * the PDF format defines.
+ */
+function inspectionDecodeSetting(params, key) {
+  const value = params?.get(key);
+  if (value === undefined || value.type === 'null') return undefined;
+  if (value.type === 'ref') throw new Error('/DecodeParms /' + key + ' is an indirect reference, which decoding does not follow.');
+  if (value.type !== 'number') throw new Error('/DecodeParms /' + key + ' must be a number, not a ' + value.type + '.');
+  return value.value;
+}
+const inspectionFlateDecodeOriginal = FlateFilter.prototype.decode;
+FlateFilter.prototype.decode = function(data, params) {
+  inspectionDecodeSetting(params, 'Predictor');
+  return inspectionFlateDecodeOriginal.call(this, data, params);
+};
+/**
+ * Predictor settings must be positive integers. The engine uses any number it finds: a row of no bytes makes its TIFF predictor
+ * loop forever, and settings past the largest exact integer can multiply to an endless row.
+ */
+const INSPECTION_PREDICTOR_SETTINGS = ['Columns', 'Colors', 'BitsPerComponent'];
 const inspectionApplyPredictorOriginal = applyPredictor;
 applyPredictor = function(data, params) {
-  const predictor = params.getNumber('Predictor')?.value ?? 1;
-  const columns = params.getNumber('Columns')?.value ?? 1;
-  const colors = params.getNumber('Colors')?.value ?? 1;
-  const bpc = params.getNumber('BitsPerComponent')?.value ?? 8;
-  const bytesPerRow = Math.floor((columns * colors * bpc + 7) / 8);
-  if (predictor !== 1 && !(Number.isFinite(bytesPerRow) && bytesPerRow >= 1)) {
-    throw new Error('Predictor /Columns, /Colors and /BitsPerComponent must describe at least one byte per row.');
+  for (const key of INSPECTION_PREDICTOR_SETTINGS) {
+    const value = inspectionDecodeSetting(params, key);
+    if (value !== undefined && !(Number.isSafeInteger(value) && value >= 1)) {
+      throw new Error('Predictor /' + key + ' must be a positive integer, not ' + value + '.');
+    }
   }
   return inspectionApplyPredictorOriginal(data, params);
 };
@@ -131,6 +180,7 @@ function inspectionResolveDecodeParms(stream, resolve) {
   inspectionResolvedParms.set(stream, list.map(item => item?.type === 'dict' ? item : undefined));
   // Bytes decoded before the parameters were known are wrong. They stay counted, because the engine may still hold them.
   inspectionDecodedCache.delete(stream);
+  inspectionDecodeFailures.delete(stream);
 }
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
@@ -606,7 +656,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
   XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan,
-  INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers };
+  INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
 `;
 const fromEngine = createRequire(sourceFile);
 const lruEntry = fromEngine.resolve('lru-cache');
@@ -751,6 +801,8 @@ export type RebuildEntry = { type:'uncompressed'; generation:number; offset:numb
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
 export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:(objectNumber:number, offset:number)=>PdfStream|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[] };
 export const inspectionMaxRecoveryTrailers:number;
+export const inspectionMaxFilters:number;
+export function inspectionDecodeAttemptCount():number;
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};

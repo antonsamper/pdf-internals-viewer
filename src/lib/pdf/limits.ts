@@ -7,6 +7,11 @@ export const MAX_TEXT_SOURCES = 100;
 export const MAX_CONTENT_REFERENCES = 10_000;
 export const MAX_OBJECTS = 100_000;
 export const MAX_DECODED_BYTES = 32 * 1024 * 1024;
+/**
+ * Filters decoded in one stream's /Filter chain. Real files chain two or three at most, and each filter in a longer chain
+ * costs another pass over the data. The parser adapter sets the same limit, and a test keeps them equal.
+ */
+export const MAX_FILTER_CHAIN = 8;
 export const OPERATION_TIMEOUT_MS = 15_000;
 /** How long page text search waits for its engine to download and start, before the search time limit begins. */
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
