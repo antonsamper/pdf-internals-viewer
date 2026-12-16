@@ -86,6 +86,17 @@ describe('previewRenderPlan', () => {
     expect(plan.kind === 'reduced' && plan.width).toBeGreaterThanOrEqual(previewWidth(MIN_PREVIEW_ZOOM));
   });
 
+  it.each([
+    [0, 792],
+    [612, 0],
+    [Number.NaN, 792],
+    [612, Number.POSITIVE_INFINITY],
+  ])('leaves a %s × %s page to the engine', (width, height) => {
+    expect(() => {
+      return previewRenderPlan(page(width, height), 0, 1);
+    }).toThrow(RangeError);
+  });
+
   it('never plans a render over the budget', () => {
     const sides = [1, 3.7, 10, 72, 227, 612, 999.5, 2835, 6000, 14_400, 50_000];
 

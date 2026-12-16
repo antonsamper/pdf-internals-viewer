@@ -24,9 +24,16 @@ const fitsBudget = ({ width, height }: { width: number; height: number }) => {
 /**
  * The width to render a page at for a zoom, within the preview's pixel budget. A page that fits renders at the zoom's width.
  * One that doesn't renders narrower, as long as the image stays at least as wide as the page is in points (72 dpi) or as wide
- * as the 50% zoom would render it, whichever is less. Below that the text isn't legible, so the page isn't rendered.
+ * as the 50% zoom would render it, whichever is less. Below that the text isn't legible, so the page isn't rendered. Throws for a
+ * page size without a finite, positive area.
  */
 export const previewRenderPlan = (page: Parameters<typeof pageTransform>[0], rotation: PdfRotation, zoom: number): PreviewRenderPlan => {
+  const { width: pageWidth, height: pageHeight } = page.size;
+
+  if (!(pageWidth > 0 && pageHeight > 0 && Number.isFinite(pageWidth) && Number.isFinite(pageHeight))) {
+    throw new RangeError(`The page size ${pageWidth} × ${pageHeight} has no area to fit.`);
+  }
+
   const requestedWidth = previewWidth(zoom);
   const sizeAt = (width: number) => {
     return pageTransform(page, { rotation, viewport: { kind: 'width', width } });

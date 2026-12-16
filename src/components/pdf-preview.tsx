@@ -13,7 +13,7 @@ import { MAX_RENDER_PIXELS } from '@/lib/pdf/limits';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
 /** The engine's refusal of a render over `maxOutputPixels`, made before it allocates the bitmap. */
 const isBudgetRefusal = (error: unknown) => {
-  return error instanceof Error && /pixel budget/.test(error.message);
+  return error instanceof Error && (error as { code?: unknown }).code === 'InvalidArg' && /pixel budget/.test(error.message);
 };
 
 /**
@@ -221,7 +221,7 @@ const PreviewImage = ({
   transform: PageRenderTransform | undefined;
   zoom: number;
 }) => {
-  // A reduced render isn't stretched past its own pixels, so a strip page shows as a strip instead of a blur.
+  // A reduced render isn't shown wider than its width in CSS pixels, so a strip page shows as a strip instead of a blur.
   const width = reduced && transform ? `min(${zoom * 100}%, ${transform.width}px)` : `${zoom * 100}%`;
 
   return (
