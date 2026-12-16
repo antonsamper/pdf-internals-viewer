@@ -574,10 +574,10 @@ const Limitations = function Limitations() {
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>
         <dt>Page preview size</dt>
         <dd>
-          {(MAX_RENDER_PIXELS / 1_000_000).toFixed(1)} megapixels ({Math.sqrt(MAX_RENDER_PIXELS)} × {Math.sqrt(MAX_RENDER_PIXELS)}) and{' '}
-          {MAX_RENDER_SIDE.toLocaleString('en-US')} pixels per side. A page that needs more at the chosen zoom, such as a long receipt at
-          200%, renders at a lower resolution with a note. That render keeps at least 72 dpi, or the width the page has at 50% zoom if that
-          is less. A page that can’t fit even then, such as a narrow strip several metres long, shows a message instead of a render.
+          {MAX_RENDER_SIDE.toLocaleString('en-US')} pixels per side and {(MAX_RENDER_PIXELS / 1_000_000).toFixed(1)} megapixels. A page that
+          needs more at the chosen zoom, such as a receipt more than 15 times longer than wide at 200%, renders at a lower resolution with a
+          note. That render keeps at least 72 dpi, or the width the page has at 50% zoom if that is less. A page that can’t fit even then,
+          such as a narrow strip several metres long, shows a message instead of a render.
         </dd>
         <dt>Parser operation timeout</dt>
         <dd>{OPERATION_TIMEOUT_MS / 1000} seconds</dd>

@@ -42,15 +42,26 @@ describe('previewRenderPlan', () => {
     }
   });
 
-  it('renders a metre-long receipt at full size at 100% and smaller at 200%', () => {
-    const receipt = page(227, 2835);
+  it.each([
+    ['60 cm', 227, 1700, '2000x14978'],
+    ['one metre', 227, 2835, '2000x24978'],
+  ])('renders a %s receipt at the zoom width at 200%', (_name, width, height, size) => {
+    const plan = previewRenderPlan(page(width, height), 0, 2);
 
-    expect(previewRenderPlan(receipt, 0, 1)).toEqual({ kind: 'full', width: 1000 });
+    expect(plan).toEqual({ kind: 'full', width: 2000 });
 
+    const rendered = renderedSize({ height, width }, 0, 2000);
+
+    expect(`${rendered.width}x${rendered.height}`).toBe(size);
+  });
+
+  it('renders a receipt longer than the side limit at 200% narrower', () => {
+    const receipt = page(227, 4000);
     const plan = previewRenderPlan(receipt, 0, 2);
 
+    expect(previewRenderPlan(receipt, 0, 1)).toEqual({ kind: 'full', width: 1000 });
     expect(plan).toMatchObject({ kind: 'reduced', requestedWidth: 2000 });
-    expect(plan.kind === 'reduced' && plan.width).toBeGreaterThan(1100);
+    expect(plan.kind === 'reduced' && plan.width).toBeGreaterThan(1650);
     expectWithinBudget(renderedSize(receipt.size, 0, plan.kind === 'reduced' ? plan.width : 0));
   });
 
@@ -59,8 +70,8 @@ describe('previewRenderPlan', () => {
 
     const plan = previewRenderPlan(page(10, 6000), 0, 1);
 
-    expect(plan).toEqual({ kind: 'reduced', requestedWidth: 1000, width: 27 });
-    expect(renderedSize({ height: 6000, width: 10 }, 0, 27)).toMatchObject({ height: 16_200, width: 27 });
+    expect(plan).toEqual({ kind: 'reduced', requestedWidth: 1000, width: 50 });
+    expect(renderedSize({ height: 6000, width: 10 }, 0, 50)).toMatchObject({ height: 30_000, width: 50 });
   });
 
   it('turns the page before it fits it', () => {
@@ -69,7 +80,7 @@ describe('previewRenderPlan', () => {
   });
 
   it.each([
-    ['too long for the side limit at 72 dpi', 10, 20_000],
+    ['too long for the side limit at 72 dpi', 10, 40_000],
     ['too tall to keep the 50% zoom width', 600, 60_000],
     ['a million points long', 10, 1_000_000],
     ['wider than the side limit after turning', 1_000_000, 10],
@@ -80,7 +91,7 @@ describe('previewRenderPlan', () => {
   });
 
   it('keeps a large page that is already below 72 dpi at the 50% zoom width', () => {
-    const plan = previewRenderPlan(page(3000, 60_000), 0, 1);
+    const plan = previewRenderPlan(page(3000, 120_000), 0, 1);
 
     expect(plan.kind).toBe('reduced');
     expect(plan.kind === 'reduced' && plan.width).toBeGreaterThanOrEqual(previewWidth(MIN_PREVIEW_ZOOM));
@@ -129,7 +140,7 @@ describe('the engine budget', () => {
         viewport: { kind: 'width', width: 1000 },
       });
 
-      await expect(render).rejects.toThrow(/exceeds the 16777216-pixel budget/);
+      await expect(render).rejects.toThrow(`render output 1000x600000 exceeds the ${MAX_RENDER_PIXELS}-pixel budget`);
       await document.close();
     } finally {
       await engine.destroy();

@@ -37,9 +37,12 @@ export const MAX_REBUILD_COMPARISONS = 10_000;
 /** Trailers a recovery checks for a usable `/Root`, newest first. The parser adapter sets the same limit, and a test keeps them equal. */
 export const MAX_RECOVERY_TRAILERS = 1000;
 /**
- * Pixels in one page preview render (4096 × 4096, 64 MiB of RGBA). The largest canvas iOS Safari encodes, and above Letter, A4
- * and A0 at 200% (about 5.7 megapixels) and receipts up to about 16 times longer than wide at 100%.
+ * Pixels in one page preview render (8192 × 8192, 256 MiB of RGBA). Above the 60 megapixels of a 2000 × 30,000 render, so the side
+ * limit decides the size of every width-fitted render, and the engine's own check of this budget catches a render the plan got wrong.
  */
-export const MAX_RENDER_PIXELS = 4096 * 4096;
-/** Pixels on either side of a page preview render. Half the 32,767-pixel canvas side Chromium and Firefox can encode. */
-export const MAX_RENDER_SIDE = 16_384;
+export const MAX_RENDER_PIXELS = 8192 * 8192;
+/**
+ * Pixels on either side of a page preview render. The engine encodes through a canvas: a 1000 × 30,000 render encodes in Chromium,
+ * Firefox and WebKit, and a 1000 × 100,000 one fails in Chromium and Firefox. Covers a metre-long receipt at 200% (2000 × 24,978).
+ */
+export const MAX_RENDER_SIDE = 30_000;

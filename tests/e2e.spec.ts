@@ -2451,8 +2451,9 @@ test('keeps preview renders within the pixel budget and says when a page is show
     buffer: Buffer.from(
       pageSizesPdf([
         [612, 792],
+        [227, 2835],
         [10, 6000],
-        [10, 20000],
+        [10, 40000],
       ]).bytes
     ),
     mimeType: 'application/pdf',
@@ -2463,6 +2464,8 @@ test('keeps preview renders within the pixel budget and says when a page is show
   const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
   const image = preview.getByRole('img');
   const reduced = preview.getByRole('status').filter({ hasText: 'Shown at a lower resolution' });
+  const zoomIn = preview.getByRole('button', { exact: true, name: 'Zoom in preview' });
+  const next = preview.getByRole('button', { exact: true, name: 'Next preview page' });
   const naturalSize = () => {
     return image.evaluate((element: HTMLImageElement) => {
       return element.complete ? `${element.naturalWidth}x${element.naturalHeight}` : null;
@@ -2473,23 +2476,35 @@ test('keeps preview renders within the pixel budget and says when a page is show
   await expect.poll(naturalSize).toBe('1000x1294');
   await expect(reduced).toHaveCount(0);
 
-  // At the zoom width the strip would be 1000 × 600,000 pixels.
-  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
-  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 2');
-  await expect.poll(naturalSize).toBe('27x16200');
-  await expect(reduced).toBeVisible();
-  expect((await image.boundingBox())!.width).toBeLessThanOrEqual(27);
+  // A metre-long receipt at 200% fits the budget at full size.
+  await next.click();
 
-  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  for (const zoom of ['125%', '150%', '175%', '200%']) {
+    await zoomIn.click();
+    await expect(preview.getByText(zoom, { exact: true })).toBeVisible();
+  }
+
+  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 2');
+  await expect.poll(naturalSize).toBe('2000x24978');
+  await expect(reduced).toHaveCount(0);
+
+  // At the zoom width the strip would be 2000 × 1,200,000 pixels.
+  await next.click();
+  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 3');
+  await expect.poll(naturalSize).toBe('50x30000');
+  await expect(reduced).toBeVisible();
+  expect((await image.boundingBox())!.width).toBeLessThanOrEqual(50);
+
+  await next.click();
   const tooLarge = preview.getByRole('alert');
 
   await expect(tooLarge).toContainText('Page too large to preview');
-  await expect(tooLarge).toContainText('Page 3 is 10 × 20,000 points.');
+  await expect(tooLarge).toContainText('Page 4 is 10 × 40,000 points.');
   await expect(image).toHaveCount(0);
-  await expect(preview.getByRole('button', { exact: true, name: 'Zoom in preview' })).toBeEnabled();
+  await expect(preview.getByRole('button', { exact: true, name: 'Zoom out preview' })).toBeEnabled();
 
   await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
-  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 2');
+  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 3');
   await expect(tooLarge).toHaveCount(0);
   await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
