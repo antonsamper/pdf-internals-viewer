@@ -13,6 +13,7 @@ import {
   MAX_DISPLAY_BYTES,
   MAX_OBJECTS,
   MAX_DECODED_BYTES,
+  MAX_FILTER_CHAIN,
   OPERATION_TIMEOUT_MS,
   MAX_ARRAY_ITEMS,
   MAX_DANGLING_WARNINGS,
@@ -401,7 +402,8 @@ Q`}</code>
       <p>
         Displayed stream previews stop at {MAX_DISPLAY_BYTES / 1024} KiB. Decoded search only checks those previews. It reads bytes as
         characters; it does not extract the text shown on a rendered page. Decoding is limited to {MAX_DECODED_BYTES / 1024 / 1024} MiB per
-        stream. Read the <a href="/limitations">complete limitations</a> before drawing conclusions from partial results.
+        stream and chains of {MAX_FILTER_CHAIN} filters. Read the <a href="/limitations">complete limitations</a> before drawing conclusions
+        from partial results.
       </p>
       <ArticleSource>
         Example source: <a href={fixtureSource}>original sample generator, resourcesPdf and compressedPdf</a>.{' '}
@@ -558,6 +560,8 @@ const Limitations = function Limitations() {
         <dd>{MAX_OBJECTS.toLocaleString('en-US')}</dd>
         <dt>Decoded bytes per stream</dt>
         <dd>{MAX_DECODED_BYTES / 1024 / 1024} MiB</dd>
+        <dt>Filters per stream</dt>
+        <dd>{MAX_FILTER_CHAIN} in one chain. A stream with a longer chain keeps its raw view.</dd>
         <dt>Values shown in an object’s properties</dt>
         <dd>
           {MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and {MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. Later
@@ -587,7 +591,9 @@ const Limitations = function Limitations() {
       <h2>Decoding and encrypted PDFs</h2>
       <p>
         Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains. Other filters retain raw inspection when available.
-        Preview uses an independent renderer with different capabilities.
+        Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>, <code>/Colors</code> and{' '}
+        <code>/BitsPerComponent</code> as positive integers, or the decoded view reports an error. Preview uses an independent renderer with
+        different capabilities.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local

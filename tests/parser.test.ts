@@ -3,6 +3,8 @@ import {
   InspectionScanner,
   PdfRef,
   inspectionClearObjectLocations,
+  inspectionDecodeAttemptCount,
+  inspectionMaxFilters,
   inspectionObjectLocation,
 } from 'pdf-internals-viewer/inspection';
 import { describe, expect, it } from 'vitest';
@@ -23,11 +25,14 @@ import {
   oversizedDecodedPdf,
   inheritedNamesPdf,
   INHERITED_NAMES,
+  predictorPdf,
+  flateChainPdf,
+  largeDecodedStreamsPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
-import { MAX_ARRAY_ITEMS, MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
+import { MAX_ARRAY_ITEMS, MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
   const value = document.objects.find((item) => {
@@ -191,11 +196,122 @@ describe('read-only PDF inspection', () => {
     expect(Array.from(result.bytes)).toEqual([0, 10, 20, 30, 2, 5, 5, 5]);
   });
 
-  it('reports predictor settings that describe empty rows instead of decoding forever', async () => {
+  it.each([
+    ['/Predictor 2 /Columns 0', /Predictor \/Columns must be a positive integer, not 0\./],
+    ['/Predictor 2 /Columns -1 /Colors -1', /Predictor \/Columns must be a positive integer, not -1\./],
+    ['/Predictor 12 /Columns 2.5', /Predictor \/Columns must be a positive integer, not 2\.5\./],
+    ['/Predictor 12 /Columns 3 /Colors 0', /Predictor \/Colors must be a positive integer, not 0\./],
+    ['/Predictor 2 /Columns 3 /BitsPerComponent 0.5', /Predictor \/BitsPerComponent must be a positive integer, not 0\.5\./],
+    ['/Predictor 12 /Columns /Three', /Predictor \/Columns must be a positive integer, not a name\./],
+    ['/Predictor 12 /Columns 5 0 R', /Predictor \/Columns must be a positive integer, not a ref\./],
+  ])('reports %s as malformed predictor settings', async (entries, message) => {
     const inspector = new PdfInspector();
 
-    await inspector.open(filteredPdf('predictor-zero-columns').bytes);
-    expect(inspector.readStream('4 0', 'decoded').error).toMatch(/at least one byte per row/);
+    await inspector.open(predictorPdf(entries).bytes);
+    const result = inspector.readStream('4 0', 'decoded');
+
+    expect(result.error).toMatch(message);
+    expect(result.bytes.length).toBe(0);
+    expect(inspector.readStream('4 0', 'raw').bytes.length).toBeGreaterThan(0);
+  });
+
+  it('ignores predictor settings when no predictor is used', async () => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(predictorPdf('/Predictor 1 /Columns 0').bytes);
+    expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([0, 10, 20, 30, 2, 5, 5, 5]);
+  });
+
+  it('decodes predictor settings written out in full', async () => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(predictorPdf('/Predictor 12 /Columns 3 /Colors 1 /BitsPerComponent 8').bytes);
+    expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([10, 20, 30, 15, 25, 35]);
+  });
+
+  it('decodes a filter chain at the length limit and reports a longer one without decoding it', async () => {
+    const inspector = new PdfInspector();
+    const atLimit = flateChainPdf(MAX_FILTER_CHAIN);
+
+    await inspector.open(atLimit.bytes);
+    expect(inspector.readStream('4 0', 'decoded').text).toBe(atLimit.content);
+
+    await inspector.open(flateChainPdf(MAX_FILTER_CHAIN + 1).bytes);
+    const attempts = inspectionDecodeAttemptCount();
+    const result = inspector.readStream('4 0', 'decoded');
+
+    expect(result.error).toBe(
+      `Decoded inspection stops at chains of ${MAX_FILTER_CHAIN} filters, and this stream lists ${MAX_FILTER_CHAIN + 1}. Raw stream bytes remain available.`
+    );
+    expect(inspectionDecodeAttemptCount()).toBe(attempts);
+    expect(inspector.readStream('4 0', 'raw').bytes.length).toBeGreaterThan(0);
+  });
+
+  it('stops long filter chains in the parser adapter too, for streams the parser decodes itself', () => {
+    const parsed = new InspectionDocumentParser(new InspectionScanner(flateChainPdf(MAX_FILTER_CHAIN + 1).bytes)).parse();
+    const stream = parsed.getObject(PdfRef.of(4, 0)) as unknown as {
+      getDecodedData(): Uint8Array;
+    };
+
+    expect(MAX_FILTER_CHAIN).toBe(inspectionMaxFilters);
+    expect(() => {
+      return stream.getDecodedData();
+    }).toThrow(`This stream lists ${MAX_FILTER_CHAIN + 1} filters; decoding stops at chains of ${MAX_FILTER_CHAIN}.`);
+  });
+
+  it.each(['LZWDecode', 'RunLengthDecode', 'CCITTFaxDecode'])('never runs the engine /%s decoder', (filter) => {
+    const bytes = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [4, `<< /Length 2 /Filter /${filter} /DecodeParms << /EarlyChange 5 /K -1 /Columns 0 >> >>\nstream\n\x80\x00\nendstream`],
+    ]).bytes;
+    const parsed = new InspectionDocumentParser(new InspectionScanner(bytes)).parse();
+    const stream = parsed.getObject(PdfRef.of(4, 0)) as unknown as {
+      getDecodedData(): Uint8Array;
+    };
+    const attempts = inspectionDecodeAttemptCount();
+
+    expect(() => {
+      return stream.getDecodedData();
+    }).toThrow(`Unsupported inspection stream filter: /${filter}`);
+    expect(inspectionDecodeAttemptCount()).toBe(attempts);
+  });
+
+  it('keeps a size-limit failure with its message until the document is opened again', async () => {
+    const inspector = new PdfInspector();
+    const bytes = oversizedDecodedPdf().bytes;
+
+    await inspector.open(bytes);
+    const before = inspectionDecodeAttemptCount();
+    const first = inspector.readStream('4 0', 'decoded');
+    const sizes = inspector.readStream('4 0', 'decoded', 'size');
+    const again = inspector.readStream('4 0', 'decoded');
+
+    expect(first.error).toBe('Decoded stream exceeds the 32 MiB inspection limit');
+    expect(sizes.error).toBe(first.error);
+    expect(again.error).toBe(first.error);
+    expect(inspectionDecodeAttemptCount()).toBe(before + 1);
+
+    await inspector.open(bytes);
+    const reopened = inspectionDecodeAttemptCount();
+
+    expect(inspector.readStream('4 0', 'decoded').error).toBe(first.error);
+    expect(inspectionDecodeAttemptCount()).toBe(reopened + 1);
+  });
+
+  it('keeps a failure at the document decoded-data total without decoding the stream again', async () => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(largeDecodedStreamsPdf(5, 30).bytes);
+    for (const id of ['10 0', '11 0', '12 0', '13 0']) {
+      expect(inspector.readStream(id, 'decoded', 'size').error).toBeUndefined();
+    }
+
+    const before = inspectionDecodeAttemptCount();
+
+    expect(inspector.readStream('14 0', 'decoded', 'size').error).toBe('Document reached the 128 MiB total decoded-data limit');
+    expect(inspector.readStream('14 0', 'decoded', 'size').error).toBe('Document reached the 128 MiB total decoded-data limit');
+    expect(inspectionDecodeAttemptCount()).toBe(before + 1);
   });
 
   it('bounds Flate output before allocating a complete oversized stream', async () => {
