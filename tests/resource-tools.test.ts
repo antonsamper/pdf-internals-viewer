@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 
+import { property, resourceScopes } from '../src/lib/pdf/navigation';
 import { compareObjects, imagePlan, imageRgba, resourcePageAccess, samePdfValue } from '../src/lib/pdf/resource-tools';
 const name = (value: string): PdfValue => {
   return {
@@ -171,5 +172,116 @@ describe('resource page context', () => {
     const result = resourcePageAccess({ objects: [page], pages: ['1 0'] } as PdfDocumentInfo, new Map([['1 0', page]]));
 
     expect(result.incomplete).toBe(true);
+  });
+
+  it('reads a /Parent chain that thousands of pages share once, and lists every page', () => {
+    const { document, objects } = chainedPages(2000, 2000);
+    const result = resourcePageAccess(document, objects);
+
+    expect(result.pages.get('font')).toHaveLength(2000);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('counts the /Parent walk against the step budget', () => {
+    const { document, objects } = chainedPages(1, 100_001);
+    const result = resourcePageAccess(document, objects);
+
+    expect(result.pages.has('font')).toBe(false);
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('stays complete when the budget runs out exactly as a walk finds no resources', () => {
+    const { document, objects } = chainedPages(1, 99_999);
+
+    objects.delete('root');
+
+    expect(resourcePageAccess(document, objects).incomplete).toBe(false);
+  });
+});
+
+/** `pages` pages whose `/Parent` leads up `depth` nodes to a root that lists font `font` in its `/Resources`. */
+const chainedPages = (pages: number, depth: number) => {
+  const font = object('font', { Type: name('Font') });
+  const root = object('root', { Resources: dictionary({ Font: dictionary({ F1: ref('font') }) }) });
+  const chain = Array.from({ length: depth }, (_, index) => {
+    return object(`node ${index}`, { Parent: ref(index ? `node ${index - 1}` : 'root') });
+  });
+  const pageRecords = Array.from({ length: pages }, (_, index) => {
+    return object(`page ${index}`, { Parent: ref(`node ${depth - 1}`) });
+  });
+  const records = [font, root, ...chain, ...pageRecords];
+
+  return {
+    document: {
+      objects: records,
+      pages: pageRecords.map((page) => {
+        return page.id;
+      }),
+    } as PdfDocumentInfo,
+    objects: new Map(
+      records.map((record) => {
+        return [record.id, record];
+      })
+    ),
+  };
+};
+
+describe('inherited page resources', () => {
+  it('names the node a page inherits from, and none for resources the page owns', () => {
+    const { objects } = chainedPages(1, 2);
+    const own = object('own', { Parent: ref('node 1'), Resources: dictionary({}) });
+    const scopeOf = resourceScopes(objects);
+
+    expect(scopeOf(objects.get('page 0')!)?.inheritedFrom).toBe('root');
+    expect(scopeOf(objects.get('node 1')!)?.inheritedFrom).toBe('root');
+    expect(scopeOf(objects.get('root')!)).toEqual({ value: property(objects.get('root')!.value, 'Resources') });
+    expect(scopeOf(own)).toEqual({ value: dictionary({}) });
+  });
+
+  it('reads each page-tree node once however many pages share it', () => {
+    const { document, objects } = chainedPages(50, 20);
+    let steps = 0;
+    const scopeOf = resourceScopes(objects, () => {
+      steps++;
+
+      return true;
+    });
+
+    for (const id of document.pages) {
+      expect(scopeOf(objects.get(id)!)?.inheritedFrom).toBe('root');
+    }
+
+    expect(steps).toBe(50 + 20 + 1);
+  });
+
+  it('finds no resources when /Parent loops, is missing or is not a reference', () => {
+    const a = object('a', { Parent: ref('b') });
+    const b = object('b', { Parent: ref('a') });
+    const lost = object('lost', { Parent: ref('missing') });
+    const direct = object('direct', { Parent: dictionary({ Resources: dictionary({}) }) });
+    const scopeOf = resourceScopes(
+      new Map(
+        [a, b, lost, direct].map((record) => {
+          return [record.id, record];
+        })
+      )
+    );
+
+    expect(scopeOf(a)).toBeUndefined();
+    expect(scopeOf(b)).toBeUndefined();
+    expect(scopeOf(lost)).toBeUndefined();
+    expect(scopeOf(direct)).toBeUndefined();
+  });
+
+  it('does not remember a walk cut short by the step budget', () => {
+    const { objects } = chainedPages(1, 5);
+    let allowed = 3;
+    const scopeOf = resourceScopes(objects, () => {
+      return allowed-- > 0;
+    });
+
+    expect(scopeOf(objects.get('page 0')!)).toBeUndefined();
+    allowed = Infinity;
+    expect(scopeOf(objects.get('page 0')!)?.inheritedFrom).toBe('root');
   });
 });

@@ -25,6 +25,7 @@ import {
   INHERITED_NAMES,
   LONG_NUMBER_DIGITS,
   longNumberPdf,
+  longParentChainPdf,
   nestedContentsPdf,
   pageSizesPdf,
   pageTextSearchPdf,
@@ -1073,6 +1074,38 @@ test('searches page text promptly when three fonts share a 256 KiB digit-only To
   // A backtracking ToUnicode parser holds the main thread for about 6 seconds per font here, 17 seconds in all.
   await expect(results).toContainText('1 text match', { timeout: 10_000 });
   await expect(results.getByRole('button', { name: /Show bytes/ })).toHaveCount(1);
+});
+
+test('lists the resources of 6,000 pages that inherit them through one 6,000-node /Parent chain', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(longParentChainPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'long-parent-chain.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('12004 objects indexed');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  const browser = page.getByRole('region', { name: 'Visual resource browser' });
+
+  // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
+  await expect(browser.getByRole('status').first()).toHaveText('1 resource', { timeout: 3000 });
+  await expect(browser.getByRole('article', { name: 'Font 6003 0' })).toContainText('and 5970 more pages');
+});
+
+test('lists the instructions of a content stream that 6,000 pages under one long /Parent chain draw', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(longParentChainPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'long-parent-chain.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('12004 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: '6004 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const rows = page.getByRole('list', { name: 'Content stream instructions' }).getByRole('listitem');
+
+  // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
+  await expect(rows).toHaveCount(5, { timeout: 3000 });
+  await expect(rows.nth(1)).toContainText('Select font /F1 at size 24.');
 });
 
 test('keeps the rest of the workspace working when one panel fails', async ({ page }) => {
