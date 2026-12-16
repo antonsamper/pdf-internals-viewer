@@ -182,7 +182,11 @@ export const FeaturesPage = function FeaturesPage() {
       <h2>Preview pages</h2>
       <dl>
         <dt>Page preview</dt>
-        <dd>Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected.</dd>
+        <dd>
+          Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected. A very
+          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. See the{' '}
+          <a href="/limitations">preview size limit</a>.
+        </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>
       </dl>

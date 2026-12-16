@@ -25,6 +25,7 @@ import {
   LONG_NUMBER_DIGITS,
   longNumberPdf,
   nestedContentsPdf,
+  pageSizesPdf,
   pageTextSearchPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
@@ -2435,6 +2436,64 @@ test('renders a local EmbedPDF preview without external requests or runtime erro
   expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+test('keeps preview renders within the pixel budget and says when a page is shown smaller or too large', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  const errors: string[] = [];
+
+  page.on('pageerror', (error) => {
+    return errors.push(error.message);
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      pageSizesPdf([
+        [612, 792],
+        [10, 6000],
+        [10, 20000],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'page-sizes.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+  const image = preview.getByRole('img');
+  const reduced = preview.getByRole('status').filter({ hasText: 'Shown at a lower resolution' });
+  const naturalSize = () => {
+    return image.evaluate((element: HTMLImageElement) => {
+      return element.complete ? `${element.naturalWidth}x${element.naturalHeight}` : null;
+    });
+  };
+
+  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 1', { timeout: 60000 });
+  await expect.poll(naturalSize).toBe('1000x1294');
+  await expect(reduced).toHaveCount(0);
+
+  // At the zoom width the strip would be 1000 × 600,000 pixels.
+  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 2');
+  await expect.poll(naturalSize).toBe('27x16200');
+  await expect(reduced).toBeVisible();
+  expect((await image.boundingBox())!.width).toBeLessThanOrEqual(27);
+
+  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  const tooLarge = preview.getByRole('alert');
+
+  await expect(tooLarge).toContainText('Page too large to preview');
+  await expect(tooLarge).toContainText('Page 3 is 10 × 20,000 points.');
+  await expect(image).toHaveCount(0);
+  await expect(preview.getByRole('button', { exact: true, name: 'Zoom in preview' })).toBeEnabled();
+
+  await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
+  await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 2');
+  await expect(tooLarge).toHaveCount(0);
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 const servesHeaders = () => {

@@ -36,3 +36,10 @@ export const MAX_REBUILD_OBJECT_STREAMS = 10_000;
 export const MAX_REBUILD_COMPARISONS = 10_000;
 /** Trailers a recovery checks for a usable `/Root`, newest first. The parser adapter sets the same limit, and a test keeps them equal. */
 export const MAX_RECOVERY_TRAILERS = 1000;
+/**
+ * Pixels in one page preview render (4096 × 4096, 64 MiB of RGBA). The largest canvas iOS Safari encodes, and above Letter, A4
+ * and A0 at 200% (about 5.7 megapixels) and receipts up to about 16 times longer than wide at 100%.
+ */
+export const MAX_RENDER_PIXELS = 4096 * 4096;
+/** Pixels on either side of a page preview render. Half the 32,767-pixel canvas side Chromium and Firefox can encode. */
+export const MAX_RENDER_SIDE = 16_384;
