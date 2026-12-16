@@ -6,6 +6,19 @@
 
 The engine is PDFium compiled to WebAssembly and runs in a Web Worker. Vite bundles the worker, the WASM and the fallback fonts, and the app serves them from its own origin. The preview opens a copy of the file's bytes; nothing is uploaded and no document-dependent URL is requested.
 
+## Render size
+
+At zoom Z the preview asks for a render 1000 × Z pixels wide and fits it to the pane with CSS, so a page's height in pixels grows with its height-to-width ratio. A narrow page can therefore ask for a huge bitmap: a 10 × 6000 point strip would need 1000 × 600,000 pixels, about 2.2 GiB. `previewRenderPlan` in `src/lib/pdf/preview-render.ts` keeps each render within `MAX_RENDER_SIDE` (30,000 pixels) and `MAX_RENDER_PIXELS` (8192 × 8192, 256 MiB of RGBA) from `src/lib/pdf/limits.ts`. It works out the size with the engine's own `pageTransform`, so page rotation and rounding match the render.
+
+- The engine encodes each render through a canvas, so a render the browser can't encode fails after PDFium has allocated the bitmap. A 1000 × 30,000 render encodes in Chromium, Firefox and WebKit. A 1000 × 100,000 render fails in Chromium and Firefox, and a 1000 × 400,000 one fails in all three.
+- At the widest zoom a render is 2000 pixels wide, so the side limit decides every planned size: 2000 × 30,000 is 60 megapixels, under the area budget. Letter, A4, A0 and landscape pages fit at every zoom, as do receipts up to 15 times longer than wide (a metre-long receipt is 2000 × 24,978 at 200%) and pages up to 30 times longer than wide at 100%.
+- A page over the limits renders narrower, with a note above the image. The image is never shown wider than its width in pixels, taken as CSS pixels.
+- A narrower render has to stay at least as wide as the page is in points (72 dpi), or as wide as the 50% zoom renders it, whichever is less. Below that the text isn't legible, so a page that can't fit at that width shows "Page too large to preview" instead. The toolbar stays usable, so other pages still preview.
+- Each render also passes `maxOutputPixels`, so if the plan and the engine ever disagree about a page's size, the engine refuses a render over the area budget before it allocates the bitmap. That check covers the area only, not the side limit.
+- The limits weren't checked on mobile browsers, whose canvases can be smaller.
+
+Image export doesn't use PDFium. It decodes images with the inspector's own code under its own 4-megapixel limit (see `src/lib/pdf/resource-tools.ts`).
+
 ## Separate from inspection
 
 The inspector uses its own parser ([PARSER.md](PARSER.md)). A rendered page says nothing about exact object or stream spans, and preview output is never shown in place of the original bytes. Preview errors do not affect the inspector. The preview component is loaded on first use, so after a deploy a tab opened earlier can fail to load it or the engine's worker and wasm. Both failures offer a reload (see [HOSTING.md](HOSTING.md#deployment)). When the engine can't start, the preview says so in plain words and keeps the engine's own message under Technical details.
@@ -14,4 +27,4 @@ Page text search highlights come from the engine's text geometry, drawn as an SV
 
 ## Tests
 
-The browser tests in `tests/e2e.spec.ts` check that the preview renders without external requests or runtime errors, that search highlights follow rotation, zoom and page navigation, that an encrypted file previews after it is unlocked, and that a missing preview chunk or engine worker offers a reload.
+The browser tests in `tests/e2e.spec.ts` check that the preview renders without external requests or runtime errors, that search highlights follow rotation, zoom and page navigation, that a strip page renders at a lower resolution with a note and an oversized page says it's too large while other pages still preview, that an encrypted file previews after it is unlocked, and that a missing preview chunk or engine worker offers a reload.
