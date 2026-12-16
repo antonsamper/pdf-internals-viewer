@@ -203,9 +203,9 @@ describe('read-only PDF inspection', () => {
     ['/Predictor 12 /Columns 3 /Colors 0', /Predictor \/Colors must be a positive integer, not 0\./],
     ['/Predictor 2 /Columns 3 /BitsPerComponent 0.5', /Predictor \/BitsPerComponent must be a positive integer, not 0\.5\./],
     ['/Predictor 12 /Columns /Three', /\/DecodeParms \/Columns must be a number, not a name\./],
-    ['/Predictor 12 /Columns 5 0 R', /\/DecodeParms \/Columns must be a number, not a ref\./],
-    ['/Predictor 12 /Columns 3 0 R', /\/DecodeParms \/Columns must be a number, not a ref\./],
-    ['/Predictor 3 0 R /Columns 3', /\/DecodeParms \/Predictor must be a number, not a ref\./],
+    ['/Predictor 12 /Columns 5 0 R', /\/DecodeParms \/Columns is an indirect reference, which decoding does not follow\./],
+    ['/Predictor 12 /Columns 3 0 R', /\/DecodeParms \/Columns is an indirect reference, which decoding does not follow\./],
+    ['/Predictor 3 0 R /Columns 3', /\/DecodeParms \/Predictor is an indirect reference, which decoding does not follow\./],
     [
       `/Predictor 2 /Columns 1${'0'.repeat(200)} /Colors 1${'0'.repeat(200)}`,
       /Predictor \/Columns must be a positive integer, not 1e\+200\./,

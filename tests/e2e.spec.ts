@@ -932,18 +932,22 @@ test('follows page references, reads stream representations, and navigates histo
   });
 });
 
-for (const [label, name, bytes, message] of [
+for (const [label, name, bytes, message, chain] of [
   [
     'malformed predictor settings',
     'zero-columns.pdf',
     predictorPdf('/Predictor 2 /Columns 0').bytes,
     'Predictor /Columns must be a positive integer, not 0.',
+    'FlateDecode',
   ],
   [
     'a filter chain past the limit',
     'long-chain.pdf',
     flateChainPdf(9).bytes,
     'Decoded inspection stops at chains of 8 filters, and this stream lists 9.',
+    `${Array.from({ length: 8 }, () => {
+      return 'FlateDecode';
+    }).join(' → ')} → 1 more`,
   ],
 ] as const) {
   test(`reports ${label} in Decoded and keeps the raw bytes`, async ({ page }) => {
@@ -957,7 +961,10 @@ for (const [label, name, bytes, message] of [
     await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
     await expect(page.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
     await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
-    await expect(page.getByRole('tabpanel', { exact: true, name: 'Decoded' })).toContainText(message);
+    const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+    await expect(decoded).toContainText(message);
+    await expect(decoded.getByText(chain, { exact: true })).toBeVisible();
     await page.getByRole('tab', { exact: true, name: 'Raw stream' }).click();
     await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).toBeVisible();
     await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).not.toContainText(message);

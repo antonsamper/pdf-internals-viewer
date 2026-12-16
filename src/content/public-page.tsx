@@ -592,8 +592,8 @@ const Limitations = function Limitations() {
       <p>
         Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains. Other filters retain raw inspection when available.
         Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>, <code>/Colors</code> and{' '}
-        <code>/BitsPerComponent</code> as positive integers, or the decoded view reports an error. Preview uses an independent renderer with
-        different capabilities.
+        <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded view reports an error.
+        Preview uses an independent renderer with different capabilities.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local

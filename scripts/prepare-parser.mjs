@@ -114,11 +114,14 @@ PdfStream.prototype.getDecodedData = function() {
 };
 /**
  * The engine reads only a direct number from /DecodeParms and uses its default for anything else, so a reference or a name
- * would decode with the wrong settings. Null counts as absent, as the PDF format defines.
+ * would decode with the wrong settings. The inspector doesn't resolve references inside the parameters either: the engine
+ * decodes object and cross-reference streams while it parses, before references can be resolved. Null counts as absent, as
+ * the PDF format defines.
  */
 function inspectionDecodeSetting(params, key) {
   const value = params?.get(key);
   if (value === undefined || value.type === 'null') return undefined;
+  if (value.type === 'ref') throw new Error('/DecodeParms /' + key + ' is an indirect reference, which decoding does not follow.');
   if (value.type !== 'number') throw new Error('/DecodeParms /' + key + ' must be a number, not a ' + value.type + '.');
   return value.value;
 }
