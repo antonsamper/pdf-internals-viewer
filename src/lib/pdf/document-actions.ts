@@ -1540,12 +1540,16 @@ const rebuildCause = (reason: PdfiumRebuild['reason']) => {
     return "The cross-references give the catalogue no in-use entry, but PDFium doesn't apply the entry that marks it free";
   }
 
+  if (reason === 'freed-root') {
+    return "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file";
+  }
+
   return reason === 'unlisted-root'
     ? 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file'
     : `Without the /XRefStm entries it skips, PDFium can't find ${REBUILD_REASON[reason]}, so it rebuilds the cross-references by scanning the file`;
 };
 
-/** The catalogue PDFium reads when the cross-references give it no in-use entry. */
+/** The catalogue PDFium reads when it isn't the one the cross-reference entries give. */
 const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   if (!rebuild.catalogue) {
     return [];
