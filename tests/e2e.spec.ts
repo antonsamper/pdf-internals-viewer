@@ -931,7 +931,7 @@ test('notes the catalogue PDFium reads when an older section frees the catalogue
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText(
-    `Object 1 0: PDFium reads a different catalogue. It keeps an entry that marks the catalogue free with generation 1 and doesn't let the in-use entry, generation 0, replace it, so it rebuilds the cross-references by scanning the file and reads the last copy, at offset ${fixture.catalogs.scripted}.`
+    `Object 1 0: PDFium reads a different catalogue. It keeps an entry that marks the catalogue free with generation 1 and doesn't let the in-use entry, generation 0, replace it, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at offset ${fixture.catalogs.scripted}.`
   );
   await heading.scrollIntoViewIfNeeded();
   await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-generation-issues.png') });

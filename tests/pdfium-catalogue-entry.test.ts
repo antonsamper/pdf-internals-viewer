@@ -239,8 +239,20 @@ describe('a catalogue with an in-use entry', () => {
 const FREED_NOTE =
   "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
 
-const freedWarning = ({ freed = 1, used = 0, read, inspector }: { freed?: number; used?: number; read: string; inspector: number }) => {
-  return `Object 1 ${used}: PDFium reads a different catalogue. It keeps an entry that marks the catalogue free with generation ${freed} and doesn't let the in-use entry, generation ${used}, replace it, so it rebuilds the cross-references by scanning the file and reads the last copy, at ${read}. The inspector uses the cross-reference entry, ${used ? `offset ${inspector}, generation ${used}` : `offset ${inspector}`}.`;
+const freedWarning = ({
+  freed = 1,
+  used = 0,
+  read,
+  inspector,
+}: {
+  freed?: number;
+  used?: number;
+  read: string;
+  inspector: number | string;
+}) => {
+  const at = typeof inspector === 'string' ? inspector : used ? `offset ${inspector}, generation ${used}` : `offset ${inspector}`;
+
+  return `Object 1 ${used}: PDFium reads a different catalogue. It keeps an entry that marks the catalogue free with generation ${freed} and doesn't let the in-use entry, generation ${used}, replace it, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at ${read}. The inspector uses the cross-reference entry, ${at}.`;
 };
 
 /** A copy of the scripted catalogue appended after the last section. */
@@ -297,7 +309,38 @@ describe('an in-use catalogue entry that PDFium keeps free', () => {
     ]);
   });
 
-  it('names a later copy with a higher generation, which the rebuild prefers to the last copy', async () => {
+  it('names an earlier copy with a higher generation, which the rebuild prefers to the last copy', async () => {
+    const fixture = freedCatalogPdf({
+      copies: [
+        ['scripted', 5],
+        ['plain', 0],
+      ],
+      sections: [table('freed'), table('plain')],
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.warnings).toEqual([
+      freedWarning({ inspector: fixture.catalogs.plain, read: `offset ${fixture.catalogs.scripted}, generation 5` }),
+    ]);
+  });
+
+  it('names the rebuilt copy when the in-use entry packs the catalogue in an object stream', async () => {
+    const fixture = freedCatalogPdf({
+      copies: [
+        ['packed', 0],
+        ['scripted', 0],
+      ],
+      sections: [table('freed'), stream('packed')],
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild?.reason).toBe('freed-root');
+    expect(document.warnings).toEqual([
+      freedWarning({ inspector: 'index 0 of object stream 5', read: `offset ${fixture.catalogs.scripted}` }),
+    ]);
+  });
+
+  it('names a later copy with a higher generation', async () => {
     const tail = '1 5 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
     const fixture = freedCatalogPdf({ sections: [table('freed'), table('plain')], tail });
     const { document } = await inspect(fixture.bytes);

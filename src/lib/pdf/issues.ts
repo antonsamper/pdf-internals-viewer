@@ -71,7 +71,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace a free one with a higher generation. Here the entry it keeps for the catalogue marks it free, so it rebuilds the cross-references by scanning the file and takes the last copy. The inspector uses the in-use entry, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
+      "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace a free one with a higher generation. Here the entry it keeps for the catalogue marks it free, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation. The inspector uses the in-use entry, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^Object \d+ \d+: PDFium reads a different catalogue/),
     severity: 'warning',
     title: 'PDFium reads a different catalogue',

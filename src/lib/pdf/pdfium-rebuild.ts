@@ -533,7 +533,7 @@ const freedWarning = (difference: Difference, freed: number) => {
 
   return (
     `Object ${differenceId(difference)}: PDFium reads a different catalogue. It keeps an entry that marks the catalogue free with generation ${freed} ` +
-    `and doesn't let the in-use entry${usedGeneration} replace it, so it rebuilds the cross-references by scanning the file and reads the last copy, at ${entryText(pdfium)}.` +
+    `and doesn't let the in-use entry${usedGeneration} replace it, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at ${entryText(pdfium)}.` +
     (used ? ` The inspector uses the cross-reference entry, ${entryText(used)}.` : '')
   );
 };
