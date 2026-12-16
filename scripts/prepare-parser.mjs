@@ -107,19 +107,37 @@ PdfStream.prototype.getDecodedData = function() {
     inspectionDecodedBytes += decoded.length;
     return decoded;
   } catch (error) {
-    inspectionDecodeFailures.set(this, { error, total });
+    // A RangeError can come from memory pressure or the stack, so the same stream may decode later.
+    if (!(error instanceof RangeError)) inspectionDecodeFailures.set(this, { error, total });
     throw error;
   }
 };
-/** Predictor settings must be positive integers. The engine uses any number it finds, and a row of no bytes makes its TIFF predictor loop forever. */
+/**
+ * The engine reads only a direct number from /DecodeParms and uses its default for anything else, so a reference or a name
+ * would decode with the wrong settings. Null counts as absent, as the PDF format defines.
+ */
+function inspectionDecodeSetting(params, key) {
+  const value = params?.get(key);
+  if (value === undefined || value.type === 'null') return undefined;
+  if (value.type !== 'number') throw new Error('/DecodeParms /' + key + ' must be a number, not a ' + value.type + '.');
+  return value.value;
+}
+const inspectionFlateDecodeOriginal = FlateFilter.prototype.decode;
+FlateFilter.prototype.decode = function(data, params) {
+  inspectionDecodeSetting(params, 'Predictor');
+  return inspectionFlateDecodeOriginal.call(this, data, params);
+};
+/**
+ * Predictor settings must be positive integers. The engine uses any number it finds: a row of no bytes makes its TIFF predictor
+ * loop forever, and settings past the largest exact integer can multiply to an endless row.
+ */
 const INSPECTION_PREDICTOR_SETTINGS = ['Columns', 'Colors', 'BitsPerComponent'];
 const inspectionApplyPredictorOriginal = applyPredictor;
 applyPredictor = function(data, params) {
   for (const key of INSPECTION_PREDICTOR_SETTINGS) {
-    // The engine reads only a direct number and uses its default for anything else, which would decode with the wrong rows.
-    const value = params.get(key);
-    if (value !== undefined && !(value.type === 'number' && Number.isInteger(value.value) && value.value >= 1)) {
-      throw new Error('Predictor /' + key + ' must be a positive integer, not ' + (value.type === 'number' ? value.value : 'a ' + value.type) + '.');
+    const value = inspectionDecodeSetting(params, key);
+    if (value !== undefined && !(Number.isSafeInteger(value) && value >= 1)) {
+      throw new Error('Predictor /' + key + ' must be a positive integer, not ' + value + '.');
     }
   }
   return inspectionApplyPredictorOriginal(data, params);

@@ -202,8 +202,15 @@ describe('read-only PDF inspection', () => {
     ['/Predictor 12 /Columns 2.5', /Predictor \/Columns must be a positive integer, not 2\.5\./],
     ['/Predictor 12 /Columns 3 /Colors 0', /Predictor \/Colors must be a positive integer, not 0\./],
     ['/Predictor 2 /Columns 3 /BitsPerComponent 0.5', /Predictor \/BitsPerComponent must be a positive integer, not 0\.5\./],
-    ['/Predictor 12 /Columns /Three', /Predictor \/Columns must be a positive integer, not a name\./],
-    ['/Predictor 12 /Columns 5 0 R', /Predictor \/Columns must be a positive integer, not a ref\./],
+    ['/Predictor 12 /Columns /Three', /\/DecodeParms \/Columns must be a number, not a name\./],
+    ['/Predictor 12 /Columns 5 0 R', /\/DecodeParms \/Columns must be a number, not a ref\./],
+    ['/Predictor 12 /Columns 3 0 R', /\/DecodeParms \/Columns must be a number, not a ref\./],
+    ['/Predictor 3 0 R /Columns 3', /\/DecodeParms \/Predictor must be a number, not a ref\./],
+    [
+      `/Predictor 2 /Columns 1${'0'.repeat(200)} /Colors 1${'0'.repeat(200)}`,
+      /Predictor \/Columns must be a positive integer, not 1e\+200\./,
+    ],
+    ['/Predictor 2 /Columns 9007199254740993', /Predictor \/Columns must be a positive integer, not 9007199254740992\./],
   ])('reports %s as malformed predictor settings', async (entries, message) => {
     const inspector = new PdfInspector();
 
@@ -222,12 +229,15 @@ describe('read-only PDF inspection', () => {
     expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([0, 10, 20, 30, 2, 5, 5, 5]);
   });
 
-  it('decodes predictor settings written out in full', async () => {
-    const inspector = new PdfInspector();
+  it.each(['/Predictor 12 /Columns 3 /Colors 1 /BitsPerComponent 8', '/Predictor 12 /Columns 3 /Colors null'])(
+    'decodes the predictor settings %s',
+    async (entries) => {
+      const inspector = new PdfInspector();
 
-    await inspector.open(predictorPdf('/Predictor 12 /Columns 3 /Colors 1 /BitsPerComponent 8').bytes);
-    expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([10, 20, 30, 15, 25, 35]);
-  });
+      await inspector.open(predictorPdf(entries).bytes);
+      expect(Array.from(inspector.readStream('4 0', 'decoded').bytes)).toEqual([10, 20, 30, 15, 25, 35]);
+    }
+  );
 
   it('decodes a filter chain at the length limit and reports a longer one without decoding it', async () => {
     const inspector = new PdfInspector();
