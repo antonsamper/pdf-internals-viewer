@@ -77,7 +77,8 @@ const fileWriter = () => {
 };
 
 /** A free table entry. `freed` has generation 1, as for a deleted object; PDFium ignores a free entry with generation 0. */
-const FREE_ENTRIES = { free: '0000000000 00000 f ', freed: '0000000000 00001 f ' };
+const FREE_GENERATIONS = { free: 0, freed: 1, freed2: 2 };
+const FREE_ENTRIES = Object.fromEntries(Object.entries(FREE_GENERATIONS).map(([kind, generation]) => { return [kind, `0000000000 0000${generation} f `]; }));
 
 /** A one-entry table subsection. `kind` is `free`, `freed`, `omit` or a key of `targets`. */
 const tableSubsection = (id, kind, targets) => {
@@ -222,10 +223,10 @@ const streamRows = (rows) => {
     return { data: Buffer.concat(rows.map(([, row]) => { return xrefRow(row); })), index: rows.map(([id]) => { return `${id} 1`; }).join(' ') };
 };
 
-/** A cross-reference stream row for object 1: `free` (generation 0), `freed` (generation 1) or a catalogue's key. */
+/** A cross-reference stream row for object 1: `free` (generation 0), `freed` (generation 1), `freed2` (generation 2) or a catalogue's key. */
 const freedCatalogRow = (kind, catalogs) => {
-    if (kind in FREE_ENTRIES) {
-        return [0, 0, kind === 'freed' ? 1 : 0];
+    if (kind in FREE_GENERATIONS) {
+        return [0, 0, FREE_GENERATIONS[kind]];
     }
 
     return kind === 'packed' ? [2, 5, 0] : [1, catalogs[kind].offset, catalogs[kind].generation];
@@ -280,17 +281,17 @@ const freedCatalogTable = (writer, { catalogs, index, others, section, size, tra
 };
 
 /**
- * A file whose cross-reference sections can all leave the catalogue, object 1, without an in-use entry. By default it holds
+ * A file whose cross-reference sections can each mark the catalogue, object 1, free, leave it out or point to a copy. By default it holds
  * the plain catalogue (612 by 792 page) and then the scripted one (300 by 300 page, JavaScript /OpenAction), so a reader that
  * rebuilds the cross-references by scanning reads the scripted one. `copies` lists the catalogue copies to write, in file
  * order, as `[key, generation]`. `sections`, oldest first, gives each section's `format`, `table`, `stream` or `hybrid`, and
- * object 1's entry: `free` (generation 0), `freed` (generation 1), `omit` or a copy's key. A hybrid section's table takes
+ * object 1's entry: `free` (generation 0), `freed` (generation 1), `freed2` (generation 2), `omit` or a copy's key. A hybrid section's table takes
  * `catalogue` and its /XRefStm stream takes `xrefStm`; `unsized` leaves out that stream's /Size, which PDFium reads without
  * and the inspector can't. The first section also lists the other objects. Section `i` uses object `9 + i` for a stream.
  * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to. `tail` is appended
- * after the last section.
+ * after the last section, and `root` is each trailer's /Root.
  */
-export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]], tail = '' } = {}) => {
+export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]], root = '1 0 R', tail = '' } = {}) => {
     const writer = fileWriter();
     const offsets = new Map([
         [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
@@ -317,7 +318,7 @@ export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'tab
 
     sections.forEach((section, index) => {
         const others = index === 0 ? [...offsets] : [];
-        const trailer = ` /Size ${size} /Root 1 0 R${previous === undefined ? '' : ` /Prev ${previous}`}`;
+        const trailer = ` /Size ${size} /Root ${root}${previous === undefined ? '' : ` /Prev ${previous}`}`;
         const at = section.format === 'stream'
             ? freedCatalogStream(writer, { catalogs, index, others, section, trailer })
             : freedCatalogTable(writer, { catalogs, index, others, section, size, trailer });

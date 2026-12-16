@@ -71,7 +71,14 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium rebuilds the cross-references of this file by scanning it, and takes the last copy of each object. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
+      "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace a free one with a higher generation. Here the entry it keeps for the catalogue marks it free, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation. The inspector uses the in-use entry, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
+    matches: matching(/^Object \d+ \d+: PDFium reads a different catalogue/),
+    severity: 'warning',
+    title: 'PDFium reads a different catalogue',
+  },
+  {
+    explanation:
+      "PDFium rebuilds the cross-references of this file by scanning it, and takes the last copy of each object. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep a free entry for it that the in-use entry doesn't replace. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
     matches: matching(/^(?:Object \d+ \d+: PDFium reads (?:a different object|an object)|PDFium rebuild:)/),
     severity: 'warning',
     title: 'PDFium reads a different object',

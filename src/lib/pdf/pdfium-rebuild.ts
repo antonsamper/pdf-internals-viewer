@@ -46,8 +46,13 @@ export interface RebuildCheck {
   differences: Difference[];
   /** The catalogue PDFium reads, when the last trailer in the file names a different one. */
   root?: string;
-  /** The trailer's catalogue number, for a file whose cross-references give it no in-use entry and whose last trailer names it too. */
+  /**
+   * The trailer's catalogue number, for a file whose cross-references give it no in-use entry, or whose entry PDFium keeps
+   * free, and whose last trailer names it too.
+   */
   catalogue?: number;
+  /** The generation of the free entry PDFium keeps for the catalogue, when it keeps one although the inspector has an in-use entry. */
+  freed?: number;
   limited: CheckLimit[];
   error?: string;
 }
@@ -421,6 +426,41 @@ const catalogueWithoutEntry = (
   return { ...check, limited, ...(check.root ? {} : { catalogue }) };
 };
 
+const isQuiet = (check: RebuildCheck | undefined): check is undefined => {
+  return !check || (!check.differences.length && !check.root && !check.limited.length && !check.error);
+};
+
+/**
+ * For a catalogue the inspector has an in-use entry for, what PDFium reads when it keeps a free entry instead. PDFium reads
+ * the sections oldest first and doesn't let an in-use entry replace a free one with a higher generation, so an older free
+ * entry can outlast the newer in-use one. PDFium then rebuilds the cross-references by scanning the file. The check stays
+ * quiet when PDFium keeps an in-use entry, and when the rebuild reads the same objects as the inspector.
+ */
+const freedCatalogue = (
+  file: { bytes: Uint8Array; parsed: ParsedDocument; records: Iterable<PdfObjectRecord> },
+  catalogue: number,
+  skips: (objectNumber: number) => boolean
+): RebuildCheck | undefined => {
+  const { complete, entry: kept } = inspectionReaderEntry(catalogue);
+
+  if (kept?.type !== 'free') {
+    return undefined;
+  }
+
+  const check = rebuildCheck(file, 'freed-root', skips, catalogue);
+
+  if (isQuiet(check)) {
+    return undefined;
+  }
+
+  return {
+    ...check,
+    freed: kept.generation,
+    limited: complete ? check.limited : [...check.limited, 'sections'],
+    ...(check.root ? {} : { catalogue }),
+  };
+};
+
 /** Whether the inspector has an in-use cross-reference entry for a number. */
 const hasEntry = (parsed: ParsedDocument, objectNumber: number) => {
   const entry = parsed.xref.get(objectNumber);
@@ -433,8 +473,9 @@ const hasEntry = (parsed: ParsedDocument, objectNumber: number) => {
  * inspector doesn't. PDFium skips some `/XRefStm` entries the inspector uses: the oldest section's, those in a
  * cross-reference stream, and those whose number the same section's table marks free with a non-zero generation. When that
  * leaves it without the catalogue or a page, it rebuilds the cross-references by scanning the file, and the last copy of
- * each object wins. A catalogue the cross-references give no in-use entry has the same effect. Normal files, where PDFium
- * finds the objects the entries give, report none.
+ * each object wins. A catalogue the cross-references give no in-use entry has the same effect, and so does an in-use one
+ * whose entry PDFium keeps free because of its generation rules. Normal files, where PDFium finds the objects the entries
+ * give, report none.
  */
 export const pdfiumRebuild = function pdfiumRebuild(
   bytes: Uint8Array,
@@ -451,7 +492,11 @@ export const pdfiumRebuild = function pdfiumRebuild(
 
   const reason = skipped.size ? rebuildReason(parsed, skips) : undefined;
 
-  return reason ? rebuildCheck({ bytes, parsed, records }, reason, skips) : undefined;
+  if (reason) {
+    return rebuildCheck({ bytes, parsed, records }, reason, skips);
+  }
+
+  return root ? freedCatalogue({ bytes, parsed, records }, root.objectNumber, skips) : undefined;
 };
 
 const LIMIT_TEXT: Record<CheckLimit, string> = {
@@ -459,7 +504,8 @@ const LIMIT_TEXT: Record<CheckLimit, string> = {
   decodedBytes: `it reached the inspection limit of ${MAX_DECODED_BYTES / 1024 / 1024} MiB of decoded object streams`,
   headers: `it reached the inspection limit of ${MAX_REBUILD_HEADERS.toLocaleString('en-US')} object headers`,
   objectStreams: `it reached the inspection limit of ${MAX_REBUILD_OBJECT_STREAMS.toLocaleString('en-US')} object streams`,
-  sections: 'the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue an entry',
+  sections:
+    'the inspector could not parse a cross-reference section that PDFium may read, which may change the entry PDFium keeps for the catalogue',
   trailers: `it reached the inspection limit of ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers`,
   unreadable: 'the inspector could not read an object stream that PDFium may read, and read no more object streams after it',
 };
@@ -471,9 +517,25 @@ const REASON_TEXT: Record<'pages' | 'root', string> = {
 
 /** Why PDFium rebuilds, as the start of a sentence that ends with what it then reads. */
 const rebuildCause = (reason: RebuildReason) => {
+  if (reason === 'freed-root') {
+    return "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file";
+  }
+
   return reason === 'pages' || reason === 'root'
     ? `Without the /XRefStm entries it skips, PDFium can't find ${REASON_TEXT[reason]}, so it rebuilds the cross-references by scanning the file`
     : 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file';
+};
+
+/** The warning for a catalogue whose in-use entry PDFium keeps free: it reads another copy, which the inspector doesn't index. */
+const freedWarning = (difference: Difference, freed: number) => {
+  const { pdfium, used } = difference;
+  const usedGeneration = used ? `, generation ${generationOf(used)},` : '';
+
+  return (
+    `Object ${differenceId(difference)}: PDFium reads a different catalogue. It keeps an entry that marks the catalogue free with generation ${freed} ` +
+    `and doesn't let the in-use entry${usedGeneration} replace it, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at ${entryText(pdfium)}.` +
+    (used ? ` The inspector uses the cross-reference entry, ${entryText(used)}.` : '')
+  );
 };
 
 /** The warning for the catalogue itself, when the cross-references give it no in-use entry. */
@@ -522,10 +584,6 @@ const summaryWarnings = (check: RebuildCheck, unlisted: number) => {
   ];
 };
 
-const isQuiet = (check: RebuildCheck | undefined): check is undefined => {
-  return !check || (!check.differences.length && !check.root && !check.limited.length && !check.error);
-};
-
 /** Document warnings for a PDFium rebuild check, and the summary the Actions report reads. Quiet when PDFium reads the same objects. */
 export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCheck | undefined): {
   warnings: string[];
@@ -544,7 +602,7 @@ export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCh
   });
   const listed = others.slice(0, MAX_XREF_CONFLICT_WARNINGS);
   const warnings = [
-    ...(catalogue ? [catalogueWarning(check.reason, catalogue)] : []),
+    ...(catalogue ? [check.freed === undefined ? catalogueWarning(check.reason, catalogue) : freedWarning(catalogue, check.freed)] : []),
     ...listed.map((difference) => {
       return differenceWarning(check.reason, difference);
     }),
