@@ -131,7 +131,7 @@ describe('a catalogue the cross-references give no in-use entry', () => {
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'unlisted-root' });
     expect(document.warnings.slice(1)).toEqual([
       rebuildWarning(fixture.catalogs.scripted),
-      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue an entry.',
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue a different entry.',
     ]);
     expect(actions.notes[0]).toContain('The check stopped early, so other objects may differ too.');
   });
@@ -233,5 +233,119 @@ describe('a catalogue with an in-use entry', () => {
 
     expect(document.pdfiumRebuild).toBeUndefined();
     expect(document.warnings).toEqual([]);
+  });
+});
+
+const FREED_NOTE =
+  "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
+
+const freedWarning = ({ freed = 1, used = 0, read, inspector }: { freed?: number; used?: number; read: string; inspector: number }) => {
+  return `Object 1 ${used}: PDFium reads a different catalogue. It keeps an entry that marks the catalogue free with generation ${freed} and doesn't let the in-use entry, generation ${used}, replace it, so it rebuilds the cross-references by scanning the file and reads the last copy, at ${read}. The inspector uses the cross-reference entry, ${used ? `offset ${inspector}, generation ${used}` : `offset ${inspector}`}.`;
+};
+
+/** A copy of the scripted catalogue appended after the last section. */
+const scriptedTail = (generation: number) => {
+  return `1 ${generation} obj\n<< /Type /Catalog /Pages 6 0 R /OpenAction 8 0 R >>\nendobj\n`;
+};
+
+const tailOffset = (bytes: Uint8Array, tail: string) => {
+  return bytes.length - tail.length;
+};
+
+// Each case was opened with PDFium (@embedpdf/engine): where the warning names the scripted copy, PDFium reports its 300 by
+// 300 page and its JavaScript /OpenAction, and where the file stays quiet, it reports the plain catalogue's 612 by 792 page.
+describe('an in-use catalogue entry that PDFium keeps free', () => {
+  it.each<[string, Section[]]>([
+    ['an older table frees it with generation 1 and a newer table gives it generation 0', [table('freed'), table('plain')]],
+    ['an older stream frees it and a newer table gives it', [stream('freed'), table('plain')]],
+    ['an older table frees it and a newer stream gives it', [table('freed'), stream('plain')]],
+    ['an older stream frees it and a newer stream gives it', [stream('freed'), stream('plain')]],
+    ['two newer tables give it after the free entry', [table('freed'), table('plain'), table('plain')]],
+    ['a middle table frees the entry an older table gives', [table('plain'), table('freed'), table('plain')]],
+    ['a middle /XRefStm stream frees it', [table('omit'), hybrid('omit', 'freed'), table('plain')]],
+    ['the /XRefStm stream of the newest section frees what its table gives', [table('omit'), hybrid('plain', 'freed')]],
+    ['an older stream frees it and a newer /XRefStm stream gives it', [stream('freed'), hybrid('omit', 'plain')]],
+  ])('warns and notes the copy PDFium reads by rebuilding when %s', async (_, sections) => {
+    const fixture = freedCatalogPdf({ sections });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.pages).toEqual(['3 0']);
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'freed-root' });
+    expect(document.warnings).toEqual([freedWarning({ inspector: fixture.catalogs.plain, read: `offset ${fixture.catalogs.scripted}` })]);
+    expect(actions.actions).toEqual([]);
+    expect(actions.notes[0]).toBe(FREED_NOTE);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.title === 'PDFium reads a different catalogue';
+      })
+    ).toMatchObject({ severity: 'warning' });
+  });
+
+  it('compares generations: a free entry with generation 2 outlasts an in-use one with generation 1', async () => {
+    const tail = scriptedTail(1);
+    const fixture = freedCatalogPdf({ copies: [['plain', 1]], root: '1 1 R', sections: [table('freed2'), table('plain')], tail });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.warnings).toEqual([
+      freedWarning({
+        freed: 2,
+        inspector: fixture.catalogs.plain,
+        read: `offset ${tailOffset(fixture.bytes, tail)}, generation 1`,
+        used: 1,
+      }),
+    ]);
+  });
+
+  it('names a later copy with a higher generation, which the rebuild prefers to the last copy', async () => {
+    const tail = '1 5 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+    const fixture = freedCatalogPdf({ sections: [table('freed'), table('plain')], tail });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.warnings).toEqual([
+      freedWarning({ inspector: fixture.catalogs.plain, read: `offset ${tailOffset(fixture.bytes, tail)}, generation 5` }),
+    ]);
+  });
+
+  it('warns and says the check is incomplete when a section PDFium reads does not parse', async () => {
+    const fixture = freedCatalogPdf({ sections: [table('freed'), { ...hybrid('plain', 'omit'), unsized: true }] });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'freed-root' });
+    expect(document.warnings.slice(-2)).toEqual([
+      freedWarning({ inspector: fixture.catalogs.plain, read: `offset ${fixture.catalogs.scripted}` }),
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may give the catalogue a different entry.',
+    ]);
+    expect(actions.notes[0]).toContain('The check stopped early, so other objects may differ too.');
+  });
+
+  it.each<[string, Parameters<typeof freedCatalogPdf>[0]]>([
+    ['an older table frees it with generation 0', { sections: [table('free'), table('plain')] }],
+    [
+      'the in-use entry has the same generation as the free one',
+      { copies: [['plain', 1]], root: '1 1 R', sections: [table('freed'), table('plain')], tail: scriptedTail(1) },
+    ],
+    [
+      'the in-use entry has the same generation 2 as the free one',
+      { copies: [['plain', 2]], root: '1 2 R', sections: [table('freed2'), table('plain')], tail: scriptedTail(1) },
+    ],
+    ['the free entry is in the oldest /XRefStm stream, which PDFium skips', { sections: [hybrid('omit', 'freed'), table('plain')] }],
+    [
+      'the rebuild reads the copy the in-use entry gives, as it is the last one',
+      {
+        copies: [
+          ['scripted', 0],
+          ['plain', 0],
+        ],
+        sections: [table('freed'), table('plain')],
+      },
+    ],
+  ])('stays quiet when %s', async (_, options) => {
+    const { actions, document } = await inspect(freedCatalogPdf(options).bytes);
+
+    expect(document.pages).toEqual(['3 0']);
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(document.warnings).toEqual([]);
+    expect(actions.notes).toEqual([]);
   });
 });

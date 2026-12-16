@@ -616,7 +616,9 @@ const Limitations = function Limitations() {
         The inspector keeps the <code>/XRefStm</code> entries and lists each object PDFium reads differently in Issues and Actions, but does
         not index those copies, so Keys search does not find them. A file whose cross-references give the catalogue no in-use entry, for
         example because the xref table marks it free, opens without a catalogue. PDFium still reads one, usually after rebuilding the
-        cross-references. Issues and Actions say which copy it reads, and the inspector doesn’t index that copy either.
+        cross-references. Issues and Actions say which copy it reads, and the inspector doesn’t index that copy either. PDFium also rebuilds
+        when an older section marks the catalogue free with a higher generation than the newer in-use entry, which it then won’t apply. The
+        inspector reads the newer entry, and Issues and Actions say when PDFium reads another copy.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
