@@ -429,3 +429,27 @@ export const digitToUnicodePdf = (fonts = 3) => {
 
     return classicPdf(objects);
 };
+
+/**
+ * One page per `[width, height]` MediaBox, in points, each with a line of text at its lower left. At the preview's 1000-pixel
+ * width, a `[10, 6000]` strip page would need a 1000 × 600,000-pixel bitmap.
+ */
+export const pageSizesPdf = (sizes) => {
+    const fontId = 3 + sizes.length * 2;
+    const kids = sizes.map((_, index) => { return `${3 + index * 2} 0 R`; }).join(' ');
+    const objects = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${kids}] /Count ${sizes.length} /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`],
+    ];
+
+    sizes.forEach(([width, height], index) => {
+        const id = 3 + index * 2;
+
+        objects.push([id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${id + 1} 0 R >>`]);
+        objects.push([id + 1, stream(`BT\n/F1 8 Tf\n2 4 Td\n(Page ${index + 1}) Tj\nET\n`)]);
+    });
+
+    objects.push([fontId, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']);
+
+    return classicPdf(objects);
+};
