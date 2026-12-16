@@ -15,7 +15,7 @@ import type { ObjectIndex } from './object-records.ts';
 import type { ByteRange, PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
-import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES } from './limits.ts';
+import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES, MAX_FILTER_CHAIN } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumRebuild, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
@@ -185,6 +185,12 @@ const isNativeJpeg = (filters: string[], mode: StreamMode, purpose: StreamPurpos
 };
 
 const assertDecodable = (filters: string[]) => {
+  if (filters.length > MAX_FILTER_CHAIN) {
+    throw new Error(
+      `Decoded inspection stops at chains of ${MAX_FILTER_CHAIN} filters, and this stream lists ${filters.length}. Raw stream bytes remain available.`
+    );
+  }
+
   const unsupported = filters.find((filter) => {
     return !SUPPORTED_DECODE_FILTERS.has(filter);
   });

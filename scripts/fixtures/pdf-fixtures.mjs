@@ -177,11 +177,6 @@ export const filteredPdf = (kind) => {
         filter = '/FlateDecode';
         params = `/DecodeParms ${PREDICTOR_PARAMS}`;
     }
-    else if (kind === 'predictor-zero-columns') {
-        encoded = deflateSync(Buffer.from([1, 2, 3]));
-        filter = '/FlateDecode';
-        params = '/DecodeParms << /Predictor 2 /Columns 0 >>';
-    }
     else if (kind in INDIRECT_PREDICTOR_PARAMS) {
         encoded = deflateSync(Buffer.from([0, 10, 20, 30, 2, 5, 5, 5]));
         filter = kind === 'predictor-array-ref' ? '[/FlateDecode]' : '/FlateDecode';
@@ -200,6 +195,45 @@ export const filteredPdf = (kind) => {
     }
 
     return { ...classicPdf(objects), content };
+};
+
+/** A Flate stream of six predicted bytes whose /DecodeParms holds the given entries. */
+export const predictorPdf = (entries) => {
+    const data = deflateSync(Buffer.from([0, 10, 20, 30, 2, 5, 5, 5]));
+    const objects = baseObjects();
+
+    objects[3][1] = Buffer.concat([ascii(`<< /Length ${data.length} /Filter /FlateDecode /DecodeParms << ${entries} >> >>\nstream\n`), data, ascii('\nendstream')]);
+
+    return classicPdf(objects);
+};
+
+/** A page content stream compressed `count` times over, with one /FlateDecode in its /Filter array for each pass. */
+export const flateChainPdf = (count) => {
+    const content = 'BT /F1 12 Tf (Decoded filter chain) Tj ET';
+    let data = ascii(content);
+
+    for (let i = 0; i < count; i++) {
+        data = deflateSync(data);
+    }
+
+    const objects = baseObjects();
+
+    objects[3][1] = Buffer.concat([ascii(`<< /Length ${data.length} /Filter [${' /FlateDecode'.repeat(count)} ] >>\nstream\n`), data, ascii('\nendstream')]);
+
+    return { ...classicPdf(objects), content };
+};
+
+/** A page with `count` content streams that each decode to `mebibytes` MiB of spaces. */
+export const largeDecodedStreamsPdf = (count, mebibytes) => {
+    const data = deflateSync(Buffer.alloc(mebibytes * 1024 * 1024, 32));
+    const ids = Array.from({ length: count }, (_, i) => { return 10 + i; });
+
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${ids.map((id) => { return `${id} 0 R`; }).join(' ')}] >>`],
+        ...ids.map((id) => { return [id, Buffer.concat([ascii(`<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`), data, ascii('\nendstream')])]; }),
+    ]);
 };
 
 const PREDICTOR_PARAMS = '<< /Predictor 12 /Columns 3 /Colors 1 /BitsPerComponent 8 >>';
