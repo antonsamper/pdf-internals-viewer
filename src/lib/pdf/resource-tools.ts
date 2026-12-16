@@ -1,6 +1,6 @@
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
 
-import { effectiveResources, hasSubtype, property } from './navigation';
+import { hasSubtype, property, resourceScopes } from './navigation';
 export const resourceKind = (object: PdfObjectRecord): 'Font' | 'Image' | 'Form' | undefined => {
   const type = property(object.value, 'Type');
 
@@ -22,10 +22,20 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
   const pages = new Map<string, number[]>();
   let remaining = 100000;
   let incomplete = false;
+  // Each page-tree node the inheritance walk reads costs a step, so a long shared /Parent chain is read once and counted.
+  const scopeOf = resourceScopes(objects, () => {
+    if (remaining-- > 0) {
+      return true;
+    }
+
+    incomplete = true;
+
+    return false;
+  });
 
   document.pages.forEach((id, index) => {
     const page = objects.get(id);
-    const root = page && effectiveResources(page, objects);
+    const root = page && scopeOf(page);
 
     if (!root) {
       return;

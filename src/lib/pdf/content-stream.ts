@@ -1,6 +1,6 @@
 import type { PdfObjectRecord, PdfValue } from './types';
 
-import { effectiveResources, hasSubtype, property } from './navigation';
+import { hasSubtype, property, resourceScopes } from './navigation';
 /** Lex PDF operands as complete values so strings, arrays and comments cannot invent operators. */
 export const contentInstructions = function contentInstructions(
   text: string,
@@ -359,6 +359,7 @@ export const resourceContexts = function resourceContexts(
   }
 
   const drawing = pagesDrawing(object.id, pages, objects);
+  const scopeOf = resourceScopes(objects);
   const contexts = pages.flatMap((id, index) => {
     const page = objects.get(id);
 
@@ -371,7 +372,7 @@ export const resourceContexts = function resourceContexts(
         id,
         label: `Page ${index + 1} resources`,
         path: ['/Resources'],
-        resources: effectiveResources(page, objects)?.value,
+        resources: scopeOf(page)?.value,
       },
     ];
   });

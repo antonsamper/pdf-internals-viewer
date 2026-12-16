@@ -453,3 +453,32 @@ export const pageSizesPdf = (sizes) => {
 
     return classicPdf(objects);
 };
+
+/**
+ * `pages` pages listed straight under the root `/Pages`, whose `/Parent` entries lead up a chain of `depth` `/Pages`
+ * nodes before reaching the root. Only the root lists `/Resources`, so every page inherits them from the far end.
+ */
+export const longParentChainPdf = (pages = 6000, depth = 6000) => {
+    const root = 2;
+    const chainStart = 3;
+    const font = chainStart + depth;
+    const contents = font + 1;
+    const firstPage = contents + 1;
+    const kids = Array.from({ length: pages }, (_, index) => { return `${firstPage + index} 0 R`; }).join(' ');
+    const objects = [
+        [1, `<< /Type /Catalog /Pages ${root} 0 R >>`],
+        [root, `<< /Type /Pages /Kids [${kids}] /Count ${pages} /Resources << /Font << /F1 ${font} 0 R >> >> >>`],
+    ];
+
+    for (let id = chainStart; id < font; id++) {
+        objects.push([id, `<< /Type /Pages /Parent ${id === chainStart ? root : id - 1} 0 R >>`]);
+    }
+
+    objects.push([font, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']);
+    objects.push([contents, stream('BT\n/F1 24 Tf\n72 700 Td\n(Chained) Tj\nET\n', '', true)]);
+    for (let page = 0; page < pages; page++) {
+        objects.push([firstPage + page, `<< /Type /Page /Parent ${font - 1} 0 R /MediaBox [0 0 612 792] /Contents ${contents} 0 R >>`]);
+    }
+
+    return classicPdf(objects);
+};
