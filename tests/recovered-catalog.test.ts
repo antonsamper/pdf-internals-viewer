@@ -200,7 +200,7 @@ describe('catalogue choice in a file recovered by scanning', () => {
       return { root: '12 0 R' };
     });
     const started = performance.now();
-    // gstack-timing-ok: an unmemoised check parses the 20,000-entry object 900 times and takes tens of seconds.
+    // An unmemoised check parses the 20,000-entry object 900 times and takes tens of seconds.
     const { document } = await open([{ raw: large }, ...trailers]);
 
     expect(document.recoveredCatalog?.rejected?.count).toBe(900);
