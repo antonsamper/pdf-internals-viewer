@@ -22,7 +22,7 @@ PDF Internals Viewer is a static Vite/React app for inspecting the structure of 
 - Before opening a PR, run `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test` and `pnpm build`. When the diff touches parser or security code (`src/lib/pdf/`, `scripts/`), also run `/code-review high` and fix what it finds.
 - After opening a PR, run `/pr-review` on it and fix any blockers before merging.
 - Before merging, tick each acceptance criterion on the issue that the PR meets. If one isn't met, meet it or raise a separate ticket for it and link that ticket on the issue.
-- PRs are squash-merged into `main`. A PR that changes `.github/workflows/` needs the code owner's approval, so the maintainer merges their own with `gh pr merge --squash --admin`. See [BROWSERS.md](docs/BROWSERS.md#continuous-integration).
+- PRs are squash-merged into `main`. A fork's PR runs no workflows until the maintainer approves the run, so read its whole diff, `.github/workflows/` included, before approving. See [BROWSERS.md](docs/BROWSERS.md#continuous-integration).
 
 ## Styling
 

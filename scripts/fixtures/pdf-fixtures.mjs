@@ -213,9 +213,9 @@ export const filteredPdf = (kind) => {
     return { ...classicPdf(objects), content };
 };
 
-/** A Flate stream of six predicted bytes whose /DecodeParms holds the given entries. */
-export const predictorPdf = (entries) => {
-    const data = deflateSync(Buffer.from([0, 10, 20, 30, 2, 5, 5, 5]));
+/** A Flate stream of predicted bytes, eight unless `bytes` gives others, whose /DecodeParms holds the given entries. */
+export const predictorPdf = (entries, bytes = [0, 10, 20, 30, 2, 5, 5, 5]) => {
+    const data = deflateSync(Buffer.from(bytes));
     const objects = baseObjects();
 
     objects[3][1] = Buffer.concat([ascii(`<< /Length ${data.length} /Filter /FlateDecode /DecodeParms << ${entries} >> >>\nstream\n`), data, ascii('\nendstream')]);
