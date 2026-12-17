@@ -199,7 +199,7 @@ describe('resource page context', () => {
   });
 
   it('reads a resource that many pages share once, and lists every page', () => {
-    // 2,000 widths per font read on each of 206 pages would take about 412,000 steps.
+    // The font's 2,000 widths are read once, not once per page.
     const widths: PdfValue = {
       items: Array.from({ length: 2000 }, () => {
         return number(500);
@@ -249,6 +249,37 @@ describe('resource page context', () => {
 
     expect(result.pages.get('a')).toEqual([1, 2]);
     expect(result.pages.get('b')).toEqual([1, 2]);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('records the links of a shared /Resources value without following its references again', () => {
+    // 1,200 pages inherit 20 fonts of five objects each: following them on every page would take about 121,000 steps.
+    const records = Array.from({ length: 20 }, (_, index) => {
+      return [
+        object(`font ${index}`, { DescendantFonts: ref(`cid ${index}`), ToUnicode: ref(`map ${index}`), Type: name('Font') }),
+        object(`cid ${index}`, { FontDescriptor: ref(`descriptor ${index}`) }),
+        object(`descriptor ${index}`, { FontFile2: ref(`file ${index}`) }),
+        object(`file ${index}`, {}),
+        object(`map ${index}`, {}),
+      ];
+    }).flat();
+    const root = object('root', {
+      Resources: dictionary({
+        Font: dictionary(
+          Object.fromEntries(
+            Array.from({ length: 20 }, (_, index) => {
+              return [`F${index}`, ref(`font ${index}`)];
+            })
+          )
+        ),
+      }),
+    });
+    const pageRecords = Array.from({ length: 1200 }, (_, index) => {
+      return object(`page ${index}`, { Parent: ref('root') });
+    });
+    const result = resourcePageAccess(...pdf([...records, root, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font 19')).toHaveLength(1200);
     expect(result.incomplete).toBe(false);
   });
 
