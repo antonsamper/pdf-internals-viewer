@@ -56,6 +56,40 @@ it('includes embedded file streams without named file specifications', async () 
   expect(entries[0].downloads[0].filename).toBe('attachment-4-0.bin');
 });
 
+it('keeps a file specification whose name was cleaned beside one that names the stream the same way', async () => {
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a) 5 0 R (b) 6 0 R] >> >> >>'],
+    [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    [4, '<< /Type /EmbeddedFile /Length 3 >>\nstream\nabc\nendstream'],
+    [5, '<< /Type /Filespec /F (invoice.pdf) /EF << /F 4 0 R >> >>'],
+    [6, '<< /Type /Filespec /F (invoice.pdf ) /EF << /F 4 0 R >> >>'],
+    [7, '<< /Type /Filespec /F (invoice.pdf) /EF << /F 4 0 R >> >>'],
+  ]);
+  const doc = await new PdfInspector().open(fixture.bytes);
+  const entries = resourceCatalog(
+    new Map(
+      doc.objects.map((object) => {
+        return [object.id, object];
+      })
+    )
+  );
+
+  // 7 0 names the stream as 5 0 does, so it adds no row. 6 0's stored name was cleaned, so it keeps its own.
+  expect(
+    entries.map((entry) => {
+      return [
+        entry.object.id,
+        entry.downloads.map((asset) => {
+          return [asset.filename, asset.storedName];
+        }),
+      ];
+    })
+  ).toEqual([
+    ['5 0', [['invoice.pdf', undefined]]],
+    ['6 0', [['invoice.pdf', 'invoice.pdf ']]],
+  ]);
+});
+
 it('retains fonts without downloadable embedded programs', async () => {
   const doc = await new PdfInspector().open(minimalPdf().bytes);
   const fonts = resourceCatalog(

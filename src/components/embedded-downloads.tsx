@@ -10,6 +10,7 @@ import type { ListExpansion } from '@/lib/use-list-expansion';
 import { DownloadSize } from '@/components/download-size';
 import { Note } from '@/components/inspector/notes';
 import { Warning } from '@/components/inspector/warning';
+import { StoredNameNote } from '@/components/stored-name-note';
 import { Button } from '@/components/ui/button';
 import { executableExtension } from '@/lib/executable-file';
 import { saveFile } from '@/lib/save-file';
@@ -88,6 +89,19 @@ const ExecutableFileWarning = ({
   );
 };
 
+const DownloadDetails = ({ asset, extractStream }: { asset: EmbeddedDownload; extractStream: ExtractStream }) => {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.75">
+      <strong className="text-small font-medium [overflow-wrap:anywhere]">{asset.filename}</strong>
+      {asset.storedName !== undefined && <StoredNameNote storedName={asset.storedName} />}
+      <span className="text-caption text-muted-foreground">
+        {asset.kind === 'font' ? (asset.subset ? 'Embedded font · subset indicated' : 'Embedded font') : 'Embedded attachment'}
+      </span>
+      <DownloadSize id={asset.streamId} extractStream={extractStream} />
+    </div>
+  );
+};
+
 /**
  * An attachment that can run code shows a warning on the first click and saves from its Save anyway button. A second click on the download
  * button closes the warning.
@@ -126,13 +140,7 @@ const DownloadRow = ({
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
       )}
     >
-      <div className="flex min-w-0 flex-col gap-0.75">
-        <strong className="text-small font-medium [overflow-wrap:anywhere]">{asset.filename}</strong>
-        <span className="text-caption text-muted-foreground">
-          {asset.kind === 'font' ? (asset.subset ? 'Embedded font · subset indicated' : 'Embedded font') : 'Embedded attachment'}
-        </span>
-        <DownloadSize id={asset.streamId} extractStream={extractStream} />
-      </div>
+      <DownloadDetails asset={asset} extractStream={extractStream} />
       <Button
         ref={button}
         variant="outline"
