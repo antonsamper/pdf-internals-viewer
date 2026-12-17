@@ -63,8 +63,8 @@ const ExecutableFileWarning = ({
       <TriangleAlert size={14} className="mt-1 shrink-0" aria-hidden="true" />
       <div className="flex min-w-0 flex-col gap-2">
         <p role="alert" className="m-0">
-          <strong className="font-medium">.{extension}</strong> files can run code when opened. Save{' '}
-          <bdi className="font-mono">{filename}</bdi> only if you trust this PDF.
+          <bdi className="font-mono">{filename}</bdi> is a <strong className="font-medium">.{extension}</strong> file, a type that can run
+          code when opened. Save it only if you trust this PDF.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={onConfirm}>
