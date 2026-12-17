@@ -203,6 +203,10 @@ const pageIds = (parsed: ParsedDocument, locked: boolean, warnings: string[]) =>
   }
 };
 
+const recoveryFields = ({ recoveredCatalog, recoveredTrailer }: OpenedDocument) => {
+  return { ...(recoveredCatalog ? { recoveredCatalog } : {}), ...(recoveredTrailer ? { recoveredTrailer } : {}) };
+};
+
 const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   const { bytes, parsed } = opened;
   const root = parsed.trailer.getRef('Root');
@@ -226,8 +230,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     ...(opened.preparedPassword ? { preparedPassword: true as const } : {}),
     recovered: parsed.recoveredViaBruteForce,
     ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
-    ...(opened.recoveredCatalog ? { recoveredCatalog: opened.recoveredCatalog } : {}),
-    ...(opened.recoveredTrailer ? { recoveredTrailer: opened.recoveredTrailer } : {}),
+    ...recoveryFields(opened),
     size: bytes.length,
     startXref: opened.startXref,
     trailer,
