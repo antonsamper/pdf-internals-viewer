@@ -1111,6 +1111,27 @@ for (const [label, name, bytes, message, chain] of [
   });
 }
 
+test('shows the whole predictor rows in Decoded with a note about a cut-off last row', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(predictorPdf('/Predictor 2 /Columns 3').bytes),
+    mimeType: 'application/pdf',
+    name: 'short-row.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
+  const note =
+    'The data ends partway through a TIFF predictor row: the last row has 2 of its 3 bytes. Those 2 bytes are left out of the decoded data.';
+
+  await expect(decoded).toContainText(note);
+  await expect(decoded).toContainText('6 bytes');
+  await expect(decoded.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('tab', { exact: true, name: 'Raw stream' }).click();
+  await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).not.toContainText(note);
+});
+
 const openInheritedNames = async (page: Page) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(inheritedNamesPdf().bytes),
@@ -2877,6 +2898,65 @@ test('copies hex bytes under the permissions policy', async ({ browserName, cont
   await expect(page.getByText('Clipboard unavailable')).toHaveCount(0);
 });
 
+test('copies an object as markdown under the permissions policy', async ({ browserName, context, page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
+
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-write']);
+  }
+
+  await openMinimal(page);
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+
+  await inspector.getByRole('button', { exact: true, name: 'Copy as Markdown' }).click();
+  await expect(inspector.getByRole('status').filter({ hasText: 'Copied as Markdown.' })).toBeVisible();
+  await expect(inspector.getByText('Clipboard unavailable')).toHaveCount(0);
+});
+
+test('copies an object as markdown without a network request', async ({ page }) => {
+  await upload(page, 'resources.pdf');
+
+  // Playwright can read the clipboard only in Chromium, so a stub records what the app writes in every engine.
+  await page.evaluate(() => {
+    const target = window as typeof window & { copied?: string };
+    const clipboard = {
+      write: async (items: ClipboardItem[]) => {
+        target.copied = await (await items[0]!.getType('text/plain')).text();
+      },
+      writeText: async (text: string) => {
+        target.copied = text;
+      },
+    };
+
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+  });
+
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+
+  await inspector.getByTitle('Open object 4 0 in the inspector').click();
+  await expect(inspector.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
+  const requests: string[] = [];
+
+  page.on('request', (request) => {
+    requests.push(request.url());
+  });
+
+  await inspector.getByRole('button', { exact: true, name: 'Copy as Markdown' }).click();
+  await expect(inspector.getByRole('status').filter({ hasText: 'Copied as Markdown.' })).toBeVisible();
+  const copied = await page.evaluate(() => {
+    return (window as typeof window & { copied?: string }).copied ?? '';
+  });
+
+  expect(copied).toMatch(/^# PDF object 4 0 \(`Stream`\)\n/);
+  expect(copied).toContain('- Source: original file bytes at offset 0x');
+  expect(copied).toContain('## Referenced by (1 object)\n\n- `3 0 obj` (`Page 1`) via `/Contents`');
+  expect(copied).toContain('## Source (original file bytes, up to the stream data)');
+  expect(copied).toMatch(/## Decoded stream data \(\d+ bytes\)\n\n```\nBT\n/);
+  expect(requests).toEqual([]);
+});
+
 test('walks every public page and opens every sample without a policy violation', async ({ page }) => {
   test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
   test.setTimeout(120000);
@@ -3280,6 +3360,19 @@ test('unlocks a password PDF after an incorrect attempt, previews it, and clears
     fullPage: true,
     path: screenshotPath('encrypted-password-mobile.png'),
   });
+});
+
+test('unlocks and previews an AES-256 PDF whose password SASLprep changes', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-saslprep.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on "pass word": SASLprep turns the non-breaking space into a space.
+  await password.fill('pass\u00a0word');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-256-saslprep.pdf, page 1/ })).toBeVisible();
 });
 
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {

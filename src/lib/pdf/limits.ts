@@ -1,6 +1,15 @@
 /** Limits shared by the inspector and its public reference. */
 export const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 export const MAX_DISPLAY_BYTES = 256 * 1024;
+/** Bytes of source or stream data in one "Copy as Markdown" block, so a paste fits an AI chat's message limit. */
+export const MAX_MARKDOWN_TEXT = 16 * 1024;
+/** Characters of one property value in a "Copy as Markdown" block. */
+export const MAX_MARKDOWN_VALUE = 1024;
+/** Properties, and references without a path in each direction, listed in a "Copy as Markdown" block. Paths stop at 200 too. */
+export const MAX_MARKDOWN_LISTED = 200;
+export const MAX_MARKDOWN_WARNINGS = 50;
+/** Bytes of mostly binary stream data a "Copy as Markdown" block shows, as hexadecimal. */
+export const MARKDOWN_HEX_BYTES = 256;
 /** Text source locations listed for one page of page-text search results. */
 export const MAX_TEXT_SOURCES = 100;
 /** /Contents references followed for one page of page-text search results. */
