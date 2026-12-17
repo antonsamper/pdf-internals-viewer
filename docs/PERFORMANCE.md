@@ -35,19 +35,19 @@ Each opening is timed from choosing the file until the document's object count a
 
 Recorded on 20 November 2026 on an Apple M2 Pro (10 cores, 32 GB) running macOS 26.6.2, with headless Chromium 158.0.8127.18. Three runs per file, no diagnostics:
 
-| Corpus ID | Median opening (ms) | Max cached navigation (ms) |
-| --- | ---: | ---: |
-| `pdfjs-helloworld` | 113.0 | 53.8 |
-| `pdfjs-bug1937438_from_word` | 102.0 | 49.3 |
-| `pdfjs-tracemonkey` | 158.8 | 53.7 |
-| `pdf-lib-linearized_with_object_streams` | 2,526.9 | 56.7 |
+| Corpus ID                                | Median opening (ms) | Max cached navigation (ms) |
+| ---------------------------------------- | ------------------: | -------------------------: |
+| `pdfjs-helloworld`                       |               113.0 |                       53.8 |
+| `pdfjs-bug1937438_from_word`             |               102.0 |                       49.3 |
+| `pdfjs-tracemonkey`                      |               158.8 |                       53.7 |
+| `pdf-lib-linearized_with_object_streams` |             2,526.9 |                       56.7 |
 
 The large file (4 MB, 85,334 objects) caused no long tasks while opening, and the largest gap between animation frames was 16.8 ms.
 
 Retained heap for the large file, from a separate run with `PERFORMANCE_FILES=pdf-lib-linearized_with_object_streams PERFORMANCE_RETAINED_MEMORY=1` (median of three):
 
-| Sample | Used heap (MiB) |
-| --- | ---: |
-| Page, after opening and navigation | 92.21 |
-| Parser worker, after opening and navigation | 6.35 |
-| Page, after closing the PDF | 6.15 |
+| Sample                                      | Used heap (MiB) |
+| ------------------------------------------- | --------------: |
+| Page, after opening and navigation          |           92.21 |
+| Parser worker, after opening and navigation |            6.35 |
+| Page, after closing the PDF                 |            6.15 |
