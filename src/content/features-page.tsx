@@ -4,6 +4,30 @@ import { ALL_SAMPLES, PRIVACY_SUMMARY } from '@/lib/site-content';
 
 const MiB = 1024 * 1024;
 
+const ResourceFeatures = function ResourceFeatures() {
+  return (
+    <dl>
+      <dt>Resource browser</dt>
+      <dd>
+        Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
+        base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
+        object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when the download
+        list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and a Show more button.
+      </dd>
+      <dt>Download font</dt>
+      <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
+      <dt>Download image</dt>
+      <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
+      <dt>Download attachment</dt>
+      <dd>
+        Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so and
+        shows the stored name. A file that can run code when opened, such as an <code>.exe</code> or <code>.html</code> file, shows a
+        warning first, and Save anyway saves it unchanged.
+      </dd>
+    </dl>
+  );
+};
+
 export const FeaturesPage = function FeaturesPage() {
   return (
     <>
@@ -209,24 +233,7 @@ export const FeaturesPage = function FeaturesPage() {
       </p>
 
       <h2>Find fonts, images and attachments</h2>
-      <dl>
-        <dt>Resource browser</dt>
-        <dd>
-          Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
-          base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
-          object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when the download
-          list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and a Show more button.
-        </dd>
-        <dt>Download font</dt>
-        <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
-        <dt>Download image</dt>
-        <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
-        <dt>Download attachment</dt>
-        <dd>
-          Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so
-          and shows the stored name.
-        </dd>
-      </dl>
+      <ResourceFeatures />
       <p>
         See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}
         <a href="/examples/large-pdf">why a one-page PDF is so large</a>. The <a href="/limitations">export limits</a> say which fonts,

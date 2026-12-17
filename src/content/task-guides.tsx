@@ -17,6 +17,10 @@ export const AttachmentsGuide = function AttachmentsGuide() {
           Click <strong>Download attachment</strong> in the list or inspector to save its decoded contents. Inspecting a reference does not
           open the attached file.
         </li>
+        <li>
+          If the file's type can run code when opened, such as <code>.exe</code>, <code>.lnk</code>, <code>.sh</code> or <code>.html</code>,
+          a warning appears first. Choose <strong>Save anyway</strong> to save it unchanged, or <strong>Cancel</strong>.
+        </li>
       </ol>
       <p>
         The name shown and saved is a cleaned copy of the stored one, so it can't hide its real file type. Folders are dropped. Control,

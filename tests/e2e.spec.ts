@@ -3622,6 +3622,89 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
   });
 });
 
+test('warns before saving an attachment that can run code', async ({ page }) => {
+  const fixture = embeddedFilesPdf({ name: 'report.exe' });
+  const downloads: string[] = [];
+
+  page.on('download', (download) => {
+    downloads.push(download.suggestedFilename());
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'executable.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const list = page
+    .getByRole('region', { name: 'Visual resource browser' })
+    .getByRole('region', { name: 'Embedded file downloads' })
+    .filter({ hasText: 'report.exe' });
+  const button = list.getByRole('button', { exact: true, name: 'Download attachment' });
+  const warning = list.getByRole('alert');
+
+  await button.click();
+  await expect(warning).toHaveText('report.exe is a .exe file, a type that can run code when opened. Save it only if you trust this PDF.');
+  await expect(list.getByRole('button', { exact: true, name: 'Cancel' })).toBeFocused();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('executable-attachment-warning.png') });
+
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  await button.click();
+  await expect(warning).toHaveCount(1);
+  await button.click();
+  await expect(warning).toHaveCount(0);
+
+  // The second click of a double-click that lands on Save anyway, after the warning scrolled under the pointer, saves nothing.
+  await button.click();
+  const saveAnyway = list.getByRole('button', { exact: true, name: 'Save anyway' });
+  const box = (await saveAnyway.boundingBox())!;
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(warning).toHaveCount(1);
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
+
+  await button.click();
+  await page.keyboard.press('Escape');
+  await expect(warning).toHaveCount(0);
+  expect(downloads).toEqual([]);
+
+  await button.click();
+  const [attachment] = await Promise.all([
+    page.waitForEvent('download'),
+    list.getByRole('button', { exact: true, name: 'Save anyway' }).click(),
+  ]);
+
+  expect(attachment.suggestedFilename()).toBe('report.exe');
+  await expect(warning).toHaveCount(0);
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of (await attachment.createReadStream())!) {
+    chunks.push(Buffer.from(chunk));
+  }
+
+  expect(Buffer.concat(chunks)).toEqual(fixture.attachment);
+
+  const [font] = await Promise.all([
+    page.waitForEvent('download'),
+    page
+      .getByRole('region', { name: 'Visual resource browser' })
+      .getByRole('button', { exact: true, name: 'Download font' })
+      .first()
+      .click(),
+  ]);
+
+  expect(font.suggestedFilename()).toBe('ABCDEF+Example.ttf');
+});
+
 test('marks a cleaned attachment name and shows the stored name', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(embeddedFilesPdf({ name: 'CON.txt' }).bytes),
