@@ -252,17 +252,107 @@ describe('resource page context', () => {
     expect(result.incomplete).toBe(false);
   });
 
-  it('reads an object again when an earlier page reached it past the depth limit', () => {
-    const font = object('font', { Type: name('Font') });
-    const fonts = object('fonts', { F1: ref('font') });
-    const deep = Array.from({ length: 31 }).reduce<PdfValue>((inner) => {
-      return { items: [inner], text: '[ ]', type: 'array' };
-    }, ref('fonts'));
-    const first = object('page 1', { Resources: dictionary({ Deep: deep }) });
-    const second = object('page 2', { Resources: dictionary({ Font: ref('fonts') }) });
-    const result = resourcePageAccess(...pdf([font, fonts, first, second], [first, second]));
+  it('enters each object once per page, however many paths lead to it', () => {
+    // Ten levels of four forms, each listing all four forms on the next level: about a million paths from the top.
+    const forms = Array.from({ length: 40 }, (_, index) => {
+      const next = Math.floor(index / 4) + 1;
+      const children =
+        next < 10
+          ? [0, 1, 2, 3].map((slot) => {
+              return ref(`form ${next * 4 + slot}`);
+            })
+          : [];
 
+      return object(`form ${index}`, {
+        Resources: dictionary({ XObject: { items: children, text: '[ ]', type: 'array' } }),
+        Subtype: name('Form'),
+      });
+    });
+    const font = object('font', { Type: name('Font') });
+    const first = object('page 1', { Resources: dictionary({ XObject: dictionary({ Fm0: ref('form 0') }) }) });
+    const second = object('page 2', { Resources: dictionary({ Font: dictionary({ F1: ref('font') }) }) });
+    const result = resourcePageAccess(...pdf([...forms, font, first, second], [first, second]));
+
+    expect(result.pages.get('form 39')).toEqual([1]);
     expect(result.pages.get('font')).toEqual([2]);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('lists every resource below one object that many others share', () => {
+    const images = Array.from({ length: 1000 }, (_, index) => {
+      const record = image();
+
+      record.id = `image ${index}`;
+
+      return record;
+    });
+    const shared = object('shared', {
+      Resources: dictionary({
+        XObject: dictionary(
+          Object.fromEntries(
+            images.map((record, index) => {
+              return [`Im${index}`, ref(record.id)];
+            })
+          )
+        ),
+      }),
+      Subtype: name('Form'),
+    });
+    const forms = Array.from({ length: 1000 }, (_, index) => {
+      return object(`form ${index}`, { Resources: dictionary({ XObject: dictionary({ S: ref('shared') }) }), Subtype: name('Form') });
+    });
+    const page = object('page', {
+      Resources: dictionary({
+        XObject: dictionary(
+          Object.fromEntries(
+            forms.map((record, index) => {
+              return [`Fm${index}`, ref(record.id)];
+            })
+          )
+        ),
+      }),
+    });
+    const result = resourcePageAccess(...pdf([...images, shared, ...forms, page], [page]));
+
+    expect(result.pages.size).toBe(2001);
+    expect(result.pages.get('image 999')).toEqual([1]);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('keeps the links a page found before the step budget ran out', () => {
+    const font = object('font', { Type: name('Font') });
+    const big: PdfValue = {
+      items: Array.from({ length: 200_000 }, () => {
+        return number(0);
+      }),
+      text: '[ ]',
+      type: 'array',
+    };
+    // The font comes before the array that uses up the budget.
+    const resources: PdfValue = {
+      entries: [
+        { key: 'Font', value: dictionary({ F1: ref('font') }) },
+        { key: 'Big', value: big },
+      ],
+      text: '<< >>',
+      type: 'dictionary',
+    };
+    const page = object('page', { Resources: resources });
+    const result = resourcePageAccess(...pdf([font, page], [page]));
+
+    expect(result.pages.get('font')).toEqual([1]);
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('says the result is incomplete when one value nests past the depth limit', () => {
+    const font = object('font', { Type: name('Font') });
+    const deep = Array.from({ length: 40 }).reduce<PdfValue>((inner) => {
+      return { items: [inner], text: '[ ]', type: 'array' };
+    }, ref('font'));
+    const page = object('page', { Resources: dictionary({ Deep: deep }) });
+    const result = resourcePageAccess(...pdf([font, page], [page]));
+
+    expect(result.pages.has('font')).toBe(false);
     expect(result.incomplete).toBe(true);
   });
 });
