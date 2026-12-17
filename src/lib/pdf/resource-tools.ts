@@ -17,21 +17,138 @@ export const resourceKind = (object: PdfObjectRecord): 'Font' | 'Image' | 'Form'
   }
 };
 
-/** Pages exposing a resource, not proof that a drawing operator uses it. */
+/** What a walk below one object or page found: resource ids, the lowest DFS index it reached that is still on the stack, and whether it was cut short. */
+type WalkFrame = { ids: Set<string>; low: number; cut: boolean };
+
+/**
+ * Pages exposing a resource, not proof that a drawing operator uses it.
+ *
+ * Every value the walk reads, every resource id it copies and every link it records costs a step. The resources
+ * reachable from each referenced object are found once per pass and shared by every page that reaches it. Objects that
+ * reach each other (a form whose `/Resources` lists the form again) form one strongly connected component, found with
+ * Tarjan's algorithm, and share one result. A result cut short by the depth limit or the budget isn't kept, so a page
+ * that reaches the object by a shorter path reads it again.
+ */
 export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<string, PdfObjectRecord>) => {
   const pages = new Map<string, number[]>();
   let remaining = 100000;
   let incomplete = false;
-  // Each page-tree node the inheritance walk reads costs a step, so a long shared /Parent chain is read once and counted.
-  const scopeOf = resourceScopes(objects, () => {
-    if (remaining-- > 0) {
+  const step = () => {
+    if (remaining > 0) {
+      remaining--;
+
       return true;
     }
 
     incomplete = true;
 
     return false;
-  });
+  };
+
+  // Each page-tree node the inheritance walk reads costs a step, so a long shared /Parent chain is read once and counted.
+  const scopeOf = resourceScopes(objects, step);
+  const reachable = new Map<string, readonly string[]>();
+  const scopes = new Map<PdfValue, readonly string[]>();
+  /** Objects whose component is still open, by DFS index. */
+  const onStack = new Map<string, number>();
+  const stack: string[] = [];
+  let counter = 0;
+
+  const merge = (ids: Iterable<string>, frame: WalkFrame) => {
+    for (const id of ids) {
+      if (!step()) {
+        frame.cut = true;
+
+        return;
+      }
+
+      frame.ids.add(id);
+    }
+  };
+
+  const walk = (value: PdfValue, depth: number, frame: WalkFrame) => {
+    if (!step() || depth > 32) {
+      incomplete = true;
+      frame.cut = true;
+    } else if (value.type === 'reference') {
+      follow(value.ref, depth, frame);
+    } else if (value.type === 'array') {
+      if (value.omitted) {
+        incomplete = true;
+      }
+
+      walkAll(value.items, depth, frame);
+    } else if (value.type === 'dictionary' || value.type === 'stream') {
+      walkAll(
+        value.entries
+          .filter((entry) => {
+            // Parent points out of resource scope and could traverse the whole page tree.
+            return entry.key.replace(/^\//, '') !== 'Parent';
+          })
+          .map((entry) => {
+            return entry.value;
+          }),
+        depth,
+        frame
+      );
+    }
+  };
+
+  const walkAll = (children: PdfValue[], depth: number, frame: WalkFrame) => {
+    for (const child of children) {
+      if (remaining <= 0) {
+        incomplete = true;
+        frame.cut = true;
+        break;
+      }
+
+      walk(child, depth + 1, frame);
+    }
+  };
+
+  const follow = (ref: string, depth: number, frame: WalkFrame) => {
+    const known = reachable.get(ref);
+    const open = onStack.get(ref);
+    const object = objects.get(ref);
+
+    if (known) {
+      merge(known, frame);
+    } else if (open !== undefined) {
+      frame.low = Math.min(frame.low, open);
+    } else if (object) {
+      const own = enter(object, depth);
+
+      frame.low = Math.min(frame.low, own.low);
+      frame.cut ||= own.cut;
+      merge(own.ids, frame);
+    } else {
+      incomplete = true;
+    }
+  };
+
+  const enter = (object: PdfObjectRecord, depth: number) => {
+    const index = counter++;
+    const own: WalkFrame = { cut: false, ids: new Set(resourceKind(object) ? [object.id] : []), low: index };
+
+    onStack.set(object.id, index);
+    stack.push(object.id);
+    walk(object.value, depth + 1, own);
+
+    // The first object of its component to be entered closes it; everything in a component reaches the same resources.
+    if (own.low === index) {
+      const ids = [...own.ids];
+
+      for (const member of stack.splice(stack.lastIndexOf(object.id))) {
+        onStack.delete(member);
+
+        if (!own.cut) {
+          reachable.set(member, ids);
+        }
+      }
+    }
+
+    return own;
+  };
 
   document.pages.forEach((id, index) => {
     const page = objects.get(id);
@@ -41,72 +158,32 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
       return;
     }
 
-    const seen = new Set<string>();
-    const visit = (value: PdfValue, depth: number) => {
-      if (remaining-- <= 0 || depth > 32) {
-        incomplete = true;
+    let ids = scopes.get(root.value);
 
-        return;
+    if (!ids) {
+      const frame: WalkFrame = { cut: false, ids: new Set(), low: Infinity };
+
+      walk(root.value, 0, frame);
+      ids = [...frame.ids];
+
+      if (!frame.cut) {
+        scopes.set(root.value, ids);
+      }
+    }
+
+    for (const ref of ids) {
+      if (!step()) {
+        break;
       }
 
-      if (value.type === 'reference') {
-        visitReference(value.ref, depth);
+      const list = pages.get(ref);
+
+      if (list) {
+        list.push(index + 1);
       } else {
-        visitChildren(value, depth);
+        pages.set(ref, [index + 1]);
       }
-    };
-
-    const visitReference = (ref: string, depth: number) => {
-      if (seen.has(ref)) {
-        return;
-      }
-
-      seen.add(ref);
-      const object = objects.get(ref);
-
-      if (!object) {
-        incomplete = true;
-
-        return;
-      }
-
-      if (resourceKind(object)) {
-        pages.set(ref, [...(pages.get(ref) ?? []), index + 1]);
-      }
-
-      visit(object.value, depth + 1);
-    };
-
-    const visitChildren = (value: PdfValue, depth: number) => {
-      if (value.type === 'array') {
-        if (value.omitted) {
-          incomplete = true;
-        }
-
-        for (const child of value.items) {
-          if (remaining <= 0) {
-            incomplete = true;
-            break;
-          }
-
-          visit(child, depth + 1);
-        }
-      } else if (value.type === 'dictionary' || value.type === 'stream') {
-        for (const entry of value.entries) {
-          if (remaining <= 0) {
-            incomplete = true;
-            break;
-          }
-
-          // Parent points out of resource scope and could traverse the whole page tree.
-          if (entry.key.replace(/^\//, '') !== 'Parent') {
-            visit(entry.value, depth + 1);
-          }
-        }
-      }
-    };
-
-    visit(root.value, 0);
+    }
   });
 
   return { incomplete, pages };
