@@ -687,6 +687,13 @@ test('counts features to check in the overview and links each count to what it c
     name: 'locked.pdf',
   });
   await expect(page.locator('[data-filename]')).toContainText('locked.pdf');
+  // A locked file has no objects to count resources from.
+  await expect(
+    sections
+      .getByRole('button', { name: /^Resources/ })
+      .locator('span')
+      .last()
+  ).toHaveText('—');
   await sections.getByRole('button', { name: /^Overview/ }).click();
   await expect(row('locked')).toHaveText('Locked');
 });
@@ -824,6 +831,36 @@ test('lists the open action from the catalogue the trailer names in a recovered 
   );
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('recovered-catalog-actions.png') });
+});
+
+test('labels the trailer of a recovered file as rebuilt and says where its values come from', async ({ page }) => {
+  const { bytes } = recoveredCatalogPdf({
+    trailers: [
+      {
+        raw: 'trailer\n<< /Size 30 /Root 4 0 R /ID [<01> <02>] /Info 7 0 R >>\n',
+      },
+    ],
+  });
+  const offset = Buffer.from(bytes).indexOf('trailer');
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'recovered-trailer.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Trailer dictionary Rebuilt' })).toBeVisible();
+  await expect(page.getByText('The parser built this dictionary')).toHaveText(
+    `The parser built this dictionary when it rebuilt the cross-references by scanning the file, so it is not in the file. /Size is the highest object number found, plus one. /Root is 4 0 obj, the object whose number the trailer at offset ${offset} names. /ID and /Info come from the trailer at offset ${offset}.`
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({
+    animations: 'disabled',
+    path: screenshotPath('recovered-trailer.png'),
+  });
 });
 
 test('says which catalogue a recovered file with no trailer is read from, in Actions and Issues', async ({ page }) => {
@@ -1242,7 +1279,10 @@ test('lists the resources of 6,000 pages that inherit them through one 6,000-nod
     name: 'long-parent-chain.pdf',
   });
   await expect(page.getByRole('contentinfo')).toContainText('12004 objects indexed');
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const browser = page.getByRole('region', { name: 'Visual resource browser' });
 
   // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
@@ -1898,9 +1938,15 @@ test('browses font details, generates local image thumbnails and follows using p
   });
 
   await upload(page, 'resources.pdf');
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  const resourcesSection = page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { name: /^Resources/ });
+
+  await expect(resourcesSection.locator('span').last()).toHaveText('3');
+  await resourcesSection.click();
   const browser = page.getByRole('region', { name: 'Visual resource browser' });
 
+  await expect(browser.getByRole('group', { name: 'Resource categories' }).getByRole('button', { name: /^All/ })).toHaveAccessibleName(
+    'All 3'
+  );
   await expect(browser).toContainText('Helvetica');
   await expect(browser.getByRole('button', { exact: true, name: 'Preview image 6 0' })).toHaveCount(0);
   const image = browser.getByRole('img', {
@@ -2333,6 +2379,7 @@ test('restores sections and exact byte selections through history', async ({ pag
 
   await sections.getByRole('button', { exact: true, name: 'File structure' }).click();
   await expect(page.getByRole('heading', { name: 'Cross-reference entry point' })).toBeVisible();
+  await expect(page.getByRole('heading', { exact: true, name: 'Trailer dictionary' })).toBeVisible();
   await page.getByRole('button', { name: /startxref →/ }).click();
   const xrefSelection = await page.locator('[data-hex-status]').innerText();
 
@@ -2584,7 +2631,10 @@ test('restores the resource browser scroll and expanded list after inspecting an
     name: 'fonts.pdf',
   });
   await expect(page.getByRole('contentinfo')).toContainText('73 objects indexed');
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const browser = page.getByRole('region', { name: 'Visual resource browser' });
 
   await browser.getByRole('button', { name: /Show.*more/i }).click();
@@ -3024,7 +3074,10 @@ test('previews, searches page text, exports an image and downloads a stream with
     name: 'images.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
@@ -3557,7 +3610,10 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
   }
 
   expect(Buffer.concat(attachmentChunks)).toEqual(fixture.attachment);
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   await page.getByRole('button', { exact: true, name: '8 0 obj' }).click();
   await expect(page.getByRole('region', { name: 'Embedded file downloads' })).toContainText('Fonts may be partial');
   await expect(page.getByRole('region', { name: 'Embedded file downloads' })).toContainText('subset indicated');
@@ -3592,7 +3648,10 @@ test('says attachments may be missing when the parser cut an object, in Resource
     name: 'deep-attachment.pdf',
   });
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
   const note = resources.getByRole('note');
 
@@ -3620,7 +3679,10 @@ test('finds attachments and fonts through resource categories with direct downlo
     name: 'embedded.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', {
     name: 'Visual resource browser',
   });
@@ -3662,7 +3724,10 @@ test('finds attachments and fonts through resource categories with direct downlo
   await expect(resources.getByRole('article')).toHaveCount(3);
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
   await openMinimal(page);
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   await expect(resources.getByLabel('Filter resources')).toHaveValue('');
   await expect(resources.getByRole('button', { name: /^All 1$/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(resources).toContainText('No embedded font file available to download.');
@@ -3675,7 +3740,10 @@ test('downloads full-size PNG images from Resources and the object inspector', a
     name: 'images.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', {
     name: 'Visual resource browser',
   });
@@ -3769,7 +3837,10 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
     name: 'jpeg.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', {
     name: 'Visual resource browser',
   });
@@ -3797,7 +3868,10 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
     name: 'masked.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
   await expect(resources).toContainText('Image export unavailable: custom decoding or image masks');
   await expect(resources).toContainText('Preview unavailable: custom decoding or image masks');
@@ -3808,7 +3882,10 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
     name: 'short.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   await expect(resources).toContainText('decoded sample length does not match the image dimensions');
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
@@ -3867,7 +3944,10 @@ test('reports an image that cannot be decoded and disables its download', async 
     name: 'broken-image.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
@@ -3899,7 +3979,10 @@ test('lists and downloads inline attachment file specifications', async ({ page 
     name: 'inline-attachment.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', {
     name: 'Visual resource browser',
   });
@@ -4296,7 +4379,7 @@ for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'pa
     const sections = page.getByRole('navigation', { name: 'Document sections' });
 
     if (sample === 'embedded-font' || sample === 'hidden-attachment') {
-      await sections.getByRole('button', { exact: true, name: 'Resources' }).click();
+      await sections.getByRole('button', { name: /^Resources/ }).click();
       const resources = page.getByRole('region', {
         name: 'Visual resource browser',
       });
@@ -6203,7 +6286,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
 
   // A click that leaves rows to load keeps focus on its button. The last click removes it, so focus moves to the
   // first row that click revealed, and Tab continues inside that row.
-  await sections.getByRole('button', { exact: true, name: 'Resources' }).click();
+  await sections.getByRole('button', { name: /^Resources/ }).click();
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: 'Show 50 more resources' }).focus();
@@ -6278,7 +6361,10 @@ test('pages long download lists in Resources and the object view and keeps keybo
     name: 'shared-attachments.pdf',
   });
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
   const listed = resources.getByRole('region', { name: 'Embedded file downloads' });
 

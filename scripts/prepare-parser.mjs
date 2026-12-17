@@ -387,6 +387,8 @@ let inspectionRecoveryStreams = [];
 let inspectionRecoveryTrailer = null;
 /** Object streams the latest recovery found but couldn't read: how many, and the first. */
 let inspectionRecoveryUnread = null;
+/** The trailer each copied key came from, by key, so the inspector can say where the rebuilt trailer's values come from. */
+let inspectionRecoveryTrailerSources = new Map();
 /** Object streams the latest recovery read only by decrypting them: how many, and the first. */
 let inspectionRecoveryDecrypted = null;
 /** Whether the latest recovery found an encrypted file it couldn't decrypt, as without its password. */
@@ -406,6 +408,7 @@ function inspectionRecoveryReset() {
   inspectionRecoveryStreams = [];
   inspectionRecoveryTrailer = null;
   inspectionRecoveryUnread = null;
+  inspectionRecoveryTrailerSources = new Map();
   inspectionRecoveryDecrypted = null;
   inspectionRecoveryLocked = false;
   inspectionRecoveryCandidates = null;
@@ -456,6 +459,7 @@ function inspectionCandidateAt(bytes, list, i) {
  * The /Encrypt, /ID and /Info values for a recovered file, worked out before its root is chosen so that its object streams
  * can be decrypted: those of the last trailer with a /Root, or of the last trailer that parses when none has one, and each
  * one that trailer lacks from the newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds.
+ * Records which trailer each key came from.
  */
 function inspectionRecoveredTrailerKeys(bytes, list) {
   let preferred = null;
@@ -463,24 +467,29 @@ function inspectionRecoveredTrailerKeys(bytes, list) {
   for (let i = list.candidates.length - 1; i >= 0; i--) {
     const dict = inspectionCandidateAt(bytes, list, i);
     if (!dict) continue;
-    preferred ??= dict;
+    preferred ??= i;
     if (dict.getRef("Root")) {
-      preferred = dict;
+      preferred = i;
       break;
     }
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
   }
   const keys = new Map();
-  const take = (dict) => {
-    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) if (!keys.has(key) && dict?.has(key)) keys.set(key, dict.get(key));
+  inspectionRecoveryTrailerSources = new Map();
+  const take = (i) => {
+    const dict = inspectionCandidateAt(bytes, list, i);
+    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) {
+      if (keys.has(key) || !dict?.has(key)) continue;
+      keys.set(key, dict.get(key));
+      inspectionRecoveryTrailerSources.set(key, { offset: list.candidates[i].offset, kind: list.candidates[i].kind });
+    }
   };
-  take(preferred);
+  if (preferred !== null) take(preferred);
   read = 0;
   for (let i = list.candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
-    const dict = inspectionCandidateAt(bytes, list, i);
-    if (!dict) continue;
+    if (!inspectionCandidateAt(bytes, list, i)) continue;
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
-    take(dict);
+    take(i);
   }
   return keys;
 }
@@ -847,6 +856,7 @@ function inspectionRecoveryReport() {
     ...inspectionRecovery,
     unreadStreams: inspectionRecoveryUnread && { ...inspectionRecoveryUnread },
     decryptedStreams: inspectionRecoveryDecrypted && { ...inspectionRecoveryDecrypted },
+    trailerKeys: INSPECTION_RECOVERED_TRAILER_KEYS.filter((key) => inspectionRecoveryTrailerSources.has(key)).map((key) => ({ key, ...inspectionRecoveryTrailerSources.get(key) })),
   };
 }
 /** PDFium's highest object number. Its rebuild skips headers above it. */
@@ -1233,7 +1243,7 @@ export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfR
 export function inspectionShortRowMessage(stream:PdfStream):string|undefined;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
-export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other' }
+export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other'; trailerKeys:{ key:'Encrypt'|'ID'|'Info'; offset:number; kind:'trailer'|'stream' }[] }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };

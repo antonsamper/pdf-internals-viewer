@@ -903,3 +903,35 @@ describe('page tree', () => {
     expect(pdfiumWarnings(document)).toEqual([]);
   });
 });
+
+/** The file with its startxref offset replaced, and optionally other bytes edited without moving any offset. */
+const withStartXref = (bytes: Uint8Array, offset: number, edit?: [string, string]) => {
+  const text = Buffer.from(bytes).toString('latin1');
+  const end = text.lastIndexOf('startxref');
+  const body = text.slice(0, end);
+
+  if (edit && (!body.includes(edit[0]) || edit[0].length !== edit[1].length)) {
+    throw new Error(`The edit must replace text in the file with text of the same length: ${edit[0]}`);
+  }
+
+  return new Uint8Array(Buffer.from(`${edit ? body.replace(...edit) : body}startxref\n${offset}\n%%EOF\n`, 'latin1'));
+};
+
+describe('the cross-reference format in the summary', () => {
+  const classic = minimalPdf();
+  const compressed = compressedPdf();
+
+  it.each([
+    ['past the end of the file', withStartXref(classic.bytes, 999_999)],
+    ['at an object that is not a cross-reference stream', withStartXref(classic.bytes, classic.offsets.get(4))],
+    ['at the file header', withStartXref(classic.bytes, 0)],
+    ['at whitespace before a cross-reference stream', withStartXref(compressed.bytes, compressed.xref - 1)],
+    ['at a cross-reference stream the parser rejects', withStartXref(compressed.bytes, compressed.xref, ['/W [1 4 2]', '/W [9 4 2]'])],
+    ['at an xref table the parser rejects', withStartXref(classic.bytes, classic.xref, ['trailer\n<<', 'trailer\n[['])],
+  ])('says the cross-references were rebuilt when startxref points %s', async (_case, bytes) => {
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.recovered).toBe(true);
+    expect(document.xrefFormat).toBe('rebuilt');
+  });
+});
