@@ -3514,9 +3514,21 @@ test('warns before saving an attachment that can run code', async ({ page }) => 
   await expect(warning).toHaveCount(0);
   await expect(button).toBeFocused();
 
-  // A second click closes the warning, so a double-click saves nothing.
-  await button.dblclick();
+  await button.click();
+  await expect(warning).toHaveCount(1);
+  await button.click();
   await expect(warning).toHaveCount(0);
+
+  // The second click of a double-click that lands on Save anyway, after the warning scrolled under the pointer, saves nothing.
+  await button.click();
+  const saveAnyway = list.getByRole('button', { exact: true, name: 'Save anyway' });
+  const box = (await saveAnyway.boundingBox())!;
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(warning).toHaveCount(1);
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
 
   await button.click();
   await page.keyboard.press('Escape');

@@ -67,7 +67,16 @@ const ExecutableFileWarning = ({
           code when opened. Save it only if you trust this PDF.
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={onConfirm}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={(event) => {
+              // Opening the warning can scroll it under the pointer, so the second click of a double-click on the download button could land here.
+              if (event.detail <= 1) {
+                onConfirm();
+              }
+            }}
+          >
             Save anyway
           </Button>
           <Button ref={cancel} variant="ghost" size="sm" onClick={onCancel}>
@@ -81,7 +90,7 @@ const ExecutableFileWarning = ({
 
 /**
  * An attachment that can run code shows a warning on the first click and saves from its Save anyway button. A second click on the download
- * button closes the warning, so a double-click can't save the file past it.
+ * button closes the warning.
  */
 const DownloadRow = ({
   ref,
@@ -102,7 +111,8 @@ const DownloadRow = ({
   warning: boolean;
   extractStream: ExtractStream;
   onDownload: () => void;
-  onWarning: (open: boolean) => void;
+  /** `undefined` toggles from the latest state, so two clicks before a render still close the warning. */
+  onWarning: (open?: boolean) => void;
 }) => {
   const button = useRef<HTMLButtonElement>(null);
   const extension = asset.kind === 'attachment' ? executableExtension(asset.filename) : undefined;
@@ -130,7 +140,7 @@ const DownloadRow = ({
         disabled={busy}
         aria-expanded={extension === undefined ? undefined : warning}
         onClick={() => {
-          return extension === undefined ? onDownload() : onWarning(!warning);
+          return extension === undefined ? onDownload() : onWarning();
         }}
       >
         {extracting ? (
@@ -263,7 +273,12 @@ export const EmbeddedDownloads = ({
             }}
             onWarning={(open) => {
               setError(null);
-              setConfirming(open ? { objectId: object.id, row: key } : null);
+
+              setConfirming((current) => {
+                const shown = current?.objectId === object.id && current.row === key;
+
+                return (open ?? !shown) ? { objectId: object.id, row: key } : null;
+              });
             }}
           />
         );
