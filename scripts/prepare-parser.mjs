@@ -151,8 +151,8 @@ FlateFilter.prototype.decode = function(data, params) {
 const INSPECTION_PREDICTOR_SETTINGS = ['Columns', 'Colors', 'BitsPerComponent'];
 /**
  * The decoded data must hold whole predictor rows. The engine leaves the bytes of a short TIFF row as zeros and drops a short
- * PNG row, so a row longer than the data decoded to zeros or to nothing without an error. A row longer than the data throws.
- * A short last row is left out and recorded for the stream's decode. Returns how many bytes of whole rows the data holds.
+ * PNG row, so on its own a row longer than the data decodes to zeros or to nothing without an error. Here that throws, and a
+ * short last row is left out and recorded for the stream's decode. Returns how many bytes of whole rows the data holds.
  * Row sizes follow the engine's own defaults and arithmetic. Other predictor values are left to the engine, which rejects them.
  */
 function inspectionPredictorRowBytes(length, params) {
@@ -171,7 +171,8 @@ function inspectionPredictorRowBytes(length, params) {
   const remainder = length % rowSize;
   if (remainder) {
     inspectionShortRow ??= 'The data ends partway through a ' + kind + ' predictor row: the last row has ' + remainder + ' of its ' + rowSize
-      + ' bytes. The decoded data leaves ' + (remainder === 1 ? 'that byte' : 'those ' + remainder + ' bytes') + ' out.';
+      + ' bytes' + (png ? ', including its filter-type byte' : '') + '. '
+      + (remainder === 1 ? 'That byte is' : 'Those ' + remainder + ' bytes are') + ' left out of the decoded data.';
   }
   return length - remainder;
 }

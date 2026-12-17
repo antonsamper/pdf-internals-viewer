@@ -255,7 +255,7 @@ describe('read-only PDF inspection', () => {
     expect(result.error).toBeUndefined();
     expect(Array.from(result.bytes)).toEqual(bytes);
     expect(result.warning).toBe(
-      `The data ends partway through a ${kind} predictor row: the last row has 2 of its 3 bytes. The decoded data leaves those 2 bytes out.`
+      `The data ends partway through a ${kind} predictor row: the last row has 2 of its 3 bytes${kind === 'PNG' ? ', including its filter-type byte' : ''}. Those 2 bytes are left out of the decoded data.`
     );
     expect(inspector.readStream('4 0', 'raw').warning).toBeUndefined();
   });

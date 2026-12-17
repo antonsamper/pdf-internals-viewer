@@ -1061,7 +1061,7 @@ test('shows the whole predictor rows in Decoded with a note about a cut-off last
   await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
   const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
   const note =
-    'The data ends partway through a TIFF predictor row: the last row has 2 of its 3 bytes. The decoded data leaves those 2 bytes out.';
+    'The data ends partway through a TIFF predictor row: the last row has 2 of its 3 bytes. Those 2 bytes are left out of the decoded data.';
 
   await expect(decoded).toContainText(note);
   await expect(decoded).toContainText('6 bytes');
