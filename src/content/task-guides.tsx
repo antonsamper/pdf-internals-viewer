@@ -23,8 +23,9 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         invisible and text-direction characters, and the characters Windows rejects (<code>{'<>:"|?*'}</code>), become <code>_</code>. Emoji
         and scripts such as Persian keep a single joiner or variation selector where they need one. Any whitespace becomes an ordinary
         space, runs of it become one, and dots and spaces at either end are removed. Reserved Windows names such as <code>CON</code> get a{' '}
-        <code>_</code>. Long names are cut to 180 UTF-16 code units, so a name with emoji keeps fewer characters. The stored name is in the
-        file specification’s <code>/UF</code> or <code>/F</code> entry.
+        <code>_</code>. Long names are cut to 180 UTF-16 code units, so a name with emoji keeps fewer characters. A final extension of up to
+        16 code units with no spaces stays, and the cut comes out of the rest of the name. The stored name is in the file specification’s{' '}
+        <code>/UF</code> or <code>/F</code> entry.
       </p>
       <p>
         Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
@@ -260,9 +261,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         file, and may run its <code>/OpenAction</code>. Issues gives that copy’s offset; go to it in the Hex view to read it.
       </p>
       <p>
-        The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the
-        catalogue free with a higher generation than the entry that lists it in use. Actions reads the catalogue the in-use entry gives, but
-        PDFium keeps the free entry and reads another copy. Issues names it under PDFium reads a different catalogue.
+        The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, has a
+        higher generation than the entry that lists the catalogue in use. Actions reads the catalogue the in-use entry gives, but PDFium
+        keeps the first entry. If it marks the catalogue free, PDFium rebuilds the cross-references and reads another copy; if it is in use,
+        PDFium reads the copy it points to, or rebuilds when no object is there. Issues names that copy under PDFium reads a different
+        catalogue.
       </p>
       <p>
         An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same. Issues lists the
