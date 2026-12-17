@@ -72,12 +72,6 @@ Cloudflare injects the beacon only in production, so local runs and the browser 
 
 The browser tests check these headers and fail on any policy violation while they use the site (see [BROWSERS.md](BROWSERS.md#what-the-suite-covers)). They run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
 
-## security.txt
-
-`public/.well-known/security.txt` follows RFC 9116 and is served at https://pdfinternals.com/.well-known/security.txt. Its `Contact` is the repository's GitHub private vulnerability reporting form, the same one `SECURITY.md` names, and it lists no email address. `scripts/check-pages-assets.mjs` rejects hidden files and folders in the upload except `.well-known` at the root of `dist/`.
-
-RFC 9116 requires an `Expires` field, and readers should treat the file as stale after that date. The current one is 2027-12-17. Before then, set it to a date no more than a year ahead. The browser test that checks the file fails once the date has passed.
-
 ### After changing the headers
 
 Cloudflare caches scripts, stylesheets, samples and other static files together with the headers they were served with, and a deploy doesn't refresh files whose content is unchanged. Until the cache is cleared, those files, the workers included, keep the old headers. Pages aren't cached, so they change straight away. After a deploy that changes `public/_headers`, purge the cache in the Cloudflare dashboard: pdfinternals.com, Caching, Configuration, Purge Everything. Then check that a page and a worker both send the new headers, for example with `curl -sI` on `/` and on `/assets/pdf.worker-<hash>.js`, or run the policy tests against production:
@@ -89,6 +83,12 @@ PLAYWRIGHT_BASE_URL=https://pdfinternals.com pnpm exec playwright test -g policy
 The tests record page views in Web Analytics. Also check the browser console on https://pdfinternals.com for policy errors, and that the beacon's request to `cloudflareinsights.com/cdn-cgi/rum` returns 204.
 
 A purge doesn't reach visitors' browsers, which cache `/assets/*` with its headers for a year. A returning visitor gets a changed policy in a worker only once that worker's file, and so its hash, changes.
+
+## security.txt
+
+`public/.well-known/security.txt` follows RFC 9116 and is served at https://pdfinternals.com/.well-known/security.txt. Its `Contact` is the repository's GitHub private vulnerability reporting form, the same one `SECURITY.md` names, and it lists no email address. `scripts/check-pages-assets.mjs` rejects hidden files and folders in the upload except `.well-known` at the root of `dist/`.
+
+RFC 9116 requires an `Expires` field, and readers should treat the file as stale after that date. The current one is 2027-12-17. Before then, set it to a date no more than a year ahead. The browser test that checks the file starts failing 30 days before that date.
 
 ## Checking locally
 

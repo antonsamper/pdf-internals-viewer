@@ -2720,7 +2720,7 @@ const collectPolicyViolations = async (page: Page) => {
   return violations;
 };
 
-test('sends the security headers on pages, assets and security.txt', async ({ page }) => {
+test('sends the security and permissions policy headers on pages, assets and security.txt', async ({ page }) => {
   test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
   // Workers take their policy from their own script's response, so hashed assets need it too.
   const home = await (await page.request.get('/')).text();
@@ -2768,7 +2768,8 @@ test('serves security.txt as plain text with a contact and a future expiry', asy
   expect(body).toMatch(/^Contact: https:\/\/github\.com\/antonsamper\/pdf-internals-viewer\/security\/advisories\/new$/m);
   expect(body).not.toContain('@');
   expect(expires).toBeDefined();
-  expect(Date.parse(expires!)).toBeGreaterThan(Date.now());
+  // Fails a month early so the renewal lands before readers see an expired file.
+  expect(Date.parse(expires!), 'Renew Expires in public/.well-known/security.txt').toBeGreaterThan(Date.now() + 30 * 24 * 60 * 60 * 1000);
 });
 
 test('copies hex bytes under the permissions policy', async ({ browserName, context, page }) => {
