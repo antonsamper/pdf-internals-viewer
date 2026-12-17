@@ -58,7 +58,7 @@ const STRAY_JOINERS =
 /** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */
 const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;
 
-/** Longer text after the last dot is cut like the rest of the name. */
+/** In UTF-16 units. Text after the last dot that is longer, or has a space, is cut like the rest of the name. */
 const MAX_EXTENSION_LENGTH = 16;
 
 /**
