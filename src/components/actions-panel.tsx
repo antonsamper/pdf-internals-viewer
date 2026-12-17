@@ -39,9 +39,10 @@ const summary = ({ actions, notes }: PdfActionReport) => {
     all.reduce((total, action) => {
       return total + action.notes.length;
     }, 0);
+  const actionCount = all.length - destinations;
 
   return [
-    all.length ? plural(all.length - destinations, 'action') : 'No actions found in the sources below',
+    all.length ? actionCount > 0 && plural(actionCount, 'action') : 'No actions found in the sources below',
     destinations && plural(destinations, 'destination'),
     sensitive && `${sensitive} marked for review`,
     noteCount && plural(noteCount, 'parse note'),

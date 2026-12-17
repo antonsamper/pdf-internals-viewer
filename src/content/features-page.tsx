@@ -241,8 +241,8 @@ export const FeaturesPage = function FeaturesPage() {
         </dd>
         <dt>Go-to targets</dt>
         <dd>
-          Go-to actions, and links and bookmarks with a <code>/Dest</code> entry, show the page they lead to, including named destinations,
-          with a link to the page object.
+          Go-to actions, and links and outline items (bookmarks) with a <code>/Dest</code> entry, show the page they lead to, including
+          named destinations, with a link to the page object.
         </dd>
         <dt>Show decoded script</dt>
         <dd>Read a script as text. Nothing is run.</dd>

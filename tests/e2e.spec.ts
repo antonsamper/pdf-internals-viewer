@@ -707,7 +707,7 @@ test('lists document actions without running them, with notes and an empty state
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   const sections = page.getByRole('navigation', { name: 'Document sections' });
 
-  await expect(sections.getByRole('button', { name: /^Actions/ })).toContainText('17');
+  await expect(sections.getByRole('button', { name: /^Actions/ })).toContainText('15');
   await sections.getByRole('button', { name: /^Actions/ }).click();
   const panel = page.getByRole('region', { name: 'PDF actions' });
 

@@ -136,7 +136,7 @@ describe('documentActions', () => {
     expect(missing.notes).toEqual(['99 0 R could not be resolved.']);
     expect(missing.actionId).toBeUndefined();
     expect(report.notes).toEqual(['Page 2 (4 0 obj): annotation 3 30 0 R could not be resolved.']);
-    expect(report.total).toBe(17);
+    expect(report.total).toBe(15);
     expect(flattenActions(report.actions)).toHaveLength(17);
   });
 
@@ -920,7 +920,10 @@ describe('go-to destination pages', () => {
   });
 
   it('resolves an /OpenAction destination array', async () => {
-    const [open] = (await inspect(minimal('/OpenAction [3 0 R /Fit]'))).actions;
+    const report = await inspect(minimal('/OpenAction [3 0 R /Fit]'));
+    const [open] = report.actions;
+
+    expect(report.total).toBe(0);
 
     expect(open.target?.page).toEqual({ id: '3 0', number: 1 });
   });
@@ -1221,7 +1224,8 @@ describe('link and outline /Dest entries', () => {
       ],
     ]);
     expect(report.actions[0].context).toBe('Link annotation on page 1');
-    expect(report.total).toBe(3);
+    // Destinations aren't actions, so the action count leaves them out.
+    expect(report.total).toBe(0);
   });
 
   it('lists an outline item /Dest the same way', async () => {
@@ -1309,7 +1313,17 @@ describe('link and outline /Dest entries', () => {
       ]).bytes as Uint8Array
     );
 
-    expect(report.total).toBe(1);
+    expect(report.actions).toHaveLength(1);
     expect(report.actions[0].target?.page).toEqual({ id: '4 0', number: 2 });
+  });
+
+  it('stops at 5000 destinations without leaving out later actions', async () => {
+    const report = await inspect(minimal('', `/Annots [${destLink('[3 0 R /Fit]').repeat(5001)} ${link('[3 0 R /Fit]', 'GoTo')}]`));
+
+    expect(report.actions).toHaveLength(5001);
+    expect(report.actions.at(-1)).toMatchObject({ entry: '/A', type: 'GoTo' });
+    expect(report.total).toBe(1);
+    expect(report.partial).toBe(true);
+    expect(report.notes).toEqual(['The list stops at 5000 destinations. Later /Dest entries are not listed.']);
   });
 });

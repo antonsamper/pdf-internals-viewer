@@ -226,11 +226,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         </li>
         <li>
           A <code>/GoTo</code> action, or an <code>/OpenAction</code> destination, also shows the page it goes to, such as{' '}
-          <strong>Goes to page 8 (resolved)</strong>. Many links and bookmarks skip the action and hold a <code>/Dest</code> entry instead.
-          Each one gets its own row, labelled <strong>Destination</strong>, with the page it goes to. Many files give the destination a name
-          instead of a page, often an opaque ID, so the name is looked up in <code>/Names /Dests</code> or the catalogue’s{' '}
-          <code>/Dests</code>, matching its bytes exactly. The page number is worked out from the page tree, not stored in the file. Use it
-          to check that a table of contents goes where its labels say. <strong>Inspect page</strong> opens the page object.
+          <strong>Goes to page 8 (resolved)</strong>. Many links and outline items (bookmarks) skip the action and hold a <code>/Dest</code>{' '}
+          entry instead. Each one gets its own row, labelled <strong>Destination</strong>, with the page it goes to. Many files give the
+          destination a name instead of a page, often an opaque ID, so the name is looked up in <code>/Names /Dests</code> or the
+          catalogue’s <code>/Dests</code>, matching its bytes exactly. The page number is worked out from the page tree, not stored in the
+          file. Use it to check that a table of contents goes where its labels say. <strong>Inspect page</strong> opens the page object.
         </li>
         <li>An action that is malformed or points to a missing object stays in the list with a note.</li>
       </ol>
