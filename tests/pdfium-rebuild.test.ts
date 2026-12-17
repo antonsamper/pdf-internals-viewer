@@ -320,6 +320,103 @@ describe('objects PDFium reads after rebuilding the cross-references', () => {
   });
 });
 
+/** A plain catalogue only in the /XRefStm stream, so PDFium rebuilds, and a script action 8 packed in object stream 5. */
+const PACKED_ACTION = {
+  objects: [...OBJECTS, ['packed', 5, [[8, SCRIPT_ACTION]]]],
+  stream: { 1: 'catalogue' },
+  table: { 2: 'pages', 3: 'page', 5: 'packed', 8: 'action' },
+};
+
+describe('PDFium rebuild in encrypted files', () => {
+  it('reads objects from an object stream in an unencrypted file', async () => {
+    const { document } = await inspect(hybridLayoutPdf(PACKED_ACTION).bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['8 0'], reason: 'root' });
+  });
+
+  it("stays quiet when only an encrypted object stream holds a later copy, as PDFium's rebuild can't read it", async () => {
+    const { document } = await inspect(hybridLayoutPdf({ ...PACKED_ACTION, encrypt: true }).bytes);
+
+    expect(document.encrypted).toBe(true);
+    expect(document.locked).toBe(false);
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(rebuildWarnings(document.warnings)).toEqual([]);
+  });
+
+  it("doesn't call the check incomplete for an encrypted object stream the cross-references don't list", async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({ ...PACKED_ACTION, encrypt: true, table: { 2: 'pages', 3: 'page', 8: 'action' } }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(rebuildWarnings(document.warnings)).toEqual([]);
+  });
+
+  it("doesn't call the check incomplete for an older copy of an encrypted object stream", async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({
+        ...PACKED_ACTION,
+        encrypt: true,
+        objects: [...OBJECTS, ['old', 5, [[8, SCRIPT_ACTION]]], ['packed', 5, [[8, SCRIPT_ACTION]]]],
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(rebuildWarnings(document.warnings)).toEqual([]);
+  });
+
+  it('warns that PDFium reads an older plain copy of an object the inspector reads from an encrypted object stream', async () => {
+    const fixture = hybridLayoutPdf({
+      encrypt: true,
+      objects: [
+        ['old', 1, CATALOGUE.replace('/OpenAction 8 0 R', '/OpenAction 9 0 R')],
+        ...OBJECTS.slice(1),
+        ['script', 9, SCRIPT_ACTION],
+        ['packed', 5, [[1, CATALOGUE]]],
+      ],
+      stream: { 1: 'packed.1' },
+      table: { 2: 'pages', 3: 'page', 5: 'packed', 8: 'action', 9: 'script' },
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
+    expect(rebuildWarnings(document.warnings)).toEqual([
+      `Object 1 0: PDFium reads a different object for this number. Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and takes the last copy outside an object stream, at offset ${fixture.offsets.old}. PDFium scans the file before it decrypts it, so it reads no objects from the encrypted object streams. The inspector uses the cross-reference entry, index 0 of object stream 5.`,
+    ]);
+  });
+
+  it('warns that PDFium reads a packed object from the copy of an encrypted object stream it finds', async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({
+        encrypt: true,
+        objects: [...OBJECTS.slice(0, 3), ['packed', 5, [[8, PLAIN_ACTION]]]],
+        stream: { 1: 'catalogue' },
+        table: { 2: 'pages', 3: 'page', 5: 'packed' },
+        update: { objects: [['newer', 5, [[8, SCRIPT_ACTION]]]], stream: { 8: 'packed.8' }, table: {} },
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toEqual({ count: 2, ids: ['5 0', '8 0'], reason: 'root' });
+    expect(rebuildWarnings(document.warnings)[1]).toBe(
+      "Object 8 0: PDFium reads a different object for this number. Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and keeps the entry it read before, index 0 of object stream 5, which now leads to a different copy of that object stream. The inspector uses the cross-reference entry, index 0 of object stream 5."
+    );
+  });
+
+  it("doesn't mention object streams in an encrypted file that has none", async () => {
+    const fixture = hybridLayoutPdf({
+      encrypt: true,
+      objects: [...OBJECTS, ['script', 9, SCRIPT_ACTION], ['later', 1, CATALOGUE.replace('/OpenAction 8 0 R', '/OpenAction 9 0 R')]],
+      stream: { 1: 'catalogue' },
+      table: { 2: 'pages', 3: 'page', 8: 'action', 9: 'script' },
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(rebuildWarnings(document.warnings)).toEqual([
+      `Object 1 0: PDFium reads a different object for this number. Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${fixture.offsets.later}. The inspector uses the cross-reference entry, offset ${fixture.offsets.catalogue}.`,
+    ]);
+  });
+});
+
 describe('PDFium rebuild with incremental updates', () => {
   it("warns when an update leaves the catalogue to the oldest section's /XRefStm, which PDFium skips", async () => {
     const fixture = hybridConflictPdf({ stream: 'plain', table: 'omit', update: { table: 'omit' } });

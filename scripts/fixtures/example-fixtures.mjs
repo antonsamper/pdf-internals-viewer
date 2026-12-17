@@ -1,6 +1,6 @@
 /** Original, deterministic examples. No third-party fonts, images or documents. */
 import { readFileSync } from 'node:fs';
-import { deflateSync } from 'node:zlib';
+import { deflate } from 'pako';
 import { classicPdf } from './pdf-fixtures.mjs';
 export const oversizedImagePdf = () => {
     // Store raw RGB deliberately: 1200 x 1200 x 3 = 4,320,000 bytes.
@@ -132,7 +132,8 @@ const ascii = text => { return Buffer.from(text, 'latin1'); };
 
 const stream = (data, dictionary = '', compress = false) => {
     const raw = typeof data === 'string' ? ascii(data) : data;
-    const bytes = compress ? deflateSync(raw) : raw;
+    // pako, not node:zlib: Node's zlib output varies with its build, and these samples are committed byte for byte.
+    const bytes = compress ? Buffer.from(deflate(raw)) : raw;
 
     return Buffer.concat([ascii(`<< /Length ${bytes.length} ${compress ? '/Filter /FlateDecode ' : ''}${dictionary} >>\nstream\n`), bytes, ascii('\nendstream')]);
 };

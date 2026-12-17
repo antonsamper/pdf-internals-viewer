@@ -718,7 +718,7 @@ test('lists document actions without running them, with notes and an empty state
   await sections.getByRole('button', { name: /^Actions/ }).click();
   const panel = page.getByRole('region', { name: 'PDF actions' });
 
-  await expect(panel.getByRole('status')).toHaveText('15 actions · 7 marked for review · 4 parse notes');
+  await expect(panel.getByRole('status')).toHaveText('15 actions · 2 destinations · 7 marked for review · 4 parse notes');
   await expect(panel.locator('[data-action-type="JavaScript"]')).toHaveCount(4);
   await expect(panel).toContainText('Document-level script (init)');
   await expect(panel.locator('[data-action-type="Launch"]')).toContainText('Opens a file or app');
@@ -729,6 +729,14 @@ test('lists document actions without running them, with notes and an empty state
   await expect(panel.getByRole('listitem').filter({ hasText: 'Outline item (Chapter one)' })).toContainText(
     'Goes to page 1 (resolved) · destination chapter-one'
   );
+  const outlineDestination = panel.locator('[data-action-type="destination"]').filter({ hasText: 'Outline item (Chapter three)' });
+
+  await expect(outlineDestination).toContainText('Destination');
+  await expect(outlineDestination).toContainText('Goes to page 2 (resolved) · destination [ 4 0 R /Fit ]');
+  await expect(outlineDestination.getByRole('button', { name: 'Inspect page 2 (4 0 obj)' })).toBeVisible();
+  await expect(panel.locator('[data-action-type="destination"]').filter({ hasText: 'Link annotation on page 2' })).toContainText(
+    'Goes to page 1 (resolved) · destination chapter-one'
+  );
   await panel.getByRole('button', { exact: true, name: 'Show decoded script' }).first().click();
   await expect(panel.getByLabel('Decoded script from 14 0 obj')).toContainText('app.alert("Sample script text.');
   await expect(panel).toContainText('Decoded stream text from 14 0 obj, read as one character per byte. Not run.');
@@ -736,7 +744,7 @@ test('lists document actions without running them, with notes and an empty state
   await panel.getByRole('button', { exact: true, name: 'Inspect holder 1 0 obj' }).first().click();
   await expect(page.getByRole('heading', { name: /1 0\s+obj/ })).toBeVisible();
   await sections.getByRole('button', { name: /^Actions/ }).click();
-  await panel.getByRole('button', { exact: true, name: 'Inspect page 2 (4 0 obj)' }).click();
+  await panel.getByRole('button', { exact: true, name: 'Inspect page 2 (4 0 obj)' }).first().click();
   await expect(page.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
@@ -3403,6 +3411,19 @@ test('unlocks and previews an AES-256 PDF whose password SASLprep changes', asyn
   await expect(page.getByRole('img', { name: /AES-256-saslprep.pdf, page 1/ })).toBeVisible();
 });
 
+test('unlocks and previews an AES-128 PDF keyed on an accented password in Latin-1', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-latin1.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on the Latin-1 bytes of "café", not the UTF-8 bytes the browser gives the typed text.
+  await password.fill('caf\u00e9');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-128-latin1.pdf, page 1/ })).toBeVisible();
+});
+
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-empty.pdf'));
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
@@ -3612,6 +3633,89 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
     fullPage: true,
     path: screenshotPath('font-download.png'),
   });
+});
+
+test('warns before saving an attachment that can run code', async ({ page }) => {
+  const fixture = embeddedFilesPdf({ name: 'report.exe' });
+  const downloads: string[] = [];
+
+  page.on('download', (download) => {
+    downloads.push(download.suggestedFilename());
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'executable.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const list = page
+    .getByRole('region', { name: 'Visual resource browser' })
+    .getByRole('region', { name: 'Embedded file downloads' })
+    .filter({ hasText: 'report.exe' });
+  const button = list.getByRole('button', { exact: true, name: 'Download attachment' });
+  const warning = list.getByRole('alert');
+
+  await button.click();
+  await expect(warning).toHaveText('report.exe is a .exe file, a type that can run code when opened. Save it only if you trust this PDF.');
+  await expect(list.getByRole('button', { exact: true, name: 'Cancel' })).toBeFocused();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('executable-attachment-warning.png') });
+
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  await button.click();
+  await expect(warning).toHaveCount(1);
+  await button.click();
+  await expect(warning).toHaveCount(0);
+
+  // The second click of a double-click that lands on Save anyway, after the warning scrolled under the pointer, saves nothing.
+  await button.click();
+  const saveAnyway = list.getByRole('button', { exact: true, name: 'Save anyway' });
+  const box = (await saveAnyway.boundingBox())!;
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(warning).toHaveCount(1);
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
+
+  await button.click();
+  await page.keyboard.press('Escape');
+  await expect(warning).toHaveCount(0);
+  expect(downloads).toEqual([]);
+
+  await button.click();
+  const [attachment] = await Promise.all([
+    page.waitForEvent('download'),
+    list.getByRole('button', { exact: true, name: 'Save anyway' }).click(),
+  ]);
+
+  expect(attachment.suggestedFilename()).toBe('report.exe');
+  await expect(warning).toHaveCount(0);
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of (await attachment.createReadStream())!) {
+    chunks.push(Buffer.from(chunk));
+  }
+
+  expect(Buffer.concat(chunks)).toEqual(fixture.attachment);
+
+  const [font] = await Promise.all([
+    page.waitForEvent('download'),
+    page
+      .getByRole('region', { name: 'Visual resource browser' })
+      .getByRole('button', { exact: true, name: 'Download font' })
+      .first()
+      .click(),
+  ]);
+
+  expect(font.suggestedFilename()).toBe('ABCDEF+Example.ttf');
 });
 
 test('marks a cleaned attachment name and shows the stored name', async ({ page }) => {
@@ -3963,6 +4067,58 @@ test('reports an image that cannot be decoded and disables its download', async 
   // The same bytes fail the same way again, so a click could only repeat the error.
   await expect(page.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
   expect(await saves()).toBe(0);
+});
+
+test('keeps Download image enabled after a one-off canvas failure', async ({ page }) => {
+  await page.evaluate(() => {
+    const target = window as typeof window & { failCanvas: boolean };
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+
+    target.failCanvas = true;
+    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, callback, ...rest) {
+      if (target.failCanvas) {
+        callback(null);
+
+        return;
+      }
+
+      toBlob.call(this, callback, ...rest);
+    };
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(imageExportPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'images.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('button', { name: /^Images 1$/ }).click();
+  await expect(resources).toContainText('Preview unavailable: The browser could not encode a PNG.');
+  await expect(resources.locator('[data-image-file-size]')).toContainText('Download size unavailable');
+  await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
+  await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
+  const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
+
+  await expect(alert).toBeVisible();
+  await expect(page.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
+
+  await page.evaluate(() => {
+    (window as typeof window & { failCanvas: boolean }).failCanvas = false;
+  });
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { exact: true, name: 'Download image' }).click(),
+  ]);
+
+  expect(download.suggestedFilename()).toBe('image-6-0.png');
+  await expect(alert).toHaveCount(0);
 });
 
 test('lists and downloads inline attachment file specifications', async ({ page }) => {
