@@ -45,9 +45,7 @@
         "producer": "Unspecified",
         "creator": "Unspecified"
       },
-      "features": [
-        "minimal upstream example"
-      ],
+      "features": ["minimal upstream example"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/examples/learning/helloworld.pdf"
@@ -103,10 +101,7 @@
         "producer": "Unspecified",
         "creator": "Unspecified"
       },
-      "features": [
-        "OpenOffice-named regression fixture",
-        "font resources"
-      ],
+      "features": ["OpenOffice-named regression fixture", "font resources"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/test/pdfs/openoffice.pdf"
@@ -162,12 +157,7 @@
         "producer": "Microsoft\u00ae Word for Microsoft 365",
         "creator": "Microsoft\u00ae Word for Microsoft 365"
       },
-      "features": [
-        "Microsoft Word 365",
-        "tagged",
-        "hybrid xref",
-        "compressed objects"
-      ],
+      "features": ["Microsoft Word 365", "tagged", "hybrid xref", "compressed objects"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/test/pdfs/bug1937438_from_word.pdf"
@@ -223,12 +213,7 @@
         "producer": "iLovePDF",
         "creator": "Unspecified"
       },
-      "features": [
-        "iLovePDF producer",
-        "tagged",
-        "compressed objects",
-        "images"
-      ],
+      "features": ["iLovePDF producer", "tagged", "compressed objects", "images"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/test/pdfs/chrome-text-selection-markedContent.pdf"
@@ -284,12 +269,7 @@
         "producer": "",
         "creator": "Canon"
       },
-      "features": [
-        "Canon scan",
-        "damaged xref",
-        "recovery",
-        "image"
-      ],
+      "features": ["Canon scan", "damaged xref", "recovery", "image"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/test/pdfs/scan-bad.pdf"
@@ -345,9 +325,7 @@
         "producer": "Unspecified",
         "creator": "Unspecified"
       },
-      "features": [
-        "1-bit grayscale images"
-      ],
+      "features": ["1-bit grayscale images"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/test/pdfs/images_1bit_grayscale.pdf"
@@ -403,12 +381,7 @@
         "producer": "pdfeTeX-1.21a",
         "creator": "TeX"
       },
-      "features": [
-        "TeX",
-        "14 pages",
-        "embedded fonts",
-        "images"
-      ],
+      "features": ["TeX", "14 pages", "embedded fonts", "images"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/test/pdfs/tracemonkey.pdf"
@@ -464,10 +437,7 @@
         "producer": "Adobe PDF library 9.90",
         "creator": "Adobe Illustrator CS5.1"
       },
-      "features": [
-        "Adobe Illustrator CS5.1",
-        "CMYK JPEG image"
-      ],
+      "features": ["Adobe Illustrator CS5.1", "CMYK JPEG image"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/mozilla/pdf.js/blob/94a48f3c844d4677b264b6e7c0a1e239c245189f/test/pdfs/cmykjpeg.pdf"
@@ -523,11 +493,7 @@
         "producer": "Mac OS X 10.12.6 Quartz PDFContext",
         "creator": "Unspecified"
       },
-      "features": [
-        "Quartz",
-        "AcroForm",
-        "zero-offset xref entries"
-      ],
+      "features": ["Quartz", "AcroForm", "zero-offset xref entries"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "zero-offset-xref",
       "sourcePage": "https://github.com/Hopding/pdf-lib/blob/93dd36e85aa659a3bca09867d2d8fac172501fbe/assets/pdfs/normal.pdf"
@@ -583,12 +549,7 @@
         "producer": "Adobe Acrobat Pro 10.1.8",
         "creator": "Adobe LiveCycle Designer ES 8.2"
       },
-      "features": [
-        "Adobe Acrobat",
-        "incremental updates",
-        "AcroForm",
-        "document JavaScript present but not executed"
-      ],
+      "features": ["Adobe Acrobat", "incremental updates", "AcroForm", "document JavaScript present but not executed"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/Hopding/pdf-lib/blob/93dd36e85aa659a3bca09867d2d8fac172501fbe/assets/pdfs/with_update_sections.pdf"
@@ -644,12 +605,7 @@
         "producer": "Adobe PDF library 10.01",
         "creator": "Adobe Illustrator CS6 (Windows)"
       },
-      "features": [
-        "Adobe Illustrator CS6",
-        "206 pages",
-        "linearized",
-        "83804 compressed objects"
-      ],
+      "features": ["Adobe Illustrator CS6", "206 pages", "linearized", "83804 compressed objects"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/Hopding/pdf-lib/blob/93dd36e85aa659a3bca09867d2d8fac172501fbe/assets/pdfs/linearized_with_object_streams.pdf"
@@ -705,16 +661,11 @@
         "producer": "null",
         "creator": "Unspecified"
       },
-      "features": [
-        "missing endobj",
-        "unknown provenance"
-      ],
+      "features": ["missing endobj", "unknown provenance"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/Hopding/pdf-lib/blob/93dd36e85aa659a3bca09867d2d8fac172501fbe/assets/pdfs/missing_endobj_keyword.pdf",
-      "expectedUnknownObjectIds": [
-        "10 0"
-      ]
+      "expectedUnknownObjectIds": ["10 0"]
     },
     {
       "id": "pdf-lib-invalid_root_ref",
@@ -766,11 +717,7 @@
         "producer": "Unspecified",
         "creator": "Unspecified"
       },
-      "features": [
-        "invalid root",
-        "bad object offsets",
-        "partial recovery"
-      ],
+      "features": ["invalid root", "bad object offsets", "partial recovery"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "partial-recovery",
       "sourcePage": "https://github.com/Hopding/pdf-lib/blob/93dd36e85aa659a3bca09867d2d8fac172501fbe/assets/pdfs/invalid_root_ref.pdf"
@@ -791,10 +738,7 @@
         "producer": "Unspecified",
         "creator": "Unspecified"
       },
-      "features": [
-        "encrypted",
-        "locked inspection"
-      ],
+      "features": ["encrypted", "locked inspection"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "locked",
       "sourcePage": "https://github.com/Hopding/pdf-lib/blob/93dd36e85aa659a3bca09867d2d8fac172501fbe/assets/pdfs/encrypted_new.pdf"
@@ -850,11 +794,7 @@
         "producer": "pdf-lib (https://github.com/Hopding/pdf-lib)",
         "creator": "pdf-lib (https://github.com/Hopding/pdf-lib)"
       },
-      "features": [
-        "pdf-lib producer",
-        "AcroForm",
-        "compressed objects"
-      ],
+      "features": ["pdf-lib producer", "AcroForm", "compressed objects"],
       "rights": "Remote upstream test asset; original document rights are not inferred from repository license. Downloaded only to ignored local cache, never bundled or redistributed by this project.",
       "expectation": "oracle-match",
       "sourcePage": "https://github.com/Hopding/pdf-lib/blob/93dd36e85aa659a3bca09867d2d8fac172501fbe/assets/pdfs/examples/create_form.pdf"
