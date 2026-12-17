@@ -247,6 +247,9 @@ describe('catalogue choice in a file recovered by scanning', () => {
     const fallback = `The last readable trailer, at offset ${offset}, names 99 0 obj as /Root, which is not in the file.`;
 
     expect(document.catalogId).toBe('4 0');
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      `/Root is 4 0 obj, the object whose number the trailer at offset ${used} names, as the last readable trailer names no usable catalogue.`
+    );
     expect(document.recoveredCatalog).toEqual({
       rejected: { count: 1, kind: 'trailer', offset: expect.any(Number), reason: 'missing', root: '99 0' },
       source: 'trailer',
@@ -486,6 +489,8 @@ describe('trailer rebuilt for a file recovered by scanning', () => {
     const { document } = await open([], false);
 
     expect(document.recoveredCatalog?.source).toBe('pages');
-    expect(note(document)).toBe(`${BUILT} /Root is 2 0 obj, the first page tree found by scanning the file, as the file has no catalogue.`);
+    expect(note(document)).toBe(
+      `${BUILT} /Root is 2 0 obj, the first page tree found by scanning the file, as the scan found no catalogue.`
+    );
   });
 });

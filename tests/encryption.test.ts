@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { recoveredTrailerNote } from '../src/lib/pdf/recovered-catalog';
 
 const fixture = (algorithm: string, password: boolean) => {
   return new Uint8Array(readFileSync(`tests/fixtures/encryption/${algorithm}-${password ? 'password' : 'empty'}.pdf`));
@@ -306,6 +307,9 @@ describe('encrypted files with damaged cross-references', () => {
       ['Encrypt', 'ID'].map((key) => {
         return { key, kind: 'stream', offset: document.recoveredCatalog?.trailer?.offset };
       })
+    );
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      `/Encrypt and /ID come from the cross-reference stream at offset ${document.recoveredCatalog?.trailer?.offset}.`
     );
     expect(document.locked).toBe(false);
     expect(values(document)).toEqual(values(intact));

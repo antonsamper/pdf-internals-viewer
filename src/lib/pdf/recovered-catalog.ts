@@ -74,11 +74,12 @@ const rootSource = (recovered: RecoveredCatalog, id: string) => {
   const checked = recovered.limited
     ? `none of the last ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers, the ones checked,`
     : 'no readable trailer';
+  const passed = recovered.rejected ? ', as the last readable trailer names no usable catalogue' : '';
 
   return {
-    pages: `/Root is ${id} obj, the first page tree found by scanning the file, as the file has no catalogue.`,
+    pages: `/Root is ${id} obj, the first page tree found by scanning the file, as the scan found no catalogue.`,
     scan: `/Root is ${id} obj, the first catalogue found by scanning the file, as ${checked} names a usable one.`,
-    trailer: `/Root is ${id} obj, the object whose number ${recovered.trailer ? trailerName(recovered.trailer) : 'an earlier trailer'} names.`,
+    trailer: `/Root is ${id} obj, the object whose number ${recovered.trailer ? trailerName(recovered.trailer) : 'an earlier trailer'} names${passed}.`,
   }[recovered.source];
 };
 
