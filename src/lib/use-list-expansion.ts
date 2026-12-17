@@ -3,19 +3,21 @@ import { useReducer, useState } from 'react';
 import type { ScrollPosition } from './scroll-restoration';
 
 /**
- * How far the object inspector's long lists are expanded in one visit, so Back restores them with the scroll position.
+ * How far a view's long lists are expanded in one visit, so Back restores them with the scroll position.
  * Mutable visit-local storage, like ScrollPosition.
  */
 export type ListExpansion = {
   /** Shown items of each long array, by object and path: the first `head` and the last `tail`. Paths hold document keys, hence a Map. */
   arrays: Map<string, { head: number; tail: number }>;
+  /** Shown rows of each object's download list, by object id. */
+  downloads: Map<string, number>;
   warnings?: number;
   /** An expanded warning list scrolls on its own, above the tabs. */
   warningsScroll: ScrollPosition;
 };
 
 export const newListExpansion = (): ListExpansion => {
-  return { arrays: new Map(), warningsScroll: {} };
+  return { arrays: new Map(), downloads: new Map(), warningsScroll: {} };
 };
 
 /** The visit's list expansion, or a component-local one when there is no visit, and a way to change it and rerender. */

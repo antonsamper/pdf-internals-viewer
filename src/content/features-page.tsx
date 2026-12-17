@@ -203,7 +203,7 @@ export const FeaturesPage = function FeaturesPage() {
           Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
           base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
           object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when the download
-          list reaches its limit.
+          list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and a Show more button.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>

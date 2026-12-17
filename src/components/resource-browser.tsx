@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
+import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { AttachmentGapNote, AttachmentNote, DownloadLimitText } from '@/components/attachment-gap-note';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
@@ -54,6 +55,7 @@ export const ResourceBrowser = function ResourceBrowser({
   scrollPositionRef,
   limit,
   onLimitChange,
+  listExpansion,
   document,
   objectMap,
   extractStream,
@@ -70,6 +72,8 @@ export const ResourceBrowser = function ResourceBrowser({
   scrollPositionRef: ScrollPosition;
   limit: number;
   onLimitChange: (limit: number) => void;
+  /** How far each resource's download list is expanded in this visit. */
+  listExpansion?: ListExpansion;
   document: PdfDocumentInfo;
   objectMap: Map<string, PdfObjectRecord>;
   extractStream: ExtractStream;
@@ -189,7 +193,13 @@ export const ResourceBrowser = function ResourceBrowser({
               </div>
               <p className="mt-1 text-xs break-words text-muted-foreground">{object.label}</p>
               {downloads.length > 0 && (
-                <EmbeddedDownloads className="mx-0 my-3" object={object} assets={downloads} extractStream={extractStream} />
+                <EmbeddedDownloads
+                  className="mx-0 my-3"
+                  object={object}
+                  assets={downloads}
+                  expansion={listExpansion}
+                  extractStream={extractStream}
+                />
               )}
               {kind === 'Font' ? (
                 <>

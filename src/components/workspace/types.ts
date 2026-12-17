@@ -21,6 +21,7 @@ export const newViewports = () => {
     inspectorLists: newListExpansion(),
     issueLimit: 50,
     resourceLimit: 50,
+    resourceLists: newListExpansion(),
   };
 };
 
