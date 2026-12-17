@@ -181,29 +181,73 @@ function inspectionPredictorRowBytes(length, params) {
   }
   return length - remainder;
 }
+/** The top bit of every sample in a byte, by /BitsPerComponent. */
+const INSPECTION_SAMPLE_TOP_BITS = { 1: 0xff, 2: 0xaa, 4: 0x88 };
+/** Adds two bytes sample by sample, each sum modulo 2^bpc, so no carry crosses into the next sample. */
+function inspectionAddSamples(a, b, top) {
+  return (((a & ~top & 0xff) + (b & ~top & 0xff)) ^ ((a ^ b) & top)) & 0xff;
+}
 /**
- * Decodes TIFF predictor rows of 1, 2 or 4 bits per component sample by sample. The engine adds whole bytes, one byte back,
- * whatever the sample size. Each sample, packed high bits first, has the sample of the same colour component before it in
- * the row added modulo 2^bpc. Rows start on a byte boundary, and the padding bits at the end of a row are kept as they are.
- * A row fits in the decoded data, which Flate keeps to 32 MiB, so bit offsets within it stay small enough for bitwise operators.
+ * Decoded bytes for pixels under 8 bits, by the last pixel's worth of bits of the decoded byte before (zero at the start of a
+ * row) shifted left 8 and ORed with the predicted byte. Built sample by sample, once for each sample and pixel size.
+ */
+const inspectionTiffTables = new Map();
+function inspectionTiffTable(bpc, pixelBits) {
+  const key = bpc + ' ' + pixelBits;
+  let table = inspectionTiffTables.get(key);
+  if (table) return table;
+  table = new Uint8Array(256 << pixelBits);
+  const mask = (1 << bpc) - 1;
+  const sample = (word, bit) => (word >> (16 - bpc - bit)) & mask;
+  for (let index = 0; index < table.length; index++) {
+    let word = index;
+    for (let bit = 8; bit < 16; bit += bpc) {
+      const value = (sample(word, bit) + sample(word, bit - pixelBits)) & mask;
+      const shift = 16 - bpc - bit;
+      word = (word & ~(mask << shift)) | (value << shift);
+    }
+    table[index] = word & 0xff;
+  }
+  inspectionTiffTables.set(key, table);
+  return table;
+}
+/**
+ * Decodes TIFF predictor rows of 1, 2 or 4 bits per component. The engine adds whole bytes, a pixel's worth of bytes back
+ * rounded up to at least one, whatever the sample size. Each sample, packed high bits first, has the sample of the same colour
+ * component one pixel before it in the row added modulo 2^bpc. Rows start on a byte boundary, and the padding bits at the end
+ * of a row are kept as they are.
+ *
+ * The work goes a byte at a time, as the engine's other predictors do: a sample at a time made a 32 MiB stream at 1 bit per
+ * component take about a second. A pixel of 8 bits or more lies wholly before the byte that follows it, so its bits add to
+ * that byte sample by sample. A smaller pixel can depend on samples in its own byte, so a table gives the decoded byte
+ * instead. A row fits in the decoded data, which Flate keeps to 32 MiB, so bit offsets within it stay small enough for
+ * bitwise operators.
  */
 function inspectionDecodeTiffSubByte(data, params) {
   const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
   const colors = inspectionDecodeSetting(params, 'Colors') ?? 1;
   const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
-  const samples = columns * colors;
-  const rowSize = Math.floor((samples * bpc + 7) / 8);
-  const mask = (1 << bpc) - 1;
+  const pixelBits = colors * bpc;
+  const rowBits = columns * pixelBits;
+  const rowSize = Math.floor((rowBits + 7) / 8);
+  const kept = 0xff >> (rowBits - (rowSize - 1) * 8);
+  const top = INSPECTION_SAMPLE_TOP_BITS[bpc];
+  const table = pixelBits < 8 ? inspectionTiffTable(bpc, pixelBits) : undefined;
   const output = new Uint8Array(data);
+  const before = (start, index) => (index < 0 ? 0 : output[start + index]);
   for (let start = 0; start < output.length; start += rowSize) {
-    for (let sample = colors; sample < samples; sample++) {
-      const bit = sample * bpc;
-      const index = start + (bit >> 3);
-      const shift = 8 - bpc - (bit & 7);
-      const before = (sample - colors) * bpc;
-      const previous = (output[start + (before >> 3)] >> (8 - bpc - (before & 7))) & mask;
-      const value = (((output[index] >> shift) & mask) + previous) & mask;
-      output[index] = (output[index] & ~(mask << shift)) | (value << shift);
+    for (let index = 0; index < rowSize; index++) {
+      const predicted = output[start + index];
+      let decoded;
+      if (table) {
+        decoded = table[(index === 0 ? 0 : output[start + index - 1] & ((1 << pixelBits) - 1)) << 8 | predicted];
+      } else {
+        // The 8 decoded bits one pixel back, with zeros before the row.
+        const bit = index * 8 - pixelBits;
+        const word = (before(start, bit >> 3) << 8) | before(start, (bit >> 3) + 1);
+        decoded = inspectionAddSamples(predicted, (word >> (8 - (bit & 7))) & 0xff, top);
+      }
+      output[start + index] = index === rowSize - 1 ? (decoded & ~kept) | (predicted & kept) : decoded;
     }
   }
   return output;
