@@ -259,6 +259,30 @@ describe('encrypted files with damaged cross-references', () => {
     expect(title(document)).toBe('Encrypted fixture title');
   });
 
+  it('takes a key the chosen trailer lacks from the newest trailer that has it', async () => {
+    const bytes = damaged(fixture('AES-128', false), (text) => {
+      return `${text.replace('/Root 1 0 R', '/Root 99 0 R')}trailer\n<< /Size 8 >>\n`;
+    });
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.recoveredCatalog).toMatchObject({ source: 'scan' });
+    expect(document.locked).toBe(false);
+    expect(title(document)).toBe('Encrypted fixture title');
+  });
+
+  it('says why a damaged encrypted file whose catalogue may be in an object stream cannot open', async () => {
+    const bytes = damaged(new Uint8Array(readFileSync('tests/fixtures/encryption/AES-128-compressed.pdf')), (text) => {
+      return text
+        .replaceAll('/Root 1 0 R', '/Root 8 0 R')
+        .replace('/Type /Catalog', '/Type /Catalox')
+        .replace('/Type /Pages', '/Type /Pagesx');
+    });
+
+    await expect(new PdfInspector().open(bytes, 'compressed.pdf', 'secret')).rejects.toThrow(
+      "Could not recover PDF structure: no objects found. The file is encrypted, and its catalogue may be in its object stream, which recovery can't read because it reads object streams before it decrypts the file."
+    );
+  });
+
   it('reads the encryption details from a cross-reference stream and says why objects in an object stream are missing', async () => {
     const bytes = damaged(new Uint8Array(readFileSync('tests/fixtures/encryption/AES-128-compressed.pdf')));
     const locked = await new PdfInspector().open(bytes);
