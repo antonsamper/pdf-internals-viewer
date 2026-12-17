@@ -163,6 +163,25 @@ describe('embedded file extraction', () => {
     expect(downloadFilename(`CON.${'a'.repeat(200)}`, 'fallback.bin')).toBe(`CON_.${'a'.repeat(175)}`);
   });
 
+  it('keeps a short final extension when it cuts a long filename', () => {
+    const emoji = '\u{1f600}';
+
+    expect(downloadFilename(`${'a'.repeat(200)}.pdf`, 'fallback.bin')).toBe(`${'a'.repeat(176)}.pdf`);
+    expect(downloadFilename(`${'a'.repeat(200)}.tar.gz`, 'fallback.bin')).toBe(`${'a'.repeat(177)}.gz`);
+    expect(downloadFilename(`invoice.pdf${'_'.repeat(200)}.exe`, 'fallback.bin')).toBe(`invoice.pdf${'_'.repeat(165)}.exe`);
+    expect(downloadFilename(`${'a'.repeat(200)}.${'b'.repeat(16)}`, 'fallback.bin')).toBe(`${'a'.repeat(163)}.${'b'.repeat(16)}`);
+    expect(downloadFilename(`${'a'.repeat(200)}.${'b'.repeat(17)}`, 'fallback.bin')).toBe('a'.repeat(180));
+    expect(downloadFilename(`${'a'.repeat(200)}.p f`, 'fallback.bin')).toBe('a'.repeat(180));
+    expect(downloadFilename(`${'a'.repeat(175)}${emoji}a.pdf`, 'fallback.bin')).toBe(`${'a'.repeat(175)}.pdf`);
+    expect(downloadFilename(`${'a'.repeat(174)}. a.pdf`, 'fallback.bin')).toBe(`${'a'.repeat(174)}.pdf`);
+    expect(downloadFilename(`${'\u0645'.repeat(175)}\u200c\u0645.pdf`, 'fallback.bin')).toBe(`${'\u0645'.repeat(175)}.pdf`);
+    expect(downloadFilename(`${'a'.repeat(174)}1\ufe0f\u20e3.pdf`, 'fallback.bin')).toBe(`${'a'.repeat(174)}1.pdf`);
+  });
+
+  it('drops a keycap variation selector that the cut separates from its keycap', () => {
+    expect(downloadFilename(`${'a'.repeat(178)}1\ufe0f\u20e3`, 'fallback.bin')).toBe(`${'a'.repeat(178)}1`);
+  });
+
   it('returns stable, visible, trimmed and bounded filenames', () => {
     const alphabet = [
       '.',
@@ -205,7 +224,15 @@ describe('embedded file extraction', () => {
       'CON',
       `NUL.${'.'.repeat(300)}`,
       `${'\u0645'.repeat(179)}\u200c\u0645`,
-      `${'\u0645'.repeat(179)}\u200d\u0645\u200c`
+      `${'\u0645'.repeat(179)}\u200d\u0645\u200c`,
+      `${'a'.repeat(200)}.pdf`,
+      `${'a'.repeat(175)}\u{1f600}a.pdf`,
+      `${'a'.repeat(174)}. a.pdf`,
+      `${'\u0645'.repeat(175)}\u200c\u0645.pdf`,
+      `${'a'.repeat(174)}1\ufe0f\u20e3.pdf`,
+      `${'a'.repeat(178)}1\ufe0f\u20e3`,
+      `${'.'.repeat(200)}a.pdf`,
+      `${' '.repeat(200)}a${' '.repeat(200)}.pdf`
     );
     // A joiner or variation selector may stay only beside characters outside ASCII and the Latin script.
     const unsafe =
