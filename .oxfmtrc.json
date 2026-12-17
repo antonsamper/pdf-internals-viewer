@@ -19,5 +19,12 @@
       "unknown"
     ]
   },
-  "ignorePatterns": ["coverage/", "package-lock.json", ".agents/**"]
+  "ignorePatterns": [
+    "coverage/",
+    "package-lock.json",
+    ".agents/**",
+    "public/licenses/**",
+    ".github/ISSUE_TEMPLATE/**",
+    ".github/pull_request_template.md"
+  ]
 }
