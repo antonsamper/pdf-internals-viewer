@@ -55,8 +55,9 @@ export const FeaturesPage = function FeaturesPage() {
       <dl>
         <dt>Explorer sections</dt>
         <dd>
-          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources and All objects
-          list their objects; select one to open it in the inspector.
+          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources, Issues and
+          Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
+          inspector.
         </dd>
         <dt>Page tree</dt>
         <dd>

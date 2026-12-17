@@ -36,6 +36,8 @@ const SECTIONS = [
   ['actions', Zap, 'Actions'],
 ] as const;
 
+const COUNTED_SECTIONS = new Set<Section>(['pages', 'resources', 'actions']);
+
 const LIST_HEADINGS: Partial<Record<Section, string>> = { pages: 'PAGE CONNECTIONS', resources: 'RESOURCE OBJECTS' };
 
 /** The objects listed under the section buttons: the pages, the resources or every object. */
@@ -59,6 +61,19 @@ const sectionObjects = (
   return section === 'resources' ? resourceObjects : objects;
 };
 
+const sectionTotals = (
+  document: PdfDocumentInfo | null,
+  actionTotal: number | undefined,
+  resourceObjects: PdfObjectRecord[]
+): Partial<Record<Section, number>> => {
+  return {
+    actions: actionTotal,
+    pages: document?.pages.length,
+    // A locked document has no objects to find resources in, so its count isn't known.
+    resources: document && !document.locked ? resourceObjects.length : undefined,
+  };
+};
+
 const IssueCount = ({ issues, severity }: { issues: PdfIssue[]; severity: 'error' | 'warning' | undefined }) => {
   return (
     <SectionCount
@@ -74,20 +89,18 @@ const IssueCount = ({ issues, severity }: { issues: PdfIssue[]; severity: 'error
 };
 
 const SectionButton = ({
-  actionTotal,
   active,
-  document,
   entry: [key, Icon, label],
   issues,
   issueSeverity,
+  total,
   onChoose,
 }: {
-  actionTotal: number | undefined;
   active: boolean;
-  document: PdfDocumentInfo | null;
   entry: (typeof SECTIONS)[number];
   issues: PdfIssue[];
   issueSeverity: 'error' | 'warning' | undefined;
+  total: number | undefined;
   onChoose: (section: Section) => void;
 }) => {
   return (
@@ -105,8 +118,7 @@ const SectionButton = ({
       <Icon size={15} className={cn(key === 'issues' && issueSeverity && ['text-(--issue-ink)', SEVERITY_TONE[issueSeverity]])} />
       <span>{label}</span>
       {key === 'issues' && <IssueCount issues={issues} severity={issueSeverity} />}
-      {key === 'pages' && <SectionCount>{document?.pages.length ?? '—'}</SectionCount>}
-      {key === 'actions' && <SectionCount>{actionTotal ?? '—'}</SectionCount>}
+      {COUNTED_SECTIONS.has(key) && <SectionCount>{total ?? '—'}</SectionCount>}
     </button>
   );
 };
@@ -259,6 +271,7 @@ export const ExplorerPane = ({
   onVisitBookmark: (saved: Selection) => void;
 }) => {
   const listedObjects = sectionObjects(section, document, objectMap, resourceObjects, objects);
+  const totals = sectionTotals(document, actionTotal, resourceObjects);
 
   return (
     <aside className="flex h-full min-h-0 flex-col overflow-y-auto bg-sidebar" aria-label="Structure explorer">
@@ -274,12 +287,11 @@ export const ExplorerPane = ({
           return (
             <SectionButton
               key={entry[0]}
-              actionTotal={actionTotal}
               active={section === entry[0]}
-              document={document}
               entry={entry}
               issues={issues}
               issueSeverity={issueSeverity}
+              total={totals[entry[0]]}
               onChoose={onChooseSection}
             />
           );
