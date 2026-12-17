@@ -5,19 +5,24 @@ import { workerFailure } from './failure';
 import { OPERATION_TIMEOUT_MS } from './limits';
 import { sizeQueue } from './size-queue';
 
-/** One client per document. dispose() cancels parsing by terminating its worker. */
+interface Queued {
+  request: ParserRequest;
+  resolve: (response: ParserResponse) => void;
+  reject: (error: Error) => void;
+}
+
+/**
+ * One client per document. dispose() cancels parsing by terminating its worker.
+ *
+ * The worker handles one message at a time, so requests are posted one at a time and each one's time limit starts when it is
+ * posted. A request waiting behind a slow decode then keeps its full limit instead of timing out before the worker reaches it.
+ */
 export class PdfWorkerClient {
   private worker: Worker;
   private requestId = 0;
   private disposed = false;
-  private pending = new Map<
-    number,
-    {
-      resolve: (response: ParserResponse) => void;
-      reject: (error: Error) => void;
-      timeout: ReturnType<typeof setTimeout>;
-    }
-  >();
+  private queue: Queued[] = [];
+  private active?: Queued & { timeout: ReturnType<typeof setTimeout> };
   private sizes = sizeQueue((id) => {
     return this.readStream(id, 'decoded', 'size');
   });
@@ -30,19 +35,21 @@ export class PdfWorkerClient {
 
     this.worker.addEventListener('message', (event: MessageEvent<ParserResponse>) => {
       const response = event.data;
-      const pending = this.pending.get(response.requestId);
+      const active = this.active;
 
-      if (!pending) {
+      if (active?.request.requestId !== response.requestId) {
         return;
       }
 
-      clearTimeout(pending.timeout);
-      this.pending.delete(response.requestId);
+      clearTimeout(active.timeout);
+      this.active = undefined;
       if (response.type === 'error') {
-        pending.reject(new Error(response.error));
+        active.reject(new Error(response.error));
       } else {
-        pending.resolve(response);
+        active.resolve(response);
       }
+
+      this.postNext();
     });
 
     this.worker.addEventListener('error', (event) => {
@@ -56,15 +63,32 @@ export class PdfWorkerClient {
     }
 
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        return this.dispose(new Error('PDF operation exceeded 15 seconds. Original bytes are still available; try a smaller file.'));
-      }, OPERATION_TIMEOUT_MS);
+      this.queue.push({ reject, request, resolve });
+      this.postNext();
+    });
+  }
+  private postNext() {
+    const next = this.active ? undefined : this.queue.shift();
 
-      this.pending.set(request.requestId, { reject, resolve, timeout });
+    if (!next) {
+      return;
+    }
+
+    const timeout = setTimeout(() => {
+      return this.dispose(new Error('PDF operation exceeded 15 seconds. Original bytes are still available; try a smaller file.'));
+    }, OPERATION_TIMEOUT_MS);
+
+    this.active = { ...next, timeout };
+    try {
       // Dedicated worker postMessage has no targetOrigin parameter.
       // oxlint-disable-next-line unicorn/require-post-message-target-origin
-      this.worker.postMessage(request);
-    });
+      this.worker.postMessage(next.request);
+    } catch (error) {
+      clearTimeout(timeout);
+      this.active = undefined;
+      next.reject(error instanceof Error ? error : new Error(String(error)));
+      this.postNext();
+    }
   }
   async open(bytes: Uint8Array, filename: string, password?: string): Promise<PdfDocumentInfo> {
     const receiver = new DocumentReceiver();
@@ -120,11 +144,14 @@ export class PdfWorkerClient {
 
     this.disposed = true;
     this.worker.terminate();
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timeout);
-      pending.reject(reason);
+    if (this.active) {
+      clearTimeout(this.active.timeout);
+      this.active.reject(reason);
+      this.active = undefined;
     }
 
-    this.pending.clear();
+    for (const queued of this.queue.splice(0)) {
+      queued.reject(reason);
+    }
   }
 }
