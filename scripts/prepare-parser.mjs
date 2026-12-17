@@ -517,11 +517,15 @@ function inspectionRecoverySecurity(parser, xref, keys) {
  */
 function inspectionExtractObjectStreams(parser, xref, entries) {
   const streams = [];
+  const failed = [];
   for (const entry of entries) {
+    const warnings = parser.warnings.length;
     const stream = parser.parseFullObjectAt(entry.offset, entry.objNum, entry.genNum);
+    if (parser.warnings.length > warnings) failed.push(entry);
     if (stream?.getName("Type")?.value === "ObjStm") streams.push({ entry, stream });
   }
   const bytes = parser.data;
+  inspectionCorruptedWarnings(parser, entries, failed);
   inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, inspectionRecoveryCandidateList(bytes));
   const { handler: security, encryptNumber } = (streams.length && inspectionRecoverySecurity(parser, xref, inspectionRecoveryTrailer)) || {};
   const unlocked = security?.isAuthenticated === true;
@@ -691,18 +695,47 @@ function inspectionFileStructure(bytes, ranges, visit) {
   }
   return { trailers, streams };
 }
+/** The object a bounded parser reads at start, after skipping tokens, read leniently. Throws when even that fails. */
+function inspectionLenientParse(bytes, start, end, skip) {
+  const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
+  for (let i = 0; i < skip; i++) reader.nextToken();
+  const parser = new ObjectParser(reader);
+  parser.recoveryMode = true;
+  parser.onWarning = () => {};
+  return parser.parseObject();
+}
 /** The dictionary a bounded parser reads at start, after skipping tokens, read leniently. */
 function inspectionDictAt(bytes, start, end, skip) {
   try {
-    const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
-    for (let i = 0; i < skip; i++) reader.nextToken();
-    const parser = new ObjectParser(reader);
-    parser.recoveryMode = true;
-    parser.onWarning = () => {};
-    const result = parser.parseObject();
+    const result = inspectionLenientParse(bytes, start, end, skip);
     return result?.object instanceof PdfDict ? result.object : null;
   } catch {
     return null;
+  }
+}
+const INSPECTION_CORRUPTED = / appears corrupted or truncated$/;
+/**
+ * Warns about each scanned object that even a lenient parse can't read, in the engine's words. The engine warns only
+ * while it searches for a catalogue, so it misses objects after the first one, and all of them when a trailer gives the
+ * catalogue. Only objects the strict parse rejected (in failed) are checked, each up to the next object the scan found,
+ * so a malformed one can't make every check read to the end of the file.
+ */
+function inspectionCorruptedWarnings(parser, entries, failed) {
+  if (!failed.length) return;
+  const offsets = entries.map((entry) => entry.offset).sort((a, b) => a - b);
+  for (const entry of failed) {
+    let low = 0;
+    let high = offsets.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (offsets[middle] <= entry.offset) low = middle + 1;
+      else high = middle;
+    }
+    try {
+      inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3);
+    } catch {
+      parser.warnings.push("Object " + entry.objNum + " " + entry.genNum + " appears corrupted or truncated");
+    }
   }
 }
 /** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */
@@ -834,7 +867,11 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   }
   const warnings = parser.warnings.length;
   const root = parser.findRoot(entries, compressedEntries);
-  if (parser.warnings.slice(warnings).includes("No Catalog found, using Pages object as root")) inspectionRecovery.source = "pages";
+  // inspectionCorruptedWarnings has already listed every corrupted object.
+  for (const warning of parser.warnings.splice(warnings)) {
+    if (warning === "No Catalog found, using Pages object as root") inspectionRecovery.source = "pages";
+    if (!INSPECTION_CORRUPTED.test(warning)) parser.warnings.push(warning);
+  }
   if (root || !unchecked || !inspectionRecoveryLocked || !inspectionRecoveryUnread) return root;
   inspectionRecovery = { source: "trailer", rejected: null, limited: inspectionRecovery.limited, trailer: { offset: unchecked.candidate.offset, kind: unchecked.candidate.kind } };
   return PdfRef.of(unchecked.root.objectNumber, dicts.generation(unchecked.root.objectNumber) ?? unchecked.root.generation);

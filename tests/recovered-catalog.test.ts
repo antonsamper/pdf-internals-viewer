@@ -329,6 +329,39 @@ describe('catalogue choice in a file recovered by scanning', () => {
     expect(issue?.objectId).toBeUndefined();
   });
 
+  it.each([
+    { case: 'the last trailer', catalogs: true, source: 'trailer', trailers: [{ root: 'scripted' }] },
+    { case: 'an earlier trailer', catalogs: true, source: 'trailer', trailers: [{ root: 'scripted' }, { root: 'missing' }] },
+    { case: 'the scan', catalogs: true, source: 'scan', trailers: [] },
+    { case: 'a page tree', catalogs: false, source: 'pages', trailers: [] },
+  ])('lists each corrupted object once in Issues when the catalogue comes from $case', async ({ catalogs, source, trailers }) => {
+    // Object 13 0 follows every catalogue, as the first item written after the objects.
+    const after = { raw: '13 0 obj\n]\nendobj\n' };
+    const { document } = await inspect(recoveredCatalogPdf({ catalogs, corrupted: true, trailers: [after, ...trailers] }).bytes);
+    const corrupted = documentIssues(document).filter((issue) => {
+      return issue.evidence.endsWith('appears corrupted or truncated');
+    });
+
+    expect(document.recoveredCatalog?.source).toBe(source);
+    expect(
+      corrupted.map((issue) => {
+        return issue.evidence;
+      })
+    ).toEqual(['Object 12 0 appears corrupted or truncated', 'Object 13 0 appears corrupted or truncated']);
+  });
+
+  it('does not report a readable object as corrupted when another scanned object starts inside it', async () => {
+    const { document } = await inspect(
+      recoveredCatalogPdf({ trailers: [{ raw: '14 0 obj\n<< /Note (x 15 0 obj y) >>\nendobj\n' }, { root: 'scripted' }] }).bytes
+    );
+
+    expect(
+      document.warnings.filter((warning) => {
+        return warning.endsWith('appears corrupted or truncated');
+      })
+    ).toEqual([]);
+  });
+
   it('does not carry the recovery over to the next document', async () => {
     const inspector = new PdfInspector();
 
