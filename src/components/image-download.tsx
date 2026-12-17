@@ -146,7 +146,7 @@ export const ImageDownload = ({
           saveFile(file.blob, file.filename);
 
           setState((current) => {
-            return { ...current, size: file.blob.size };
+            return { ...current, exportError: undefined, retryable: undefined, size: file.blob.size };
           });
         }
       });
