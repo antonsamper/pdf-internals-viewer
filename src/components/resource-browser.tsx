@@ -98,7 +98,7 @@ export const ResourceBrowser = function ResourceBrowser({
       (category === 'All' || kind === category) &&
       `${object.id} ${object.label} ${detail(object, 'BaseFont')} ${kind} ${downloads
         .map((asset) => {
-          return asset.filename;
+          return `${asset.filename} ${asset.storedName ?? ''}`;
         })
         .join(' ')}`
         .toLowerCase()
