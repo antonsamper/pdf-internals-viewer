@@ -9,7 +9,8 @@ const walk = async function walk(directory) {
         const local = relative(dist, path).split('\\').join('/');
 
         assert.ok(!info.isSymbolicLink(), `Upload contains a symlink: ${local}`);
-        assert.ok(!name.startsWith('.'), `Upload contains a hidden file: ${local}`);
+        // RFC 8615 puts site metadata such as security.txt under /.well-known/.
+        assert.ok(!name.startsWith('.') || (local === '.well-known' && info.isDirectory()), `Upload contains a hidden file: ${local}`);
         assert.ok(!['node_modules', 'functions', '_worker.js', '_worker.js.map'].includes(name), `Unexpected private/server-side upload: ${local}`);
         if (info.isDirectory()) {
             await walk(path);
@@ -34,6 +35,7 @@ await assert.rejects(lstat('functions'), { code: 'ENOENT' }, 'A root functions/ 
 await readFile(join(dist, 'index.html'));
 await readFile(join(dist, 'about.html')); // Public About route must work without an SPA fallback.
 await readFile(join(dist, '404.html')); // Prevent Pages from silently using an SPA fallback.
+await readFile(join(dist, '.well-known', 'security.txt'));
 let count = 0;
 
 await walk(dist);

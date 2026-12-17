@@ -2720,14 +2720,23 @@ const collectPolicyViolations = async (page: Page) => {
   return violations;
 };
 
-test('sends the content security policy and framing headers on pages and assets', async ({ page }) => {
+test('sends the security and permissions policy headers on pages, assets and security.txt', async ({ page }) => {
   test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
   // Workers take their policy from their own script's response, so hashed assets need it too.
   const home = await (await page.request.get('/')).text();
   const asset = home.match(/\/assets\/[\w-]+\.js/)?.[0];
 
   expect(asset).toBeDefined();
-  for (const path of ['/', '/about', '/examples/large-pdf', '/missing-page', '/theme.js', '/samples/minimal.pdf', asset!]) {
+  for (const path of [
+    '/',
+    '/about',
+    '/examples/large-pdf',
+    '/missing-page',
+    '/theme.js',
+    '/samples/minimal.pdf',
+    '/.well-known/security.txt',
+    asset!,
+  ]) {
     const response = await page.request.get(path);
     const headers = response.headers();
 
@@ -2738,7 +2747,48 @@ test('sends the content security policy and framing headers on pages and assets'
     );
     expect(headers['cross-origin-opener-policy'], path).toBe('same-origin');
     expect(headers['x-frame-options'], path).toBe('DENY');
+    expect(headers['strict-transport-security'], path).toBe('max-age=31536000; includeSubDomains');
+    expect(headers['permissions-policy'], path).toBe(
+      'accelerometer=(), autoplay=(), bluetooth=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), ' +
+        'geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), ' +
+        'picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=(), ' +
+        'clipboard-read=(), clipboard-write=(self)'
+    );
   }
+});
+
+test('serves security.txt as plain text with a contact and a future expiry', async ({ page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime serves public/ as deployed');
+  const response = await page.request.get('/.well-known/security.txt');
+  const body = await response.text();
+  const expires = body.match(/^Expires: (.+)$/m)?.[1];
+
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/^text\/plain/);
+  expect(body).toMatch(/^Contact: https:\/\/github\.com\/antonsamper\/pdf-internals-viewer\/security\/advisories\/new$/m);
+  expect(body).not.toContain('@');
+  expect(expires).toBeDefined();
+  // Fails a month early so the renewal lands before readers see an expired file.
+  expect(Date.parse(expires!), 'Renew Expires in public/.well-known/security.txt').toBeGreaterThan(Date.now() + 30 * 24 * 60 * 60 * 1000);
+});
+
+test('copies hex bytes under the permissions policy', async ({ browserName, context, page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
+
+  // Only Chromium enforces clipboard-write from Permissions-Policy, and only it lets Playwright grant clipboard access.
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-write']);
+  }
+
+  await openMinimal(page);
+  await selectSearchScope(page, 'hex');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('25 50 44 46');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await page.getByRole('region', { exact: true, name: 'Search results' }).getByRole('button', { name: /0x0/ }).click();
+  await expect(page.locator('[data-hex-status]')).toContainText('4 bytes selected');
+  await page.getByRole('button', { exact: true, name: 'Copy selected bytes as hexadecimal' }).click();
+  await expect(page.locator('[data-hex-status]')).toContainText('Copied 4 bytes as hexadecimal.');
+  await expect(page.getByText('Clipboard unavailable')).toHaveCount(0);
 });
 
 test('walks every public page and opens every sample without a policy violation', async ({ page }) => {
