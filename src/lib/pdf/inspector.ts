@@ -116,16 +116,18 @@ const findStartXref = (bytes: Uint8Array) => {
   }
 };
 
-const xrefFormat = (bytes: Uint8Array, startXref: number | undefined, trailer: PdfDict): PdfDocumentInfo['xrefFormat'] => {
-  if (startXref === undefined) {
-    return 'unknown';
+const xrefFormat = (parsed: ParsedDocument): PdfDocumentInfo['xrefFormat'] => {
+  // A recovered file's trailer and object index come from a scan, so whatever startxref points at was not what the parser read.
+  if (parsed.recoveredViaBruteForce) {
+    return 'rebuilt';
   }
 
-  if (byteText(bytes.subarray(startXref, startXref + 4)) !== 'xref') {
+  // Without recovery, the trailer is the section the parser read at startxref: a cross-reference stream or an xref table.
+  if (isStream(parsed.trailer)) {
     return 'stream';
   }
 
-  return trailer.has('XRefStm') ? 'hybrid' : 'table';
+  return parsed.trailer.has('XRefStm') ? 'hybrid' : 'table';
 };
 
 const encryptionError = (parsed: ParsedDocument, locked: boolean) => {
@@ -375,7 +377,7 @@ export class PdfInspector {
       startXref,
       warnings,
       xrefConflicts: conflicts.summary,
-      xrefFormat: xrefFormat(bytes, startXref, parsed.trailer),
+      xrefFormat: xrefFormat(parsed),
     });
   }
   readStream(objectId: string, mode: StreamMode, purpose: StreamPurpose = 'preview'): StreamResult {
