@@ -267,7 +267,8 @@ const binaryStream = (bytes, dict) => {
 };
 
 /** Synthetic binary payloads: extraction tests do not install or render this font. */
-export const embeddedFilesPdf = () => {
+/** `name` is the attachment's stored /UF name, written as a literal string without escapes. */
+export const embeddedFilesPdf = ({ name = 'report.txt' } = {}) => {
     const attachment = Buffer.from(Array.from({ length: 300000 }, (_, i) => { return i % 256; }));
     const font = Buffer.from([0, 1, 0, 0, 255, 128, 0, 17]);
 
@@ -277,7 +278,7 @@ export const embeddedFilesPdf = () => {
             [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
             [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 8 0 R >> >> >>'],
             [5, '<< /Names [(report.txt) 6 0 R] >>'],
-            [6, '<< /Type /Filespec /F (fallback.txt) /UF (report.txt) /EF << /F 7 0 R /UF 7 0 R >> >>'],
+            [6, `<< /Type /Filespec /F (fallback.txt) /UF (${name}) /EF << /F 7 0 R /UF 7 0 R >> >>`],
             [7, binaryStream(attachment, '/Type /EmbeddedFile')],
             [8, '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Example /Encoding /Identity-H /DescendantFonts [9 0 R] >>'],
             [9, '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Example /FontDescriptor 10 0 R >>'],

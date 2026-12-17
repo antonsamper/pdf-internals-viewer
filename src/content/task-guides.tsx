@@ -28,6 +28,12 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         <code>/UF</code> or <code>/F</code> entry.
       </p>
       <p>
+        When cleaning changed the name, the row says <strong>Name cleaned for saving</strong> and shows the stored name, decoded, below the
+        cleaned one. Hidden characters and any whitespace other than a space appear as code points such as <code>⟨U+202E⟩</code>, runs of
+        spaces are kept, and a name longer than 300 characters is cut short. Stored names for one stream that clean to the same name share a
+        row, which shows the first stored name found.
+      </p>
+      <p>
         Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
         includes file specifications in the name tree, annotations, <code>/AF</code> arrays and actions, and streams marked{' '}
         <code>/Type /EmbeddedFile</code> that no file specification names. The size shown is the complete decoded file size where available.

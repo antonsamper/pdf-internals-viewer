@@ -105,6 +105,45 @@ export const downloadFilename = (value: string, fallback: string): string => {
   return cutFilename(clean, MAX_FILENAME_LENGTH) || fallback;
 };
 
+/** In code points. A longer stored name is shown cut short. */
+export const MAX_STORED_NAME_LENGTH = 300;
+
+/**
+ * Characters a stored name can't show as they are: everything `UNSAFE_FILENAME_CHARS` and the two patterns after it can replace, apart from the
+ * Windows-rejected characters, which are visible, and every whitespace character but the space. A no-break or ideographic space would
+ * otherwise look like the space the cleaned name has.
+ */
+const HIDDEN_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}\u2800]|(?! )\s/u;
+
+/**
+ * A stored filename made safe to read beside its cleaned copy: hidden characters become code points such as ⟨U+202E⟩, so the stored name
+ * can't look like the cleaned one, and a long name is cut short. Runs of spaces stay, so show the result with whitespace preserved.
+ */
+export const visibleStoredName = (value: string): string => {
+  const chars = Array.from(value);
+  const shown = chars.slice(0, MAX_STORED_NAME_LENGTH).map((char) => {
+    return HIDDEN_NAME_CHARS.test(char) ? `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩` : char;
+  });
+
+  return `${shown.join('')}${chars.length > MAX_STORED_NAME_LENGTH ? '…' : ''}`;
+};
+
+/** One code point more than the row shows, so the row can still tell that the name was cut. Each row carries it through the worker transfer. */
+const storedNameCopy = (value: string) => {
+  let result = '';
+  let count = 0;
+
+  for (const char of value) {
+    if (count++ > MAX_STORED_NAME_LENGTH) {
+      break;
+    }
+
+    result += char;
+  }
+
+  return result;
+};
+
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
 export const attachmentScan = (objects: Map<string, PdfObjectRecord>): AttachmentScan => {
   const index = new Map<string, EmbeddedDownload[]>();
@@ -207,12 +246,16 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
       return;
     }
 
-    const filename = text(property(value, 'UF')) || text(property(value, 'F'));
+    const stored = text(property(value, 'UF')) || text(property(value, 'F'));
 
     for (const stream of embeddedStreams(ef)) {
+      const filename = downloadFilename(stored ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`);
+
       addAsset(ownerId, {
-        filename: downloadFilename(filename ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`),
+        filename,
         kind: 'attachment',
+        // A missing or empty name gets a generated one, which has no stored name to show.
+        ...(stored && stored !== filename ? { storedName: storedNameCopy(stored) } : {}),
         streamId: stream.id,
         subset: false,
       });
@@ -397,6 +440,12 @@ const fontExtension = (key: string, subtype: string | undefined) => {
 export interface EmbeddedDownload {
   streamId: string;
   filename: string;
+  /**
+   * The attachment's `/UF` or `/F` name when `filename` is a cleaned copy that differs from it, cut to one code point past
+   * `MAX_STORED_NAME_LENGTH`. Show it through `visibleStoredName`. Rows are keyed by `filename`, so two stored names that clean to the same
+   * name share the first one's row.
+   */
+  storedName?: string;
   kind: 'attachment' | 'font';
   subset: boolean;
 }

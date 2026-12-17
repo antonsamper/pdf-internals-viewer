@@ -210,7 +210,10 @@ export const FeaturesPage = function FeaturesPage() {
         <dt>Download image</dt>
         <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
         <dt>Download attachment</dt>
-        <dd>Save the decoded contents of an embedded file.</dd>
+        <dd>
+          Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so
+          and shows the stored name.
+        </dd>
       </dl>
       <p>
         See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}

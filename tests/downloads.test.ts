@@ -6,7 +6,7 @@ import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 import { attachmentScanPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error shared JavaScript fixture generator
 import { embeddedFilesPdf, classicPdf, oversizedDecodedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
-import { attachmentScan, downloadFilename, embeddedDownloads } from '../src/lib/pdf/downloads';
+import { attachmentScan, downloadFilename, embeddedDownloads, MAX_STORED_NAME_LENGTH, visibleStoredName } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { MAX_DOWNLOAD_ENTRIES } from '../src/lib/pdf/limits';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
@@ -514,6 +514,16 @@ const sharedStream = (count: number) => {
   return objects;
 };
 
+/** The rows of one file specification, at 10 0, that names stream 2 0 under `filename`. */
+const scanned = (filename: string) => {
+  const objects = new Map([
+    ['2 0', record('2 0', [], true)],
+    ['10 0', fileSpecification('10 0', filename)],
+  ]);
+
+  return attachmentScan(objects).downloads.get('10 0');
+};
+
 const rowCount = (downloads: Map<string, unknown[]>) => {
   let rows = 0;
 
@@ -523,6 +533,60 @@ const rowCount = (downloads: Map<string, unknown[]>) => {
 
   return rows;
 };
+
+describe('stored attachment names', () => {
+  it('keeps the stored name of an attachment whose download name was cleaned', () => {
+    expect(scanned('CON.txt')).toEqual([
+      { filename: 'CON_.txt', kind: 'attachment', storedName: 'CON.txt', streamId: '2 0', subset: false },
+    ]);
+    expect(scanned('report   final.txt')?.[0].storedName).toBe('report   final.txt');
+    expect(scanned('../docs/report.txt')?.[0]).toMatchObject({ filename: 'report.txt', storedName: '../docs/report.txt' });
+  });
+
+  it('leaves the stored name out when cleaning changed nothing or there was no name', () => {
+    expect(scanned('report.txt')?.[0]).not.toHaveProperty('storedName');
+    expect(scanned('')?.[0]).toEqual({ filename: 'attachment-2-0.bin', kind: 'attachment', streamId: '2 0', subset: false });
+  });
+
+  it('keeps one code point past the shown length of a long stored name', () => {
+    const storedName = scanned(`${'\u{1f600}'.repeat(MAX_STORED_NAME_LENGTH + 50)}.txt`)?.[0].storedName;
+
+    expect(Array.from(storedName ?? '')).toHaveLength(MAX_STORED_NAME_LENGTH + 1);
+    expect(visibleStoredName(storedName ?? '')).toBe(`${'\u{1f600}'.repeat(MAX_STORED_NAME_LENGTH)}…`);
+  });
+
+  it('shows a stored name so it never looks like its cleaned copy', () => {
+    const hidden = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}\u2800]|(?! )\s/u;
+    const names = [
+      'CON.txt',
+      'report\u202etxt.exe',
+      'in\u200bvoice.pdf',
+      'invoice\u00a0.pdf',
+      'invoice\u3000\u2007.pdf',
+      'invoice\t.pdf',
+      'invoice\u3164.pdf',
+      'invoice\u2800.pdf',
+      'in\ufe0fvoice.pdf',
+      'in\u200dvoice.pdf',
+      'invoice\ud800.pdf',
+      'invoice\u{e0080}.pdf',
+      'invoice.pdf   .exe',
+      ' invoice.pdf.',
+    ];
+
+    for (const name of names) {
+      const shown = visibleStoredName(name);
+
+      expect(downloadFilename(name, 'fallback.bin')).not.toBe(name);
+      expect(shown).not.toBe(downloadFilename(name, 'fallback.bin'));
+      expect(shown).not.toMatch(hidden);
+    }
+
+    expect(visibleStoredName('report\u202etxt.exe')).toBe('report⟨U+202E⟩txt.exe');
+    expect(visibleStoredName('invoice\u{e0080}.pdf')).toBe('invoice⟨U+E0080⟩.pdf');
+    expect(visibleStoredName('invoice.pdf   .exe')).toBe('invoice.pdf   .exe');
+  });
+});
 
 describe('download index limits', () => {
   it('lists one stream under 25,000 filenames in linear time', () => {
