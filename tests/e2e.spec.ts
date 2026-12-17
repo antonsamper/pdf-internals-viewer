@@ -3479,7 +3479,9 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
 });
 
 test('warns before saving an attachment that can run code', async ({ page }) => {
-  const fixture = embeddedFilesPdf({ name: 'setup.exe' });
+  const fixture = embeddedFilesPdf();
+  // A name of the same length keeps the cross-reference offsets right.
+  const bytes = Buffer.from(Buffer.from(fixture.bytes).toString('latin1').replace('/UF (report.txt)', '/UF (report.exe)'), 'latin1');
   const downloads: string[] = [];
 
   page.on('download', (download) => {
@@ -3487,7 +3489,7 @@ test('warns before saving an attachment that can run code', async ({ page }) => 
   });
 
   await page.getByLabel('Open local PDF').setInputFiles({
-    buffer: Buffer.from(fixture.bytes),
+    buffer: bytes,
     mimeType: 'application/pdf',
     name: 'executable.pdf',
   });
@@ -3496,12 +3498,12 @@ test('warns before saving an attachment that can run code', async ({ page }) => 
   const list = page
     .getByRole('region', { name: 'Visual resource browser' })
     .getByRole('region', { name: 'Embedded file downloads' })
-    .filter({ hasText: 'setup.exe' });
+    .filter({ hasText: 'report.exe' });
   const button = list.getByRole('button', { exact: true, name: 'Download attachment' });
   const warning = list.getByRole('alert');
 
   await button.click();
-  await expect(warning).toHaveText('setup.exe is a .exe file, a type that can run code when opened. Save it only if you trust this PDF.');
+  await expect(warning).toHaveText('report.exe is a .exe file, a type that can run code when opened. Save it only if you trust this PDF.');
   await expect(list.getByRole('button', { exact: true, name: 'Cancel' })).toBeFocused();
   await page.screenshot({ animations: 'disabled', path: screenshotPath('executable-attachment-warning.png') });
 
@@ -3524,7 +3526,7 @@ test('warns before saving an attachment that can run code', async ({ page }) => 
     list.getByRole('button', { exact: true, name: 'Save anyway' }).click(),
   ]);
 
-  expect(attachment.suggestedFilename()).toBe('setup.exe');
+  expect(attachment.suggestedFilename()).toBe('report.exe');
   await expect(warning).toHaveCount(0);
   const chunks: Buffer[] = [];
 

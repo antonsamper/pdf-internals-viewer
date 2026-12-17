@@ -210,7 +210,10 @@ export const FeaturesPage = function FeaturesPage() {
         <dt>Download image</dt>
         <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
         <dt>Download attachment</dt>
-        <dd>Save the decoded contents of an embedded file.</dd>
+        <dd>
+          Save the decoded contents of an embedded file. A file that can run code when opened, such as an <code>.exe</code> or{' '}
+          <code>.html</code> file, shows a warning first, and Save anyway saves it unchanged.
+        </dd>
       </dl>
       <p>
         See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}
