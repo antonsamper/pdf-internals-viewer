@@ -87,6 +87,16 @@ describe('inspection failure hints', () => {
     expect(inspectionFailure('Password required').suggestion).toContain('This encryption could not be processed');
   });
 
+  it('says a damaged encrypted file failed because its object streams were still encrypted', () => {
+    const result = inspectionFailure(
+      "Could not recover PDF structure: no objects found. The file is encrypted, and its catalogue may be in its object stream, which recovery can't read because it reads object streams before it decrypts the file."
+    );
+
+    expect(result.title).toBe('Damaged encrypted file could not be read');
+    expect(result.explanation).toContain('The file is encrypted');
+    expect(result.explanation).not.toContain('could not determine whether it is encrypted');
+  });
+
   it('preserves uncertainty for unknown, malformed, or dismissed errors', () => {
     for (const message of [undefined, 'Could not recover PDF structure: no objects found', 'Unexpected parser response.']) {
       const result = inspectionFailure(message);

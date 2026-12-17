@@ -19,6 +19,14 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         </li>
       </ol>
       <p>
+        The name shown and saved is a cleaned copy of the stored one, so it can't hide its real file type. Folders are dropped. Control,
+        invisible and text-direction characters, and the characters Windows rejects (<code>{'<>:"|?*'}</code>), become <code>_</code>. Emoji
+        and scripts such as Persian keep a single joiner or variation selector where they need one. Any whitespace becomes an ordinary
+        space, runs of it become one, and dots and spaces at either end are removed. Reserved Windows names such as <code>CON</code> get a{' '}
+        <code>_</code>. Long names are cut to 180 UTF-16 code units, so a name with emoji keeps fewer characters. The stored name is in the
+        file specification’s <code>/UF</code> or <code>/F</code> entry.
+      </p>
+      <p>
         Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
         includes file specifications in the name tree, annotations, <code>/AF</code> arrays and actions, and streams marked{' '}
         <code>/Type /EmbeddedFile</code> that no file specification names. The size shown is the complete decoded file size where available.
