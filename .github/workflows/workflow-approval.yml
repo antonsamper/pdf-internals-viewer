@@ -1,0 +1,83 @@
+name: Workflow approval
+
+# A pull request runs the workflows from its own branch, so it could change the
+# checks that gate it. pull_request_target runs main's copy of this file
+# instead. The job reads the pull request through the API and never checks out
+# or runs its code. A review re-runs the job, so an approval turns the check
+# green. See docs/BROWSERS.md for what this does and doesn't protect against.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: workflow-approval-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  approval:
+    # The required status check for main. It must report on every pull
+    # request, so the job always runs and decides inside the step.
+    name: Workflow change approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check changed files, author and approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MAINTAINER: antonsamper
+        run: |
+          set -euo pipefail
+
+          # The review event's payload has no changed_files, so read the pull
+          # request itself. A newer head means a newer run decides.
+          pr=$(gh api "repos/$REPO/pulls/$PR")
+          if [ "$(jq -r '.head.sha' <<< "$pr")" != "$HEAD_SHA" ]; then
+            echo "::error::The pull request moved past $HEAD_SHA. The run for its latest commit decides."
+            exit 1
+          fi
+
+          # A rename counts under both names: moving a workflow out of
+          # .github/workflows/ removes it. If the listing is short (the API
+          # stops at 3,000 files), treat the pull request as touching them.
+          files=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/files?per_page=100" | jq 'add // []')
+          expected=$(jq '.changed_files' <<< "$pr")
+          listed=$(jq 'length' <<< "$files")
+          touched=$(jq -r '.[] | .filename, (.previous_filename // empty)
+            | select(test("^\\.github/workflows/|^(\\.github/|docs/)?CODEOWNERS$"))' <<< "$files")
+          if [ "$listed" = "$expected" ] && [ -z "$touched" ]; then
+            echo "No changes to .github/workflows/ or CODEOWNERS."
+            exit 0
+          fi
+          if [ "$listed" != "$expected" ]; then
+            echo "Listed $listed of $expected changed files, so treating the pull request as changing workflows."
+          else
+            printf 'Changes protected files:\n%s\n' "$touched"
+          fi
+
+          if [ "$AUTHOR" = "$MAINTAINER" ]; then
+            echo "Opened by $MAINTAINER."
+            exit 0
+          fi
+
+          # The maintainer's latest approval or change request decides, and an
+          # approval counts only for the commit it was given on.
+          review=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews?per_page=100" \
+            | jq -r --arg m "$MAINTAINER" 'add // []
+              | map(select(.user.login == $m and (.state == "APPROVED" or .state == "CHANGES_REQUESTED")))
+              | last // empty | "\(.state) \(.commit_id)"')
+          if [ "$review" = "APPROVED $HEAD_SHA" ]; then
+            echo "$MAINTAINER approved $HEAD_SHA."
+            exit 0
+          fi
+          echo "::error::This pull request changes .github/workflows/ or CODEOWNERS, so it needs $MAINTAINER's approval of its latest commit, $HEAD_SHA."
+          exit 1
