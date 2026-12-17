@@ -5,7 +5,7 @@ import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog
 import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
-import { AttachmentGapNote, AttachmentNote } from '@/components/attachment-gap-note';
+import { AttachmentGapNote, AttachmentNote, DownloadLimitText } from '@/components/attachment-gap-note';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
 import { ReferenceButton } from '@/components/inspector/reference-button';
@@ -20,18 +20,28 @@ const detail = function detail(object: PdfObjectRecord, key: string) {
   return value?.text ?? 'Not specified';
 };
 
-/** Notes on what the attachment list may leave out. The gap note also shows under All, where an empty Attachments count is visible. */
+/**
+ * Notes on what the attachment and font lists may leave out. The gap note also shows under All, where an empty Attachments count is
+ * visible, and the limit note under Fonts, as the download limit cuts font files too.
+ */
 const AttachmentNotes = ({
   category,
   gaps,
+  truncated,
   onNavigate,
 }: {
   category: ResourceCategory;
   gaps: string[];
+  truncated: boolean;
   onNavigate: (id: string) => void;
 }) => {
   return (
     <>
+      {truncated && (category === 'All' || category === 'Attachment' || category === 'Font') && (
+        <AttachmentNote role="note">
+          <DownloadLimitText />
+        </AttachmentNote>
+      )}
       {(category === 'All' || category === 'Attachment') && gaps.length > 0 && <AttachmentGapNote gaps={gaps} onNavigate={onNavigate} />}
       {category === 'Attachment' && (
         <AttachmentNote>Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.</AttachmentNote>
@@ -50,6 +60,7 @@ export const ResourceBrowser = function ResourceBrowser({
   extractImage,
   resources,
   attachmentGaps,
+  downloadsTruncated,
   category,
   onCategoryChange,
   filter,
@@ -66,6 +77,7 @@ export const ResourceBrowser = function ResourceBrowser({
   resources: ResourceEntry[];
   /** Objects where attachments may be missing. See `AttachmentScan`. */
   attachmentGaps: string[];
+  downloadsTruncated: boolean;
   category: ResourceCategory;
   onCategoryChange: (category: ResourceCategory) => void;
   filter: string;
@@ -158,7 +170,7 @@ export const ResourceBrowser = function ResourceBrowser({
           ? ' · Some page-resource links may be missing: an inspection limit was reached or references were unavailable.'
           : ''}
       </p>
-      <AttachmentNotes category={category} gaps={attachmentGaps} onNavigate={onNavigate} />
+      <AttachmentNotes category={category} gaps={attachmentGaps} truncated={downloadsTruncated} onNavigate={onNavigate} />
       <div className="divide-y">
         {matching.slice(0, limit).map(({ object, kind, downloads }) => {
           const pages = access.pages.get(object.id) ?? [];

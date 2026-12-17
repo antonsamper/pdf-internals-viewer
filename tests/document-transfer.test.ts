@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 
-import type { PdfDocumentInfo } from '../src/lib/pdf/types';
+import type { PdfDocumentInfo, PdfValue } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
 import { actionsPdf, attachmentScanPdf } from '../scripts/fixtures/action-fixtures.mjs';
@@ -10,6 +10,7 @@ import { documentActions } from '../src/lib/pdf/document-actions';
 import { DocumentReceiver, DocumentTransfer, TRANSFER_BATCH_CHARACTERS } from '../src/lib/pdf/document-transfer';
 import { attachmentScan, embeddedDownloads } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { MAX_DOWNLOAD_ENTRIES } from '../src/lib/pdf/limits';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
 
 const transferred = (document: PdfDocumentInfo) => {
@@ -43,6 +44,7 @@ it.each([embeddedFilesPdf, compressedPdf, actionsPdf])(
 
     expect(indexes?.downloads).toEqual([...embeddedDownloads(objects)]);
     expect(indexes?.attachmentGaps).toEqual([]);
+    expect(indexes?.downloadsTruncated).toBe(false);
     expect(indexes?.resources).toEqual(
       resourceCatalog(objects).map(({ object, ...entry }) => {
         return {
@@ -65,6 +67,32 @@ it('sends the objects where attachments may be missing', async () => {
 
   expect(transferred(document).indexes?.attachmentGaps).toEqual(['1 0']);
   expect(attachmentScan(objects).gaps).toEqual(['1 0']);
+});
+
+it('sends whether the download list was cut', async () => {
+  const document = await new PdfInspector().open(attachmentScanPdf('named').bytes);
+  const holder = document.objects.find((object) => {
+    return object.id === '6 0';
+  })!;
+  // Objects that each name the fixture's stream 10 0 under another filename. Each adds two rows: under itself and under the stream.
+  const copies = Array.from({ length: MAX_DOWNLOAD_ENTRIES / 2 }, (_, index) => {
+    const filename = `copy-${index}.txt`;
+    const value: PdfValue = {
+      entries: [
+        { key: 'F', value: { text: `(${filename})`, type: 'string', value: filename } },
+        {
+          key: 'EF',
+          value: { entries: [{ key: 'F', value: { ref: '10 0', text: '10 0 R', type: 'reference' } }], text: '<<>>', type: 'dictionary' },
+        },
+      ],
+      text: '<<>>',
+      type: 'dictionary',
+    };
+
+    return { ...holder, id: `${100 + index} 0`, objectNumber: 100 + index, value };
+  });
+
+  expect(transferred({ ...document, objects: [...document.objects, ...copies] }).indexes?.downloadsTruncated).toBe(true);
 });
 
 it('builds the actions report in the sender and leaves it empty while the document is locked', async () => {
