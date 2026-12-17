@@ -266,17 +266,29 @@ function inspectionXRefStmObject(bytes, offset) {
   try {
     return { read: new IndirectObjectParser(new Scanner(bytes), () => null, { recoveryMode: true }).parseObjectAt(start) };
   } catch {
-    const header = new TextDecoder('latin1').decode(bytes.subarray(start, start + 48));
-    return { missing: !/^\d+[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+obj/.test(header) };
+    // PDFium's parser skips comments as well as whitespace between tokens.
+    const header = new TextDecoder('latin1').decode(bytes.subarray(start, start + 1024));
+    const gap = '(?:[\\0\\t\\n\\f\\r ]|%[^\\r\\n]*)';
+    return { missing: !new RegExp('^' + gap + '*\\d+' + gap + '+\\d+' + gap + '+obj').test(header) };
   }
 }
 /**
  * Why PDFium fails to load an /XRefStm stream, as its LoadCrossRefStream checks it, or undefined when it loads it or the
  * inspector can't tell. held resolves a reference to the object PDFium holds for it, or undefined, and PDFium reads
- * nothing for a reference it can't resolve. A failure makes PDFium stop loading the cross-reference sections and rebuild
+ * nothing for a reference it can't resolve. held throws INSPECTION_UNKNOWN when the inspector can't tell what PDFium reads. A failure makes PDFium stop loading the cross-reference sections and rebuild
  * them by scanning the file.
  */
-function inspectionXRefStmFault({ read, missing }, held) {
+function inspectionXRefStmFault(object, held) {
+  try {
+    return inspectionXRefStmCheck(object, held);
+  } catch (error) {
+    if (error === INSPECTION_UNKNOWN) return undefined;
+    throw error;
+  }
+}
+/** Thrown when the inspector can't tell which object PDFium reads for a reference. */
+const INSPECTION_UNKNOWN = Symbol('unknown');
+function inspectionXRefStmCheck({ read, missing }, held) {
   if (!read) return missing ? 'missing' : undefined;
   if (read.value?.type !== 'stream') return 'stream';
   if (read.objNum === 0) return 'object-number';
@@ -383,23 +395,44 @@ function inspectionStmOffset(trailer) {
  */
 function inspectionReaderXRefStmFailure(bytes, resolve) {
   const sections = inspectionSectionEntries;
+  const oldestFirst = sections.slice().reverse();
   const oldest = inspectionChainCut ? sections.length : sections.length - 1;
   const objects = new Map();
   const objectAt = (offset) => {
     if (!objects.has(offset)) objects.set(offset, inspectionXRefStmObject(bytes, offset));
     return objects.get(offset);
   };
+  const replays = new Map();
+  // A stream whose dictionary holds no reference has the same fault wherever it is loaded.
+  const direct = new Map();
   for (let i = oldest - 1; i >= 0; i--) {
     const offset = sections[i].stmOffset;
     if (!(offset > 0)) continue;
+    const stop = sections.length - 1 - i;
+    let referenced = false;
     const held = (ref) => {
-      const { current } = inspectionPdfiumEntry(ref.objectNumber, sections.length - 1 - i);
-      if (current?.type === 'compressed') return resolve(ref, current);
-      if (current?.type !== 'uncompressed') return undefined;
+      referenced = true;
+      if (!replays.has(ref.objectNumber)) replays.set(ref.objectNumber, inspectionEntryReplay(ref.objectNumber, oldestFirst));
+      const { current } = replays.get(ref.objectNumber).advance(stop);
+      if (!current || current.type === 'free') {
+        // Sections older than the ones parsed may give PDFium an entry.
+        if (inspectionChainCut) throw INSPECTION_UNKNOWN;
+        return undefined;
+      }
+      if (current.type === 'compressed') {
+        const value = resolve(ref, current);
+        if (value === undefined || value === null) throw INSPECTION_UNKNOWN;
+        return value;
+      }
       const object = objectAt(current.offset);
-      return object.read?.objNum === ref.objectNumber ? object.read.value : undefined;
+      if (!object.read) {
+        if (object.missing) return undefined;
+        throw INSPECTION_UNKNOWN;
+      }
+      return object.read.objNum === ref.objectNumber ? object.read.value : undefined;
     };
-    const fault = inspectionXRefStmFault(objectAt(offset), held);
+    const fault = direct.has(offset) ? direct.get(offset) : inspectionXRefStmFault(objectAt(offset), held);
+    if (!referenced) direct.set(offset, fault);
     if (fault) return { offset, fault };
   }
   return undefined;
@@ -416,20 +449,21 @@ function inspectionReaderXRefStmFailure(bytes, resolve) {
  */
 function inspectionReaderEntry(objectNumber) {
   const complete = !inspectionSectionFailed;
-  const { current, unparsed } = inspectionPdfiumEntry(objectNumber);
+  const { current, unparsed } = inspectionEntryReplay(objectNumber, inspectionSectionEntries.slice().reverse()).advance(Infinity);
   if (!current) return { complete };
   return unparsed ? { entry: { ...current }, complete, unparsed } : { entry: { ...current }, complete };
 }
 /**
- * The entry PDFium holds for a number, as inspectionReaderEntry works it out, and whether it came from an /XRefStm stream the
- * parser rejected. With stop, the position of a section counted from the oldest, it stops before that section's /XRefStm
- * stream, at the point where PDFium loads it.
+ * Replays the order PDFium reads the sections in for one number, as inspectionReaderEntry describes, given the sections
+ * oldest first: the entry it holds and whether that came from an /XRefStm stream the parser rejected. advance(stop) reads on
+ * to just before the /XRefStm stream of the section at position stop, where PDFium loads it. Stops never go back, so each
+ * section is read once.
  */
-function inspectionPdfiumEntry(objectNumber, stop = Infinity) {
-  const sections = inspectionSectionEntries.slice().reverse();
+function inspectionEntryReplay(objectNumber, sections) {
   const last = sections.length - 1;
   let current;
   let unparsed = false;
+  let next = 0;
   const generation = (entry) => entry.type === 'compressed' ? 0 : entry.generation;
   const keep = (entry, fromUnparsed) => {
     current = entry;
@@ -445,20 +479,23 @@ function inspectionPdfiumEntry(objectNumber, stop = Infinity) {
     const floor = current ? generation(current) : 0;
     if (entry.type === 'uncompressed' ? floor <= entry.generation : floor === 0) keep(entry, fromUnparsed);
   };
-  if (last < 0) return {};
-  if (sections[last].kind === 'stream') read(sections[last].entries, false);
+  if (last >= 0 && sections[last].kind === 'stream') read(sections[last].entries, false);
   for (let i = last - 1; i >= 0; i--) if (sections[i].kind === 'stream') read(sections[i].entries, false);
-  if (stop > 0 && sections[0].kind === 'table') read(sections[0].entries, true);
-  for (let i = 1; i <= last && i < stop; i++) {
-    const section = sections[i];
-    if (section.kind === 'stream') {
-      read(section.entries, false);
-    } else {
-      read(section.xrefStm, false, section.unparsed);
-      read(section.entries, true);
+  const advance = (stop) => {
+    for (; next <= last && next < stop; next++) {
+      const section = sections[next];
+      if (next === 0) {
+        if (section.kind === 'table') read(section.entries, true);
+      } else if (section.kind === 'stream') {
+        read(section.entries, false);
+      } else {
+        read(section.xrefStm, false, section.unparsed);
+        read(section.entries, true);
+      }
     }
-  }
-  return { current, unparsed };
+    return { current, unparsed };
+  };
+  return { advance };
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
