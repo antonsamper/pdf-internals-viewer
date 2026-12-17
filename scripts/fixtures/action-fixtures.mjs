@@ -1,5 +1,6 @@
 /** Original action fixtures. The scripts are inert sample text; nothing here is meant to run. */
 import { deflateSync } from 'node:zlib';
+import { ENCRYPT_TRAILER, encryptBody } from './encrypt-fixture.mjs';
 import { classicPdf } from './pdf-fixtures.mjs';
 
 const ascii = text => { return Buffer.from(text, 'latin1'); };
@@ -589,8 +590,13 @@ export const attachmentScanPdf = (variant, { typed = false, files = 1000, levels
     ]);
 };
 
-/** Writes `[key, number, body, generation]` objects, recording where each starts and where packed objects sit. */
-const layoutObjects = (writer, objects, at, packed) => {
+/**
+ * Writes `[key, number, body, generation]` objects, recording where each starts and where packed objects sit. `encrypt`
+ * encrypts their strings and stream data as `ENCRYPT_TRAILER` describes.
+ */
+const layoutObjects = (writer, objects, at, packed, encrypt) => {
+    const sealed = (id, generation, body) => { return encrypt ? encryptBody(id, generation, body) : body; };
+
     for (const [key, id, body, generation = 0] of objects) {
         at.set(key, { generation, offset: writer.bytes.length });
 
@@ -606,9 +612,9 @@ const layoutObjects = (writer, objects, at, packed) => {
 
             const first = `${header.join(' ')} `;
 
-            writer.add(id, stream(first + data, `/Type /ObjStm /N ${body.length} /First ${first.length}`));
+            writer.add(id, sealed(id, 0, stream(first + data, `/Type /ObjStm /N ${body.length} /First ${first.length}`)));
         } else {
-            writer.append(`${id} ${generation} obj\n${body}\nendobj\n`);
+            writer.append(`${id} ${generation} obj\n${sealed(id, generation, body)}\nendobj\n`);
         }
     }
 };
@@ -640,14 +646,16 @@ const layoutRow = (target, at, packed) => {
  * generation]` in file order; a body array of `[number, body]` pairs makes an object stream. `table` and `stream` map object
  * numbers to an object's key, or to `free`, or for the stream to `key.number` for an object packed in object stream `key`.
  * Object 11 is the /XRefStm stream. `update` adds a newer hybrid section the same way, whose objects may use the first
- * section's keys and whose /XRefStm stream is object 12. `tail` is appended after the end of the file.
+ * section's keys and whose /XRefStm stream is object 12. `tail` is appended after the end of the file. `encrypt` encrypts
+ * the objects with AES-128 and an empty user password; the cross-reference streams stay unencrypted, as the format requires.
  */
-export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail = '' }) => {
+export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail = '', encrypt = false }) => {
     const writer = fileWriter();
     const at = new Map();
     const packed = new Map();
+    const encryption = encrypt ? ` ${ENCRYPT_TRAILER}` : '';
 
-    layoutObjects(writer, objects, at, packed);
+    layoutObjects(writer, objects, at, packed, encrypt);
 
     const xrefStm = writer.bytes.length;
 
@@ -662,10 +670,10 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail 
     const xref = writer.bytes.length;
 
     writer.append(`xref\n0 1\n0000000000 65535 f \n${layoutTable({ ...table, 11: 'xrefStm' }, at).join('')}`);
-    writer.append(`trailer\n<< /Size 12 /Root 1 0 R /XRefStm ${xrefStm} >>\nstartxref\n${xref}\n%%EOF\n`);
+    writer.append(`trailer\n<< /Size 12 /Root 1 0 R /XRefStm ${xrefStm}${encryption} >>\nstartxref\n${xref}\n%%EOF\n`);
 
     if (update) {
-        layoutObjects(writer, update.objects ?? [], at, packed);
+        layoutObjects(writer, update.objects ?? [], at, packed, encrypt);
         const ids = Object.keys(update.stream ?? {}).map(Number);
         const updateStm = writer.bytes.length;
         const rows = [...ids.map((id) => { return layoutRow(update.stream[id], at, packed); }), [1, updateStm, 0]];
@@ -675,7 +683,7 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail 
         const updateXref = writer.bytes.length;
 
         writer.append(`xref\n${layoutTable({ ...update.table, 12: 'updateStm' }, at).join('')}`);
-        writer.append(`trailer\n<< /Size 13 /Root 1 0 R /Prev ${xref} /XRefStm ${updateStm} >>\nstartxref\n${updateXref}\n%%EOF\n`);
+        writer.append(`trailer\n<< /Size 13 /Root 1 0 R /Prev ${xref} /XRefStm ${updateStm}${encryption} >>\nstartxref\n${updateXref}\n%%EOF\n`);
     }
 
     writer.append(tail);

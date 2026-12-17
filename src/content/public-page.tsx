@@ -659,16 +659,17 @@ const Limitations = function Limitations() {
         inspector does not list. PDFium also skips some <code>/XRefStm</code> entries: those of the oldest section, those in a
         cross-reference stream, and those whose number the same section’s table marks free with a non-zero generation. When that leaves it
         without the catalogue or any page, PDFium rebuilds the cross-references by scanning the file and reads the last copy of each object.
-        The inspector keeps the <code>/XRefStm</code> entries and lists each object PDFium reads differently in Issues and Actions, but does
-        not index those copies, so Keys search does not find them. A file whose cross-references give the catalogue no in-use entry, for
-        example because the xref table marks it free, opens without a catalogue. PDFium still reads one, usually after rebuilding the
-        cross-references. Issues and Actions say which copy it reads, and the inspector doesn’t index that copy either. PDFium also rebuilds
-        when an entry it reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the catalogue free with
-        a higher generation than the in-use entry, which it then won’t apply. An in-use entry it reads first with a higher generation wins
-        in the same way, and PDFium reads the copy that entry gives, or rebuilds when that entry holds no object. The inspector reads the
-        in-use entry, and Issues and Actions say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without{' '}
-        <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that
-        stream frees the catalogue or points it at another copy, Issues and Actions say which copy PDFium reads.
+        In an encrypted file it rebuilds before it decrypts the file, so it reads no objects from object streams. The inspector keeps the{' '}
+        <code>/XRefStm</code> entries and lists each object PDFium reads differently in Issues and Actions, but does not index those copies,
+        so Keys search does not find them. A file whose cross-references give the catalogue no in-use entry, for example because the xref
+        table marks it free, opens without a catalogue. PDFium still reads one, usually after rebuilding the cross-references. Issues and
+        Actions say which copy it reads, and the inspector doesn’t index that copy either. PDFium also rebuilds when an entry it reads
+        first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the catalogue free with a higher generation
+        than the in-use entry, which it then won’t apply. An in-use entry it reads first with a higher generation wins in the same way, and
+        PDFium reads the copy that entry gives, or rebuilds when that entry holds no object. The inspector reads the in-use entry, and
+        Issues and Actions say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without <code>/Size</code>,
+        or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that stream frees the
+        catalogue or points it at another copy, Issues and Actions say which copy PDFium reads.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
