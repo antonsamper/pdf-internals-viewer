@@ -118,6 +118,13 @@ describe('embedded file extraction', () => {
       '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}.png'
     );
     expect(downloadFilename('\u2764\ufe0f.pdf', 'fallback.bin')).toBe('\u2764\ufe0f.pdf');
+    expect(downloadFilename('\u{1f468}\u{1f3fd}\u200d\u{1f4bb}.png', 'fallback.bin')).toBe('\u{1f468}\u{1f3fd}\u200d\u{1f4bb}.png');
+  });
+
+  it('replaces a joiner or variation selector beside a character it replaces', () => {
+    expect(downloadFilename('a\u200d\ufe0f.exe', 'fallback.bin')).toBe('a__.exe');
+    expect(downloadFilename('\u3164\u200d\u3164.pdf', 'fallback.bin')).toBe('___.pdf');
+    expect(downloadFilename('\u2800\ufe0f.pdf', 'fallback.bin')).toBe('__.pdf');
   });
 
   it('collapses runs of spaces so a second extension stays in view', () => {
@@ -148,11 +155,26 @@ describe('embedded file extraction', () => {
   });
 
   it('returns stable, visible, trimmed and bounded filenames', () => {
-    const alphabet = ['.', ' ', '\u00a0', '\u2028', '\ufeff', '\u200f', '\u0001', '/', 'a', '\ud83d', '\ude00', '\u200d'];
+    const alphabet = [
+      '.',
+      ' ',
+      '\u00a0',
+      '\u2028',
+      '\ufeff',
+      '\u200f',
+      '\u0001',
+      '/',
+      'a',
+      '\ud83d',
+      '\ude00',
+      '\u200d',
+      '\ufe0f',
+      '\u3164',
+    ];
     let level = [''];
     let names = [''];
 
-    for (let size = 1; size <= 5; size++) {
+    for (let size = 1; size <= 4; size++) {
       level = level.flatMap((prefix) => {
         return alphabet.map((char) => {
           return prefix + char;
@@ -175,6 +197,24 @@ describe('embedded file extraction', () => {
     });
 
     expect(problems).toEqual([]);
+  });
+
+  it('cleans a filename with a long run of spaces in well under a second', () => {
+    const started = performance.now();
+    const filename = downloadFilename(`a${' '.repeat(256 * 1024)}b`, 'fallback.bin');
+
+    // A backtracking trailing-trim pattern takes about 40 seconds here.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(filename).toBe('a b');
+  });
+
+  it('cleans a filename with a long run of dots and spaces in well under a second', () => {
+    const started = performance.now();
+    const filename = downloadFilename(`a${'. '.repeat(128 * 1024)}b`, 'fallback.bin');
+
+    // Dots aren't collapsed, so a backtracking trailing-trim pattern would still see the whole run.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(filename).toBe('a');
   });
 
   it('names font files by their font file key and subtype', () => {

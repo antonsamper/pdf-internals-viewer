@@ -22,8 +22,8 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         The name shown and saved is a cleaned copy of the stored one, so it can't hide its real file type. Folders are dropped. Control,
         invisible and text-direction characters, and the characters Windows rejects (<code>{'<>:"|?*'}</code>), become <code>_</code>. Runs
         of spaces become one space, and dots and spaces at either end are removed. Reserved Windows names such as <code>CON</code> get a{' '}
-        <code>_</code>, and long names are cut to 180 characters. The stored name is in the file specification’s <code>/UF</code> or{' '}
-        <code>/F</code> entry.
+        <code>_</code>, and long names are cut to 180 characters, or fewer when they hold emoji. The stored name is in the file
+        specification’s <code>/UF</code> or <code>/F</code> entry.
       </p>
       <p>
         Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
