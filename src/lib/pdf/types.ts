@@ -61,6 +61,8 @@ export interface PdfDocumentInfo {
   encrypted: boolean;
   locked: boolean;
   encryptionError?: string;
+  /** Set when the password unlocked the file only in its SASLprep form, which AES-256 files expect. */
+  preparedPassword?: true;
   recovered: boolean;
   catalogId?: string;
   pages: string[];

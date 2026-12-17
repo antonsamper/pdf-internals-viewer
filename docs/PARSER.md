@@ -67,6 +67,7 @@ The Actions report shows at most 200 notes about problems in the file, such as a
 - The Actions report counts other catalogues by `/Type /Catalog`. A decoy dictionary without `/Type` isn't counted.
 - Only Flate, ASCIIHex and ASCII85 decode for inspection, under their full or abbreviated names (`/Fl`, `/AHx`, `/A85`). JPEG, JPEG2000, JBIG2, CCITT, LZW and RunLength streams show raw bytes, though the preview can still render them.
 - Encrypted files unlock automatically with an empty password, or with an opening or owner password, which is never stored. Source and raw views keep the encrypted bytes; properties and decoded streams use decrypted data.
+- For AES-256 files (revisions 5 and 6), a password that doesn't unlock the file as typed is tried again after SASLprep, as PDF 2.0 asks: a non-breaking space becomes a space, a soft hyphen is dropped and the text is NFKC-normalised. The form that unlocks the file also goes to the preview and page text search, because PDFium doesn't apply SASLprep. Older revisions use the password as typed.
 
 ## Page text source mapping
 
