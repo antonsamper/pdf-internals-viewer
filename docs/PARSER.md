@@ -64,7 +64,7 @@ The Actions report shows at most 200 notes about problems in the file, such as a
 - A damaged encrypted file loses the objects stored in object streams, because recovery reads object streams before it decrypts the file. Issues names the first object stream it couldn't read and counts the rest. If the catalogue is in one, the file doesn't open.
 - A recovered file whose last readable trailer names no usable catalogue, or that has no trailer, is read from an earlier trailer's catalogue or the first catalogue the scan finds. PDFium doesn't open such a file, and other readers may pick a different catalogue.
 - The Actions report counts other catalogues by `/Type /Catalog`. A decoy dictionary without `/Type` isn't counted.
-- Only Flate, ASCIIHex and ASCII85 decode for inspection. JPEG, JPEG2000, JBIG2, CCITT, LZW and RunLength streams show raw bytes, though the preview can still render them.
+- Only Flate, ASCIIHex and ASCII85 decode for inspection, under their full or abbreviated names (`/Fl`, `/AHx`, `/A85`). JPEG, JPEG2000, JBIG2, CCITT, LZW and RunLength streams show raw bytes, though the preview can still render them.
 - Encrypted files unlock automatically with an empty password, or with an opening or owner password, which is never stored. Source and raw views keep the encrypted bytes; properties and decoded streams use decrypted data.
 
 ## Page text source mapping

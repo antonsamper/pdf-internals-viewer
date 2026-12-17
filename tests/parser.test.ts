@@ -168,6 +168,23 @@ describe('read-only PDF inspection', () => {
     expect(inspector.readStream('4 0', 'decoded').text).toBe('Hello world!');
   });
 
+  it.each([
+    ['abbreviated-asciihex-flate', 'asciihex-flate'],
+    ['abbreviated-ascii85', 'ascii85'],
+  ])('decodes abbreviated filter names (%s) as the full names', async (abbreviated, full) => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(filteredPdf(full).bytes);
+    const expected = inspector.readStream('4 0', 'decoded');
+
+    await inspector.open(filteredPdf(abbreviated).bytes);
+    const actual = inspector.readStream('4 0', 'decoded');
+
+    expect(actual.error).toBeUndefined();
+    expect(actual.text).toBe(expected.text);
+    expect(actual.text).not.toBe('');
+  });
+
   it('applies PNG predictors after Flate decompression', async () => {
     const inspector = new PdfInspector();
 

@@ -172,6 +172,14 @@ export const filteredPdf = (kind) => {
         encoded = '87cURD]j7BEbo80~>';
         filter = '/ASCII85Decode';
     }
+    else if (kind === 'abbreviated-asciihex-flate') {
+        encoded = Buffer.from(deflateSync(ascii(content))).toString('hex') + '>';
+        filter = '[/AHx /Fl]';
+    }
+    else if (kind === 'abbreviated-ascii85') {
+        encoded = '87cURD]j7BEbo80~>';
+        filter = '/A85';
+    }
     else if (kind === 'predictor') {
         encoded = deflateSync(Buffer.from([0, 10, 20, 30, 2, 5, 5, 5]));
         filter = '/FlateDecode';
