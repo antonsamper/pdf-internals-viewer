@@ -22,7 +22,14 @@ const inspect = async (bytes: Uint8Array) => {
   return { actions: documentActions(document, objects), document };
 };
 
-type Section = { format: 'table' | 'stream' | 'hybrid'; catalogue: string; xrefStm?: string; unsized?: boolean };
+type Section = {
+  format: 'table' | 'stream' | 'hybrid';
+  catalogue: string;
+  xrefStm?: string;
+  unsized?: boolean;
+  overrun?: boolean;
+  unreadable?: boolean;
+};
 
 const table = (catalogue: string): Section => {
   return { catalogue, format: 'table' };
@@ -125,7 +132,7 @@ describe('a catalogue the cross-references give no in-use entry', () => {
   });
 
   it('names the rebuilt copy and says the check is incomplete when a section PDFium reads does not parse', async () => {
-    const fixture = freedCatalogPdf({ sections: [table('plain'), { ...hybrid('free', 'free'), unsized: true }] });
+    const fixture = freedCatalogPdf({ sections: [table('plain'), { ...hybrid('free', 'free'), unreadable: true }] });
     const { actions, document } = await inspect(fixture.bytes);
 
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'unlisted-root' });
@@ -351,7 +358,7 @@ describe('an in-use catalogue entry that PDFium keeps free', () => {
   });
 
   it('warns and says the check is incomplete when a section PDFium reads does not parse', async () => {
-    const fixture = freedCatalogPdf({ sections: [table('freed'), { ...hybrid('plain', 'omit'), unsized: true }] });
+    const fixture = freedCatalogPdf({ sections: [table('freed'), { ...hybrid('plain', 'omit'), unreadable: true }] });
     const { actions, document } = await inspect(fixture.bytes);
 
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'freed-root' });
@@ -389,6 +396,143 @@ describe('an in-use catalogue entry that PDFium keeps free', () => {
     expect(document.pages).toEqual(['3 0']);
     expect(document.pdfiumRebuild).toBeUndefined();
     expect(document.warnings).toEqual([]);
+    expect(actions.notes).toEqual([]);
+  });
+});
+
+const unsized = (catalogue: string, xrefStm: string): Section => {
+  return { ...hybrid(catalogue, xrefStm), unsized: true };
+};
+
+const UNPARSED_REBUILD_NOTE =
+  "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
+
+const unparsedRebuildWarning = ({ freed, read, inspector }: { freed?: number; read: string; inspector: number }) => {
+  const kept =
+    freed === undefined ? "gives the catalogue an entry that doesn't lead to it" : `marks the catalogue free with generation ${freed}`;
+
+  return `Object 1 0: PDFium reads a different catalogue. An /XRefStm stream the inspector couldn't parse ${kept}, and PDFium keeps that entry, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at ${read}. The inspector uses the cross-reference entry, offset ${inspector}.`;
+};
+
+const MISSING_SIZE = expect.stringMatching(/^Error parsing \/XRefStm at \d+: XRef stream missing \/Size$/);
+
+// The inspector's index leaves out an /XRefStm stream without /Size, or with an /Index range past its rows, but PDFium reads
+// it. Each case was opened with PDFium (@embedpdf/engine), as above.
+describe("an /XRefStm stream the inspector can't parse but PDFium reads", () => {
+  it.each<[string, Section[]]>([
+    ['it marks the catalogue free with generation 1 over an older in-use entry', [table('plain'), unsized('omit', 'freed')]],
+    ['it marks the catalogue free with generation 0 over an older in-use entry', [table('plain'), unsized('omit', 'free')]],
+    ['it frees an older cross-reference stream entry', [stream('plain'), unsized('omit', 'freed')]],
+    ['it frees the catalogue its own table gives with generation 0', [table('plain'), unsized('plain', 'freed')]],
+    ['a newer table gives the catalogue after it frees it', [table('omit'), unsized('omit', 'freed'), table('plain')]],
+    ['a newer cross-reference stream gives the catalogue after it frees it', [table('plain'), unsized('omit', 'freed'), stream('plain')]],
+    ['an /Index range past its rows makes the inspector reject it', [table('plain'), { ...hybrid('omit', 'freed'), overrun: true }]],
+  ])('warns and notes the copy PDFium reads by rebuilding when %s', async (_, sections) => {
+    const fixture = freedCatalogPdf({ sections });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.pages).toEqual(['3 0']);
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'unparsed-rebuild' });
+    expect(document.warnings.at(-1)).toBe(
+      unparsedRebuildWarning({
+        freed: sections.some(({ xrefStm }) => {
+          return xrefStm === 'free';
+        })
+          ? 0
+          : 1,
+        inspector: fixture.catalogs.plain,
+        read: `offset ${fixture.catalogs.scripted}`,
+      })
+    );
+    expect(document.warnings).toHaveLength(2);
+    expect(actions.actions).toEqual([]);
+    expect(actions.notes[0]).toBe(UNPARSED_REBUILD_NOTE);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.title === 'PDFium reads a different catalogue';
+      })
+    ).toMatchObject({ severity: 'warning' });
+  });
+
+  it('names a later copy with a higher generation, which the rebuild prefers', async () => {
+    const tail = '1 5 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+    const fixture = freedCatalogPdf({ sections: [table('plain'), unsized('omit', 'freed')], tail });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.warnings.at(-1)).toBe(
+      unparsedRebuildWarning({
+        freed: 1,
+        inspector: fixture.catalogs.plain,
+        read: `offset ${tailOffset(fixture.bytes, tail)}, generation 5`,
+      })
+    );
+  });
+
+  it('rebuilds when its in-use entry for the catalogue holds no object', async () => {
+    const fixture = freedCatalogPdf({ sections: [table('plain'), unsized('omit', 'stray')] });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild?.reason).toBe('unparsed-rebuild');
+    expect(document.warnings.at(-1)).toBe(
+      unparsedRebuildWarning({ inspector: fixture.catalogs.plain, read: `offset ${fixture.catalogs.scripted}` })
+    );
+  });
+
+  it('names the other copy its in-use entry gives, which PDFium reads without a rebuild', async () => {
+    // A rebuild would read the plain copy with generation 5 at the end.
+    const tail = '1 5 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+    const fixture = freedCatalogPdf({ sections: [table('plain'), unsized('omit', 'scripted')], tail });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'unparsed-root' });
+    expect(document.warnings).toEqual([
+      MISSING_SIZE,
+      `Object 1 0: PDFium reads a different catalogue. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset ${fixture.catalogs.scripted}. The inspector uses the cross-reference entry, offset ${fixture.catalogs.plain}.`,
+    ]);
+    expect(actions.notes[0]).toBe(
+      "PDFium keeps another entry for the catalogue from an /XRefStm stream the inspector couldn't parse and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+    );
+  });
+
+  it('names the copy its in-use entry gives when the cross-references give the catalogue no in-use entry', async () => {
+    const tail = '1 5 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+    const fixture = freedCatalogPdf({ sections: [table('free'), unsized('omit', 'scripted')], tail });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'unparsed-root' });
+    expect(document.warnings.at(-1)).toBe(
+      `Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium reads the entry an /XRefStm stream the inspector couldn't parse gives it, at offset ${fixture.catalogs.scripted}.`
+    );
+    expect(catalogueIssue(document)).toMatchObject({ severity: 'warning' });
+  });
+
+  it.each<[string, Parameters<typeof freedCatalogPdf>[0]]>([
+    ['it leaves the catalogue out', { sections: [table('plain'), unsized('omit', 'omit')] }],
+    ['its table gives the catalogue in use after it frees it with generation 0', { sections: [table('plain'), unsized('plain', 'free')] }],
+    ["it is the oldest section's, which PDFium skips", { sections: [unsized('plain', 'freed'), table('omit')] }],
+    ['it gives the entry the inspector uses', { sections: [table('plain'), unsized('omit', 'plain')] }],
+    [
+      'its /Index range past the rows is the only one that differs',
+      { sections: [table('plain'), { ...hybrid('omit', 'omit'), overrun: true }] },
+    ],
+    [
+      'the rebuild reads the copy the inspector reads, as it is the last one',
+      {
+        copies: [
+          ['scripted', 0],
+          ['plain', 0],
+        ],
+        sections: [table('plain'), unsized('omit', 'freed')],
+      },
+    ],
+  ])('stays quiet when %s', async (_, options) => {
+    const { actions, document } = await inspect(freedCatalogPdf(options).bytes);
+
+    expect(document.pages).toEqual(['3 0']);
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(document.warnings).toHaveLength(1);
+    expect(document.warnings[0]).toMatch(/^Error parsing \/XRefStm at \d+: XRef stream (?:missing \/Size|data truncated)$/);
     expect(actions.notes).toEqual([]);
   });
 });
