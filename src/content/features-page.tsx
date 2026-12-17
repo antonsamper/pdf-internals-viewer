@@ -1,5 +1,5 @@
 import { ArticleActions, Lead } from '@/components/prose';
-import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_INPUT_BYTES, MAX_OBJECTS } from '@/lib/pdf/limits';
+import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_INPUT_BYTES, MAX_MARKDOWN_TEXT, MAX_OBJECTS } from '@/lib/pdf/limits';
 import { ALL_SAMPLES, PRIVACY_SUMMARY } from '@/lib/site-content';
 
 const MiB = 1024 * 1024;
@@ -42,8 +42,9 @@ export const FeaturesPage = function FeaturesPage() {
         </dd>
         <dt>Document overview</dt>
         <dd>
-          PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference format and the encryption
-          status, with shortcuts to the catalogue, the first page and the page preview. The triage counts sit below them.
+          PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference format (or “rebuilt” when the
+          cross-references had to be rebuilt by scanning the file) and the encryption status, with shortcuts to the catalogue, the first
+          page and the page preview. The triage counts sit below them.
         </dd>
       </dl>
       <p>
@@ -55,8 +56,9 @@ export const FeaturesPage = function FeaturesPage() {
       <dl>
         <dt>Explorer sections</dt>
         <dd>
-          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources and All objects
-          list their objects; select one to open it in the inspector.
+          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources, Issues and
+          Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
+          inspector.
         </dd>
         <dt>Page tree</dt>
         <dd>
@@ -64,7 +66,11 @@ export const FeaturesPage = function FeaturesPage() {
           inherited, and shared references are marked.
         </dd>
         <dt>File structure</dt>
-        <dd>The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes.</dd>
+        <dd>
+          The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes. In a file whose
+          cross-references were rebuilt by scanning, the trailer is labelled as rebuilt, with a note on where each of its values comes from:
+          computed, from the catalogue recovery chose, or copied from a named trailer.
+        </dd>
         <dt>Exploration trail</dt>
         <dd>
           A clickable breadcrumb of the route you took, such as a page, its <code>/Resources</code>, its <code>/Font</code> and the font
@@ -104,6 +110,12 @@ export const FeaturesPage = function FeaturesPage() {
         </dd>
         <dt>Object summaries and warnings</dt>
         <dd>A plain-language description of what each object is, plus warnings such as unresolved references.</dd>
+        <dt>Copy as Markdown</dt>
+        <dd>
+          Copy an object as one Markdown block to paste into an AI chat or an issue: its ID, type, properties, references in both
+          directions, source byte range, source and stream data. Raw and decoded data are labelled, and source or stream data past{' '}
+          {MAX_MARKDOWN_TEXT / 1024} KiB is cut with a note. Nothing leaves your browser until you paste it.
+        </dd>
       </dl>
       <p>
         See <a href="/guides/inspect-pdf-objects">what 3 0 R means</a> and <a href="/examples/page-rotation">why a page is rotated</a>.
@@ -210,7 +222,10 @@ export const FeaturesPage = function FeaturesPage() {
         <dt>Download image</dt>
         <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
         <dt>Download attachment</dt>
-        <dd>Save the decoded contents of an embedded file.</dd>
+        <dd>
+          Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so
+          and shows the stored name.
+        </dd>
       </dl>
       <p>
         See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}

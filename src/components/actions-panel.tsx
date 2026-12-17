@@ -88,6 +88,15 @@ const DecodedScript = ({ result, streamId }: { result: StreamResult; streamId: s
   );
 };
 
+const ReadScript = ({ result, streamId }: { result: StreamResult; streamId: string }) => {
+  return (
+    <>
+      {result.warning && <Warning>{result.warning}</Warning>}
+      <DecodedScript result={result} streamId={streamId} />
+    </>
+  );
+};
+
 /** Reads a script stream when asked, so opening the panel reads nothing. */
 const ScriptStream = ({ streamId, readStream, onNavigate }: { streamId: string; readStream: ReadStream; onNavigate: Navigate }) => {
   const [result, setResult] = useState<StreamResult | null>(null);
@@ -129,7 +138,7 @@ const ScriptStream = ({ streamId, readStream, onNavigate }: { streamId: string; 
         </InspectButton>
       </div>
       {error && <Warning role="alert">{error}</Warning>}
-      {result && !result.error && <DecodedScript result={result} streamId={streamId} />}
+      {result && !result.error && <ReadScript result={result} streamId={streamId} />}
     </div>
   );
 };

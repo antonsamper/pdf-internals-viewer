@@ -11,7 +11,7 @@ import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { diagnosticIssue, documentIssues } from '../src/lib/pdf/issues';
 import { MAX_RECOVERY_TRAILERS } from '../src/lib/pdf/limits';
-import { recoveredCatalogReport } from '../src/lib/pdf/recovered-catalog';
+import { recoveredCatalogReport, recoveredTrailerNote } from '../src/lib/pdf/recovered-catalog';
 
 const SCRIPTED_TRAILER = { root: 'scripted' };
 
@@ -186,6 +186,9 @@ describe('catalogue choice in a file recovered by scanning', () => {
 
     expect(document.catalogId).toBe('1 0');
     expect(document.recoveredCatalog).toMatchObject({ limited: true, rejected: { count: 1000 }, source: 'scan' });
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      '/Root is 1 0 obj, the first catalogue found by scanning the file, as none of the last 1,000 trailers, the ones checked, names a usable one.'
+    );
     expect(actions.notes[0]).toContain(
       'The 999 trailers before it name no usable catalogue either. Only the last 1,000 trailers were checked. Actions reads 1 0 obj'
     );
@@ -244,6 +247,9 @@ describe('catalogue choice in a file recovered by scanning', () => {
     const fallback = `The last readable trailer, at offset ${offset}, names 99 0 obj as /Root, which is not in the file.`;
 
     expect(document.catalogId).toBe('4 0');
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      `/Root is 4 0 obj, the object whose number the trailer at offset ${used} names, as the last readable trailer names no usable catalogue.`
+    );
     expect(document.recoveredCatalog).toEqual({
       rejected: { count: 1, kind: 'trailer', offset: expect.any(Number), reason: 'missing', root: '99 0' },
       source: 'trailer',
@@ -323,6 +329,51 @@ describe('catalogue choice in a file recovered by scanning', () => {
     expect(issue?.objectId).toBeUndefined();
   });
 
+  it.each([
+    { case: 'the last trailer', catalogs: true, source: 'trailer', trailers: [{ root: 'scripted' }] },
+    { case: 'an earlier trailer', catalogs: true, source: 'trailer', trailers: [{ root: 'scripted' }, { root: 'missing' }] },
+    { case: 'the scan', catalogs: true, source: 'scan', trailers: [] },
+    { case: 'a page tree', catalogs: false, source: 'pages', trailers: [] },
+  ])('lists each corrupted object once in Issues when the catalogue comes from $case', async ({ catalogs, source, trailers }) => {
+    // Object 13 0 follows every catalogue, as the first item written after the objects. Object 14 0 is cut off, and the
+    // stream data of 16 0 ends the file before its /Length or an endstream.
+    const after = { raw: '13 0 obj\n]\nendobj\n14 0 obj\n<< /Kids [ 1 2\n15 0 obj\n<< >>\nendobj\n' };
+    const cutStream = { raw: '16 0 obj\n<< /Length 500 >>\nstream\nabc\n' };
+    const { document } = await inspect(recoveredCatalogPdf({ catalogs, corrupted: true, trailers: [after, ...trailers, cutStream] }).bytes);
+    const corrupted = documentIssues(document).filter((issue) => {
+      return issue.evidence.endsWith('appears corrupted or truncated');
+    });
+
+    expect(document.recoveredCatalog?.source).toBe(source);
+    expect(
+      corrupted.map((issue) => {
+        return issue.evidence;
+      })
+    ).toEqual([
+      'Object 12 0 appears corrupted or truncated',
+      'Object 13 0 appears corrupted or truncated',
+      'Object 14 0 appears corrupted or truncated',
+      'Object 16 0 appears corrupted or truncated',
+    ]);
+  });
+
+  it.each([
+    { case: 'the scan', trailers: [] },
+    { case: 'a trailer', trailers: [{ root: 'scripted' }] },
+  ])('ignores object syntax inside a string or stream data, catalogue from $case', async ({ trailers }) => {
+    // Object 14 0 has a bad keyword, so it is checked. The scan also finds an object 15 0 inside its string and an object
+    // 17 0 inside the stream data of 16 0; neither is an object, and 15 0 doesn't cut 14 0 short.
+    const inString = { raw: '14 0 obj\n<< /Note (x 15 0 obj y) /K foo >>\nendobj\n' };
+    const inStream = { raw: '16 0 obj\n<< /Length 18 >>\nstream\nq 17 0 obj [ 1 2 Q\nendstream\nendobj\n' };
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [inString, inStream, ...trailers] }).bytes);
+
+    expect(
+      document.warnings.filter((warning) => {
+        return warning.endsWith('appears corrupted or truncated');
+      })
+    ).toEqual([]);
+  });
+
   it('does not carry the recovery over to the next document', async () => {
     const inspector = new PdfInspector();
 
@@ -338,6 +389,7 @@ describe('catalogue choice in a file recovered by scanning', () => {
 
     expect(document.recovered).toBe(false);
     expect(document.recoveredCatalog).toBeUndefined();
+    expect(document.recoveredTrailer).toBeUndefined();
     expect(catalogueWarnings(document)).toEqual([]);
     expect(actions.notes).toEqual([]);
   });
@@ -400,5 +452,90 @@ describe('recoveredCatalogReport', () => {
     const [warning] = recoveredCatalogReport({ rejected: null, source: 'scan' }, '1 0').warnings;
 
     expect(diagnosticIssue(warning).title).toBe('Catalogue not from the last trailer');
+  });
+});
+
+const trailerOffsets = (bytes: Uint8Array) => {
+  const text = Buffer.from(bytes).toString('latin1');
+  const offsets = [];
+
+  for (let at = text.indexOf('trailer'); at !== -1; at = text.indexOf('trailer', at + 1)) {
+    offsets.push(at);
+  }
+
+  return offsets;
+};
+
+const note = (document: PdfDocumentInfo) => {
+  return recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId);
+};
+
+describe('trailer rebuilt for a file recovered by scanning', () => {
+  const BUILT =
+    'The parser built this dictionary when it rebuilt the cross-references by scanning the file, so it is not in the file. /Size is the highest object number found, plus one.';
+
+  it('says the trailer was built and which trailer gives /Root', async () => {
+    const { bytes } = recoveredCatalogPdf();
+    const { document } = await inspect(bytes);
+    const [offset] = trailerOffsets(bytes);
+
+    expect(document.recoveredTrailer).toEqual({ keys: [] });
+    expect(note(document)).toBe(`${BUILT} /Root is 4 0 obj, the object whose number the trailer at offset ${offset} names.`);
+  });
+
+  it('says which trailer each copied key comes from', async () => {
+    const { bytes } = recoveredCatalogPdf({
+      trailers: [
+        {
+          raw: 'trailer\n<< /Size 30 /Root 4 0 R /ID [<01> <02>] /Info 7 0 R >>\n',
+        },
+        { raw: 'trailer\n<< /Size 30 /Root 4 0 R /Info 3 0 R >>\n' },
+      ],
+    });
+    const { document } = await inspect(bytes);
+    const [first, last] = trailerOffsets(bytes);
+
+    expect(document.recoveredTrailer).toEqual({
+      keys: [
+        { key: 'ID', kind: 'trailer', offset: first },
+        { key: 'Info', kind: 'trailer', offset: last },
+      ],
+    });
+    expect(note(document)).toBe(
+      `${BUILT} /Root is 4 0 obj, the object whose number the trailer at offset ${last} names. /ID comes from the trailer at offset ${first}. /Info comes from the trailer at offset ${last}.`
+    );
+  });
+
+  it('groups the keys copied from one trailer', async () => {
+    const { bytes } = recoveredCatalogPdf({
+      trailers: [
+        {
+          raw: 'trailer\n<< /Size 30 /Root 4 0 R /ID [<01> <02>] /Info 7 0 R >>\n',
+        },
+      ],
+    });
+    const { document } = await inspect(bytes);
+    const [offset] = trailerOffsets(bytes);
+
+    expect(note(document)).toBe(
+      `${BUILT} /Root is 4 0 obj, the object whose number the trailer at offset ${offset} names. /ID and /Info come from the trailer at offset ${offset}.`
+    );
+  });
+
+  it('says /Root comes from the scan when no trailer names a usable catalogue', async () => {
+    const { document } = await open([]);
+
+    expect(note(document)).toBe(
+      `${BUILT} /Root is 1 0 obj, the first catalogue found by scanning the file, as no readable trailer names a usable one.`
+    );
+  });
+
+  it('says /Root is a page tree when the file has no catalogue', async () => {
+    const { document } = await open([], false);
+
+    expect(document.recoveredCatalog?.source).toBe('pages');
+    expect(note(document)).toBe(
+      `${BUILT} /Root is 2 0 obj, the first page tree found by scanning the file, as the scan found no catalogue.`
+    );
   });
 });

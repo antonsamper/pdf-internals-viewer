@@ -296,6 +296,58 @@ describe('reference paths', () => {
     expect(wide.links).toHaveLength(200);
     expect(wide.links.at(-1)?.path).toEqual(['/R199']);
   });
+
+  it('reports exactly 200 paths followed by other values as complete, and a 201st path as incomplete', () => {
+    const paths = Array.from({ length: 200 }, () => {
+      return reference('2 0');
+    });
+    const full = referencePaths(
+      record(
+        '1 0',
+        dict([
+          ['Kids', list(paths)],
+          ['Count', num(200)],
+        ])
+      )
+    );
+    const extra = referencePaths(
+      record(
+        '1 0',
+        dict([
+          ['Kids', list(paths)],
+          ['Count', num(200)],
+          ['Parent', reference('3 0')],
+        ])
+      )
+    );
+
+    expect(full.incomplete).toBe(false);
+    expect(full.links).toHaveLength(200);
+    expect(extra.incomplete).toBe(true);
+    expect(extra.links).toHaveLength(200);
+    expect(extra.links.at(-1)?.path).toEqual(['/Kids', '[199]']);
+  });
+
+  it('lists a page tree node with exactly 200 kids before /Count, and its pages, as complete', async () => {
+    const { objects } = await inspect(classicPdf(pageTree(200)).bytes);
+    // Without /Parent the pages don't add 200 referrers, which would hit the separate limit on referencing objects.
+    const orphans = await inspect(classicPdf(pageTree(200, '<< /Type /Page >>')).bytes);
+    const node = objectRelationships(orphans.objects.get('2 0')!, orphans.objects);
+    const page = objectRelationships(objects.get('209 0')!, objects);
+
+    expect(node.incomplete).toBe(false);
+    expect(node.outgoing).toHaveLength(200);
+    expect(page.incomplete).toBe(false);
+    expect(page.incoming).toEqual([{ path: ['/Kids', '[199]'], sourceId: '2 0', targetId: '209 0' }]);
+  });
+
+  it('still marks a page tree node with 201 kids as incomplete', async () => {
+    const { objects } = await inspect(classicPdf(pageTree(201, '<< /Type /Page >>')).bytes);
+    const node = objectRelationships(objects.get('2 0')!, objects);
+
+    expect(node.incomplete).toBe(true);
+    expect(node.outgoing).toHaveLength(200);
+  });
 });
 
 describe('object relationships', () => {

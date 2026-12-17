@@ -60,6 +60,7 @@ const inspectionObjectLocations = new Map();
 function inspectionResetDecodedCache() {
   inspectionDecodedCache = new WeakMap();
   inspectionDecodeFailures = new WeakMap();
+  inspectionShortRows = new WeakMap();
   inspectionDecodedBytes = 0;
 }
 /** The locations belong to one document's indexing: clear them before parsing it and once its records are built. */
@@ -68,6 +69,22 @@ function inspectionClearObjectLocations() {
 }
 function inspectionObjectLocation(objectNumber, generation) {
   return inspectionObjectLocations.get(objectNumber + ' ' + generation);
+}
+/**
+ * AES ciphertext bytes the last decryption dropped because they don't fill a 16-byte block, and the decrypted streams that
+ * lost bytes this way, with how many. The engine drops them and returns the rest as if the stream were whole.
+ */
+let inspectionAesDroppedBytes = 0;
+const inspectionTruncatedStreams = new WeakMap();
+function inspectionDecryptStream(securityHandler, obj, objNum, genNum) {
+  inspectionAesDroppedBytes = 0;
+  const stream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));
+  if (inspectionAesDroppedBytes) inspectionTruncatedStreams.set(stream, inspectionAesDroppedBytes);
+  return stream;
+}
+/** How many trailing bytes of a decrypted stream's AES ciphertext weren't decrypted, or 0. */
+function inspectionTruncatedCiphertext(stream) {
+  return inspectionTruncatedStreams.get(stream) ?? 0;
 }
 /**
  * Each failed decode, with its error, so a later request for the same stream throws that error again instead of decoding it.
@@ -82,6 +99,16 @@ function inspectionDecodeAttemptCount() {
 }
 const INSPECTION_MAX_FILTERS = 8;
 const INSPECTION_DECODE_FILTERS = ['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85'];
+/**
+ * Each decoded stream whose data ended partway through a predictor row, with the message to show beside its decoded bytes.
+ * The decoded data keeps the whole rows, so the cross-reference and object stream parsers still read every complete entry.
+ */
+let inspectionShortRows = new WeakMap();
+/** The message for the decode in progress. In a filter chain, the first filter with a short row sets it. */
+let inspectionShortRow;
+function inspectionShortRowMessage(stream) {
+  return inspectionShortRows.get(stream);
+}
 PdfStream.prototype.getDecodedData = function() {
   const cached = inspectionDecodedCache.get(this);
   if (cached) return cached;
@@ -97,6 +124,7 @@ PdfStream.prototype.getDecodedData = function() {
       if (!INSPECTION_DECODE_FILTERS.includes(name)) throw new Error('Unsupported inspection stream filter: /' + name);
     }
     inspectionDecodeAttempts++;
+    inspectionShortRow = undefined;
     const decoded = inspectionDecodeOriginal.call(this);
     if (decoded.length > INSPECTION_MAX_DECODED) throw new Error('Decoded stream exceeds the 32 MiB inspection limit');
     if (inspectionDecodedBytes + decoded.length > 128 * 1024 * 1024) {
@@ -105,6 +133,8 @@ PdfStream.prototype.getDecodedData = function() {
     }
     inspectionDecodedCache.set(this, decoded);
     inspectionDecodedBytes += decoded.length;
+    if (inspectionShortRow) inspectionShortRows.set(this, inspectionShortRow);
+    else inspectionShortRows.delete(this);
     return decoded;
   } catch (error) {
     // A RangeError can come from memory pressure or the stack, so the same stream may decode later.
@@ -140,6 +170,103 @@ FlateFilter.prototype.decode = function(data, params) {
  * loop forever, and settings past the largest exact integer can multiply to an endless row.
  */
 const INSPECTION_PREDICTOR_SETTINGS = ['Columns', 'Colors', 'BitsPerComponent'];
+/**
+ * The decoded data must hold whole predictor rows. The engine leaves the bytes of a short TIFF row as zeros and drops a short
+ * PNG row, so on its own a row longer than the data decodes to zeros or to nothing without an error. Here that throws, and a
+ * short last row is left out and recorded for the stream's decode. Returns how many bytes of whole rows the data holds.
+ * Row sizes follow the engine's own defaults and arithmetic. Other predictor values are left to the engine, which rejects them.
+ */
+function inspectionPredictorRowBytes(length, params) {
+  const predictor = inspectionDecodeSetting(params, 'Predictor') ?? 1;
+  const png = predictor >= 10 && predictor <= 15;
+  if ((predictor !== 2 && !png) || length === 0) return length;
+  const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
+  const colors = inspectionDecodeSetting(params, 'Colors') ?? 1;
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent') ?? 8;
+  const rowSize = Math.floor((columns * colors * bpc + 7) / 8) + (png ? 1 : 0);
+  const kind = png ? 'PNG' : 'TIFF';
+  if (rowSize > length) {
+    const rows = Number.isSafeInteger(rowSize) ? 'rows of ' + rowSize + ' bytes,' : 'rows';
+    throw new Error('The ' + kind + ' predictor settings give ' + rows + ' longer than the ' + length + ' decoded bytes.');
+  }
+  const remainder = length % rowSize;
+  if (remainder) {
+    inspectionShortRow ??= 'The data ends partway through a ' + kind + ' predictor row: the last row has ' + remainder + ' of its ' + rowSize
+      + ' bytes' + (png ? ', including its filter-type byte' : '') + '. '
+      + (remainder === 1 ? 'That byte is' : 'Those ' + remainder + ' bytes are') + ' left out of the decoded data.';
+  }
+  return length - remainder;
+}
+/** The top bit of every sample in a byte, by /BitsPerComponent. */
+const INSPECTION_SAMPLE_TOP_BITS = { 1: 0xff, 2: 0xaa, 4: 0x88 };
+/** Adds two bytes sample by sample, each sum modulo 2^bpc, so no carry crosses into the next sample. */
+function inspectionAddSamples(a, b, top) {
+  return (((a & ~top & 0xff) + (b & ~top & 0xff)) ^ ((a ^ b) & top)) & 0xff;
+}
+/**
+ * Decoded bytes for pixels under 8 bits, by the last pixel's worth of bits of the decoded byte before (zero at the start of a
+ * row) shifted left 8 and ORed with the predicted byte. Built sample by sample, once for each sample and pixel size.
+ */
+const inspectionTiffTables = new Map();
+function inspectionTiffTable(bpc, pixelBits) {
+  const key = bpc + ' ' + pixelBits;
+  let table = inspectionTiffTables.get(key);
+  if (table) return table;
+  table = new Uint8Array(256 << pixelBits);
+  const mask = (1 << bpc) - 1;
+  const sample = (word, bit) => (word >> (16 - bpc - bit)) & mask;
+  for (let index = 0; index < table.length; index++) {
+    let word = index;
+    for (let bit = 8; bit < 16; bit += bpc) {
+      const value = (sample(word, bit) + sample(word, bit - pixelBits)) & mask;
+      const shift = 16 - bpc - bit;
+      word = (word & ~(mask << shift)) | (value << shift);
+    }
+    table[index] = word & 0xff;
+  }
+  inspectionTiffTables.set(key, table);
+  return table;
+}
+/**
+ * Decodes TIFF predictor rows of 1, 2 or 4 bits per component. For samples under a byte the engine adds whole bytes, a
+ * pixel's worth of bytes back rounded up to at least one. Each sample, packed high bits first, has the sample of the same
+ * colour component one pixel before it in the row added modulo 2^bpc. Rows start on a byte boundary, and the padding bits at
+ * the end of a row are kept as they are.
+ *
+ * The work goes a byte at a time, as the engine's other predictors do, to keep a large stream at 1 bit per component fast.
+ * A pixel of 8 bits or more lies wholly before the byte that follows it, so its bits add to that byte sample by sample. A
+ * smaller pixel can depend on samples in its own byte, so a table gives the decoded byte instead. A row fits in the decoded
+ * data, which Flate keeps to 32 MiB, so bit offsets within it stay small enough for bitwise operators.
+ */
+function inspectionDecodeTiffSubByte(data, params) {
+  const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
+  const colors = inspectionDecodeSetting(params, 'Colors') ?? 1;
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
+  const pixelBits = colors * bpc;
+  const rowBits = columns * pixelBits;
+  const rowSize = Math.floor((rowBits + 7) / 8);
+  const kept = 0xff >> (rowBits - (rowSize - 1) * 8);
+  const top = INSPECTION_SAMPLE_TOP_BITS[bpc];
+  const table = pixelBits < 8 ? inspectionTiffTable(bpc, pixelBits) : undefined;
+  const output = new Uint8Array(data);
+  const before = (start, index) => (index < 0 ? 0 : output[start + index]);
+  for (let start = 0; start < output.length; start += rowSize) {
+    for (let index = 0; index < rowSize; index++) {
+      const predicted = output[start + index];
+      let decoded;
+      if (table) {
+        decoded = table[(index === 0 ? 0 : output[start + index - 1] & ((1 << pixelBits) - 1)) << 8 | predicted];
+      } else {
+        // The 8 decoded bits one pixel back, with zeros before the row.
+        const bit = index * 8 - pixelBits;
+        const word = (before(start, bit >> 3) << 8) | before(start, (bit >> 3) + 1);
+        decoded = inspectionAddSamples(predicted, (word >> (8 - (bit & 7))) & 0xff, top);
+      }
+      output[start + index] = index === rowSize - 1 ? (decoded & ~kept) | (predicted & kept) : decoded;
+    }
+  }
+  return output;
+}
 const inspectionApplyPredictorOriginal = applyPredictor;
 applyPredictor = function(data, params) {
   for (const key of INSPECTION_PREDICTOR_SETTINGS) {
@@ -148,7 +275,13 @@ applyPredictor = function(data, params) {
       throw new Error('Predictor /' + key + ' must be a positive integer, not ' + value + '.');
     }
   }
-  return inspectionApplyPredictorOriginal(data, params);
+  const whole = inspectionPredictorRowBytes(data.length, params);
+  const rows = whole === data.length ? data : data.subarray(0, whole);
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
+  if (inspectionDecodeSetting(params, 'Predictor') === 2 && (bpc === 1 || bpc === 2 || bpc === 4)) {
+    return inspectionDecodeTiffSubByte(rows, params);
+  }
+  return inspectionApplyPredictorOriginal(rows, params);
 };
 /**
  * Each stream's /DecodeParms entries with references resolved, by filter position. The engine reads only a direct dictionary
@@ -186,6 +319,7 @@ function inspectionResolveDecodeParms(stream, resolve) {
   // Bytes decoded before the parameters were known are wrong. They stay counted, because the engine may still hold them.
   inspectionDecodedCache.delete(stream);
   inspectionDecodeFailures.delete(stream);
+  inspectionShortRows.delete(stream);
 }
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
@@ -332,6 +466,8 @@ let inspectionRecoveryStreams = [];
 let inspectionRecoveryTrailer = null;
 /** Object streams the latest recovery found but couldn't read: how many, and the first. */
 let inspectionRecoveryUnread = null;
+/** The trailer each copied key came from, by key, so the inspector can say where the rebuilt trailer's values come from. */
+let inspectionRecoveryTrailerSources = new Map();
 /** Object streams the latest recovery read only by decrypting them: how many, and the first. */
 let inspectionRecoveryDecrypted = null;
 /** Whether the latest recovery found an encrypted file it couldn't decrypt, as without its password. */
@@ -351,6 +487,7 @@ function inspectionRecoveryReset() {
   inspectionRecoveryStreams = [];
   inspectionRecoveryTrailer = null;
   inspectionRecoveryUnread = null;
+  inspectionRecoveryTrailerSources = new Map();
   inspectionRecoveryDecrypted = null;
   inspectionRecoveryLocked = false;
   inspectionRecoveryCandidates = null;
@@ -389,7 +526,7 @@ function inspectionRecoveryCandidateList(bytes) {
     ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
     ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
   ].sort((a, b) => a.offset - b.offset);
-  inspectionRecoveryCandidates = { candidates, parsed: new Map() };
+  inspectionRecoveryCandidates = { candidates, objects: structure.objects, parsed: new Map() };
   return inspectionRecoveryCandidates;
 }
 /** The dictionary of candidate i in the list, parsed once. */
@@ -401,6 +538,7 @@ function inspectionCandidateAt(bytes, list, i) {
  * The /Encrypt, /ID and /Info values for a recovered file, worked out before its root is chosen so that its object streams
  * can be decrypted: those of the last trailer with a /Root, or of the last trailer that parses when none has one, and each
  * one that trailer lacks from the newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds.
+ * Records which trailer each key came from.
  */
 function inspectionRecoveredTrailerKeys(bytes, list) {
   let preferred = null;
@@ -408,24 +546,29 @@ function inspectionRecoveredTrailerKeys(bytes, list) {
   for (let i = list.candidates.length - 1; i >= 0; i--) {
     const dict = inspectionCandidateAt(bytes, list, i);
     if (!dict) continue;
-    preferred ??= dict;
+    preferred ??= i;
     if (dict.getRef("Root")) {
-      preferred = dict;
+      preferred = i;
       break;
     }
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
   }
   const keys = new Map();
-  const take = (dict) => {
-    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) if (!keys.has(key) && dict?.has(key)) keys.set(key, dict.get(key));
+  inspectionRecoveryTrailerSources = new Map();
+  const take = (i) => {
+    const dict = inspectionCandidateAt(bytes, list, i);
+    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) {
+      if (keys.has(key) || !dict?.has(key)) continue;
+      keys.set(key, dict.get(key));
+      inspectionRecoveryTrailerSources.set(key, { offset: list.candidates[i].offset, kind: list.candidates[i].kind });
+    }
   };
-  take(preferred);
+  if (preferred !== null) take(preferred);
   read = 0;
   for (let i = list.candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
-    const dict = inspectionCandidateAt(bytes, list, i);
-    if (!dict) continue;
+    if (!inspectionCandidateAt(bytes, list, i)) continue;
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
-    take(dict);
+    take(i);
   }
   return keys;
 }
@@ -465,12 +608,16 @@ function inspectionRecoverySecurity(parser, xref, keys) {
  */
 function inspectionExtractObjectStreams(parser, xref, entries) {
   const streams = [];
+  const failed = [];
   for (const entry of entries) {
+    const warnings = parser.warnings.length;
     const stream = parser.parseFullObjectAt(entry.offset, entry.objNum, entry.genNum);
+    if (parser.warnings.length > warnings) failed.push(entry);
     if (stream?.getName("Type")?.value === "ObjStm") streams.push({ entry, stream });
   }
   const bytes = parser.data;
   inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, inspectionRecoveryCandidateList(bytes));
+  inspectionCorruptedWarnings(parser, failed, inspectionRecoveryCandidateList(bytes).objects);
   const { handler: security, encryptNumber } = (streams.length && inspectionRecoverySecurity(parser, xref, inspectionRecoveryTrailer)) || {};
   const unlocked = security?.isAuthenticated === true;
   inspectionRecoveryLocked = streams.length > 0 && inspectionRecoveryTrailer.has("Encrypt") && !unlocked;
@@ -577,6 +724,7 @@ function inspectionIntegerAt(bytes, start) {
 function inspectionFileStructure(bytes, ranges, visit) {
   const trailers = [];
   const streams = [];
+  const objects = [];
   let depth = 0;
   let at = 0;
   // Starts of the integer tokens just read, and of the object being read.
@@ -619,6 +767,7 @@ function inspectionFileStructure(bytes, ranges, visit) {
         continue;
       }
       if (inspectionWordIs(bytes, start, at, "obj")) {
+        if (integers[0] >= 0) objects.push(integers[0]);
         if (visit && integers[0] >= 0) visit.object(integers[0], inspectionIntegerAt(bytes, integers[0]), inspectionIntegerAt(bytes, integers[1]));
         object = depth === 0 && integers[0] >= 0 ? integers[0] : -1;
         depth = 0;
@@ -637,20 +786,58 @@ function inspectionFileStructure(bytes, ranges, visit) {
     }
     integers = [];
   }
-  return { trailers, streams };
+  return { trailers, streams, objects };
+}
+/** The object a bounded parser reads at start, after skipping tokens, read leniently. Throws when even that fails. */
+function inspectionLenientParse(bytes, start, end, skip, onWarning = () => {}) {
+  const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
+  for (let i = 0; i < skip; i++) reader.nextToken();
+  const parser = new ObjectParser(reader);
+  parser.recoveryMode = true;
+  parser.onWarning = onWarning;
+  return parser.parseObject();
 }
 /** The dictionary a bounded parser reads at start, after skipping tokens, read leniently. */
 function inspectionDictAt(bytes, start, end, skip) {
   try {
-    const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
-    for (let i = 0; i < skip; i++) reader.nextToken();
-    const parser = new ObjectParser(reader);
-    parser.recoveryMode = true;
-    parser.onWarning = () => {};
-    const result = parser.parseObject();
+    const result = inspectionLenientParse(bytes, start, end, skip);
     return result?.object instanceof PdfDict ? result.object : null;
   } catch {
     return null;
+  }
+}
+const INSPECTION_CORRUPTED = / appears corrupted or truncated$/;
+/**
+ * Warns, in the engine's words, about each scanned object that even a lenient parse can't read, whose array or
+ * dictionary is still open where the next object starts, or whose stream data can't be read. The engine warns only while
+ * it searches for a catalogue, so it misses objects after the first one, and all of them when a trailer gives the
+ * catalogue. Only objects the strict parse rejected (in failed) are checked, and only at a header the tokenising pass
+ * found (offsets, in file order). That pass skips strings, comments and stream data, so text such as "(5 0 obj)" is
+ * neither checked nor cuts a readable object short. Each check reads up to the next header, so a malformed object can't
+ * make every check read to the end of the file.
+ */
+function inspectionCorruptedWarnings(parser, failed, offsets) {
+  for (const entry of failed) {
+    let low = 0;
+    let high = offsets.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (offsets[middle] <= entry.offset) low = middle + 1;
+      else high = middle;
+    }
+    // The engine's byte scan also finds "N G obj" inside strings and stream data, which is no object at all.
+    if (offsets[low - 1] !== entry.offset) continue;
+    let corrupted = false;
+    try {
+      const result = inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3, (message) => {
+        if (message.startsWith("Unterminated ")) corrupted = true;
+      });
+      // The dictionary reads, so the strict parse failed on the stream data: a /Length past it and no endstream.
+      if (result?.hasStream) corrupted = true;
+    } catch {
+      corrupted = true;
+    }
+    if (corrupted) parser.warnings.push("Object " + entry.objNum + " " + entry.genNum + " appears corrupted or truncated");
   }
 }
 /** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */
@@ -782,7 +969,12 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   }
   const warnings = parser.warnings.length;
   const root = parser.findRoot(entries, compressedEntries);
-  if (parser.warnings.slice(warnings).includes("No Catalog found, using Pages object as root")) inspectionRecovery.source = "pages";
+  // inspectionCorruptedWarnings has already listed most of the objects the engine finds corrupted.
+  const listed = new Set(parser.warnings.slice(0, warnings).filter((warning) => INSPECTION_CORRUPTED.test(warning)));
+  for (const warning of parser.warnings.splice(warnings)) {
+    if (warning === "No Catalog found, using Pages object as root") inspectionRecovery.source = "pages";
+    if (!listed.has(warning)) parser.warnings.push(warning);
+  }
   if (root || !unchecked || !inspectionRecoveryLocked || !inspectionRecoveryUnread) return root;
   inspectionRecovery = { source: "trailer", rejected: null, limited: inspectionRecovery.limited, trailer: { offset: unchecked.candidate.offset, kind: unchecked.candidate.kind } };
   return PdfRef.of(unchecked.root.objectNumber, dicts.generation(unchecked.root.objectNumber) ?? unchecked.root.generation);
@@ -792,6 +984,7 @@ function inspectionRecoveryReport() {
     ...inspectionRecovery,
     unreadStreams: inspectionRecoveryUnread && { ...inspectionRecoveryUnread },
     decryptedStreams: inspectionRecoveryDecrypted && { ...inspectionRecoveryDecrypted },
+    trailerKeys: INSPECTION_RECOVERED_TRAILER_KEYS.filter((key) => inspectionRecoveryTrailerSources.has(key)).map((key) => ({ key, ...inspectionRecoveryTrailerSources.get(key) })),
   };
 }
 /** PDFium's highest object number. Its rebuild skips headers above it. */
@@ -913,7 +1106,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -945,6 +1138,16 @@ const decryptFallback = 'console.warn(`Failed to decrypt object ${objNum} ${genN
 if (browserSource.split(decryptFallback).length !== 2) { throw new Error('Unexpected decryption fallback'); }
 
 browserSource = browserSource.replace(decryptFallback, 'throw new Error(`Failed to decrypt object ${objNum} ${genNum}: ${error instanceof Error ? error.message : "decryption failed"}`);');
+// Record the AES ciphertext bytes the engine drops for not filling a block, so the stream can say its data is truncated.
+for (const [shape, replacement] of [
+  ['\t\tconsole.warn(`AES ciphertext length (${ciphertext.length}) is not a multiple of 16, truncating ${remainder} trailing bytes`);\n', '\t\tinspectionAesDroppedBytes = remainder;\n'],
+  ['const newStream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));', 'const newStream = inspectionDecryptStream(securityHandler, obj, objNum, genNum);'],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected decryption shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
 // Spreading a list into call arguments overflows the stack past about 100,000 items in a browser worker.
 // In the array parser that drops the object; in recovery it stops the whole file from opening.
 for (const [spread, replacement] of [
@@ -1077,9 +1280,10 @@ export class InspectionDocumentParser { constructor(scanner:InspectionScanner, o
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
+export function inspectionShortRowMessage(stream:PdfStream):string|undefined;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
-export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other' }
+export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other'; trailerKeys:{ key:'Encrypt'|'ID'|'Info'; offset:number; kind:'trailer'|'stream' }[] }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
@@ -1093,6 +1297,7 @@ export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
+export function inspectionTruncatedCiphertext(stream:PdfStream):number;
 export { PdfRef } from '@libpdf/core';
 `);
 console.log(`Prepared LibPDF 0.5.3 inspection adapter (sha256 ${digest})`);
