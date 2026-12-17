@@ -7,6 +7,7 @@ import {
   inspectionObjectLocation,
   inspectionReadIndirect,
   inspectionResolveDecodeParms,
+  inspectionTruncatedCiphertext,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
@@ -241,6 +242,13 @@ const streamDetails = (object: PdfObject, original: Uint8Array | undefined, byte
     : {};
 };
 
+const truncatedCiphertextWarning = (bytes: number) => {
+  return (
+    `Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last ${bytes} ` +
+    `${bytes === 1 ? 'byte was' : 'bytes were'} not decrypted. The decoded data may be incomplete.`
+  );
+};
+
 const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | undefined => {
   const [number, entry] = item;
   const id = entryId(number, entry);
@@ -260,6 +268,11 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
   }
 
   const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
+  const truncated = isStream(object) ? inspectionTruncatedCiphertext(object) : 0;
+
+  if (truncated) {
+    warnings.push(truncatedCiphertextWarning(truncated));
+  }
 
   return {
     generation: entryGeneration(entry),

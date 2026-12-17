@@ -622,7 +622,8 @@ const Limitations = function Limitations() {
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
-        decrypted representations. Unsupported encryption remains unavailable.
+        decrypted representations. Unsupported encryption remains unavailable. When an AES-encrypted stream ends partway through a 16-byte
+        block, the inspector decrypts the whole blocks and warns that the stream’s encrypted data is truncated.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>

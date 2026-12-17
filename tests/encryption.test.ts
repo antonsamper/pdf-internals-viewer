@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { documentIssues } from '../src/lib/pdf/issues';
 
 const fixture = (algorithm: string, password: boolean) => {
   return new Uint8Array(readFileSync(`tests/fixtures/encryption/${algorithm}-${password ? 'password' : 'empty'}.pdf`));
@@ -114,6 +115,62 @@ it('reports decryption failure instead of presenting ciphertext as decoded conte
     })
   ).toBe(false);
   expect(inspector.readStream(content.id, 'decoded').error).toBeDefined();
+});
+
+const truncatedWarning = (document: PdfDocumentInfo) => {
+  return document.objects.flatMap((object) => {
+    return object.warnings
+      .filter((warning) => {
+        return warning.startsWith('Encrypted stream data truncated:');
+      })
+      .map((warning) => {
+        return { id: object.id, warning };
+      });
+  });
+};
+
+describe.each(['AES-128', 'AES-256'])('%s ciphertext that is not block-aligned', (algorithm) => {
+  it('decrypts the whole blocks and warns on the stream that its encrypted data is truncated', async () => {
+    const bytes = Buffer.from(fixture(algorithm, false));
+    const marker = Buffer.from('/Length 80');
+    const offset = bytes.indexOf(marker);
+
+    expect(offset).toBeGreaterThan(0);
+    // The stream data then takes in the end-of-line byte before endstream: a 16-byte IV and 65 bytes of ciphertext.
+    bytes.set(Buffer.from('/Length 81'), offset);
+    const original = Uint8Array.from(bytes);
+    const intactInspector = new PdfInspector();
+    const intact = await intactInspector.open(fixture(algorithm, false));
+    const inspector = new PdfInspector();
+    const document = await inspector.open(bytes);
+    const content = document.objects.find((object) => {
+      return object.stream;
+    })!;
+
+    expect(truncatedWarning(document)).toEqual([
+      {
+        id: content.id,
+        warning:
+          "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 1 byte was not decrypted. The decoded data may be incomplete.",
+      },
+    ]);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.objectId === content.id && issue.title === 'Encrypted stream data truncated';
+      })?.severity
+    ).toBe('warning');
+    expect(inspector.readStream(content.id, 'decoded').text).toBe(intactInspector.readStream(content.id, 'decoded').text);
+    expect(inspector.readStream(content.id, 'raw').bytes).toHaveLength(81);
+    expect(truncatedWarning(intact)).toEqual([]);
+    expect(Uint8Array.from(bytes)).toEqual(original);
+  });
+
+  it('gives no warning for a stream whose ciphertext fills its blocks', async () => {
+    const document = await new PdfInspector().open(fixture(algorithm, true), 'encrypted.pdf', 'secret');
+
+    expect(document.locked).toBe(false);
+    expect(truncatedWarning(document)).toEqual([]);
+  });
 });
 
 it('accepts signed as well as unsigned R6 permission bits', async () => {

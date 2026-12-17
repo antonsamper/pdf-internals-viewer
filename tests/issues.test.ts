@@ -193,6 +193,12 @@ describe('diagnostic classification', () => {
     ['Encryption error: Unsupported security handler: Limit', 'limitation', 'Inspection limited', LIMITED],
     ['Encryption error: Unsupported encryption version: 7', 'limitation', 'Inspection limited', LIMITED],
     [
+      "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 3 bytes were not decrypted. The decoded data may be incomplete.",
+      'warning',
+      'Encrypted stream data truncated',
+      "The stream's encrypted data ends partway through a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them, so the decoded data may be missing its end. The evidence gives how many bytes were left out.",
+    ],
+    [
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
       'warning',
       'Damaged cross-references recovered',
