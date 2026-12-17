@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { issueOrder, issueSummary } from '@/lib/pdf/issues';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
+import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 
 /** Severity counts, or `empty` with a sentence when there are no issues. */
@@ -73,6 +74,7 @@ export const IssuesPanel = ({
   const sorted = issues.toSorted((a, b) => {
     return issueOrder.indexOf(a.severity) - issueOrder.indexOf(b.severity);
   });
+  const focus = useRevealedItemFocus<HTMLLIElement>(limit, sorted.length);
 
   return (
     <PaneBody {...scroll} role="region" aria-label="PDF issues">
@@ -98,15 +100,17 @@ export const IssuesPanel = ({
         <IssueNote>A clean result only means no issues were detected by these checks.</IssueNote>
       </div>
       <ol>
-        {sorted.slice(0, limit).map((issue) => {
+        {sorted.slice(0, limit).map((issue, index) => {
           const Icon = severityIcons[issue.severity];
 
           return (
             <li
               key={issue.id}
+              {...focus.itemProps(index)}
               className={cn(
                 SEVERITY_TONE[issue.severity],
                 'border-t py-4 text-small leading-[1.7]',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                 MARKED[issue.severity] && 'my-3 border-l-3 border-l-(--issue-ink) pl-3.5'
               )}
             >
@@ -146,7 +150,9 @@ export const IssuesPanel = ({
           variant="outline"
           size="sm"
           onClick={() => {
-            return onLimitChange(limit + 50);
+            focus.showMore(limit + 50);
+
+            onLimitChange(limit + 50);
           }}
         >
           Show more ({sorted.length - limit} remaining)

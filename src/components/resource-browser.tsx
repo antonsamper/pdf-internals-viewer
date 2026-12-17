@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { property } from '@/lib/pdf/navigation';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
+import { useRevealedItemFocus } from '@/lib/use-list-focus';
 const detail = function detail(object: PdfObjectRecord, key: string) {
   const value = property(object.value, key);
 
@@ -104,6 +105,7 @@ export const ResourceBrowser = function ResourceBrowser({
         .includes(filter.toLowerCase())
     );
   });
+  const focus = useRevealedItemFocus<HTMLElement>(limit, matching.length);
 
   return (
     <section {...scroll} aria-label="Visual resource browser" className="min-h-0 flex-1 overflow-auto p-5">
@@ -176,11 +178,16 @@ export const ResourceBrowser = function ResourceBrowser({
       </p>
       <AttachmentNotes category={category} gaps={attachmentGaps} truncated={downloadsTruncated} onNavigate={onNavigate} />
       <div className="divide-y">
-        {matching.slice(0, limit).map(({ object, kind, downloads }) => {
+        {matching.slice(0, limit).map(({ object, kind, downloads }, index) => {
           const pages = access.pages.get(object.id) ?? [];
 
           return (
-            <article key={object.id} aria-label={`${kind} ${object.id}`} className="min-w-0 py-4">
+            <article
+              key={object.id}
+              {...focus.itemProps(index)}
+              aria-label={`${kind} ${object.id}`}
+              className="min-w-0 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-small leading-[calc(1.25/0.875)] font-[550]">{kind}</h2>
                 <ReferenceButton
@@ -286,7 +293,9 @@ export const ResourceBrowser = function ResourceBrowser({
           variant="outline"
           size="sm"
           onClick={() => {
-            return onLimitChange(limit + 50);
+            focus.showMore(limit + 50);
+
+            onLimitChange(limit + 50);
           }}
         >
           Show 50 more resources
