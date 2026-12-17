@@ -262,7 +262,10 @@ export const FeaturesPage = function FeaturesPage() {
           object or the byte range. A count from a source that was only partly read is shown as a minimum. The counts give no verdict.
         </dd>
         <dt>Go-to targets</dt>
-        <dd>Go-to actions show the page they lead to, including named destinations, with a link to the page object.</dd>
+        <dd>
+          Go-to actions, and links and outline items (bookmarks) with a <code>/Dest</code> entry, show the page they lead to, including
+          named destinations, with a link to the page object.
+        </dd>
         <dt>Show decoded script</dt>
         <dd>Read a script as text. Nothing is run.</dd>
         <dt>Issues</dt>
