@@ -53,20 +53,26 @@ const keyList = (keys: string[]) => {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
 };
 
+/** Where the /Root of the trailer the parser built for a recovered file comes from. */
+const rootSource = (recovered: RecoveredCatalog, id: string) => {
+  const checked = recovered.limited
+    ? `none of the last ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers, the ones checked,`
+    : 'no readable trailer';
+
+  return {
+    pages: `/Root is ${id} obj, the first page tree found by scanning the file, as the file has no catalogue.`,
+    scan: `/Root is ${id} obj, the first catalogue found by scanning the file, as ${checked} names a usable one.`,
+    trailer: `/Root is ${id} obj, the object whose number ${recovered.trailer ? trailerName(recovered.trailer) : 'an earlier trailer'} names.`,
+  }[recovered.source];
+};
+
 /** Where each value of the trailer the parser built for a recovered file comes from, as sentences. */
 export const recoveredTrailerNote = function recoveredTrailerNote(
   recovered: RecoveredCatalog | undefined,
   trailer: RecoveredTrailer | undefined,
   catalogId: string | undefined
 ): string {
-  const id = catalogId ?? 'no object';
-  const root =
-    recovered &&
-    {
-      pages: `/Root is ${id} obj, the first page tree found by scanning the file, as the file has no catalogue.`,
-      scan: `/Root is ${id} obj, the first catalogue found by scanning the file, as no readable trailer names a usable one.`,
-      trailer: `/Root is ${id} obj, the object ${recovered.trailer ? trailerName(recovered.trailer) : 'an earlier trailer'} names.`,
-    }[recovered.source];
+  const root = recovered && rootSource(recovered, catalogId ?? 'no object');
   const sources = new Map<string, { keys: string[]; kind: 'trailer' | 'stream'; offset: number }>();
 
   for (const { key, kind, offset } of trailer?.keys ?? []) {

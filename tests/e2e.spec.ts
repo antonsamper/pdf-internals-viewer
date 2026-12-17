@@ -827,7 +827,7 @@ test('labels the trailer of a recovered file as rebuilt and says where its value
 
   await expect(page.getByRole('heading', { name: 'Trailer dictionary Rebuilt' })).toBeVisible();
   await expect(page.getByText('The parser built this dictionary')).toHaveText(
-    `The parser built this dictionary when it rebuilt the cross-references by scanning the file, so it is not in the file. /Size is the highest object number found, plus one. /Root is 4 0 obj, the object the trailer at offset ${offset} names. /ID and /Info come from the trailer at offset ${offset}.`
+    `The parser built this dictionary when it rebuilt the cross-references by scanning the file, so it is not in the file. /Size is the highest object number found, plus one. /Root is 4 0 obj, the object whose number the trailer at offset ${offset} names. /ID and /Info come from the trailer at offset ${offset}.`
   );
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({

@@ -186,6 +186,9 @@ describe('catalogue choice in a file recovered by scanning', () => {
 
     expect(document.catalogId).toBe('1 0');
     expect(document.recoveredCatalog).toMatchObject({ limited: true, rejected: { count: 1000 }, source: 'scan' });
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      '/Root is 1 0 obj, the first catalogue found by scanning the file, as none of the last 1,000 trailers, the ones checked, names a usable one.'
+    );
     expect(actions.notes[0]).toContain(
       'The 999 trailers before it name no usable catalogue either. Only the last 1,000 trailers were checked. Actions reads 1 0 obj'
     );
@@ -404,7 +407,6 @@ describe('recoveredCatalogReport', () => {
   });
 });
 
-/** Offsets of the `trailer` keywords in a file. */
 const trailerOffsets = (bytes: Uint8Array) => {
   const text = Buffer.from(bytes).toString('latin1');
   const offsets = [];
@@ -430,7 +432,7 @@ describe('trailer rebuilt for a file recovered by scanning', () => {
     const [offset] = trailerOffsets(bytes);
 
     expect(document.recoveredTrailer).toEqual({ keys: [] });
-    expect(note(document)).toBe(`${BUILT} /Root is 4 0 obj, the object the trailer at offset ${offset} names.`);
+    expect(note(document)).toBe(`${BUILT} /Root is 4 0 obj, the object whose number the trailer at offset ${offset} names.`);
   });
 
   it('says which trailer each copied key comes from', async () => {
@@ -452,7 +454,7 @@ describe('trailer rebuilt for a file recovered by scanning', () => {
       ],
     });
     expect(note(document)).toBe(
-      `${BUILT} /Root is 4 0 obj, the object the trailer at offset ${last} names. /ID comes from the trailer at offset ${first}. /Info comes from the trailer at offset ${last}.`
+      `${BUILT} /Root is 4 0 obj, the object whose number the trailer at offset ${last} names. /ID comes from the trailer at offset ${first}. /Info comes from the trailer at offset ${last}.`
     );
   });
 
@@ -468,7 +470,7 @@ describe('trailer rebuilt for a file recovered by scanning', () => {
     const [offset] = trailerOffsets(bytes);
 
     expect(note(document)).toBe(
-      `${BUILT} /Root is 4 0 obj, the object the trailer at offset ${offset} names. /ID and /Info come from the trailer at offset ${offset}.`
+      `${BUILT} /Root is 4 0 obj, the object whose number the trailer at offset ${offset} names. /ID and /Info come from the trailer at offset ${offset}.`
     );
   });
 
