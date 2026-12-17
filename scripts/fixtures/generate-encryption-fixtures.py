@@ -58,3 +58,22 @@ out.write(f"{first + 2} 0 obj\n<< /Type /XRef /Size {first + 3} /W [1 4 2] /Inde
 reader = PdfReader(BytesIO(out.getvalue()))
 assert reader.decrypt("secret")
 assert reader.get_object(first + 1)["/Message"] == "Compressed secret"
+
+# AES-256 passwords that SASLprep changes. pypdf prepares the typed password, so each file is keyed on the prepared
+# bytes: a non-breaking space becomes a space and a soft hyphen is removed. The unprepared file is keyed on the
+# password's plain UTF-8 bytes, as a writer that skips SASLprep would key it.
+typed, owner = "pass word", "owner­secret"
+for name, algorithm, user_password in (
+    ("AES-256-saslprep", "AES-256", typed),
+    ("AES-256-R5-saslprep", "AES-256-R5", typed),
+    ("AES-256-unprepared", "AES-256", typed.encode()),
+):
+    writer = PdfWriter(clone_from=PdfReader(root / "public/samples/minimal.pdf"))
+    writer.add_metadata({"/Title": "Encrypted fixture title"})
+    writer.encrypt(user_password, owner, algorithm=algorithm, permissions_flag=4294967292)
+    target = root / "tests/fixtures/encryption" / f"{name}.pdf"
+    writer.write(target)
+    prepared = isinstance(user_password, str)
+    assert PdfReader(target).decrypt(b"pass word") == (1 if prepared else 0)
+    assert PdfReader(target).decrypt(typed.encode()) == (0 if prepared else 1)
+    assert PdfReader(target).decrypt(b"ownersecret") == 2

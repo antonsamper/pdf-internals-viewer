@@ -9,8 +9,13 @@ Then regenerate from the repository root with `python3 scripts/fixtures/generate
 - `AES-128-compressed.pdf`: opening password `secret`; encrypted Flate object stream
   appended with an incremental xref stream. Its contained dictionary has
   `/Message (Compressed secret)`. pypdf independently reads it back during generation.
+- `AES-256-saslprep.pdf` (revision 6) and `AES-256-R5-saslprep.pdf` (revision 5): opening password
+  `pass\u00a0word` (with a non-breaking space), owner password `owner\u00adsecret` (with a soft hyphen).
+  pypdf applies SASLprep, so the files are keyed on `pass word` and `ownersecret`.
+- `AES-256-unprepared.pdf`: the same passwords, but the opening password is keyed on its plain
+  UTF-8 bytes, as a writer that skips SASLprep would key it.
 
-The fixtures cover RC4 revisions 2/3, AES revision 4, and AES revision 6.
+The fixtures cover RC4 revisions 2/3, AES revision 4, and AES revisions 5 and 6.
 AES-256 fixtures use an unsigned `/P`, exercising the R6 `/Perms` comparison patch
 in `scripts/prepare-parser.mjs`, which compares both values as signed 32-bit integers.
 All non-compressed fixtures have one page and the title `Encrypted fixture title`.
