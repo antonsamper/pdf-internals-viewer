@@ -696,12 +696,12 @@ function inspectionFileStructure(bytes, ranges, visit) {
   return { trailers, streams };
 }
 /** The object a bounded parser reads at start, after skipping tokens, read leniently. Throws when even that fails. */
-function inspectionLenientParse(bytes, start, end, skip) {
+function inspectionLenientParse(bytes, start, end, skip, onWarning = () => {}) {
   const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
   for (let i = 0; i < skip; i++) reader.nextToken();
   const parser = new ObjectParser(reader);
   parser.recoveryMode = true;
-  parser.onWarning = () => {};
+  parser.onWarning = onWarning;
   return parser.parseObject();
 }
 /** The dictionary a bounded parser reads at start, after skipping tokens, read leniently. */
@@ -715,10 +715,11 @@ function inspectionDictAt(bytes, start, end, skip) {
 }
 const INSPECTION_CORRUPTED = / appears corrupted or truncated$/;
 /**
- * Warns about each scanned object that even a lenient parse can't read, in the engine's words. The engine warns only
- * while it searches for a catalogue, so it misses objects after the first one, and all of them when a trailer gives the
- * catalogue. Only objects the strict parse rejected (in failed) are checked, each up to the next object the scan found,
- * so a malformed one can't make every check read to the end of the file.
+ * Warns, in the engine's words, about each scanned object that even a lenient parse can't read, or whose array or
+ * dictionary is still open where the next object starts. The engine warns only while it searches for a catalogue, so it
+ * misses objects after the first one, and all of them when a trailer gives the catalogue. Only objects the strict parse
+ * rejected (in failed) are checked, each up to the next object the scan found, so a malformed one can't make every check
+ * read to the end of the file.
  */
 function inspectionCorruptedWarnings(parser, entries, failed) {
   if (!failed.length) return;
@@ -731,11 +732,15 @@ function inspectionCorruptedWarnings(parser, entries, failed) {
       if (offsets[middle] <= entry.offset) low = middle + 1;
       else high = middle;
     }
+    let corrupted = false;
     try {
-      inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3);
+      inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3, (message) => {
+        if (message.startsWith("Unterminated ")) corrupted = true;
+      });
     } catch {
-      parser.warnings.push("Object " + entry.objNum + " " + entry.genNum + " appears corrupted or truncated");
+      corrupted = true;
     }
+    if (corrupted) parser.warnings.push("Object " + entry.objNum + " " + entry.genNum + " appears corrupted or truncated");
   }
 }
 /** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */

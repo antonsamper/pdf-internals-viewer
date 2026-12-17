@@ -335,8 +335,8 @@ describe('catalogue choice in a file recovered by scanning', () => {
     { case: 'the scan', catalogs: true, source: 'scan', trailers: [] },
     { case: 'a page tree', catalogs: false, source: 'pages', trailers: [] },
   ])('lists each corrupted object once in Issues when the catalogue comes from $case', async ({ catalogs, source, trailers }) => {
-    // Object 13 0 follows every catalogue, as the first item written after the objects.
-    const after = { raw: '13 0 obj\n]\nendobj\n' };
+    // Object 13 0 follows every catalogue, as the first item written after the objects. Object 14 0 is cut off.
+    const after = { raw: '13 0 obj\n]\nendobj\n14 0 obj\n<< /Kids [ 1 2\n15 0 obj\n<< >>\nendobj\n' };
     const { document } = await inspect(recoveredCatalogPdf({ catalogs, corrupted: true, trailers: [after, ...trailers] }).bytes);
     const corrupted = documentIssues(document).filter((issue) => {
       return issue.evidence.endsWith('appears corrupted or truncated');
@@ -347,10 +347,14 @@ describe('catalogue choice in a file recovered by scanning', () => {
       corrupted.map((issue) => {
         return issue.evidence;
       })
-    ).toEqual(['Object 12 0 appears corrupted or truncated', 'Object 13 0 appears corrupted or truncated']);
+    ).toEqual([
+      'Object 12 0 appears corrupted or truncated',
+      'Object 13 0 appears corrupted or truncated',
+      'Object 14 0 appears corrupted or truncated',
+    ]);
   });
 
-  it('does not report a readable object as corrupted when another scanned object starts inside it', async () => {
+  it('does not check an object the parser reads, even when another scanned object starts inside it', async () => {
     const { document } = await inspect(
       recoveredCatalogPdf({ trailers: [{ raw: '14 0 obj\n<< /Note (x 15 0 obj y) >>\nendobj\n' }, { root: 'scripted' }] }).bytes
     );
