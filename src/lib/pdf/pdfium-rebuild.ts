@@ -64,7 +64,7 @@ export interface RebuildCheck {
   freed?: number;
   /** The generation of the in-use entry PDFium keeps for the catalogue over the inspector's, when that entry doesn't lead to it. */
   outranked?: number;
-  /** Set when the rebuild reads no object streams, because they're encrypted and PDFium rebuilds before it decrypts the file. */
+  /** Set when the rebuild passes over object streams, because they're encrypted and PDFium rebuilds before it decrypts the file. */
   encrypted?: true;
   limited: CheckLimit[];
   error?: string;
@@ -370,8 +370,9 @@ const rebuildCheck = (
       tracked.add(catalogue);
     }
 
-    const encrypted = inspectionEncryptedObjectStreams(parsed.securityHandler);
-    const scan = inspectionRebuildScan(bytes, streamRanges(list), tracked, encrypted ? null : objectStreamAt(bytes, parsed), {
+    // PDFium rebuilds before it decrypts the file, so it can't read encrypted object streams.
+    const objectStream = inspectionEncryptedObjectStreams(parsed.securityHandler) ? null : objectStreamAt(bytes, parsed);
+    const scan = inspectionRebuildScan(bytes, streamRanges(list), tracked, objectStream, {
       decodedBytes: MAX_DECODED_BYTES,
       headers: MAX_REBUILD_HEADERS,
       objectStreams: MAX_REBUILD_OBJECT_STREAMS,
@@ -387,7 +388,7 @@ const rebuildCheck = (
       differences: found,
       limited: tooMany ? [...scan.limited, 'comparisons'] : scan.limited,
       reason,
-      ...(encrypted ? { encrypted: true as const } : {}),
+      ...(scan.skippedStreams ? { encrypted: true as const } : {}),
       ...(pdfiumRoot ? { root: pdfiumRoot } : {}),
     };
   } catch (error) {
@@ -681,13 +682,25 @@ const differenceId = ({ objectNumber, pdfium, used }: Difference) => {
   return `${objectNumber} ${generationOf(used ?? pdfium)}`;
 };
 
+/** What PDFium reads after the rebuild, as the end of a sentence that starts with why it rebuilds. */
+const rebuiltCopy = (check: RebuildCheck, { pdfium, used }: Difference) => {
+  // The scan adds no packed entries from encrypted object streams, so a packed entry here is one PDFium read before the rebuild.
+  if (check.encrypted && pdfium.type === 'compressed') {
+    return `and keeps the entry it read before, ${entryText(pdfium)}, which now leads to a different copy of that object stream.`;
+  }
+
+  return (
+    `and takes ${lastCopy(check)}, at ${entryText(pdfium)}${pdfium.type === 'compressed' && used?.type === 'compressed' ? ' in a different copy of that object stream' : ''}.` +
+    encryptedScan(check)
+  );
+};
+
 const differenceWarning = (check: RebuildCheck, difference: Difference) => {
-  const { pdfium, used } = difference;
+  const { used } = difference;
 
   return (
     `Object ${differenceId(difference)}: PDFium reads ${used ? 'a different object for this number' : 'an object for this number, and the inspector has none'}. ` +
-    `${rebuildCause(check.reason)} and takes ${lastCopy(check)}, at ${entryText(pdfium)}${pdfium.type === 'compressed' && used?.type === 'compressed' ? ' in a different copy of that object stream' : ''}.` +
-    encryptedScan(check) +
+    `${rebuildCause(check.reason)} ${rebuiltCopy(check, difference)}` +
     (used ? ` The inspector uses the cross-reference entry, ${entryText(used)}.` : '')
   );
 };

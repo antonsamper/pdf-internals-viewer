@@ -384,6 +384,37 @@ describe('PDFium rebuild in encrypted files', () => {
       `Object 1 0: PDFium reads a different object for this number. Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and takes the last copy outside an object stream, at offset ${fixture.offsets.old}. PDFium scans the file before it decrypts it, so it reads no objects from the encrypted object streams. The inspector uses the cross-reference entry, index 0 of object stream 5.`,
     ]);
   });
+
+  it('warns that PDFium reads a packed object from the copy of an encrypted object stream it finds', async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({
+        encrypt: true,
+        objects: [...OBJECTS.slice(0, 3), ['packed', 5, [[8, PLAIN_ACTION]]]],
+        stream: { 1: 'catalogue' },
+        table: { 2: 'pages', 3: 'page', 5: 'packed' },
+        update: { objects: [['newer', 5, [[8, SCRIPT_ACTION]]]], stream: { 8: 'packed.8' }, table: {} },
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toEqual({ count: 2, ids: ['5 0', '8 0'], reason: 'root' });
+    expect(rebuildWarnings(document.warnings)[1]).toBe(
+      "Object 8 0: PDFium reads a different object for this number. Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and keeps the entry it read before, index 0 of object stream 5, which now leads to a different copy of that object stream. The inspector uses the cross-reference entry, index 0 of object stream 5."
+    );
+  });
+
+  it("doesn't mention object streams in an encrypted file that has none", async () => {
+    const fixture = hybridLayoutPdf({
+      encrypt: true,
+      objects: [...OBJECTS, ['script', 9, SCRIPT_ACTION], ['later', 1, CATALOGUE.replace('/OpenAction 8 0 R', '/OpenAction 9 0 R')]],
+      stream: { 1: 'catalogue' },
+      table: { 2: 'pages', 3: 'page', 8: 'action', 9: 'script' },
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(rebuildWarnings(document.warnings)).toEqual([
+      `Object 1 0: PDFium reads a different object for this number. Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${fixture.offsets.later}. The inspector uses the cross-reference entry, offset ${fixture.offsets.catalogue}.`,
+    ]);
+  });
 });
 
 describe('PDFium rebuild with incremental updates', () => {

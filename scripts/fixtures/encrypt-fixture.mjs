@@ -91,7 +91,10 @@ const encryptStrings = (number, generation, text) => {
     });
 };
 
-/** An object body with its strings and stream data encrypted for that object, and its stream /Length updated. */
+/**
+ * An object body with its strings and stream data encrypted for that object, and its stream /Length updated. The /Length
+ * must be direct, and strings can't nest parentheses.
+ */
 export const encryptBody = (number, generation, body) => {
     const text = typeof body === 'string' ? body : body.toString('latin1');
     const start = text.indexOf('stream\n');

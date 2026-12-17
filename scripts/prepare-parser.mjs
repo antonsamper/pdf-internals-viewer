@@ -871,9 +871,9 @@ const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
  * contents as compressed entries, which replace neither an entry with a non-zero generation nor one for an object stream.
  * The last trailer or cross-reference stream dictionary with a /Root names the root. objectStream(number, offset) gives the
  * parsed object stream that starts at offset, or null. objectStream is null when the file's object streams are encrypted:
- * PDFium rebuilds the cross-references before it decrypts the file, so it finds no objects in them. The scan reads the file
- * once; past a limit it stops adding entries
- * and says which limit it reached, and after an object stream it can't read it decodes no more. Object streams it decodes
+ * PDFium rebuilds the cross-references before it decrypts the file, so it finds no objects in them, and the result says
+ * whether the scan passed any over. The scan reads the file once; past a limit it stops adding entries and says which
+ * limit it reached, and after an object stream it can't read it decodes no more. Object streams it decodes
  * count towards the document's decoded-data total only while it runs.
  */
 function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
@@ -884,6 +884,7 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
   let headers = 0;
   let streamsRead = 0;
   let decoding = true;
+  let skippedStreams = false;
   let current = null;
   const reachLimit = (limit) => { if (!limited.includes(limit)) limited.push(limit); };
   const readObjectStream = (number, offset) => {
@@ -921,10 +922,14 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
       entries.set(number, { type: 'uncompressed', offset, generation: gen });
     },
     stream(offset, keywordStart) {
-      if (!objectStream || current?.offset !== offset) return;
+      if (current?.offset !== offset) return;
       const container = current.number;
       const dict = inspectionDictAt(bytes, offset, keywordStart, 3);
       if (dict?.getName('Type')?.value !== 'ObjStm') return;
+      if (!objectStream) {
+        skippedStreams = true;
+        return;
+      }
       const numbers = readObjectStream(container, offset);
       if (!numbers) return;
       objectStreams.add(container);
@@ -957,11 +962,12 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
   }
   const result = new Map();
   for (const [number, { generation, ...entry }] of entries) result.set(number, entry.type === 'uncompressed' ? { ...entry, generation } : entry);
-  return { entries: result, root: root && { objectNumber: root.objectNumber, generation: root.generation }, limited };
+  return { entries: result, root: root && { objectNumber: root.objectNumber, generation: root.generation }, limited, skippedStreams };
 }
 /**
  * Whether an unlocked file's object streams are encrypted. An identity crypt filter leaves them as they are, and a reader
- * reads them as unencrypted streams.
+ * reads them as unencrypted streams. Like the document parser, this goes by the file's stream filter and doesn't check a
+ * stream's own /Crypt filter.
  */
 function inspectionEncryptedObjectStreams(security) {
   return security?.isAuthenticated === true && security.shouldEncryptStream("ObjStm") && security.streamHandler?.algorithm !== "NONE";
@@ -1174,7 +1180,7 @@ export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
 export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
-export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[] };
+export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[]; skippedStreams:boolean };
 export const inspectionMaxRecoveryTrailers:number;
 export const inspectionMaxFilters:number;
 export function inspectionEncryptedObjectStreams(securityHandler:object|null):boolean;
