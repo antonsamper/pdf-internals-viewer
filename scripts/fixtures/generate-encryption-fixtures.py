@@ -62,7 +62,7 @@ assert reader.get_object(first + 1)["/Message"] == "Compressed secret"
 # AES-256 passwords that SASLprep changes. pypdf prepares the typed password, so each file is keyed on the prepared
 # bytes: a non-breaking space becomes a space and a soft hyphen is removed. The unprepared file is keyed on the
 # password's plain UTF-8 bytes, as a writer that skips SASLprep would key it.
-typed, owner = "pass word", "owner­secret"
+typed, owner = "pass\u00a0word", "owner\u00adsecret"
 for name, algorithm, user_password in (
     ("AES-256-saslprep", "AES-256", typed),
     ("AES-256-R5-saslprep", "AES-256-R5", typed),

@@ -72,19 +72,21 @@ const resetParserState = () => {
 };
 
 /**
- * Parses with the password as typed and, when that leaves an AES-256 file locked, again with its SASLprep form. The typed
+ * Parses with the password as typed and, when that leaves an AES-256 file locked, tries its SASLprep form. The typed
  * password goes first so a file from a writer that skips SASLprep still opens.
  */
 const parseWithPassword = (bytes: Uint8Array, password: string | undefined) => {
   const parsed = parseDocument(bytes, password);
 
-  if (password === undefined || !parsed.isEncrypted || parsed.isAuthenticated || (parsed.encryption?.revision ?? 0) < 5) {
+  if (password === undefined || parsed.isAuthenticated || !parsed.securityHandler || (parsed.encryption?.revision ?? 0) < 5) {
     return { parsed, preparedPassword: false };
   }
 
   const prepared = saslPrep(password);
 
-  if (prepared === undefined || prepared === password) {
+  // Checking the password costs far less than a parse, so a wrong password doesn't parse the file twice. Objects the
+  // locked parse already read weren't decrypted, so a password that unlocks the file parses it again.
+  if (prepared === undefined || prepared === password || !parsed.authenticate(prepared)) {
     return { parsed, preparedPassword: false };
   }
 
