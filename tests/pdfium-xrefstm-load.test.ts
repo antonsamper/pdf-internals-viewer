@@ -52,16 +52,61 @@ const patchLast = (bytes: Uint8Array, from: string, to: string) => {
 
 const pdfiumWarnings = (warnings: string[]) => {
   return warnings.filter((warning) => {
-    return /^(?:Object \d+ \d+: PDFium reads|PDFium rebuild:)/.test(warning);
+    return /^(?:Object \d+ \d+: (?:PDFium reads|the cross-references give the catalogue)|PDFium rebuild:)/.test(warning);
   });
 };
 
-const rebuildWarning = (fixture: Fixture, bytes: Uint8Array, fault: string) => {
-  return (
-    `Object 1 0: PDFium reads a different object for this number. PDFium can't load the /XRefStm stream at offset ${xrefStmOffset(bytes)}, ` +
-    `because ${fault}, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${fixture.catalogs.scripted}. ` +
-    `The inspector uses the cross-reference entry, offset ${fixture.catalogs.plain}.`
-  );
+const causeWarning = (bytes: Uint8Array, fault: string) => {
+  return `PDFium rebuild: PDFium can't load the /XRefStm stream at offset ${xrefStmOffset(bytes)}, because ${fault}, so it rebuilds the cross-references by scanning the file and reads the last copy of each object.`;
+};
+
+const rebuildWarnings = (fixture: Fixture, bytes: Uint8Array, fault: string) => {
+  return [
+    causeWarning(bytes, fault),
+    `Object 1 0: PDFium reads a different object for this number. PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${fixture.catalogs.scripted}. The inspector uses the cross-reference entry, offset ${fixture.catalogs.plain}.`,
+  ];
+};
+
+/**
+ * A plain catalogue, its pages and object 12, `helper`, in the oldest section, a scripted copy of the catalogue, and a newer
+ * section whose /XRefStm stream dictionary holds `keys`. `helperNewer` lists object 12 in the newer section instead, and `prev`
+ * replaces the newer section's /Prev.
+ */
+const helperPdf = (helper: string, keys: string, { helperNewer = false, prev }: { helperNewer?: boolean; prev?: number } = {}) => {
+  let text = '%PDF-1.7\n';
+  const offsets = new Map<number, number>();
+  const add = (id: number, body: string) => {
+    offsets.set(id, text.length);
+    text += `${id} 0 obj\n${body}\nendobj\n`;
+  };
+
+  const row = (id: number) => {
+    return `${id} 1\n${String(offsets.get(id)).padStart(10, '0')} 00000 n \n`;
+  };
+
+  add(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  add(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>');
+  add(12, helper);
+  const plain = offsets.get(1);
+  const oldest = text.length;
+
+  text += `xref\n0 1\n0000000000 65535 f \n${row(1)}${row(2)}${row(3)}${helperNewer ? '' : row(12)}`;
+  text += `trailer\n<< /Size 13 /Root 1 0 R >>\nstartxref\n${oldest}\n%%EOF\n`;
+  add(4, '<< /Type /Page /Parent 5 0 R /MediaBox [0 0 300 300] >>');
+  add(5, '<< /Type /Pages /Kids [4 0 R] /Count 1 >>');
+  add(1, '<< /Type /Catalog /Pages 5 0 R >>');
+  const scripted = offsets.get(1);
+  const stream = text.length;
+  const data = String.fromCodePoint(1, 0, 0, (stream >> 8) & 255, stream & 255, 0, 0);
+
+  add(10, `<< /Type /XRef /Index [10 1] /Length 7 ${keys} >>\nstream\n${data}\nendstream`);
+  const newer = text.length;
+
+  text += `xref\n${row(10)}${helperNewer ? row(12) : ''}trailer\n<< /Size 13 /Root 1 0 R /Prev ${prev ?? oldest} /XRefStm ${stream} >>\n`;
+  text += `startxref\n${newer}\n%%EOF\n`;
+
+  return { bytes: Buffer.from(text, 'latin1'), catalogs: { plain, scripted } as Record<string, number> };
 };
 
 const WIDTHS = "its /W isn't an array of at least three widths";
@@ -75,16 +120,23 @@ describe('an /XRefStm stream PDFium fails to load', () => {
     expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'xrefstm-rebuild' });
     expect(document.warnings).toEqual([
       `Error parsing /XRefStm at ${xrefStmOffset(fixture.bytes)}: XRef stream missing or invalid /W array`,
-      rebuildWarning(fixture, fixture.bytes, WIDTHS),
+      ...rebuildWarnings(fixture, fixture.bytes, WIDTHS),
     ]);
     expect(actions.notes).toEqual([
       "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads a different object for object number 1. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.",
     ]);
     expect(
-      documentIssues(document).find((issue) => {
-        return issue.title === 'PDFium reads a different object';
-      })
-    ).toMatchObject({ objectId: '1 0', severity: 'warning' });
+      documentIssues(document)
+        .filter((issue) => {
+          return issue.title === 'PDFium reads a different object';
+        })
+        .map(({ objectId, severity }) => {
+          return { objectId, severity };
+        })
+    ).toEqual([
+      { objectId: undefined, severity: 'warning' },
+      { objectId: '1 0', severity: 'warning' },
+    ]);
   });
 
   it.each<[string, Stream, string]>([
@@ -102,7 +154,7 @@ describe('an /XRefStm stream PDFium fails to load', () => {
     const { document } = await inspect(fixture.bytes);
 
     expect(document.pdfiumRebuild?.reason).toBe('xrefstm-rebuild');
-    expect(pdfiumWarnings(document.warnings)).toEqual([rebuildWarning(fixture, fixture.bytes, fault)]);
+    expect(pdfiumWarnings(document.warnings)).toEqual(rebuildWarnings(fixture, fixture.bytes, fault));
   });
 
   it.each<[string, string, string, string]>([
@@ -113,7 +165,40 @@ describe('an /XRefStm stream PDFium fails to load', () => {
     const bytes = patchLast(fixture.bytes, from, to);
     const { document } = await inspect(bytes);
 
-    expect(pdfiumWarnings(document.warnings)).toEqual([rebuildWarning(fixture, bytes, fault)]);
+    expect(pdfiumWarnings(document.warnings)).toEqual(rebuildWarnings(fixture, bytes, fault));
+  });
+
+  it('names the copy PDFium reads as the catalogue when the cross-references give it no in-use entry', async () => {
+    const fixture: Fixture = freedCatalogPdf({
+      sections: [
+        { catalogue: 'freed', format: 'table' },
+        { catalogue: 'omit', format: 'hybrid', widths: '1 4', xrefStm: 'omit' },
+      ],
+    });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'xrefstm-rebuild' });
+    expect(pdfiumWarnings(document.warnings)).toEqual([
+      causeWarning(fixture.bytes, WIDTHS),
+      `Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium rebuilds the cross-references by scanning the file and reads the last copy, at offset ${fixture.catalogs.scripted}.`,
+    ]);
+    expect(actions.notes[0]).toMatch(
+      /^PDFium can't load an \/XRefStm stream, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue\./
+    );
+  });
+
+  it("stays quiet when the rebuild finds no catalogue either, as PDFium can't open the file", async () => {
+    const fixture = freedCatalogPdf({
+      copies: [],
+      sections: [
+        { catalogue: 'freed', format: 'table' },
+        { catalogue: 'omit', format: 'hybrid', widths: '1 4', xrefStm: 'omit' },
+      ],
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(pdfiumWarnings(document.warnings)).toEqual([]);
   });
 
   it('warns when the stream is in a middle section', async () => {
@@ -125,6 +210,37 @@ describe('an /XRefStm stream PDFium fails to load', () => {
       ],
     });
     const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild?.reason).toBe('xrefstm-rebuild');
+  });
+
+  it.each<[string, string, string, { helperNewer?: boolean }]>([
+    ['/W', '[1 4]', '/W 12 0 R /Size 13', {}],
+    ['/Size', '-1', '/W [1 4 2] /Size 12 0 R', {}],
+    ['/Prev', '-1', '/W [1 4 2] /Size 13 /Prev 12 0 R', {}],
+    ['a /W width', '-1', '/W [1 4 12 0 R] /Size 13', {}],
+    [
+      '/W, which PDFium leaves unresolved when only the same section lists the object',
+      '[1 4 2]',
+      '/W 12 0 R /Size 13',
+      { helperNewer: true },
+    ],
+  ])('resolves a reference for %s through the sections PDFium loaded before', async (_, helper, keys, options) => {
+    const fixture = helperPdf(helper, keys, options);
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild?.reason).toBe('xrefstm-rebuild');
+    expect(pdfiumWarnings(document.warnings)[1]).toContain(`takes the last copy, at offset ${fixture.catalogs.scripted}.`);
+  });
+
+  it('stays quiet when a reference leads to widths PDFium accepts', async () => {
+    const { document } = await inspect(helperPdf('[1 4 2]', '/W 12 0 R /Size 13').bytes);
+
+    expect(document.pdfiumRebuild).toBeUndefined();
+  });
+
+  it("checks the last section the parser read when it can't read the one /Prev points to", async () => {
+    const { document } = await inspect(helperPdf('[1 4 2]', '/W [1 4] /Size 13', { prev: 20 }).bytes);
 
     expect(document.pdfiumRebuild?.reason).toBe('xrefstm-rebuild');
   });

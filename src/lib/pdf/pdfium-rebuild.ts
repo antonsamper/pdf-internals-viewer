@@ -6,6 +6,7 @@ import {
   inspectionReadIndirect,
   inspectionReaderEntry,
   inspectionReaderSkippedNumbers,
+  inspectionPdfiumMaxXRefSize,
   inspectionReaderXRefStmFailure,
   inspectionRebuildScan,
 } from 'pdf-internals-viewer/inspection';
@@ -72,9 +73,6 @@ export interface RebuildCheck {
 
 /** PDFium's `kPageMaxNum`. A page tree `/Count` must be below it to be trusted. */
 const PDFIUM_MAX_PAGES = 0xfffff;
-
-/** PDFium's `kMaxXRefSize`. A cross-reference stream's `/Size` must be no higher for PDFium to load it. */
-const PDFIUM_MAX_XREF_SIZE = 24 * 1024 * 1024 + 1;
 
 type Resolve = (value: PdfObject | undefined) => PdfObject | undefined;
 
@@ -414,6 +412,11 @@ const keptEntry = (bytes: Uint8Array, objectNumber: number, kept: XRefEntry | un
   return kept?.type === 'compressed' || (kept?.type === 'uncompressed' && holdsObject(bytes, kept.offset, objectNumber));
 };
 
+/** Whether a check is complete and names no other catalogue, so a catalogue the scan doesn't find means PDFium can't open the file. */
+const settled = (check: RebuildCheck) => {
+  return !check.root && !check.limited.length && !check.error;
+};
+
 /**
  * For a catalogue the cross-references give no in-use entry, what PDFium reads instead. PDFium may still have an entry: it
  * ignores an xref table's free entry with generation 0 and the `/XRefStm` entries it skips, and then keeps an older entry,
@@ -442,7 +445,7 @@ const catalogueWithoutEntry = (
     return objectNumber === catalogue;
   });
 
-  if (!found && !check.root && !limited.length && !check.error) {
+  if (!found && settled({ ...check, limited })) {
     return undefined;
   }
 
@@ -549,13 +552,41 @@ const hasEntry = (parsed: ParsedDocument, objectNumber: number) => {
 };
 
 /**
+ * What PDFium reads after it fails to load an `/XRefStm` stream and rebuilds the cross-references. When the cross-references
+ * give the catalogue no in-use entry, the copy the scan finds is the catalogue PDFium reads, and when the scan finds none
+ * either, PDFium can't open the file and the check stays quiet.
+ */
+const xrefStmRebuild = (
+  file: RebuildFile,
+  xrefStm: NonNullable<RebuildCheck['xrefStm']>,
+  skips: (objectNumber: number) => boolean
+): RebuildCheck | undefined => {
+  const root = file.parsed.trailer.getRef('Root');
+  const check = rebuildCheck(file, 'xrefstm-rebuild', skips, root?.objectNumber);
+
+  if (!root || hasEntry(file.parsed, root.objectNumber)) {
+    return isQuiet(check) ? undefined : { ...check, xrefStm };
+  }
+
+  const found = check.differences.some(({ objectNumber }) => {
+    return objectNumber === root.objectNumber;
+  });
+
+  // Without a catalogue PDFium can't open the file, so the objects it would read don't matter.
+  if (!found && settled(check)) {
+    return undefined;
+  }
+
+  return { ...check, xrefStm, ...(found && !check.root ? { catalogue: root.objectNumber } : {}) };
+};
+
+/**
  * The objects PDFium reads differently from the inspector because it rebuilds the cross-references, or keeps an entry the
  * inspector doesn't. PDFium rebuilds them when it fails to load the `/XRefStm` stream of an xref table section other than
  * the oldest, whether or not the inspector could parse that stream. Otherwise it skips some `/XRefStm` entries the inspector
  * uses: the oldest section's, those in a cross-reference stream, and those whose number the same section's table marks free
- * with a non-zero generation. When that
- * leaves it without the catalogue or a page, it rebuilds the cross-references by scanning the file, and the last copy of
- * each object wins. A catalogue the cross-references give no in-use entry has the same effect, and so does an in-use one
+ * with a non-zero generation. When that leaves it without the catalogue or a page, it rebuilds the cross-references by
+ * scanning the file, and the last copy of each object wins. A catalogue the cross-references give no in-use entry has the same effect, and so does an in-use one
  * whose entry PDFium keeps free because of its generation rules or an `/XRefStm` stream the inspector can't parse. The same
  * rules can leave PDFium an in-use entry with a higher generation, and such a stream can give it another entry, for the
  * catalogue. Normal files, where PDFium finds the objects the entries give, report none.
@@ -568,13 +599,13 @@ export const pdfiumRebuild = function pdfiumRebuild(
   const root = parsed.trailer.getRef('Root');
   const skipped = new Set(inspectionReaderSkippedNumbers());
   const skips = skippedBy(parsed, skipped);
-  const xrefStm = inspectionReaderXRefStmFailure();
+  const xrefStm = inspectionReaderXRefStmFailure(bytes, (ref) => {
+    return parsed.getObject(ref);
+  });
 
-  // PDFium drops every section when it fails to load an /XRefStm stream, so no entry it would otherwise keep matters.
+  // PDFium rebuilds as soon as it fails to load an /XRefStm stream, before any of the entry rules below apply.
   if (xrefStm) {
-    const check = rebuildCheck({ bytes, parsed, records }, 'xrefstm-rebuild', skips, root?.objectNumber);
-
-    return isQuiet(check) ? undefined : { ...check, xrefStm };
+    return xrefStmRebuild({ bytes, parsed, records }, xrefStm, skips);
   }
 
   if (root && !hasEntry(parsed, root.objectNumber)) {
@@ -610,16 +641,16 @@ const REASON_TEXT: Record<'pages' | 'root', string> = {
 const XREFSTM_FAULT_TEXT: Record<XRefStmFault, string> = {
   'object-number': 'its object number is 0',
   prev: 'its /Prev is negative',
-  size: `its /Size is negative or above ${PDFIUM_MAX_XREF_SIZE.toLocaleString('en-US')}`,
+  size: `its /Size is negative or above ${inspectionPdfiumMaxXRefSize.toLocaleString('en-US')}`,
   stream: "it isn't a stream object",
   'width-sum': 'its /W widths overflow a 32-bit total, as PDFium reads a negative width as a large unsigned number',
   widths: "its /W isn't an array of at least three widths",
 };
 
 /** Why PDFium rebuilds, as the start of a sentence that ends with what it then reads. */
-const rebuildCause = ({ reason, xrefStm }: RebuildCheck) => {
-  if (xrefStm) {
-    return `PDFium can't load the /XRefStm stream at offset ${xrefStm.offset}, because ${XREFSTM_FAULT_TEXT[xrefStm.fault]}, so it rebuilds the cross-references by scanning the file`;
+const rebuildCause = (reason: RebuildReason) => {
+  if (reason === 'xrefstm-rebuild') {
+    return "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file";
   }
 
   if (reason === 'freed-root') {
@@ -696,12 +727,12 @@ const differenceId = ({ objectNumber, pdfium, used }: Difference) => {
   return `${objectNumber} ${generationOf(used ?? pdfium)}`;
 };
 
-const differenceWarning = (check: RebuildCheck, difference: Difference) => {
+const differenceWarning = (reason: RebuildReason, difference: Difference) => {
   const { pdfium, used } = difference;
 
   return (
     `Object ${differenceId(difference)}: PDFium reads ${used ? 'a different object for this number' : 'an object for this number, and the inspector has none'}. ` +
-    `${rebuildCause(check)} and takes the last copy, at ${entryText(pdfium)}${pdfium.type === 'compressed' && used?.type === 'compressed' ? ' in a different copy of that object stream' : ''}.` +
+    `${rebuildCause(reason)} and takes the last copy, at ${entryText(pdfium)}${pdfium.type === 'compressed' && used?.type === 'compressed' ? ' in a different copy of that object stream' : ''}.` +
     (used ? ` The inspector uses the cross-reference entry, ${entryText(used)}.` : '')
   );
 };
@@ -742,11 +773,16 @@ export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCh
   });
   const listed = others.slice(0, MAX_XREF_CONFLICT_WARNINGS);
   const warnings = [
+    ...(check.xrefStm
+      ? [
+          `PDFium rebuild: PDFium can't load the /XRefStm stream at offset ${check.xrefStm.offset}, because ${XREFSTM_FAULT_TEXT[check.xrefStm.fault]}, so it rebuilds the cross-references by scanning the file and reads the last copy of each object.`,
+        ]
+      : []),
     ...(catalogue
       ? [catalogue.used ? keptWarning(check, { ...catalogue, used: catalogue.used }) : catalogueWarning(check.reason, catalogue)]
       : []),
     ...listed.map((difference) => {
-      return differenceWarning(check, difference);
+      return differenceWarning(check.reason, difference);
     }),
     ...summaryWarnings(check, others.length - listed.length),
   ];
