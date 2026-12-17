@@ -634,7 +634,10 @@ const Limitations = function Limitations() {
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
         <code>/Root</code> in the last readable trailer, as PDFium does. If that object is missing or is not a catalogue, or the file has no
         trailer, it reads an earlier trailer’s catalogue or the first catalogue it finds, and says so in Issues and Actions. PDFium does not
-        open such a file. Actions also notes when a file holds more than one catalogue and names the one it read.
+        open such a file. Actions also notes when a file holds more than one catalogue and names the one it read. A damaged encrypted file
+        takes its encryption details from the same trailer and decrypts as an intact one does, but the objects stored in its object streams
+        are missing, because recovery reads them before it decrypts the file. Issues says so, and a file whose catalogue is in one doesn’t
+        open.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is

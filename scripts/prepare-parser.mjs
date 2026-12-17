@@ -276,6 +276,12 @@ function inspectionXRefConflictList() {
 let inspectionRecovery = null;
 /** Byte ranges of the stream objects the latest recovery parsed, so the tokeniser can skip their data by /Length. */
 let inspectionRecoveryStreams = [];
+/** The /Encrypt, /ID and /Info values the latest recovery found, by key, until its trailer is built. */
+let inspectionRecoveryTrailer = null;
+/** Object streams the latest recovery found but couldn't read: how many, and the first. */
+let inspectionRecoveryUnread = null;
+/** Keys recovery copies from the file's own trailer into the one it builds, so the file decrypts and keeps its info. */
+const INSPECTION_RECOVERED_TRAILER_KEYS = ["Encrypt", "ID", "Info"];
 /** Trailers checked for a usable /Root, newest first. Past this, recovery falls back to the scan. */
 const INSPECTION_MAX_RECOVERY_TRAILERS = 1000;
 /** Bytes read for one trailer dictionary, so an unclosed one can't make each parse read to the end of the file. */
@@ -283,6 +289,47 @@ const INSPECTION_MAX_TRAILER_BYTES = 65536;
 function inspectionRecoveryReset() {
   inspectionRecovery = null;
   inspectionRecoveryStreams = [];
+  inspectionRecoveryTrailer = null;
+  inspectionRecoveryUnread = null;
+}
+function inspectionRecoveryUnreadStream(objectNumber, generation) {
+  if (inspectionRecoveryUnread) inspectionRecoveryUnread.count++;
+  else inspectionRecoveryUnread = { count: 1, first: objectNumber + " " + generation };
+}
+/** Adds the copied keys to the trailer recovery builds, which otherwise has only /Root and /Size. */
+function inspectionRecoveredTrailer(trailer) {
+  for (const [key, value] of inspectionRecoveryTrailer ?? []) trailer.set(key, value);
+  inspectionRecoveryTrailer = null;
+  return trailer;
+}
+/**
+ * The /Encrypt, /ID and /Info values for a recovered file: those of the preferred trailer, and each one it lacks from the
+ * newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds. Candidates already parsed are reused.
+ */
+function inspectionRecoveredTrailerKeys(bytes, candidates, parsed, preferred) {
+  const keys = new Map();
+  const take = (dict) => {
+    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) if (!keys.has(key) && dict?.has(key)) keys.set(key, dict.get(key));
+  };
+  take(preferred);
+  let read = 0;
+  for (let i = candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
+    const dict = parsed.has(i) ? parsed.get(i) : inspectionCandidateDict(bytes, candidates[i]);
+    if (!dict) continue;
+    if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
+    take(dict);
+  }
+  return keys;
+}
+/** The error for a recovery that found no root, saying when encrypted object streams may hold it. */
+function inspectionRecoveryFailure() {
+  const encrypted = inspectionRecoveryTrailer?.has("Encrypt");
+  const unread = inspectionRecoveryUnread;
+  inspectionRecoveryTrailer = null;
+  const message = "Could not recover PDF structure: no objects found";
+  if (!encrypted || !unread) return message;
+  const streams = unread.count === 1 ? "its object stream" : "one of its " + unread.count.toLocaleString("en-US") + " object streams";
+  return message + ". The file is encrypted, and its catalogue may be in " + streams + ", which recovery can't read because it reads object streams before it decrypts the file.";
 }
 function inspectionRecoveryStream(offset, result, scanner) {
   inspectionRecoveryStreams.push({ start: offset, end: result.end ?? scanner.position });
@@ -432,11 +479,15 @@ function inspectionDictAt(bytes, start, end, skip) {
     return null;
   }
 }
-/** The /Root a trailer candidate names, or undefined: a trailer dictionary, or a cross-reference stream's dictionary. */
-function inspectionCandidateRoot(bytes, candidate) {
-  if (candidate.kind === "trailer") return inspectionDictAt(bytes, candidate.offset + 7, Math.min(bytes.length, candidate.offset + 7 + INSPECTION_MAX_TRAILER_BYTES), 0)?.getRef("Root");
+/** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */
+function inspectionCandidateDict(bytes, candidate) {
+  if (candidate.kind === "trailer") return inspectionDictAt(bytes, candidate.offset + 7, Math.min(bytes.length, candidate.offset + 7 + INSPECTION_MAX_TRAILER_BYTES), 0);
   const dict = inspectionDictAt(bytes, candidate.offset, candidate.end, 3);
-  return dict?.getName("Type")?.value === "XRef" ? dict.getRef("Root") : undefined;
+  return dict?.getName("Type")?.value === "XRef" ? dict : null;
+}
+/** The /Root a trailer candidate names, or undefined. */
+function inspectionCandidateRoot(bytes, candidate) {
+  return inspectionCandidateDict(bytes, candidate)?.getRef("Root");
 }
 /**
  * The dictionaries the recovered cross-references give each object number, read once each. An uncompressed object is read
@@ -493,7 +544,9 @@ function inspectionRecoveredRootCheck(dicts, objectNumber) {
 /**
  * The root for a recovered file: the /Root of the last readable trailer, as PDFium does, then of earlier trailers, then
  * the engine's choice, the first catalogue the scan found. Trailer keywords and cross-reference stream dictionaries both
- * count, in file order. Candidates are read newest first and each object at most once.
+ * count, in file order. Candidates are read newest first and each object at most once. The trailer whose /Root is used
+ * also gives /Encrypt, /ID and /Info; when the scan gives the root, the last trailer that parses gives them, /Root or not.
+ * A key that trailer lacks comes from the newest trailer that has it.
  */
 function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   const bytes = parser.data;
@@ -506,10 +559,15 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   const dicts = inspectionRecoveredDicts(bytes, xref, compressedEntries);
   const checks = new Map();
   let read = 0;
+  let latest = null;
+  const parsed = new Map();
   inspectionRecovery = { source: "scan", rejected: null, limited: false };
   for (let i = candidates.length - 1; i >= 0; i--) {
     const candidate = candidates[i];
-    const root = inspectionCandidateRoot(bytes, candidate);
+    const dict = inspectionCandidateDict(bytes, candidate);
+    const root = dict?.getRef("Root");
+    parsed.set(i, dict);
+    latest ??= dict;
     // Stream objects that aren't cross-reference streams, the usual case, cost only their dictionary.
     if (candidate.kind === "stream" && !root) continue;
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) {
@@ -526,15 +584,17 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
     }
     inspectionRecovery.source = "trailer";
     inspectionRecovery.trailer = { offset: candidate.offset, kind: candidate.kind };
+    inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, candidates, parsed, dict);
     return PdfRef.of(root.objectNumber, check.generation);
   }
+  inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, candidates, parsed, latest);
   const warnings = parser.warnings.length;
   const root = parser.findRoot(entries, compressedEntries);
   if (parser.warnings.slice(warnings).includes("No Catalog found, using Pages object as root")) inspectionRecovery.source = "pages";
   return root;
 }
 function inspectionRecoveryReport() {
-  return inspectionRecovery && { ...inspectionRecovery };
+  return inspectionRecovery && { ...inspectionRecovery, unreadStreams: inspectionRecoveryUnread && { ...inspectionRecoveryUnread } };
 }
 /** PDFium's highest object number. Its rebuild skips headers above it. */
 const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
@@ -762,6 +822,21 @@ for (const [shape, replacement] of [
 for (const [shape, replacement] of [
   ['\t\tconst entries = this.scanForObjects();', '\t\tinspectionRecoveryReset();\n\t\tconst entries = this.scanForObjects();'],
   ['\t\tconst root = this.findRoot(entries, compressedEntries);', '\t\tconst root = inspectionRecoveredRoot(this, xref, entries, compressedEntries);'],
+  // Copy /Encrypt, /ID and /Info into the rebuilt trailer, so a recovered encrypted file decrypts and keeps its info.
+  [
+    '\t\tconst trailer = new PdfDict([["Root", result.trailer.Root], ["Size", new PdfNumber(result.trailer.Size)]]);',
+    '\t\tconst trailer = inspectionRecoveredTrailer(new PdfDict([["Root", result.trailer.Root], ["Size", new PdfNumber(result.trailer.Size)]]));',
+  ],
+  // Count the object streams recovery can't read, so the inspector can say objects are missing. In an encrypted file that
+  // is every object stream, because recovery reads them before the file is decrypted.
+  [
+    '\t\t\t\tthis.warnings.push(`Failed to extract object at index ${i} from stream ${entry.objNum}: ${message}`);\n\t\t\t}\n\t\t} catch {}',
+    '\t\t\t\tthis.warnings.push(`Failed to extract object at index ${i} from stream ${entry.objNum}: ${message}`);\n\t\t\t}\n\t\t} catch {\n\t\t\tinspectionRecoveryUnreadStream(entry.objNum, entry.genNum);\n\t\t}',
+  ],
+  [
+    '\t\tif (result === null) throw new UnrecoverableParseError("Could not recover PDF structure: no objects found");',
+    '\t\tif (result === null) throw new UnrecoverableParseError(inspectionRecoveryFailure());',
+  ],
   [
     '\t\t\tconst result = new IndirectObjectParser(this.scanner).parseObjectAt(offset);\n\t\t\tif (result.value instanceof PdfStream) return result.value;',
     '\t\t\tconst result = new IndirectObjectParser(this.scanner).parseObjectAt(offset);\n\t\t\tif (result.value instanceof PdfStream) inspectionRecoveryStream(offset, result, this.scanner);\n\t\t\tif (result.value instanceof PdfStream) return result.value;',
@@ -793,7 +868,7 @@ export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
-export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null }
+export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean };
