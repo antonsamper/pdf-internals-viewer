@@ -470,11 +470,15 @@ const ObjectDownloads = ({
   attachmentGaps,
   downloadIndex,
   downloadsTruncated,
+  listExpansion,
   object,
   objects,
   extractImage,
   extractStream,
-}: Pick<ObjectInspectorProps, 'attachmentGaps' | 'downloadIndex' | 'downloadsTruncated' | 'object' | 'extractImage' | 'extractStream'> & {
+}: Pick<
+  ObjectInspectorProps,
+  'attachmentGaps' | 'downloadIndex' | 'downloadsTruncated' | 'listExpansion' | 'object' | 'extractImage' | 'extractStream'
+> & {
   objects: Map<string, PdfObjectRecord>;
 }) => {
   const scan = useMemo(() => {
@@ -494,7 +498,9 @@ const ObjectDownloads = ({
           <ImageDownload key={object.id} object={object} extractImage={extractImage} />
         </div>
       )}
-      {assets.length > 0 && <EmbeddedDownloads key={object.id} object={object} assets={assets} extractStream={extractStream} />}
+      {assets.length > 0 && (
+        <EmbeddedDownloads key={object.id} object={object} assets={assets} expansion={listExpansion} extractStream={extractStream} />
+      )}
       {gaps.has(object.id) && (
         <Note className="mx-5.5">
           Attachments may be missing. Part of this object is past the inspection limit, and files stored there directly aren't listed.
@@ -673,6 +679,7 @@ export const ObjectInspector = function ObjectInspector({
         attachmentGaps={attachmentGaps}
         downloadIndex={downloadIndex}
         downloadsTruncated={downloadsTruncated}
+        listExpansion={listExpansion}
         object={object}
         objects={known}
         extractImage={extractImage}

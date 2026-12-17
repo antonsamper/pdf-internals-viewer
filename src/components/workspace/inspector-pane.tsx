@@ -9,6 +9,7 @@ import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
+import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { ActionsPanel } from '@/components/actions-panel';
 import { LoadingMessage } from '@/components/inspector/loading-message';
@@ -48,7 +49,7 @@ export interface InspectorPaneProps {
   hasRange: boolean;
   inspectorContent: ReactNode;
   issues: PdfIssue[];
-  limits: { actionLimit: number; issueLimit: number; resourceLimit: number };
+  limits: { actionLimit: number; issueLimit: number; resourceLimit: number; resourceLists: ListExpansion };
   notice: string | null;
   objectMap: Map<string, PdfObjectRecord>;
   overview: ReactNode;
@@ -270,6 +271,7 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
       <ResourceBrowser
         scrollPositionRef={scrollPositionRef}
         limit={limits.resourceLimit}
+        listExpansion={limits.resourceLists}
         onLimitChange={props.onResourceLimitChange}
         document={document}
         objectMap={objectMap}

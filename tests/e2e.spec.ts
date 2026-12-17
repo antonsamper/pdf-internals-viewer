@@ -5944,6 +5944,86 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
 });
 
+test('pages long download lists in Resources and the object view and keeps keyboard focus in them', async ({ page }) => {
+  // 150 file specifications share one /EF dictionary of 150 streams, so object 5 lists 22,500 downloads and each stream 150.
+  const streams = Array.from({ length: 150 }, (_, index) => {
+    const body = `Attachment ${index}`;
+
+    return [index + 10, `<< /Length ${body.length} >>\nstream\n${body}\nendstream`];
+  });
+  const specifications = Array.from({ length: 150 }, (_, index) => {
+    return `(f${index}) << /Type /Filespec /F (file-${index}.txt) /EF 6 0 R >>`;
+  }).join(' ');
+  const ef = streams
+    .map(([id], index) => {
+      return `/S${index} ${id} 0 R`;
+    })
+    .join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 5 0 R >> >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    [5, `<< /Names [${specifications}] >>`],
+    [6, `<< ${ef} >>`],
+    ...streams,
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'shared-attachments.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+  const listed = resources.getByRole('region', { name: 'Embedded file downloads' });
+
+  await expect(listed.getByRole('button', { exact: true, name: 'Download attachment' })).toHaveCount(20);
+  await expect(listed.getByText('Download: 12 B').first()).toBeVisible();
+  await listed.getByRole('button', { name: 'Show more downloads (22,480 remaining)' }).click();
+  await expect(listed.getByRole('button', { exact: true, name: 'Download attachment' })).toHaveCount(120);
+  // Rows already shown stay mounted, so their sizes aren't read again.
+  await expect(listed.getByText('Download: 12 B').first()).toBeVisible();
+  await listed.getByRole('button', { name: 'Show more downloads (22,380 remaining)' }).scrollIntoViewIfNeeded();
+  await expect(listed.locator(':scope > div').nth(119)).toContainText('Download: 14 B');
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('download-list-resources.png') });
+
+  // Back from the object keeps the list as long as it was.
+  await resources.getByRole('button', { exact: true, name: '5 0 obj' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+  const downloads = inspector.getByRole('region', { name: 'Embedded file downloads' });
+
+  await expect(downloads.getByRole('button', { exact: true, name: 'Download attachment' })).toHaveCount(20);
+  await downloads.getByRole('button', { name: 'Show more downloads (22,480 remaining)' }).scrollIntoViewIfNeeded();
+  await expect(downloads.locator(':scope > div').nth(19)).toContainText('Download: 13 B');
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('download-list-object.png') });
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(listed.getByRole('button', { name: 'Show more downloads (22,380 remaining)' })).toBeVisible();
+  await expect(listed.getByRole('button', { exact: true, name: 'Download attachment' })).toHaveCount(120);
+
+  // A stream lists one download per file specification that names it.
+  await page.getByRole('button', { name: 'All objects' }).click();
+  await page.getByRole('button', { name: /^10 0\s/ }).click();
+  await expect(downloads.getByRole('button', { exact: true, name: 'Download attachment' })).toHaveCount(20);
+  // A click that leaves rows to load keeps focus on its button.
+  await downloads.getByRole('button', { name: 'Show more downloads (130 remaining)' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(downloads.getByRole('button', { name: 'Show more downloads (30 remaining)' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(downloads.getByRole('button', { name: /Show more downloads/ })).toHaveCount(0);
+  await expect(downloads.getByRole('button', { exact: true, name: 'Download attachment' })).toHaveCount(150);
+  // The last click removes the button, so focus moves to the first row it revealed and Tab continues in that row.
+  await expect(downloads.getByText('file-120.txt', { exact: true })).toBeVisible();
+  await expect(downloads.locator('[tabindex="-1"]')).toContainText('file-120.txt');
+  await expect(downloads.locator('[tabindex="-1"]')).toBeFocused();
+  await downloads.locator('[tabindex="-1"]').scrollIntoViewIfNeeded();
+  await expect(downloads.locator('[tabindex="-1"]')).toContainText('Download: 12 B');
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('download-list-focus.png') });
+  await page.keyboard.press('Tab');
+  await expect(downloads.getByRole('button', { exact: true, name: 'Download attachment' }).nth(120)).toBeFocused();
+});
+
 test('keeps the properties in view after showing more warnings', async ({ page }) => {
   const missing = Array.from({ length: 1500 }, (_, index) => {
     return `${index + 10} 0 R`;
