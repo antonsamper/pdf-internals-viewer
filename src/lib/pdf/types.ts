@@ -131,6 +131,11 @@ export interface RecoveredCatalog {
   limited?: true;
   /** Readable trailers after the one used, or all of them, whose `/Root` names no usable catalogue. The last one in the file is described. */
   rejected?: { count: number; offset: number; kind: 'trailer' | 'stream'; root: string; reason: 'missing' | 'not-catalog' };
+  /**
+   * Set when the catalogue or its page tree comes from an encrypted object stream, which PDFium's rebuild reads before it
+   * decrypts the file. `unusable`: PDFium then has no usable catalogue and doesn't open the file. `other`: it reads another copy.
+   */
+  encryptedRoot?: 'unusable' | 'other';
 }
 /**
  * The trailer the parser builds for a file recovered by scanning. Its `/Size` is computed and its `/Root` follows

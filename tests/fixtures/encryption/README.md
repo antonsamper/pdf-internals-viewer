@@ -9,6 +9,8 @@ Then regenerate from the repository root with `python3 scripts/fixtures/generate
 - `AES-128-compressed.pdf`: opening password `secret`; encrypted Flate object stream
   appended with an incremental xref stream. Its contained dictionary has
   `/Message (Compressed secret)`. pypdf independently reads it back during generation.
+- `AES-128-compressed-catalog.pdf`: built the same way, with the catalogue (8 0), the page tree (9 0)
+  and the `/Message` dictionary (10 0) in the object stream, and the xref stream's `/Root` pointing at 8 0.
 
 The fixtures cover RC4 revisions 2/3, AES revision 4, and AES revision 6.
 AES-256 fixtures use an unsigned `/P`, exercising the R6 `/Perms` comparison patch

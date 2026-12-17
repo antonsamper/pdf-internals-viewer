@@ -36,6 +36,20 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
+      "The cross-references are broken, so the inspector rebuilt them by scanning the file. The catalogue or its page tree is in an object stream, which is encrypted, and the inspector decrypted it with the file's encryption details. PDFium rebuilds the cross-references before it decrypts the file, so it can't read that stream. The evidence says whether PDFium opens the file at all.",
+    matches: matching(/^Recovered catalogue: The catalogue or its page tree is in an encrypted object stream/),
+    severity: 'warning',
+    title: 'Catalogue in an encrypted object stream',
+  },
+  {
+    explanation:
+      "The cross-references are broken, so the inspector rebuilt them by scanning the file. It decrypted the object streams it found to read the objects stored in them. PDFium rebuilds the cross-references before it decrypts the file, so it doesn't find those objects.",
+    matches: matching(/^Recovered structure: the objects stored in .+ were read by decrypting/),
+    severity: 'warning',
+    title: 'Object streams decrypted during recovery',
+  },
+  {
+    explanation:
       'The cross-references are broken and the last readable trailer names no usable catalogue, or there is no trailer. The evidence says which object the inspector reads instead. PDFium does not open such a file, and another reader may pick a different catalogue.',
     matches: matching(/^Recovered catalogue:/),
     severity: 'warning',
