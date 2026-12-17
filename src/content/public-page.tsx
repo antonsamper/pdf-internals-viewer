@@ -662,9 +662,10 @@ const Limitations = function Limitations() {
         can contain additional resources.
       </p>
       <p>
-        Resources reads each object once to find the pages a resource is available on, even when every page shares it. It stops after
-        100,000 values and references, after 1,000,000 page links, and at values nested more than 32 levels deep in one object. When it
-        stops, it says some page-resource links may be missing.
+        Resources reads each object's value once to find the pages a resource is available on. Pages that share one <code>/Resources</code>{' '}
+        value reuse what the first of them found. It reads up to 100,000 values and page-tree nodes, follows references and records page
+        links up to 1,000,000 times, and stops at values nested more than 32 levels deep in one object. Past any of these limits, it says
+        some page-resource links may be missing.
       </p>
       <p>
         If a view fails on part of a file, it shows the error in its place with a Try again button, and usually a way to another view. The

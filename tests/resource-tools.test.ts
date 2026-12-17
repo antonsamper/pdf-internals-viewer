@@ -305,7 +305,7 @@ describe('resource page context', () => {
     expect(result.incomplete).toBe(false);
   });
 
-  it('stops recording links at one million and says the result is incomplete', () => {
+  it('stops following references and recording links after one million page steps', () => {
     const fonts = Array.from({ length: 1001 }, (_, index) => {
       return object(`font ${index}`, { Type: name('Font') });
     });
@@ -326,8 +326,44 @@ describe('resource page context', () => {
       return sum + list.length;
     }, 0);
 
-    expect(total).toBe(1_000_000);
+    expect(total).toBeLessThan(1_000_000);
+    expect(result.pages.get('font 1000')).not.toContain(1000);
     expect(result.incomplete).toBe(true);
+  });
+
+  it('follows shared fonts from each page’s own /Resources without running out of steps', () => {
+    // Ten fonts of five objects each, listed by 2,000 separate page dictionaries.
+    const records = Array.from({ length: 10 }, (_, index) => {
+      return [
+        object(`font ${index}`, {
+          FontDescriptor: ref(`descriptor ${index}`),
+          ToUnicode: ref(`map ${index}`),
+          Type: name('Font'),
+          Widths: ref(`widths ${index}`),
+        }),
+        object(`descriptor ${index}`, { FontFile2: ref(`file ${index}`) }),
+        object(`file ${index}`, {}),
+        object(`map ${index}`, {}),
+        object(`widths ${index}`, {}),
+      ];
+    }).flat();
+    const pageRecords = Array.from({ length: 2000 }, (_, index) => {
+      return object(`page ${index}`, {
+        Resources: dictionary({
+          Font: dictionary(
+            Object.fromEntries(
+              Array.from({ length: 10 }, (_, slot) => {
+                return [`F${slot}`, ref(`font ${slot}`)];
+              })
+            )
+          ),
+        }),
+      });
+    });
+    const result = resourcePageAccess(...pdf([...records, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font 9')).toHaveLength(2000);
+    expect(result.incomplete).toBe(false);
   });
 
   it('says the result is incomplete when a page has no object', () => {
