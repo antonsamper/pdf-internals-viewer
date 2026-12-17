@@ -30,15 +30,62 @@ const trimDotsAndSpaces = (value: string) => {
   return value.slice(start, end);
 };
 
-/** PDF names are untrusted filenames, never paths. */
+/** In UTF-16 units, as NTFS counts them, so a name of astral characters can't pass the 255-unit limit. */
+const MAX_FILENAME_LENGTH = 180;
+
+/**
+ * Characters a name can't show: controls, format and other default-ignorable characters (bidi marks, zero-width, U+FEFF, fillers), line and
+ * paragraph separators, lone surrogates, U+2800 and characters Windows rejects in filenames. Joiners and variation selectors are left to the
+ * two patterns below.
+ */
+const UNSAFE_FILENAME_CHARS =
+  /(?!\u200c|\u200d|[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}\u2800<>:"|?*]/gu;
+
+/**
+ * A variation selector stays only after a letter, digit, symbol or emoji outside ASCII and the Latin script, as U+2764 U+FE0F and CJK variants
+ * need it, or in a keycap such as 1 U+FE0F U+20E3. No name needs one after a Latin letter, where lookalikes matter most.
+ */
+const STRAY_VARIATION_SELECTORS =
+  /(?<!(?![ -~]|\p{Script=Latin})[\p{L}\p{N}\p{S}\p{Extended_Pictographic}]|[0-9#*])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|(?<=[0-9#*])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}](?!\u20e3)/gu;
+
+/**
+ * A joiner stays only after a letter or emoji outside the Latin script, with any marks after it, and before another, as Persian, Indic and
+ * emoji sequence names need it.
+ */
+const STRAY_JOINERS =
+  /(?<!(?!\p{Script=Latin})[\p{L}\p{Extended_Pictographic}\p{Emoji_Modifier}]\p{M}*)[\u200c\u200d]|[\u200c\u200d](?!(?!\p{Script=Latin})[\p{L}\p{M}\p{Extended_Pictographic}])/gu;
+
+/** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */
+const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;
+
+/** Cuts between code points, so it never leaves half a surrogate pair. */
+const cutFilename = (value: string) => {
+  let result = '';
+
+  for (const char of value) {
+    if (result.length + char.length > MAX_FILENAME_LENGTH) {
+      break;
+    }
+
+    result += char;
+  }
+
+  return result;
+};
+
+/**
+ * PDF names are untrusted filenames, never paths.
+ * Each step runs on the output of the one before, so a joiner or selector kept beside a replaced character is replaced too and a second pass changes nothing.
+ * Space runs collapse so padding can't push a second extension out of view, and the cut runs before the last trim so it can't leave a trailing dot.
+ */
 export const downloadFilename = (value: string, fallback: string): string => {
   const leaf = value.split(/[\\/]/).pop() ?? '';
-  const clean = leaf
-    // Strip control characters supplied by the document's filename.
-    // oxlint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, '_');
+  const clean = trimDotsAndSpaces(
+    leaf.replace(UNSAFE_FILENAME_CHARS, '_').replace(STRAY_VARIATION_SELECTORS, '_').replace(STRAY_JOINERS, '_').replace(/\s+/g, ' ')
+  ).replace(WINDOWS_RESERVED_STEM, '$&_');
 
-  return trimDotsAndSpaces(clean).slice(0, 180) || fallback;
+  // The cut can end on a joiner that had a letter after it.
+  return trimDotsAndSpaces(cutFilename(clean).replace(/[\u200c\u200d]$/, '')) || fallback;
 };
 
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
