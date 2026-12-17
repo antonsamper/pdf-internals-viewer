@@ -36,6 +36,20 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
+      "The cross-references are broken, so the inspector rebuilt them by scanning the file. The catalogue or its page tree is in an object stream, which is encrypted, and the inspector decrypted it with the file's encryption details. PDFium rebuilds the cross-references before it decrypts the file, so it can't read that stream. The evidence says whether PDFium opens the file at all.",
+    matches: matching(/^Recovered catalogue: The catalogue or its page tree is in an encrypted object stream/),
+    severity: 'warning',
+    title: 'Catalogue in an encrypted object stream',
+  },
+  {
+    explanation:
+      "The cross-references are broken, so the inspector rebuilt them by scanning the file. It decrypted the object streams it found to read the objects stored in them. PDFium rebuilds the cross-references before it decrypts the file, so it doesn't find those objects.",
+    matches: matching(/^Recovered structure: the objects stored in .+ were read by decrypting/),
+    severity: 'warning',
+    title: 'Object streams decrypted during recovery',
+  },
+  {
+    explanation:
       'The cross-references are broken and the last readable trailer names no usable catalogue, or there is no trailer. The evidence says which object the inspector reads instead. PDFium does not open such a file, and another reader may pick a different catalogue.',
     matches: matching(/^Recovered catalogue:/),
     severity: 'warning',
@@ -71,14 +85,14 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace a free one with a higher generation. It also reads some /XRefStm streams the inspector can't parse, such as one without /Size. Here the entry it keeps for the catalogue marks it free or doesn't lead to it, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation, or it comes from such a stream and points to another copy. The inspector uses the in-use entry it parsed, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
+      "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace one with a higher generation. It also reads some /XRefStm streams the inspector can't parse, such as one without /Size. Here the entry it keeps for the catalogue marks it free or doesn't lead to it, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation, or it points to another copy: an in-use entry with a higher generation than the inspector's, or one from such a stream. The inspector uses the in-use entry it parsed, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^Object \d+ \d+: PDFium reads a different catalogue/),
     severity: 'warning',
     title: 'PDFium reads a different catalogue',
   },
   {
     explanation:
-      "PDFium rebuilds the cross-references of this file by scanning it, and takes the last copy of each object. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep a free entry for it that the in-use entry doesn't replace, or one from an /XRefStm stream the inspector couldn't parse. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
+      "PDFium rebuilds the cross-references of this file by scanning it, and takes the last copy of each object. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep an entry for it that the in-use entry doesn't replace and that marks it free or doesn't lead to it, or one from an /XRefStm stream the inspector couldn't parse. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
     matches: matching(/^(?:Object \d+ \d+: PDFium reads (?:a different object|an object)|PDFium rebuild:)/),
     severity: 'warning',
     title: 'PDFium reads a different object',

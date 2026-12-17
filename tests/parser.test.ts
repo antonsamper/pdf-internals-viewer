@@ -101,6 +101,30 @@ describe('read-only PDF inspection', () => {
     }
   });
 
+  it('reads an object stream whose filter uses the abbreviated name', async () => {
+    const fixture = compressedPdf();
+    const full = await new PdfInspector().open(fixture.bytes);
+    // Padding keeps every byte offset in the cross-reference stream valid.
+    const text = Buffer.from(fixture.bytes).toString('latin1').replace('/Filter /FlateDecode', '/Filter /Fl'.padEnd(20));
+    const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')));
+
+    expect(text).toContain('/Filter /Fl ');
+    expect(document.xrefFormat).toBe('stream');
+    expect(document.objects).toHaveLength(7);
+    expect(object(document, '1 0').provenance).toEqual(object(full, '1 0').provenance);
+    expect(documentIssues(document)).toEqual(documentIssues(full));
+  });
+
+  it.each(['/Fl', '/AHx'])('reads a cross-reference stream filtered with %s', async (filter) => {
+    const full = await new PdfInspector().open(compressedPdf(false, '/FlateDecode').bytes);
+    const document = await new PdfInspector().open(compressedPdf(false, filter).bytes);
+
+    expect(document.xrefFormat).toBe('stream');
+    expect(document.objects).toHaveLength(7);
+    expect(documentIssues(full)).toEqual([]);
+    expect(documentIssues(document)).toEqual([]);
+  });
+
   it('selects current incremental objects and respects free xref entries', async () => {
     const fixture = incrementalPdf();
     const document = await new PdfInspector().open(fixture.bytes);
@@ -167,6 +191,23 @@ describe('read-only PDF inspection', () => {
 
     await inspector.open(filteredPdf('ascii85').bytes);
     expect(inspector.readStream('4 0', 'decoded').text).toBe('Hello world!');
+  });
+
+  it.each([
+    ['abbreviated-asciihex-flate', 'asciihex-flate'],
+    ['abbreviated-ascii85', 'ascii85'],
+  ])('decodes abbreviated filter names (%s) as the full names', async (abbreviated, full) => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(filteredPdf(full).bytes);
+    const expected = inspector.readStream('4 0', 'decoded');
+
+    await inspector.open(filteredPdf(abbreviated).bytes);
+    const actual = inspector.readStream('4 0', 'decoded');
+
+    expect(actual.error).toBeUndefined();
+    expect(actual.text).toBe(expected.text);
+    expect(actual.text).not.toBe('');
   });
 
   it('applies PNG predictors after Flate decompression', async () => {
