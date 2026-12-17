@@ -160,7 +160,7 @@ export const TriageSummary = ({ rows, ...handlers }: TriageHandlers & { rows: Tr
       </dl>
       {partial && (
         <Note className="mt-3">
-          Part of a source wasn’t read, so a count may be higher. Actions and the Issues panel say what was left out.
+          Part of a source wasn’t read, so a count may be higher. Actions, Resources and the Issues panel say what was left out.
         </Note>
       )}
       <Note className="mt-3">
