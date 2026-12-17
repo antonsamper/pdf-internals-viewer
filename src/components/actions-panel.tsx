@@ -221,7 +221,7 @@ const ActionLinks = ({ action, onNavigate }: { action: PdfAction; onNavigate: Na
             return onNavigate(action.actionId!);
           }}
         >
-          Inspect action {action.actionId} obj
+          Inspect {action.destination ? 'destination' : 'action'} {action.actionId} obj
         </InspectButton>
       )}
       {action.target?.page && (

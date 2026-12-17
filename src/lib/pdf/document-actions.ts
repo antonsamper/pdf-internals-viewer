@@ -1454,9 +1454,11 @@ const addDestinationPage = (walk: Walk, action: PdfAction, value: PdfValue | und
 const readDirectDestination = (walk: Walk, row: PdfAction, value: PdfValue) => {
   const resolved = resolve(value, walk.objects);
 
-  if (resolved.note || !resolved.value) {
-    walk.cut ||= Boolean(resolved.cut);
+  if (resolved.id && walk.objects.has(resolved.id)) {
+    row.actionId = resolved.id;
+  }
 
+  if (resolved.note || !resolved.value) {
     return void row.notes.push(resolved.note ?? 'The /Dest entry is empty.');
   }
 
@@ -1473,13 +1475,17 @@ const addDirectDestination = (walk: Walk, holder: PdfValue, origin: Omit<Origin,
   const value = property(holder, 'Dest');
   const key = `${place}|/Dest`;
 
-  if (!value || !spend(walk) || walk.rows.has(key)) {
+  if (!value || walk.rows.has(key)) {
     return;
   }
 
   if (walk.destinationRows >= MAX_DESTINATIONS) {
     walk.destinationsFull = true;
 
+    return;
+  }
+
+  if (!spend(walk)) {
     return;
   }
 
@@ -1695,16 +1701,16 @@ const hiddenCount = (count: number, about: string) => {
   return `${count.toLocaleString('en-US')} more ${count === 1 ? 'note' : 'notes'}${about} ${count === 1 ? 'is' : 'are'} not shown.`;
 };
 
-/** Whether the walk skipped part of a source, cut an action short or stopped at a limit. Later partial-read notes only come after a first one. */
+/**
+ * Whether the list may miss actions: the walk skipped part of a source, cut an action short or stopped at a limit.
+ * Limits on destinations and the named destination trees only affect destinations and pages, so they don't count.
+ */
 const partlyRead = (walk: Walk) => {
-  return (
-    walk.cut ||
-    walk.destinationsFull ||
-    walk.partial.length > 0 ||
-    walk.unread.length > 0 ||
-    walk.total >= MAX_ACTIONS ||
-    walk.steps > MAX_STEPS
-  );
+  const skipped = [...walk.partialKeys].some((key) => {
+    return !key.startsWith('destinations:');
+  });
+
+  return walk.cut || skipped || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
 };
 
 /** Partial-read notes and where the list stopped come first, so the notes about problems in the file can't bury them. */
@@ -1712,7 +1718,7 @@ const reportNotes = (walk: Walk) => {
   const notes = [...walk.partial];
 
   if (walk.total >= MAX_ACTIONS) {
-    notes.push(`The list stops at ${MAX_ACTIONS} actions. Later actions are not listed.`);
+    notes.push(`The list stops at ${MAX_ACTIONS} actions. Later actions and destinations are not listed.`);
   }
 
   if (walk.destinationsFull) {
@@ -1720,7 +1726,7 @@ const reportNotes = (walk: Walk) => {
   }
 
   if (walk.steps > MAX_STEPS) {
-    notes.push(`The list stops after ${MAX_STEPS} steps. Later actions are not listed.`);
+    notes.push(`The list stops after ${MAX_STEPS} steps. Later actions and destinations are not listed.`);
   }
 
   if (walk.unread.length) {
