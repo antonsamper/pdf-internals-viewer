@@ -6,6 +6,7 @@ import {
   InspectionScanner,
   InspectionXRefParser,
   inspectionClearObjectLocations,
+  inspectionPageWalk,
   inspectionRecoveryReport,
   inspectionResetDecodedCache,
   inspectionXRefConflictList,
@@ -15,7 +16,15 @@ import type { ObjectIndex } from './object-records.ts';
 import type { ByteRange, PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
-import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES, MAX_FILTER_CHAIN } from './limits.ts';
+import {
+  MAX_INPUT_BYTES,
+  MAX_DISPLAY_BYTES,
+  MAX_OBJECTS,
+  MAX_DECODED_BYTES,
+  MAX_FILTER_CHAIN,
+  MAX_PAGE_TREE_ENTRIES,
+  PDFIUM_MAX_PAGE_DEPTH,
+} from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumRebuild, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
@@ -146,13 +155,39 @@ const inspectableEntries = (parsed: ParsedDocument) => {
   return entries;
 };
 
+/** Says which pages PDFium doesn't load, because it stops reading the page tree at a /Pages node too deep for it. */
+const pdfiumDepthWarning = (pages: string[], pdfiumPages: number | null) => {
+  if (pdfiumPages === null || pdfiumPages >= pages.length) {
+    return undefined;
+  }
+
+  const after = pages.length - pdfiumPages - 1;
+  const which = `page ${(pdfiumPages + 1).toLocaleString('en-US')}${after ? ` or the ${after.toLocaleString('en-US')} ${after === 1 ? 'page' : 'pages'} after it` : ''}`;
+
+  return `Object ${pages[pdfiumPages]}: PDFium stops reading the page tree at a /Pages node ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn't load ${which}.`;
+};
+
 const pageIds = (parsed: ParsedDocument, locked: boolean, warnings: string[]) => {
   if (locked) {
     return [];
   }
 
   try {
-    return parsed.getPages().map(refId);
+    const pages = parsed.getPages().map(refId);
+    const walk = inspectionPageWalk();
+    const pdfium = pdfiumDepthWarning(pages, walk.pdfiumPages);
+
+    if (walk.stopped) {
+      warnings.push(
+        `Page tree: the walk stopped at the inspection limit of ${MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} /Kids entries, so the page list may be incomplete.`
+      );
+    }
+
+    if (pdfium) {
+      warnings.push(pdfium);
+    }
+
+    return pages;
   } catch (error) {
     warnings.push(`Page tree: ${errorMessage(error)}`);
 

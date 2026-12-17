@@ -213,6 +213,12 @@ describe('diagnostic classification', () => {
       'A reference has no available target in the inspected object set. Recovery or an earlier parsing failure may also cause this.',
     ],
     [
+      "Object 3002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root, so it doesn't load page 1.",
+      'warning',
+      'Pages PDFium does not load',
+      "PDFium reads the page tree in page order and stops when it reaches a /Pages node with /Kids 1,024 levels below the root. It doesn't load the pages from that point on, even ones higher in the tree. The inspector lists every page, but readers built on PDFium may show fewer pages or none. The page preview and page text search use PDFium too.",
+    ],
+    [
       'Page tree: /Kids is not an array.',
       'warning',
       'Page tree could not be read',
