@@ -592,8 +592,8 @@ const Limitations = function Limitations() {
         </dd>
         <dt>Parser operation timeout</dt>
         <dd>
-          {OPERATION_TIMEOUT_MS / 1000} seconds for each operation, counted from when the parser starts it. Time spent waiting for another
-          operation to finish doesn’t count.
+          {OPERATION_TIMEOUT_MS / 1000} seconds for each operation, counted from when it is sent to the parser. Time spent waiting for
+          another operation to finish doesn’t count.
         </dd>
         <dt>Page text search timeout</dt>
         <dd>
