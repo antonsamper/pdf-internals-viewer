@@ -28,6 +28,9 @@ const plural = (count: number, word: string) => {
 
 const summary = ({ actions, notes }: PdfActionReport) => {
   const all = flattenActions(actions);
+  const destinations = all.filter((action) => {
+    return action.destination;
+  }).length;
   const sensitive = all.filter((action) => {
     return action.sensitive;
   }).length;
@@ -36,9 +39,11 @@ const summary = ({ actions, notes }: PdfActionReport) => {
     all.reduce((total, action) => {
       return total + action.notes.length;
     }, 0);
+  const actionCount = all.length - destinations;
 
   return [
-    all.length ? plural(all.length, 'action') : 'No actions found in the sources below',
+    all.length ? actionCount > 0 && plural(actionCount, 'action') : 'No actions found in the sources below',
+    destinations && plural(destinations, 'destination'),
     sensitive && `${sensitive} marked for review`,
     noteCount && plural(noteCount, 'parse note'),
   ]
@@ -225,7 +230,7 @@ const ActionLinks = ({ action, onNavigate }: { action: PdfAction; onNavigate: Na
             return onNavigate(action.actionId!);
           }}
         >
-          Inspect action {action.actionId} obj
+          Inspect {action.destination ? 'destination' : 'action'} {action.actionId} obj
         </InspectButton>
       )}
       {action.target?.page && (
@@ -312,8 +317,8 @@ const Coverage = ({ recovered }: { recovered: boolean }) => {
       <IssueNote>
         Read from the catalogue’s <code>/OpenAction</code> and <code>/AA</code>, its <code>/Names /JavaScript</code> tree, page{' '}
         <code>/AA</code>, annotation <code>/A</code> and <code>/AA</code>, form field <code>/A</code> and <code>/AA</code> and outline item{' '}
-        <code>/A</code> entries, with their <code>/Next</code> chains. A link or outline item that holds a <code>/Dest</code> instead of an
-        action isn’t listed.
+        <code>/A</code> entries, with their <code>/Next</code> chains. Link and outline item <code>/Dest</code> entries, which go to a
+        destination without an action, are listed as destinations.
       </IssueNote>
       <IssueNote>
         XFA form scripts and actions inside other objects are not listed. A note below says when this document has an XFA form, or when a
@@ -324,8 +329,8 @@ const Coverage = ({ recovered }: { recovered: boolean }) => {
         Nothing is run. Targets and scripts are decoded values; check the holder’s Source or Original bytes for the stored syntax.
       </IssueNote>
       <IssueNote>
-        A go-to page is resolved from the destination and the page tree, through <code>/Names /Dests</code> or the catalogue’s{' '}
-        <code>/Dests</code> for a named destination. The file doesn’t store the number.
+        The page a go-to action or a destination leads to is resolved from the destination and the page tree, through{' '}
+        <code>/Names /Dests</code> or the catalogue’s <code>/Dests</code> for a named destination. The file doesn’t store the number.
       </IssueNote>
       {recovered && <IssueNote>Structure was recovered. The inspected object set may be incomplete.</IssueNote>}
     </div>

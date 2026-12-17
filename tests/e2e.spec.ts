@@ -718,7 +718,7 @@ test('lists document actions without running them, with notes and an empty state
   await sections.getByRole('button', { name: /^Actions/ }).click();
   const panel = page.getByRole('region', { name: 'PDF actions' });
 
-  await expect(panel.getByRole('status')).toHaveText('15 actions · 7 marked for review · 4 parse notes');
+  await expect(panel.getByRole('status')).toHaveText('15 actions · 2 destinations · 7 marked for review · 4 parse notes');
   await expect(panel.locator('[data-action-type="JavaScript"]')).toHaveCount(4);
   await expect(panel).toContainText('Document-level script (init)');
   await expect(panel.locator('[data-action-type="Launch"]')).toContainText('Opens a file or app');
@@ -729,6 +729,14 @@ test('lists document actions without running them, with notes and an empty state
   await expect(panel.getByRole('listitem').filter({ hasText: 'Outline item (Chapter one)' })).toContainText(
     'Goes to page 1 (resolved) · destination chapter-one'
   );
+  const outlineDestination = panel.locator('[data-action-type="destination"]').filter({ hasText: 'Outline item (Chapter three)' });
+
+  await expect(outlineDestination).toContainText('Destination');
+  await expect(outlineDestination).toContainText('Goes to page 2 (resolved) · destination [ 4 0 R /Fit ]');
+  await expect(outlineDestination.getByRole('button', { name: 'Inspect page 2 (4 0 obj)' })).toBeVisible();
+  await expect(panel.locator('[data-action-type="destination"]').filter({ hasText: 'Link annotation on page 2' })).toContainText(
+    'Goes to page 1 (resolved) · destination chapter-one'
+  );
   await panel.getByRole('button', { exact: true, name: 'Show decoded script' }).first().click();
   await expect(panel.getByLabel('Decoded script from 14 0 obj')).toContainText('app.alert("Sample script text.');
   await expect(panel).toContainText('Decoded stream text from 14 0 obj, read as one character per byte. Not run.');
@@ -736,7 +744,7 @@ test('lists document actions without running them, with notes and an empty state
   await panel.getByRole('button', { exact: true, name: 'Inspect holder 1 0 obj' }).first().click();
   await expect(page.getByRole('heading', { name: /1 0\s+obj/ })).toBeVisible();
   await sections.getByRole('button', { name: /^Actions/ }).click();
-  await panel.getByRole('button', { exact: true, name: 'Inspect page 2 (4 0 obj)' }).click();
+  await panel.getByRole('button', { exact: true, name: 'Inspect page 2 (4 0 obj)' }).first().click();
   await expect(page.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
