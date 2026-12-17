@@ -526,7 +526,7 @@ function inspectionRecoveryCandidateList(bytes) {
     ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
     ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
   ].sort((a, b) => a.offset - b.offset);
-  inspectionRecoveryCandidates = { candidates, parsed: new Map() };
+  inspectionRecoveryCandidates = { candidates, objects: structure.objects, parsed: new Map() };
   return inspectionRecoveryCandidates;
 }
 /** The dictionary of candidate i in the list, parsed once. */
@@ -608,12 +608,16 @@ function inspectionRecoverySecurity(parser, xref, keys) {
  */
 function inspectionExtractObjectStreams(parser, xref, entries) {
   const streams = [];
+  const failed = [];
   for (const entry of entries) {
+    const warnings = parser.warnings.length;
     const stream = parser.parseFullObjectAt(entry.offset, entry.objNum, entry.genNum);
+    if (parser.warnings.length > warnings) failed.push(entry);
     if (stream?.getName("Type")?.value === "ObjStm") streams.push({ entry, stream });
   }
   const bytes = parser.data;
   inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, inspectionRecoveryCandidateList(bytes));
+  inspectionCorruptedWarnings(parser, failed, inspectionRecoveryCandidateList(bytes).objects);
   const { handler: security, encryptNumber } = (streams.length && inspectionRecoverySecurity(parser, xref, inspectionRecoveryTrailer)) || {};
   const unlocked = security?.isAuthenticated === true;
   inspectionRecoveryLocked = streams.length > 0 && inspectionRecoveryTrailer.has("Encrypt") && !unlocked;
@@ -720,6 +724,7 @@ function inspectionIntegerAt(bytes, start) {
 function inspectionFileStructure(bytes, ranges, visit) {
   const trailers = [];
   const streams = [];
+  const objects = [];
   let depth = 0;
   let at = 0;
   // Starts of the integer tokens just read, and of the object being read.
@@ -762,6 +767,7 @@ function inspectionFileStructure(bytes, ranges, visit) {
         continue;
       }
       if (inspectionWordIs(bytes, start, at, "obj")) {
+        if (integers[0] >= 0) objects.push(integers[0]);
         if (visit && integers[0] >= 0) visit.object(integers[0], inspectionIntegerAt(bytes, integers[0]), inspectionIntegerAt(bytes, integers[1]));
         object = depth === 0 && integers[0] >= 0 ? integers[0] : -1;
         depth = 0;
@@ -780,20 +786,58 @@ function inspectionFileStructure(bytes, ranges, visit) {
     }
     integers = [];
   }
-  return { trailers, streams };
+  return { trailers, streams, objects };
+}
+/** The object a bounded parser reads at start, after skipping tokens, read leniently. Throws when even that fails. */
+function inspectionLenientParse(bytes, start, end, skip, onWarning = () => {}) {
+  const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
+  for (let i = 0; i < skip; i++) reader.nextToken();
+  const parser = new ObjectParser(reader);
+  parser.recoveryMode = true;
+  parser.onWarning = onWarning;
+  return parser.parseObject();
 }
 /** The dictionary a bounded parser reads at start, after skipping tokens, read leniently. */
 function inspectionDictAt(bytes, start, end, skip) {
   try {
-    const reader = new TokenReader(new Scanner(bytes.subarray(start, end)));
-    for (let i = 0; i < skip; i++) reader.nextToken();
-    const parser = new ObjectParser(reader);
-    parser.recoveryMode = true;
-    parser.onWarning = () => {};
-    const result = parser.parseObject();
+    const result = inspectionLenientParse(bytes, start, end, skip);
     return result?.object instanceof PdfDict ? result.object : null;
   } catch {
     return null;
+  }
+}
+const INSPECTION_CORRUPTED = / appears corrupted or truncated$/;
+/**
+ * Warns, in the engine's words, about each scanned object that even a lenient parse can't read, whose array or
+ * dictionary is still open where the next object starts, or whose stream data can't be read. The engine warns only while
+ * it searches for a catalogue, so it misses objects after the first one, and all of them when a trailer gives the
+ * catalogue. Only objects the strict parse rejected (in failed) are checked, and only at a header the tokenising pass
+ * found (offsets, in file order). That pass skips strings, comments and stream data, so text such as "(5 0 obj)" is
+ * neither checked nor cuts a readable object short. Each check reads up to the next header, so a malformed object can't
+ * make every check read to the end of the file.
+ */
+function inspectionCorruptedWarnings(parser, failed, offsets) {
+  for (const entry of failed) {
+    let low = 0;
+    let high = offsets.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (offsets[middle] <= entry.offset) low = middle + 1;
+      else high = middle;
+    }
+    // The engine's byte scan also finds "N G obj" inside strings and stream data, which is no object at all.
+    if (offsets[low - 1] !== entry.offset) continue;
+    let corrupted = false;
+    try {
+      const result = inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3, (message) => {
+        if (message.startsWith("Unterminated ")) corrupted = true;
+      });
+      // The dictionary reads, so the strict parse failed on the stream data: a /Length past it and no endstream.
+      if (result?.hasStream) corrupted = true;
+    } catch {
+      corrupted = true;
+    }
+    if (corrupted) parser.warnings.push("Object " + entry.objNum + " " + entry.genNum + " appears corrupted or truncated");
   }
 }
 /** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */
@@ -925,7 +969,12 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   }
   const warnings = parser.warnings.length;
   const root = parser.findRoot(entries, compressedEntries);
-  if (parser.warnings.slice(warnings).includes("No Catalog found, using Pages object as root")) inspectionRecovery.source = "pages";
+  // inspectionCorruptedWarnings has already listed most of the objects the engine finds corrupted.
+  const listed = new Set(parser.warnings.slice(0, warnings).filter((warning) => INSPECTION_CORRUPTED.test(warning)));
+  for (const warning of parser.warnings.splice(warnings)) {
+    if (warning === "No Catalog found, using Pages object as root") inspectionRecovery.source = "pages";
+    if (!listed.has(warning)) parser.warnings.push(warning);
+  }
   if (root || !unchecked || !inspectionRecoveryLocked || !inspectionRecoveryUnread) return root;
   inspectionRecovery = { source: "trailer", rejected: null, limited: inspectionRecovery.limited, trailer: { offset: unchecked.candidate.offset, kind: unchecked.candidate.kind } };
   return PdfRef.of(unchecked.root.objectNumber, dicts.generation(unchecked.root.objectNumber) ?? unchecked.root.generation);

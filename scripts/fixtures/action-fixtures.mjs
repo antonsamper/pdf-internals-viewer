@@ -395,11 +395,16 @@ const recoveryTrailer = (writer, trailer, index) => {
  * (3 0 R, not a catalogue) or a reference such as `4 1 R`; without it the trailer has no /Root. `kind: 'stream'` writes a
  * cross-reference stream dictionary instead of a `trailer` keyword, and `kind: 'in-stream'` writes the trailer as the data of
  * a stream object. `{ unreadable: true }` writes a `trailer` keyword with no dictionary after it, and `{ raw }` writes its text as is. `catalogs: false` leaves
- * out both catalogues, so the file has page trees only.
+ * out both catalogues, so the file has page trees only. `corrupted: true` adds 12 0 obj, which no parser can read, before
+ * the first catalogue.
  */
-export const recoveredCatalogPdf = ({ trailers = [{ root: 'scripted' }], catalogs: withCatalogs = true } = {}) => {
+export const recoveredCatalogPdf = ({ trailers = [{ root: 'scripted' }], catalogs: withCatalogs = true, corrupted = false } = {}) => {
     const writer = fileWriter();
     const named = (root) => { return trailers.some((trailer) => { return trailer.root === root; }); };
+
+    if (corrupted) {
+        writer.add(12, '[ 1 2 >> ]');
+    }
 
     if (withCatalogs) {
         writer.add(1, PLAIN_CATALOG);
