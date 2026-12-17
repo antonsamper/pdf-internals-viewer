@@ -12,8 +12,8 @@
     "build": "tsc -b && vite build && node scripts/build-prerender.mjs",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
-    "format": "oxfmt --write \"**/*.{ts,tsx}\"",
-    "format:check": "oxfmt --check \"**/*.{ts,tsx}\"",
+    "format": "oxfmt --write \"**/*.{js,jsx,ts,tsx,json,css,md}\"",
+    "format:check": "oxfmt --check \"**/*.{js,jsx,ts,tsx,json,css,md}\"",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "prepare:parser": "node scripts/prepare-parser.mjs",
@@ -74,11 +74,11 @@
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": [
       "oxlint --fix",
-      "oxfmt"
+      "oxfmt --no-error-on-unmatched-pattern"
     ],
     "*.{mjs,cjs}": "oxlint --fix",
     "*.{json,css,md}": [
-      "oxfmt"
+      "oxfmt --no-error-on-unmatched-pattern"
     ]
   },
   "engines": {
