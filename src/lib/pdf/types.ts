@@ -90,6 +90,7 @@ export interface PdfiumRebuild {
    * `unparsed-rebuild`: it keeps such an entry, which marks the catalogue free or doesn't lead to it, so it rebuilds them.
    * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps one with a higher generation, which
    * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
+   * `xrefstm-rebuild`: PDFium fails to load the `/XRefStm` stream of a section other than the oldest, so it rebuilds them.
    */
   reason:
     | 'root'
@@ -100,7 +101,8 @@ export interface PdfiumRebuild {
     | 'unparsed-root'
     | 'unparsed-rebuild'
     | 'generation-root'
-    | 'generation-rebuild';
+    | 'generation-rebuild'
+    | 'xrefstm-rebuild';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */

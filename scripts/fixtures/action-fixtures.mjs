@@ -253,12 +253,12 @@ const freedCatalogSubsection = (kind, catalogs) => {
 };
 
 /** Writes a cross-reference stream object with `[id, row]` rows, and returns its offset. */
-const addRowsStream = (writer, id, rows, extra, { widths = '1 4 2', overrun = false } = {}) => {
+const addRowsStream = (writer, id, rows, extra, { widths = '1 4 2', overrun = false, type = 'XRef' } = {}) => {
     const at = writer.bytes.length;
     const { data, index } = streamRows([...rows, [id, [1, at, 0]]].toSorted((a, b) => { return a[0] - b[0]; }));
     const ranges = overrun ? `${index} 20 5` : index;
 
-    writer.add(id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] /W [${widths}] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
+    writer.add(id, Buffer.concat([ascii(`<< /Type /${type} /Index [${ranges}] /W [${widths}] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
 
     return at;
 };
@@ -276,11 +276,11 @@ const freedCatalogStream = (writer, { catalogs, index, others, section, trailer 
 
 /** An xref table section of `freedCatalogPdf`, with an /XRefStm stream for a `hybrid` one. */
 const freedCatalogTable = (writer, { catalogs, index, others, section, size, trailer }) => {
-    const { catalogue, format, overrun, unreadable, unsized, xrefStm } = section;
+    const { catalogue, extra = '', format, overrun, unreadable, unsized, widths, xrefStm } = section;
     const rows = () => { return xrefStm === 'omit' ? [] : [[1, freedCatalogRow(xrefStm, catalogs)]]; };
 
-    const options = { overrun, widths: unreadable ? '1 4' : undefined };
-    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, rows(), unsized ? '' : ` /Size ${size}`, options) : undefined;
+    const options = { overrun, type: unreadable ? 'XRaf' : undefined, widths };
+    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, rows(), `${unsized ? '' : ` /Size ${size}`}${extra}`, options) : undefined;
     const listed = [...others, ...(stm === undefined ? [] : [[9 + index, stm]])].map(([id, offset]) => { return `${id} 1\n${pad(offset)} 00000 n \n`; });
     const zero = index === 0 ? '0 1\n0000000000 65535 f \n' : '';
     const at = writer.bytes.length;
@@ -300,11 +300,11 @@ const freedCatalogTable = (writer, { catalogs, index, others, section, size, tra
  * /XRefStm stream can also take `stray`, an in-use entry whose offset holds no object. A hybrid section's table takes
  * `catalogue` and its /XRefStm stream takes `xrefStm`; `unsized` leaves out that stream's /Size, which PDFium reads without
  * and the inspector's index can't, `overrun` adds an /Index range past the stream's rows, which PDFium skips and the
- * inspector's index can't, and `unreadable` gives the stream a /W array of two widths, which PDFium rejects too. The first
- * section also lists the other objects. Section `i` uses object `9 + i` for a stream.
- * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to, and `twin` is a copy
- * whose bytes match the plain one's. `tail` is appended
- * after the last section, and `root` is each trailer's /Root.
+ * inspector's index can't, and `unreadable` gives the stream a wrong /Type, which PDFium reads past and the inspector can't.
+ * `widths` replaces the stream's /W widths and `extra` adds keys to its dictionary. The first section also lists the other
+ * objects. Section `i` uses object `9 + i` for a stream. The `packed` copy is the plain catalogue in object stream 5, which
+ * only stream rows can point to, and `twin` is a copy whose bytes match the plain one's. `tail` is appended after the last
+ * section, and `root` is each trailer's /Root.
  */
 export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]], root = '1 0 R', tail = '' } = {}) => {
     const writer = fileWriter();
