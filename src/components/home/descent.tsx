@@ -92,9 +92,10 @@ const Mascot = () => {
 
 export const Descent = () => {
   return (
-    <section className="bg-background px-6 py-32 max-w760:py-20" aria-labelledby="home-descent-title">
+    <section className="bg-background px-6 pt-16 pb-32 max-w760:pt-12 max-w760:pb-20 short:pt-8" aria-labelledby="home-descent-title">
       <div className="mx-auto max-w-250">
-        <div className="max-w-170 home-reveal">
+        {/* No scroll reveal: the heading starts at the fold, where a reveal would keep it transparent. */}
+        <div className="max-w-170">
           <Marker>% one word, four layers down</Marker>
           <SectionTitle id="home-descent-title" className="mt-4">
             Follow a word from the page to its bytes.
