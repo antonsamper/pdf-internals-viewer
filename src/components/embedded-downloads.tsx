@@ -8,6 +8,7 @@ import type { ListExpansion } from '@/lib/use-list-expansion';
 import { DownloadSize } from '@/components/download-size';
 import { Note } from '@/components/inspector/notes';
 import { Warning } from '@/components/inspector/warning';
+import { StoredNameNote } from '@/components/stored-name-note';
 import { Button } from '@/components/ui/button';
 import { saveFile } from '@/lib/save-file';
 import { useListExpansion } from '@/lib/use-list-expansion';
@@ -117,6 +118,7 @@ export const EmbeddedDownloads = ({
           >
             <div className="flex min-w-0 flex-col gap-0.75">
               <strong className="text-small font-medium [overflow-wrap:anywhere]">{asset.filename}</strong>
+              {asset.storedName !== undefined && <StoredNameNote storedName={asset.storedName} />}
               <span className="text-caption text-muted-foreground">
                 {asset.kind === 'font' ? (asset.subset ? 'Embedded font · subset indicated' : 'Embedded font') : 'Embedded attachment'}
               </span>
