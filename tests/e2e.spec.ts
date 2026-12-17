@@ -2873,6 +2873,65 @@ test('copies hex bytes under the permissions policy', async ({ browserName, cont
   await expect(page.getByText('Clipboard unavailable')).toHaveCount(0);
 });
 
+test('copies an object as markdown under the permissions policy', async ({ browserName, context, page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
+
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-write']);
+  }
+
+  await openMinimal(page);
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+
+  await inspector.getByRole('button', { exact: true, name: 'Copy as Markdown' }).click();
+  await expect(inspector.getByRole('status').filter({ hasText: 'Copied as Markdown.' })).toBeVisible();
+  await expect(inspector.getByText('Clipboard unavailable')).toHaveCount(0);
+});
+
+test('copies an object as markdown without a network request', async ({ page }) => {
+  await upload(page, 'resources.pdf');
+
+  // Playwright can read the clipboard only in Chromium, so a stub records what the app writes in every engine.
+  await page.evaluate(() => {
+    const target = window as typeof window & { copied?: string };
+    const clipboard = {
+      write: async (items: ClipboardItem[]) => {
+        target.copied = await (await items[0]!.getType('text/plain')).text();
+      },
+      writeText: async (text: string) => {
+        target.copied = text;
+      },
+    };
+
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+  });
+
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { exact: true, name: 'Object inspector' });
+
+  await inspector.getByTitle('Open object 4 0 in the inspector').click();
+  await expect(inspector.getByRole('heading', { name: /4 0\s+obj/ })).toBeVisible();
+  const requests: string[] = [];
+
+  page.on('request', (request) => {
+    requests.push(request.url());
+  });
+
+  await inspector.getByRole('button', { exact: true, name: 'Copy as Markdown' }).click();
+  await expect(inspector.getByRole('status').filter({ hasText: 'Copied as Markdown.' })).toBeVisible();
+  const copied = await page.evaluate(() => {
+    return (window as typeof window & { copied?: string }).copied ?? '';
+  });
+
+  expect(copied).toMatch(/^# PDF object 4 0 \(`Stream`\)\n/);
+  expect(copied).toContain('- Source: original file bytes at offset 0x');
+  expect(copied).toContain('## Referenced by (1 object)\n\n- `3 0 obj` (`Page 1`) via `/Contents`');
+  expect(copied).toContain('## Source (original file bytes, up to the stream data)');
+  expect(copied).toMatch(/## Decoded stream data \(\d+ bytes\)\n\n```\nBT\n/);
+  expect(requests).toEqual([]);
+});
+
 test('walks every public page and opens every sample without a policy violation', async ({ page }) => {
   test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
   test.setTimeout(120000);
