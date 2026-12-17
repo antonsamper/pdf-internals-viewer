@@ -7,7 +7,8 @@ import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { SearchResultsPopover } from '@/components/search-results-popover';
 import { Button } from '@/components/ui/button';
-import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES } from '@/lib/pdf/limits';
+import { PAGE_TEXT_COVERAGE } from '@/lib/pdf/document-search';
+import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
 import { cn } from '@/lib/utils';
 
 import type { SearchResult } from './types';
@@ -228,6 +229,38 @@ const SourcesNote = ({ className, ...props }: ComponentProps<'span'>) => {
   return <span className={cn('mb-0.5 text-detail text-muted-foreground', className)} {...props} />;
 };
 
+/** Why a page's source list is incomplete or holds only candidate streams. */
+const SourceNotes = ({ location }: { location: PageTextLocation }) => {
+  const mapped = location.sources.some((source) => {
+    return source.ranges.length;
+  });
+
+  return (
+    <>
+      {location.mappingStopped && (
+        <SourcesNote>
+          Source mapping stopped at its {PAGE_TEXT_MAPPING_MS / 1000}-second limit before this page was done. Its source locations may be
+          incomplete or missing.
+        </SourcesNote>
+      )}
+      {!mapped && !location.mappingStopped && (
+        <SourcesNote>Exact word bytes could not be mapped. Stream inspection highlights a candidate container, not the word.</SourcesNote>
+      )}
+      {location.sourcesLimited && (
+        <SourcesNote>
+          This page has more than {MAX_TEXT_SOURCES} source locations. Only the first {MAX_TEXT_SOURCES} are listed.
+        </SourcesNote>
+      )}
+      {location.contentsLimited && (
+        <SourcesNote>
+          This page lists more than {MAX_CONTENT_REFERENCES.toLocaleString('en-GB')} content references. Streams after the first{' '}
+          {MAX_CONTENT_REFERENCES.toLocaleString('en-GB')} were not read.
+        </SourcesNote>
+      )}
+    </>
+  );
+};
+
 const PageTextLinks = ({
   index,
   location,
@@ -243,26 +276,10 @@ const PageTextLinks = ({
 }) => {
   const { openResultPreview, searching, setOpen, sourceLocationsPage, toggleSources } = search;
   const expanded = sourceLocationsPage === location.pageId;
-  const mapped = location.sources.some((source) => {
-    return source.ranges.length;
-  });
 
   return (
     <div className="mx-3 mb-2.5 flex flex-col items-stretch gap-1.5 border-t pt-2" role="group" aria-label="Page text source locations">
-      {!mapped && (
-        <SourcesNote>Exact word bytes could not be mapped. Stream inspection highlights a candidate container, not the word.</SourcesNote>
-      )}
-      {location.sourcesLimited && (
-        <SourcesNote>
-          This page has more than {MAX_TEXT_SOURCES} source locations. Only the first {MAX_TEXT_SOURCES} are listed.
-        </SourcesNote>
-      )}
-      {location.contentsLimited && (
-        <SourcesNote>
-          This page lists more than {MAX_CONTENT_REFERENCES.toLocaleString('en-GB')} content references. Streams after the first{' '}
-          {MAX_CONTENT_REFERENCES.toLocaleString('en-GB')} were not read.
-        </SourcesNote>
-      )}
+      <SourceNotes location={location} />
       {location.sources.length > 0 && <SourceButtons index={index} location={location} search={search} textSource={textSource} />}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 max-w400:grid max-w400:grid-cols-2 max-w400:gap-2">
         {location.sources.length > 1 && (
@@ -415,7 +432,7 @@ const EmptyResults = ({ search }: { search: Search }) => {
 
 const CoverageNote = ({ message, resultsScope }: { message: string; resultsScope: string }) => {
   return resultsScope === 'pageText' ? (
-    <details className="border-t px-3.5 py-2.5 text-detail text-muted-foreground" open={message.startsWith('Showing')}>
+    <details className="border-t px-3.5 py-2.5 text-detail text-muted-foreground" open={message !== PAGE_TEXT_COVERAGE}>
       <summary className="cursor-pointer">Search coverage</summary>
       <p className="mt-2 leading-normal">{message}</p>
     </details>

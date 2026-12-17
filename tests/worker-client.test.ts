@@ -230,3 +230,26 @@ it('keeps a parser error that mentions a worker or module as a PDF error', async
   expect(inspectionFailure(message).title).toBe('PDF structure could not be read');
   client.dispose();
 });
+
+it('posts one size request per stream, one at a time, and never posts one cancelled while it waits', async () => {
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const worker = ControlledWorker.instance;
+  const unmounted = new AbortController();
+  const result = (objectId: string, byteLength: number) => {
+    return { byteLength, bytes: new Uint8Array(), mode: 'decoded' as const, objectId, text: '', truncated: false };
+  };
+
+  const first = client.streamSize('5 0');
+  const again = client.streamSize('5 0');
+  const cancelled = client.streamSize('6 0', unmounted.signal);
+
+  unmounted.abort();
+  await expect(cancelled).rejects.toBe(unmounted.signal.reason);
+  expect(worker.requests).toEqual([{ mode: 'decoded', objectId: '5 0', purpose: 'size', requestId: 1, type: 'stream' }]);
+  worker.respond({ requestId: 1, result: result('5 0', 12), type: 'stream' });
+  await expect(Promise.all([first, again])).resolves.toEqual([result('5 0', 12), result('5 0', 12)]);
+  await expect(client.streamSize('5 0')).resolves.toEqual(result('5 0', 12));
+  expect(worker.requests).toHaveLength(1);
+  client.dispose();
+});

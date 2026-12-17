@@ -7,7 +7,7 @@ import type { PdfPreviewProps } from '@/components/pdf-preview';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
-import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
+import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { ActionsPanel } from '@/components/actions-panel';
@@ -65,7 +65,7 @@ export interface InspectorPaneProps {
   section: Section;
   selected: PdfObjectRecord | undefined;
   extractImage: (id: string) => Promise<StreamResult>;
-  extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
+  extractStream: ExtractStream;
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
   onBookmark: () => void;
   onBrowseResources: () => void;

@@ -22,6 +22,7 @@ import {
   MAX_NESTING_DEPTH,
   MAX_RENDER_PIXELS,
   MAX_RENDER_SIDE,
+  PAGE_TEXT_MAPPING_MS,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
@@ -591,6 +592,11 @@ const Limitations = function Limitations() {
           page text engine has loaded. Loading the search code and the engine may take up to {ENGINE_LOAD_TIMEOUT_MS / 60_000} minutes, and
           the search panel says so while it loads.
         </dd>
+        <dt>Page text source mapping</dt>
+        <dd>
+          {PAGE_TEXT_MAPPING_MS / 1000} seconds for each search, after the page text search itself. Pages left when it stops list partial or
+          no source locations, and the results say they may be partial.
+        </dd>
       </dl>
       <p>
         The inspector allows up to 128 MiB of decoded data across all streams in a document. The browser also needs memory for objects and
@@ -684,7 +690,8 @@ const Limitations = function Limitations() {
         compressed or encrypted streams the decoded bytes are exact, while the original file highlights only the containing stream. Mapped
         locations are candidates for the page text and may differ from reading order. Each page lists at most 100 source locations; a page
         that reaches the limit says so, and the matches and content streams after it are not listed. Mapping follows the first 10,000{' '}
-        <code>/Contents</code> references on a page and says so when a page has more.
+        <code>/Contents</code> references on a page and says so when a page has more. Mapping stops after {PAGE_TEXT_MAPPING_MS / 1000}{' '}
+        seconds for each search. The pages it didn’t finish say their source locations may be incomplete.
       </p>
       <p>
         Some words are found but cannot be mapped: text with unsupported font encodings or inside Form XObjects, <code>/ActualText</code>{' '}

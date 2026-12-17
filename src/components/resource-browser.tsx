@@ -2,7 +2,7 @@ import { Image as ImageIcon, Paperclip, Type, Shapes, Layers } from 'lucide-reac
 import { useMemo } from 'react';
 
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
-import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
+import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { AttachmentGapNote, AttachmentNote } from '@/components/attachment-gap-note';
@@ -61,7 +61,7 @@ export const ResourceBrowser = function ResourceBrowser({
   onLimitChange: (limit: number) => void;
   document: PdfDocumentInfo;
   objectMap: Map<string, PdfObjectRecord>;
-  extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
+  extractStream: ExtractStream;
   extractImage: (id: string) => Promise<StreamResult>;
   resources: ResourceEntry[];
   /** Objects where attachments may be missing. See `AttachmentScan`. */

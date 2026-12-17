@@ -162,3 +162,6 @@ export type ParserResponse =
     }
   | { requestId: number; type: 'stream'; result: StreamResult }
   | { requestId: number; type: 'error'; error: string };
+
+/** Reads a stream's decoded bytes for a download, or only its decoded size. `signal` cancels a size read that has not started. */
+export type ExtractStream = (id: string, purpose?: 'download' | 'size', signal?: AbortSignal) => Promise<StreamResult>;

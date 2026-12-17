@@ -7,6 +7,35 @@ export const property = function property(value: PdfValue, key: string): PdfValu
     : undefined;
 };
 
+const keyIndexes = new WeakMap<PdfValue, Map<string, PdfValue>>();
+
+/**
+ * `property` through a key index built on the first lookup in each dictionary. For keys that come from the document, such as
+ * resource names, where one dictionary can be searched thousands of times. The first entry with a key wins, as in `property`.
+ */
+export const indexedProperty = function indexedProperty(value: PdfValue, key: string): PdfValue | undefined {
+  if (value.type !== 'dictionary' && value.type !== 'stream') {
+    return undefined;
+  }
+
+  let index = keyIndexes.get(value);
+
+  if (!index) {
+    index = new Map();
+    for (const entry of value.entries) {
+      const name = entry.key.replace(/^\//, '');
+
+      if (!index.has(name)) {
+        index.set(name, entry.value);
+      }
+    }
+
+    keyIndexes.set(value, index);
+  }
+
+  return index.get(key);
+};
+
 export interface ResourceScope {
   value: PdfValue;
   inheritedFrom?: string;

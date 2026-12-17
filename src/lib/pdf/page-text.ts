@@ -1,11 +1,12 @@
 import type { SearchMatch } from '@embedpdf/engine';
 
 import type { ContentToken } from './content-stream';
+import type { ResourceScope } from './navigation';
 import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from './types';
 
 import { contentInstructions, resolveValue } from './content-stream';
-import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES } from './limits';
-import { effectiveResources, property } from './navigation';
+import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from './limits';
+import { property, resourceScopes } from './navigation';
 import { timeSlice } from './time-slice';
 const hexStringBytes = (text: string, start: number): EncodedByte[] => {
   const digits = [...text.matchAll(/[\da-f]/gi)].map((match) => {
@@ -750,10 +751,32 @@ export interface PageTextSearchState {
   unicodeMaps: Map<string, Promise<CodeMap | undefined>>;
   /** Lets the browser handle input once the search has held the main thread for a while. */
   pause: () => Promise<void>;
+  /** Each page's `/Resources`, reading a page-tree node that several pages inherit from once per search. */
+  scopeOf: (page: PdfObjectRecord) => ResourceScope | undefined;
+  /** True once mapping has run for PAGE_TEXT_MAPPING_MS. Pages read after that list partial or no sources. */
+  outOfTime: () => boolean;
 }
 
-export const pageTextSearchState = (): PageTextSearchState => {
-  return { pause: timeSlice(), unicodeMaps: new Map() };
+/**
+ * Built with the objects map the search reads, because `scopeOf` keeps reading the map it was created with. The mapping
+ * time budget starts here.
+ */
+export const pageTextSearchState = (
+  objects: Map<string, PdfObjectRecord>,
+  now = () => {
+    return performance.now();
+  }
+): PageTextSearchState => {
+  const deadline = now() + PAGE_TEXT_MAPPING_MS;
+
+  return {
+    outOfTime: () => {
+      return now() >= deadline;
+    },
+    pause: timeSlice(now),
+    scopeOf: resourceScopes(objects),
+    unicodeMaps: new Map(),
+  };
 };
 
 const readUnicodeMap = async (id: string, readStream: ReadDecoded) => {
@@ -780,7 +803,7 @@ const toUnicodeMap = (font: PdfValue | undefined, readStream: ReadDecoded, state
   return state.unicodeMaps.get(unicode.ref);
 };
 
-/** A decoder for each page font resource name; null when the search was cancelled. */
+/** A decoder for each page font resource name; null when the search was cancelled or ran out of time. */
 const pageFonts = async (
   page: PdfObjectRecord,
   objects: Map<string, PdfObjectRecord>,
@@ -788,7 +811,7 @@ const pageFonts = async (
   cancelled: () => boolean,
   state: PageTextSearchState
 ): Promise<Map<string, Decoder | undefined> | null> => {
-  const resources = resolveValue(effectiveResources(page, objects)?.value, objects);
+  const resources = resolveValue(state.scopeOf(page)?.value, objects);
   const fontDict = resolveValue(resources && property(resources, 'Font'), objects);
   const fonts = new Map<string, Decoder | undefined>();
 
@@ -798,7 +821,7 @@ const pageFonts = async (
 
   for (const entry of fontDict.entries) {
     await state.pause();
-    if (cancelled()) {
+    if (cancelled() || state.outOfTime()) {
       return null;
     }
 
@@ -863,35 +886,31 @@ export interface PageTextSourceList {
   limited: boolean;
   /** True when /Contents had more than MAX_CONTENT_REFERENCES references, so streams after them were not read. */
   contentsLimited: boolean;
+  /** True when the search ran out of time for mapping before this page was done, so its sources may be partial or missing. */
+  mappingStopped: boolean;
 }
-export const pageTextSourceList = async (
-  page: PdfObjectRecord,
-  objects: Map<string, PdfObjectRecord>,
-  term: string,
-  readStream: ReadDecoded,
-  encrypted: boolean,
+/** Sources from each content stream until the page limit, the mapping time or the list's end; null when cancelled. */
+const streamSourceList = async (
+  contentIds: string[],
+  search: StreamSearch,
   cancelled: () => boolean,
-  state = pageTextSearchState()
-): Promise<PageTextSourceList> => {
-  const fonts = await pageFonts(page, objects, readStream, cancelled, state);
-
-  if (!fonts) {
-    return { contentsLimited: false, limited: false, sources: [] };
-  }
-
-  const search: StreamSearch = { encrypted, fonts, objects, readStream, term };
+  state: PageTextSearchState
+): Promise<{ mappingStopped: boolean; read: number; sources: TextSource[] } | null> => {
   const sources: TextSource[] = [];
-  const { complete, ids: contentIds } = pageContentIds(page, objects);
   let read = 0;
 
   for (const id of contentIds) {
     await state.pause();
     if (cancelled()) {
-      return { contentsLimited: false, limited: false, sources: [] };
+      return null;
     }
 
     if (sources.length >= MAX_TEXT_SOURCES) {
       break;
+    }
+
+    if (state.outOfTime()) {
+      return { mappingStopped: true, read, sources };
     }
 
     // One more than fits shows whether this stream had matches past the limit.
@@ -899,9 +918,36 @@ export const pageTextSourceList = async (
     read++;
   }
 
-  const limited = sources.length > MAX_TEXT_SOURCES || read < contentIds.length;
+  return { mappingStopped: false, read, sources };
+};
 
-  return { contentsLimited: !complete && !limited, limited, sources: sources.slice(0, MAX_TEXT_SOURCES) };
+export const pageTextSourceList = async (
+  page: PdfObjectRecord,
+  objects: Map<string, PdfObjectRecord>,
+  term: string,
+  readStream: ReadDecoded,
+  encrypted: boolean,
+  cancelled: () => boolean,
+  state = pageTextSearchState(objects)
+): Promise<PageTextSourceList> => {
+  const empty: PageTextSourceList = { contentsLimited: false, limited: false, mappingStopped: false, sources: [] };
+  const fonts = state.outOfTime() ? null : await pageFonts(page, objects, readStream, cancelled, state);
+
+  if (!fonts) {
+    return { ...empty, mappingStopped: !cancelled() };
+  }
+
+  const { complete, ids: contentIds } = pageContentIds(page, objects);
+  const list = await streamSourceList(contentIds, { encrypted, fonts, objects, readStream, term }, cancelled, state);
+
+  if (!list) {
+    return empty;
+  }
+
+  const { mappingStopped, read, sources } = list;
+  const limited = sources.length > MAX_TEXT_SOURCES || (!mappingStopped && read < contentIds.length);
+
+  return { contentsLimited: !complete && !limited, limited, mappingStopped, sources: sources.slice(0, MAX_TEXT_SOURCES) };
 };
 
 export interface TextSource {
@@ -922,6 +968,8 @@ export interface PageTextLocation {
   sourcesLimited: boolean;
   /** True when streams after the first MAX_CONTENT_REFERENCES /Contents references were not read. */
   contentsLimited: boolean;
+  /** True when mapping ran out of time before this page was done. */
+  mappingStopped: boolean;
   matches: SearchMatch[];
 }
 type EncodedByte = {

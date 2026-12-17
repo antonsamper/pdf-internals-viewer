@@ -1,6 +1,6 @@
 import type { PdfObjectRecord, PdfValue } from './types';
 
-import { hasSubtype, property, resourceScopes } from './navigation';
+import { hasSubtype, indexedProperty, property, resourceScopes } from './navigation';
 /** Lex PDF operands as complete values so strings, arrays and comments cannot invent operators. */
 export const contentInstructions = function contentInstructions(
   text: string,
@@ -433,6 +433,28 @@ const resourceOperands = new Map<string, { category: string; operand: number | '
   ['DP', { category: 'Properties', operand: 1 }],
 ]);
 
+/** Resolved category dictionaries by resource dictionary, for each objects map, so each token's lookup skips the reference chain. */
+const resourceGroups = new WeakMap<Map<string, PdfObjectRecord>, WeakMap<PdfValue, Map<string, PdfValue | undefined>>>();
+
+const resourceGroup = (resources: PdfValue | undefined, category: string, objects: Map<string, PdfObjectRecord>) => {
+  if (!resources) {
+    return undefined;
+  }
+
+  const byResources = resourceGroups.get(objects) ?? new WeakMap<PdfValue, Map<string, PdfValue | undefined>>();
+  const byCategory = byResources.get(resources) ?? new Map<string, PdfValue | undefined>();
+
+  resourceGroups.set(objects, byResources);
+  byResources.set(resources, byCategory);
+  if (!byCategory.has(category)) {
+    const dictionary = resolveValue(resources, objects);
+
+    byCategory.set(category, resolveValue(dictionary && indexedProperty(dictionary, category), objects));
+  }
+
+  return byCategory.get(category);
+};
+
 export const namedResource = function namedResource(
   context: ResourceContext | undefined,
   category: string,
@@ -444,12 +466,11 @@ export const namedResource = function namedResource(
       id?: string;
     }
   | undefined {
-  const dictionary = resolveValue(context?.resources, objects);
-  const group = resolveValue(dictionary && property(dictionary, category), objects);
+  const group = resourceGroup(context?.resources, category, objects);
   const decodedName = name.replace(/^\//, '').replace(/#([\da-f]{2})/gi, (_, hex: string) => {
     return String.fromCharCode(parseInt(hex, 16));
   });
-  const entry = group && property(group, decodedName);
+  const entry = group && indexedProperty(group, decodedName);
 
   if (!entry) {
     return undefined;

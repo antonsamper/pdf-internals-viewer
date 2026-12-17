@@ -9,6 +9,7 @@ import type { PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/typ
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { runDocumentSearch } from '../src/lib/pdf/document-search';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { PAGE_TEXT_MAPPING_MS } from '../src/lib/pdf/limits';
 
 const engineSearch = vi.hoisted(() => {
   return vi.fn();
@@ -720,6 +721,55 @@ describe('page text search', () => {
 
     expect(outcome).toBeNull();
     expect(file.readStream).not.toHaveBeenCalled();
+  });
+
+  it('stops mapping at the time budget, keeps every page and says the results may be partial', async () => {
+    const file = await pageTextFile();
+    let clock = 0;
+    const read = file.readStream.getMockImplementation()!;
+
+    vi.spyOn(performance, 'now').mockImplementation(() => {
+      return clock;
+    });
+
+    // Reading the first content stream of page 1 uses up the budget, so its second stream and page 2 are not mapped.
+    file.readStream.mockImplementation(async (id, mode) => {
+      clock = PAGE_TEXT_MAPPING_MS;
+
+      return read(id, mode);
+    });
+
+    engineFinds([hit(3), hit(7)]);
+
+    try {
+      const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+      expect(outcome?.message).toBe(
+        `Source mapping stopped at its ${PAGE_TEXT_MAPPING_MS / 1000}-second limit, so results may be partial: some pages list incomplete or no source locations. ${PAGE_TEXT_NOTE}`
+      );
+      expect(
+        outcome?.found.map(({ label, pageText }) => {
+          return [
+            label,
+            pageText?.mappingStopped,
+            pageText?.sourcesLimited,
+            pageText?.sources.map(({ id }) => {
+              return id;
+            }),
+          ];
+        })
+      ).toEqual([
+        ['Page 1', true, false, ['4 0']],
+        ['Page 2', true, false, []],
+      ]);
+      expect(
+        file.readStream.mock.calls.map(([id]) => {
+          return id;
+        })
+      ).toEqual(['4 0']);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('discards an engine answer that arrives after the search was replaced', async () => {
