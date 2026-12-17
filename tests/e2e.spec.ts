@@ -3411,6 +3411,19 @@ test('unlocks and previews an AES-256 PDF whose password SASLprep changes', asyn
   await expect(page.getByRole('img', { name: /AES-256-saslprep.pdf, page 1/ })).toBeVisible();
 });
 
+test('unlocks and previews an AES-128 PDF keyed on an accented password in Latin-1', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-latin1.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on the Latin-1 bytes of "café", not the UTF-8 bytes the browser gives the typed text.
+  await password.fill('caf\u00e9');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-128-latin1.pdf, page 1/ })).toBeVisible();
+});
+
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-empty.pdf'));
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();

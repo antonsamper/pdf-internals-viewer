@@ -108,3 +108,24 @@ for name, algorithm, user_password in (
     assert PdfReader(target).decrypt(b"pass word") == (1 if prepared else 0)
     assert PdfReader(target).decrypt(typed.encode()) == (0 if prepared else 1)
     assert PdfReader(target).decrypt(b"ownersecret") == 2
+
+# Accented passwords for revisions 2 to 4. pypdf encodes a str password in Latin-1 for these revisions, as writers that
+# follow PDFDocEncoding do, so the Latin-1 files are keyed on the passwords' Latin-1 bytes. The UTF-8 file is keyed on
+# their UTF-8 bytes, as a writer that encodes every password in UTF-8 would key it.
+typed, owner = "café", "propriétaire"
+for name, algorithm, encode in (
+    ("RC4-40-latin1", "RC4-40", None),
+    ("RC4-128-latin1", "RC4-128", None),
+    ("AES-128-latin1", "AES-128", None),
+    ("AES-128-utf8", "AES-128", "utf-8"),
+):
+    writer = PdfWriter(clone_from=PdfReader(root / "public/samples/minimal.pdf"))
+    writer.add_metadata({"/Title": "Encrypted fixture title"})
+    writer.encrypt(typed.encode(encode) if encode else typed, owner.encode(encode) if encode else owner,
+                   algorithm=algorithm, permissions_flag=4294967292)
+    target = root / "tests/fixtures/encryption" / f"{name}.pdf"
+    writer.write(target)
+    keyed, other = ("utf-8", "latin-1") if encode else ("latin-1", "utf-8")
+    assert PdfReader(target).decrypt(typed.encode(keyed)) == 1
+    assert PdfReader(target).decrypt(owner.encode(keyed)) == 2
+    assert PdfReader(target).decrypt(typed.encode(other)) == 0
