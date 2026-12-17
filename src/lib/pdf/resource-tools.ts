@@ -106,6 +106,11 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
     }
   };
 
+  // After the step budget runs out, only lists already read are followed, so links found without reading more are kept.
+  const listOf = (value: PdfValue) => {
+    return exhausted ? (found.get(value) ?? []) : refsIn(value);
+  };
+
   const refsIn = (value: PdfValue) => {
     let refs = found.get(value);
 
@@ -133,10 +138,9 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
   /** The resources reachable from `root`, recorded for `page` as they are found. */
   const visitPage = (root: PdfValue, page: number) => {
     const seen = new Set<string>();
-    const lists = [refsIn(root)];
+    const lists = [listOf(root)];
     const resources: string[] = [];
 
-    // Lists already read are finished after the step budget runs out, without reading more, so the links found are kept.
     for (const list of lists) {
       for (const ref of list) {
         if (!pageStep()) {
@@ -160,9 +164,7 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
           resources.push(ref);
         }
 
-        if (!exhausted) {
-          lists.push(refsIn(object.value));
-        }
+        lists.push(listOf(object.value));
       }
     }
 
@@ -196,7 +198,7 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
 
     if (known) {
       replay(known, page);
-    } else if (!exhausted) {
+    } else {
       const resources = visitPage(root.value, page);
 
       if (!exhausted && pageSteps > 0) {
@@ -205,14 +207,9 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
     }
   };
 
-  for (const [index, id] of document.pages.entries()) {
-    if (pageSteps <= 0) {
-      incomplete = true;
-      break;
-    }
-
+  document.pages.forEach((id, index) => {
     readPage(id, index + 1);
-  }
+  });
 
   return { incomplete, pages };
 };
