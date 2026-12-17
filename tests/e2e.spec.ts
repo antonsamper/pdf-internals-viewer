@@ -1110,6 +1110,27 @@ for (const [label, name, bytes, message, chain] of [
   });
 }
 
+test('shows the whole predictor rows in Decoded with a note about a cut-off last row', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(predictorPdf('/Predictor 2 /Columns 3').bytes),
+    mimeType: 'application/pdf',
+    name: 'short-row.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
+  const note =
+    'The data ends partway through a TIFF predictor row: the last row has 2 of its 3 bytes. Those 2 bytes are left out of the decoded data.';
+
+  await expect(decoded).toContainText(note);
+  await expect(decoded).toContainText('6 bytes');
+  await expect(decoded.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('tab', { exact: true, name: 'Raw stream' }).click();
+  await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).not.toContainText(note);
+});
+
 const openInheritedNames = async (page: Page) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(inheritedNamesPdf().bytes),
@@ -3314,6 +3335,19 @@ test('unlocks a password PDF after an incorrect attempt, previews it, and clears
     fullPage: true,
     path: screenshotPath('encrypted-password-mobile.png'),
   });
+});
+
+test('unlocks and previews an AES-256 PDF whose password SASLprep changes', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-saslprep.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on "pass word": SASLprep turns the non-breaking space into a space.
+  await password.fill('pass\u00a0word');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-256-saslprep.pdf, page 1/ })).toBeVisible();
 });
 
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {

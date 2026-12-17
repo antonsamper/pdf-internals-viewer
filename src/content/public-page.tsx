@@ -634,12 +634,15 @@ const Limitations = function Limitations() {
         Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains, under full or abbreviated names. Other filters
         retain raw inspection when available. Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>,{' '}
         <code>/Colors</code> and <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded
-        view reports an error. Preview uses an independent renderer with different capabilities.
+        view reports an error. A predictor row longer than the data is an error too. When the data ends partway through its last row, the
+        decoded view shows the whole rows and a note about the bytes left out. Preview uses an independent renderer with different
+        capabilities.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
-        decrypted representations. Unsupported encryption remains unavailable.
+        decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
+        tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
@@ -678,6 +681,12 @@ const Limitations = function Limitations() {
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
         not page text search. Font or image availability does not prove page usage. Resource lists cover indexed objects; unparsed objects
         can contain additional resources.
+      </p>
+      <p>
+        Resources reads each object's value once to find the pages a resource is available on. Pages that share one <code>/Resources</code>{' '}
+        value reuse what the first of them found. It reads up to 100,000 values and page-tree nodes, follows references and records page
+        links up to 1,000,000 times, and stops at values nested more than 32 levels deep in one object. Past any of these limits, it says
+        some page-resource links may be missing.
       </p>
       <p>
         If a view fails on part of a file, it shows the error in its place with a Try again button, and usually a way to another view. The

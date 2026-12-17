@@ -61,6 +61,8 @@ export interface PdfDocumentInfo {
   encrypted: boolean;
   locked: boolean;
   encryptionError?: string;
+  /** Set when the password unlocked the file only in its SASLprep form, which AES-256 files expect. */
+  preparedPassword?: true;
   recovered: boolean;
   catalogId?: string;
   pages: string[];
@@ -154,6 +156,8 @@ export interface StreamResult {
   encoding?: 'jpeg';
   byteLength?: number;
   error?: string;
+  /** A problem found while decoding that left the decoded bytes usable, such as a cut-off last predictor row. */
+  warning?: string;
 }
 export type ParserRequest =
   | {
