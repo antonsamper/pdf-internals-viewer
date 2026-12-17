@@ -52,7 +52,7 @@ describe('attachment gap note', () => {
 describe('download limit note', () => {
   it('gives the row limit', () => {
     expect(text(renderToStaticMarkup(createElement(DownloadLimitText)))).toBe(
-      'Downloads may be missing. The download list stops at 200,000 entries, and attachments and fonts found after that aren&#x27;t listed.'
+      'Downloads may be missing from this file. The download list stops at 200,000 entries, and attachments and fonts found after that aren&#x27;t listed.'
     );
   });
 });

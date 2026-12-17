@@ -164,32 +164,35 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     }
   };
 
+  /** The streams an /EF dictionary names, each once. The Unicode filename's stream comes first; alternative streams are kept. */
+  const embeddedStreams = (ef: { entries: { key: string; value: PdfValue }[] }) => {
+    const streams = new Map<string, PdfObjectRecord>();
+    const entries = [...ef.entries].toSorted((a, b) => {
+      return Number(b.key === 'UF') - Number(a.key === 'UF');
+    });
+
+    for (const { value } of entries) {
+      const stream = value.type === 'reference' ? objects.get(value.ref) : undefined;
+
+      if (stream?.stream) {
+        streams.set(stream.id, stream);
+      }
+    }
+
+    return streams.values();
+  };
+
   const addFileSpecification = (ownerId: string | undefined, value: PdfValue) => {
     const ef = resolve(property(value, 'EF'));
 
-    if (ef?.type !== 'dictionary') {
+    // A full index adds no more rows, so the filename work is skipped.
+    if (truncated || ef?.type !== 'dictionary') {
       return;
     }
 
     const filename = text(property(value, 'UF')) || text(property(value, 'F'));
-    // Prefer the Unicode filename's stream; retain alternative embedded streams.
-    const entries = [...ef.entries].toSorted((a, b) => {
-      return Number(b.key === 'UF') - Number(a.key === 'UF');
-    });
-    const seen = new Set<string>();
 
-    for (const entry of entries) {
-      if (entry.value.type !== 'reference' || seen.has(entry.value.ref)) {
-        continue;
-      }
-
-      const stream = objects.get(entry.value.ref);
-
-      if (!stream?.stream) {
-        continue;
-      }
-
-      seen.add(stream.id);
+    for (const stream of embeddedStreams(ef)) {
       addAsset(ownerId, {
         filename: downloadFilename(filename ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`),
         kind: 'attachment',
@@ -239,6 +242,10 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
   };
 
   const addFontFiles = (ownerId: string, value: PdfValue, name: string | undefined) => {
+    if (truncated) {
+      return;
+    }
+
     for (const key of ['FontFile', 'FontFile2', 'FontFile3']) {
       const ref = property(value, key);
 

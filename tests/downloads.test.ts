@@ -504,7 +504,7 @@ describe('download index limits', () => {
     const started = performance.now();
     const scan = attachmentScan(objects);
 
-    // A duplicate check that scanned the stream's list would make this quadratic: 25,000 rows took about 10 seconds that way.
+    // A duplicate check that scans the stream's list makes this quadratic, at several seconds.
     expect(performance.now() - started).toBeLessThan(2000);
     expect(scan.downloads.get('2 0')).toHaveLength(count);
     expect(scan.downloads.get(`${10 + count - 1} 0`)).toEqual([
