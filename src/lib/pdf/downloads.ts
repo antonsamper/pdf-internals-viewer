@@ -30,15 +30,41 @@ const trimDotsAndSpaces = (value: string) => {
   return value.slice(start, end);
 };
 
-/** PDF names are untrusted filenames, never paths. */
+const MAX_FILENAME_CODE_POINTS = 180;
+
+/**
+ * Characters a name can't show: controls, format characters (bidi marks, zero-width, U+FEFF), line and paragraph separators, lone surrogates,
+ * letters that render as nothing, and characters Windows rejects in filenames.
+ */
+const UNSAFE_FILENAME_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u115f\u1160\u3164\uffa0<>:"|?*]|\u034f|\u17b4|\u17b5/gu;
+
+/** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */
+const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;
+
+const firstCodePoints = (value: string, limit: number) => {
+  let result = '';
+  let count = 0;
+
+  for (const char of value) {
+    if (count++ >= limit) {
+      break;
+    }
+
+    result += char;
+  }
+
+  return result;
+};
+
+/**
+ * PDF names are untrusted filenames, never paths.
+ * Space runs collapse so padding can't push a second extension out of view, and the cut runs before the last trim so it can't leave a trailing dot.
+ */
 export const downloadFilename = (value: string, fallback: string): string => {
   const leaf = value.split(/[\\/]/).pop() ?? '';
-  const clean = leaf
-    // Strip control characters supplied by the document's filename.
-    // oxlint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, '_');
+  const clean = trimDotsAndSpaces(leaf.replace(UNSAFE_FILENAME_CHARS, '_').replace(/\s+/g, ' ')).replace(WINDOWS_RESERVED_STEM, '$&_');
 
-  return trimDotsAndSpaces(clean).slice(0, 180) || fallback;
+  return trimDotsAndSpaces(firstCodePoints(clean, MAX_FILENAME_CODE_POINTS)) || fallback;
 };
 
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */

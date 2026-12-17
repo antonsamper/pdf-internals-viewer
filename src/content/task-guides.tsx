@@ -17,6 +17,12 @@ export const AttachmentsGuide = function AttachmentsGuide() {
           Click <strong>Download attachment</strong> in the list or inspector to save its decoded contents. Inspecting a reference does not
           open the attached file.
         </li>
+        <li>
+          The listed and saved name is a cleaned copy of the stored one. Folders are dropped, control, invisible and text-direction
+          characters become <code>_</code>, runs of spaces become one, reserved Windows names such as <code>CON</code> get a <code>_</code>,
+          and long names are cut to 180 characters. The stored name is in the file specification’s <code>/UF</code> or <code>/F</code>{' '}
+          entry.
+        </li>
       </ol>
       <p>
         Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
