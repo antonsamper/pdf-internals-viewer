@@ -106,7 +106,9 @@ describe('embedded file extraction', () => {
     expect(downloadFilename('in\u034fvoice\u17b4.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
     expect(downloadFilename('invoice\ud800.pdf', 'fallback.bin')).toBe('invoice_.pdf');
     expect(downloadFilename(`invoice.pdf${'\u2800'.repeat(60)}.exe`, 'fallback.bin')).toBe(`invoice.pdf${'_'.repeat(60)}.exe`);
-    expect(downloadFilename('in\ufe0f\ufe0fvoice.pdf', 'fallback.bin')).toBe('in\ufe0f_voice.pdf');
+    expect(downloadFilename('in\ufe0f\ufe0fvoice.pdf', 'fallback.bin')).toBe('in__voice.pdf');
+    expect(downloadFilename('in\u200cvoice\u200d.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
+    expect(downloadFilename('\u0645\u200cvoice\u0645\ufe0f.pdf', 'fallback.bin')).toBe('\u0645_voice\u0645\ufe0f.pdf');
     expect(downloadFilename('.\ufe0fpdf a\u200c\u200cb \u200d.pdf', 'fallback.bin')).toBe('_pdf a__b _.pdf');
   });
 
@@ -151,6 +153,7 @@ describe('embedded file extraction', () => {
     expect(downloadFilename(`${'a'.repeat(179)}${emoji}${emoji}`, 'fallback.bin')).toBe('a'.repeat(179));
     expect(downloadFilename(emoji.repeat(200), 'fallback.bin')).toBe(emoji.repeat(90));
     expect(downloadFilename(`${'a'.repeat(178)}. b`, 'fallback.bin')).toBe('a'.repeat(178));
+    expect(downloadFilename(`${'\u0645'.repeat(179)}\u200c\u0645`, 'fallback.bin')).toBe('\u0645'.repeat(179));
     expect(downloadFilename(`CON.${'a'.repeat(200)}`, 'fallback.bin')).toBe(`CON_.${'a'.repeat(175)}`);
   });
 
@@ -165,6 +168,7 @@ describe('embedded file extraction', () => {
       '\u0001',
       '/',
       'a',
+      '\u0645',
       '\ud83d',
       '\ude00',
       '\u200d',
@@ -186,10 +190,18 @@ describe('embedded file extraction', () => {
 
     const spaces = ' '.repeat(2000);
 
-    names.push(`${spaces}a${spaces}b${spaces}`, `.${'a'.repeat(300)}.`, `${spaces}${'a'.repeat(300)}`, 'CON', `NUL.${'.'.repeat(300)}`);
-    // A joiner may stay only between two letters, marks or emoji.
+    names.push(
+      `${spaces}a${spaces}b${spaces}`,
+      `.${'a'.repeat(300)}.`,
+      `${spaces}${'a'.repeat(300)}`,
+      'CON',
+      `NUL.${'.'.repeat(300)}`,
+      `${'\u0645'.repeat(179)}\u200c\u0645`,
+      `${'\u0645'.repeat(179)}\u200d\u0645\u200c`
+    );
+    // A joiner may stay only between two letters, marks or emoji that aren't ASCII letters.
     const unsafe =
-      /(?!\u200d)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}<>:"|?*\\/]|(?<![\p{L}\p{M}\p{Extended_Pictographic}])\u200d|\u200d(?![\p{L}\p{M}\p{Extended_Pictographic}])|\s\s|^[.\s]|[.\s]$|^(?:con|prn|aux|nul|com\d|lpt\d) ?(?:\.|$)/iu;
+      /(?!\u200d)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}<>:"|?*\\/]|(?<!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}])\u200d|\u200d(?!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}])|\s\s|^[.\s]|[.\s]$|^(?:con|prn|aux|nul|com\d|lpt\d) ?(?:\.|$)/iu;
     const problems = names.filter((name) => {
       const filename = downloadFilename(name, 'fallback.bin');
 

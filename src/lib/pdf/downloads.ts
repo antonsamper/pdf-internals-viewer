@@ -40,12 +40,16 @@ const MAX_FILENAME_LENGTH = 180;
 const UNSAFE_FILENAME_CHARS =
   /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u115f\u1160\u2800\u3164\uffa0<>:"|?*]|\u034f|\u17b4|\u17b5/gu;
 
-/** A variation selector stays only straight after a letter, digit, symbol or emoji, as emoji such as U+2764 U+FE0F need it. */
-const STRAY_VARIATION_SELECTORS = /(?<![\p{L}\p{N}\p{S}\p{Extended_Pictographic}])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
+/**
+ * A variation selector stays only straight after a letter, digit, symbol or emoji that isn't an ASCII letter, as emoji such as U+2764 U+FE0F
+ * and keycaps need it. No name needs one after a Latin letter, where lookalikes matter most.
+ */
+const STRAY_VARIATION_SELECTORS =
+  /(?<!(?![A-Za-z])[\p{L}\p{N}\p{S}\p{Extended_Pictographic}])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
 
-/** A joiner stays only between two letters, marks or emoji, as Persian, Indic and emoji sequence names need it. */
+/** A joiner stays only between two letters, marks or emoji that aren't ASCII letters, as Persian, Indic and emoji sequence names need it. */
 const STRAY_JOINERS =
-  /(?<![\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]|[\u200c\u200d](?![\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])/gu;
+  /(?<!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]|[\u200c\u200d](?!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])/gu;
 
 /** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */
 const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;
@@ -76,7 +80,8 @@ export const downloadFilename = (value: string, fallback: string): string => {
     leaf.replace(UNSAFE_FILENAME_CHARS, '_').replace(STRAY_VARIATION_SELECTORS, '_').replace(STRAY_JOINERS, '_').replace(/\s+/g, ' ')
   ).replace(WINDOWS_RESERVED_STEM, '$&_');
 
-  return trimDotsAndSpaces(cutFilename(clean)) || fallback;
+  // The cut can end on a joiner that had a letter after it.
+  return trimDotsAndSpaces(cutFilename(clean).replace(/[\u200c\u200d]$/, '')) || fallback;
 };
 
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
