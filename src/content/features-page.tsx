@@ -1,5 +1,5 @@
 import { ArticleActions, Lead } from '@/components/prose';
-import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_INPUT_BYTES, MAX_OBJECTS } from '@/lib/pdf/limits';
+import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_INPUT_BYTES, MAX_MARKDOWN_TEXT, MAX_OBJECTS } from '@/lib/pdf/limits';
 import { ALL_SAMPLES, PRIVACY_SUMMARY } from '@/lib/site-content';
 
 const MiB = 1024 * 1024;
@@ -55,8 +55,9 @@ export const FeaturesPage = function FeaturesPage() {
       <dl>
         <dt>Explorer sections</dt>
         <dd>
-          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources and All objects
-          list their objects; select one to open it in the inspector.
+          Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources, Issues and
+          Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
+          inspector.
         </dd>
         <dt>Page tree</dt>
         <dd>
@@ -104,6 +105,12 @@ export const FeaturesPage = function FeaturesPage() {
         </dd>
         <dt>Object summaries and warnings</dt>
         <dd>A plain-language description of what each object is, plus warnings such as unresolved references.</dd>
+        <dt>Copy as Markdown</dt>
+        <dd>
+          Copy an object as one Markdown block to paste into an AI chat or an issue: its ID, type, properties, references in both
+          directions, source byte range, source and stream data. Raw and decoded data are labelled, and source or stream data past{' '}
+          {MAX_MARKDOWN_TEXT / 1024} KiB is cut with a note. Nothing leaves your browser until you paste it.
+        </dd>
       </dl>
       <p>
         See <a href="/guides/inspect-pdf-objects">what 3 0 R means</a> and <a href="/examples/page-rotation">why a page is rotated</a>.
