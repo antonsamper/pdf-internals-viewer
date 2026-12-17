@@ -8,6 +8,7 @@ import {
   inspectionClearObjectLocations,
   inspectionRecoveryReport,
   inspectionResetDecodedCache,
+  inspectionShortRowMessage,
   inspectionXRefConflictList,
 } from 'pdf-internals-viewer/inspection';
 
@@ -396,8 +397,9 @@ export class PdfInspector {
     const data = this.streamData(objectId, object, mode, nativeJpeg);
 
     assertDeliverable(data, mode, purpose);
+    const warning = mode === 'decoded' && !nativeJpeg ? inspectionShortRowMessage(object) : undefined;
 
-    return deliveredStream(data, purpose, nativeJpeg);
+    return { ...deliveredStream(data, purpose, nativeJpeg), ...(warning ? { warning } : {}) };
   }
   private streamData(objectId: string, object: PdfStream, mode: StreamMode, nativeJpeg: boolean) {
     if (nativeJpeg) {

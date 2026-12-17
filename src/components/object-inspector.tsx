@@ -360,6 +360,7 @@ const StreamContent = ({ error, mode, stream, ...props }: StreamTabProps & { mod
   return (
     <>
       {stream.error && <Warning role="alert">{stream.error}</Warning>}
+      {stream.warning && <Warning>{stream.warning}</Warning>}
       <p className="mb-2.5 text-caption leading-[inherit] text-muted-foreground">
         {stream.bytes.length.toLocaleString()} bytes
         {stream.truncated ? ' · display truncated' : ''}
