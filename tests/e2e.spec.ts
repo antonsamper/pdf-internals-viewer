@@ -3639,6 +3639,34 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
   });
 });
 
+test('marks a cleaned attachment name and shows the stored name', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(embeddedFilesPdf({ name: 'CON.txt' }).bytes),
+    mimeType: 'application/pdf',
+    name: 'embedded.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('button', { name: /^Attachments 1$/ }).click();
+  // The filter matches the stored name as well as the cleaned one.
+  await resources.getByLabel('Filter resources').fill('CON.txt');
+  const downloads = resources.getByRole('region', { name: 'Embedded file downloads' });
+
+  await expect(downloads).toContainText('CON_.txt');
+  await expect(downloads).toContainText('Name cleaned for saving. Decoded stored name: “CON.txt”');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    downloads.getByRole('button', { exact: true, name: 'Download attachment' }).click(),
+  ]);
+
+  expect(download.suggestedFilename()).toBe('CON_.txt');
+});
+
 test('says attachments may be missing when the parser cut an object, in Resources and on the object', async ({ page }) => {
   await page.goto('/');
   // The file specification sits 28 /Kids levels deep, past the parser's nesting limit, where PDFium still lists it.
