@@ -191,6 +191,46 @@ const inspectionStreamEntriesUsed = [];
 const inspectionSectionEntries = [];
 /** Whether a section or /XRefStm stream of the latest chain failed to parse, so the sections above may lack entries PDFium reads. */
 let inspectionSectionFailed = false;
+/** Set while an /XRefStm stream the parser rejected is read again as PDFium reads it. */
+let inspectionPdfiumXRefStm = false;
+/**
+ * The /Index ranges PDFium reads from a cross-reference stream. It truncates each start and count to an integer, and skips a
+ * range with a negative start, no rows, or rows that run past the stream data. The next range it reads starts where the last
+ * one it read ended. Rows of no width are refused, as every range would fit however many rows it claims.
+ */
+function inspectionFittingRanges(ranges, entrySize, length) {
+  if (entrySize === 0) throw new Error('XRef stream rows have no width');
+  const valid = ranges.map(range => ({ first: Math.trunc(range.first), count: Math.trunc(range.count) })).filter(range => range.first >= 0 && range.count > 0);
+  const fitting = [];
+  let rows = 0;
+  for (const range of valid) {
+    if ((rows + range.count) * entrySize > length) continue;
+    fitting.push(range);
+    rows += range.count;
+  }
+  return fitting;
+}
+/**
+ * Reads an /XRefStm stream the parser rejected as PDFium does: without /Size it reads only the /Index ranges, and it skips the
+ * ranges whose rows run past the data. The entries go only to the section list PDFium's entry is worked out from, never into the
+ * inspector's index. Returns whether the stream could be read that way.
+ */
+function inspectionReadAsPdfium(xrefParser, offset, section, message) {
+  // A stream rejected for its /Index ranges was decoded and counted before the error, and nothing keeps the second copy, so
+  // only the first counts towards the document's total. A stream rejected earlier is decoded here for the first time.
+  const decodedBefore = message === 'XRef stream data truncated' ? inspectionDecodedBytes : undefined;
+  inspectionPdfiumXRefStm = true;
+  try {
+    inspectionSectionEntries[section].xrefStm = xrefParser.parseAt(offset).entries;
+    inspectionSectionEntries[section].unparsed = true;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    inspectionPdfiumXRefStm = false;
+    if (decodedBefore !== undefined) inspectionDecodedBytes = decodedBefore;
+  }
+}
 /** Where an object's syntax starts: an offset may point at whitespace before it. */
 function inspectionObjectStart(bytes, offset) {
   let at = offset;
@@ -230,7 +270,8 @@ function inspectionReaderSkippedNumbers() {
 }
 /**
  * The entry PDFium ends up with for a number after loading the latest cross-reference chain, none when no section gives it
- * one, and whether every section parsed, as PDFium may read a section the inspector can't. PDFium reads the sections oldest
+ * one, whether it came from an /XRefStm stream the parser rejected but PDFium reads, and whether every section could be read,
+ * as PDFium may read a section the inspector can't. PDFium reads the sections oldest
  * first into one table. Before that, while it follows /Prev from the newest section, it reads each cross-reference stream
  * section, so a stream's entries are read twice and an older one's first after a newer one's. Then it reads the oldest table and, for each newer section, its /XRefStm stream and then its table,
  * or its cross-reference stream. A free entry replaces the entry before it, except a table's free entry with generation 0,
@@ -241,16 +282,21 @@ function inspectionReaderEntry(objectNumber) {
   const sections = inspectionSectionEntries.slice().reverse();
   const last = sections.length - 1;
   let current;
+  let unparsed = false;
   const generation = (entry) => entry.type === 'compressed' ? 0 : entry.generation;
-  const read = (entries, table) => {
+  const keep = (entry, fromUnparsed) => {
+    current = entry;
+    unparsed = fromUnparsed === true;
+  };
+  const read = (entries, table, fromUnparsed) => {
     const entry = entries?.get(objectNumber);
     if (!entry) return;
     if (entry.type === 'free') {
-      if (!table || entry.generation > 0) current = entry;
+      if (!table || entry.generation > 0) keep(entry, fromUnparsed);
       return;
     }
     const floor = current ? generation(current) : 0;
-    if (entry.type === 'uncompressed' ? floor <= entry.generation : floor === 0) current = entry;
+    if (entry.type === 'uncompressed' ? floor <= entry.generation : floor === 0) keep(entry, fromUnparsed);
   };
   const complete = !inspectionSectionFailed;
   if (last < 0) return { complete };
@@ -262,11 +308,12 @@ function inspectionReaderEntry(objectNumber) {
     if (section.kind === 'stream') {
       read(section.entries, false);
     } else {
-      read(section.xrefStm, false);
+      read(section.xrefStm, false, section.unparsed);
       read(section.entries, true);
     }
   }
-  return current ? { entry: { ...current }, complete } : { complete };
+  if (!current) return { complete };
+  return unparsed ? { entry: { ...current }, complete, unparsed } : { entry: { ...current }, complete };
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
@@ -276,6 +323,12 @@ function inspectionXRefConflictList() {
 let inspectionRecovery = null;
 /** Byte ranges of the stream objects the latest recovery parsed, so the tokeniser can skip their data by /Length. */
 let inspectionRecoveryStreams = [];
+/** The /Encrypt, /ID and /Info values the latest recovery found, by key, until its trailer is built. */
+let inspectionRecoveryTrailer = null;
+/** Object streams the latest recovery found but couldn't read: how many, and the first. */
+let inspectionRecoveryUnread = null;
+/** Keys recovery copies from the file's own trailer into the one it builds, so the file decrypts and keeps its info. */
+const INSPECTION_RECOVERED_TRAILER_KEYS = ["Encrypt", "ID", "Info"];
 /** Trailers checked for a usable /Root, newest first. Past this, recovery falls back to the scan. */
 const INSPECTION_MAX_RECOVERY_TRAILERS = 1000;
 /** Bytes read for one trailer dictionary, so an unclosed one can't make each parse read to the end of the file. */
@@ -283,6 +336,47 @@ const INSPECTION_MAX_TRAILER_BYTES = 65536;
 function inspectionRecoveryReset() {
   inspectionRecovery = null;
   inspectionRecoveryStreams = [];
+  inspectionRecoveryTrailer = null;
+  inspectionRecoveryUnread = null;
+}
+function inspectionRecoveryUnreadStream(objectNumber, generation) {
+  if (inspectionRecoveryUnread) inspectionRecoveryUnread.count++;
+  else inspectionRecoveryUnread = { count: 1, first: objectNumber + " " + generation };
+}
+/** Adds the copied keys to the trailer recovery builds, which otherwise has only /Root and /Size. */
+function inspectionRecoveredTrailer(trailer) {
+  for (const [key, value] of inspectionRecoveryTrailer ?? []) trailer.set(key, value);
+  inspectionRecoveryTrailer = null;
+  return trailer;
+}
+/**
+ * The /Encrypt, /ID and /Info values for a recovered file: those of the preferred trailer, and each one it lacks from the
+ * newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds. Candidates already parsed are reused.
+ */
+function inspectionRecoveredTrailerKeys(bytes, candidates, parsed, preferred) {
+  const keys = new Map();
+  const take = (dict) => {
+    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) if (!keys.has(key) && dict?.has(key)) keys.set(key, dict.get(key));
+  };
+  take(preferred);
+  let read = 0;
+  for (let i = candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
+    const dict = parsed.has(i) ? parsed.get(i) : inspectionCandidateDict(bytes, candidates[i]);
+    if (!dict) continue;
+    if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
+    take(dict);
+  }
+  return keys;
+}
+/** The error for a recovery that found no root, saying when encrypted object streams may hold it. */
+function inspectionRecoveryFailure() {
+  const encrypted = inspectionRecoveryTrailer?.has("Encrypt");
+  const unread = inspectionRecoveryUnread;
+  inspectionRecoveryTrailer = null;
+  const message = "Could not recover PDF structure: no objects found";
+  if (!encrypted || !unread) return message;
+  const streams = unread.count === 1 ? "its object stream" : "one of its " + unread.count.toLocaleString("en-US") + " object streams";
+  return message + ". The file is encrypted, and its catalogue may be in " + streams + ", which recovery can't read because it reads object streams before it decrypts the file.";
 }
 function inspectionRecoveryStream(offset, result, scanner) {
   inspectionRecoveryStreams.push({ start: offset, end: result.end ?? scanner.position });
@@ -432,11 +526,15 @@ function inspectionDictAt(bytes, start, end, skip) {
     return null;
   }
 }
-/** The /Root a trailer candidate names, or undefined: a trailer dictionary, or a cross-reference stream's dictionary. */
-function inspectionCandidateRoot(bytes, candidate) {
-  if (candidate.kind === "trailer") return inspectionDictAt(bytes, candidate.offset + 7, Math.min(bytes.length, candidate.offset + 7 + INSPECTION_MAX_TRAILER_BYTES), 0)?.getRef("Root");
+/** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */
+function inspectionCandidateDict(bytes, candidate) {
+  if (candidate.kind === "trailer") return inspectionDictAt(bytes, candidate.offset + 7, Math.min(bytes.length, candidate.offset + 7 + INSPECTION_MAX_TRAILER_BYTES), 0);
   const dict = inspectionDictAt(bytes, candidate.offset, candidate.end, 3);
-  return dict?.getName("Type")?.value === "XRef" ? dict.getRef("Root") : undefined;
+  return dict?.getName("Type")?.value === "XRef" ? dict : null;
+}
+/** The /Root a trailer candidate names, or undefined. */
+function inspectionCandidateRoot(bytes, candidate) {
+  return inspectionCandidateDict(bytes, candidate)?.getRef("Root");
 }
 /**
  * The dictionaries the recovered cross-references give each object number, read once each. An uncompressed object is read
@@ -493,7 +591,9 @@ function inspectionRecoveredRootCheck(dicts, objectNumber) {
 /**
  * The root for a recovered file: the /Root of the last readable trailer, as PDFium does, then of earlier trailers, then
  * the engine's choice, the first catalogue the scan found. Trailer keywords and cross-reference stream dictionaries both
- * count, in file order. Candidates are read newest first and each object at most once.
+ * count, in file order. Candidates are read newest first and each object at most once. The trailer whose /Root is used
+ * also gives /Encrypt, /ID and /Info; when the scan gives the root, the last trailer that parses gives them, /Root or not.
+ * A key that trailer lacks comes from the newest trailer that has it.
  */
 function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   const bytes = parser.data;
@@ -506,10 +606,15 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   const dicts = inspectionRecoveredDicts(bytes, xref, compressedEntries);
   const checks = new Map();
   let read = 0;
+  let latest = null;
+  const parsed = new Map();
   inspectionRecovery = { source: "scan", rejected: null, limited: false };
   for (let i = candidates.length - 1; i >= 0; i--) {
     const candidate = candidates[i];
-    const root = inspectionCandidateRoot(bytes, candidate);
+    const dict = inspectionCandidateDict(bytes, candidate);
+    const root = dict?.getRef("Root");
+    parsed.set(i, dict);
+    latest ??= dict;
     // Stream objects that aren't cross-reference streams, the usual case, cost only their dictionary.
     if (candidate.kind === "stream" && !root) continue;
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) {
@@ -526,15 +631,17 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
     }
     inspectionRecovery.source = "trailer";
     inspectionRecovery.trailer = { offset: candidate.offset, kind: candidate.kind };
+    inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, candidates, parsed, dict);
     return PdfRef.of(root.objectNumber, check.generation);
   }
+  inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, candidates, parsed, latest);
   const warnings = parser.warnings.length;
   const root = parser.findRoot(entries, compressedEntries);
   if (parser.warnings.slice(warnings).includes("No Catalog found, using Pages object as root")) inspectionRecovery.source = "pages";
   return root;
 }
 function inspectionRecoveryReport() {
-  return inspectionRecovery && { ...inspectionRecovery };
+  return inspectionRecovery && { ...inspectionRecovery, unreadStreams: inspectionRecoveryUnread && { ...inspectionRecoveryUnread } };
 }
 /** PDFium's highest object number. Its rebuild skips headers above it. */
 const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
@@ -744,7 +851,7 @@ for (const [shape, replacement] of [
   ],
   [
     '\t\t\t\t\t\tthis.warnings.push(`Error parsing /XRefStm at ${xrefStmOffset}: ${message}`);',
-    '\t\t\t\t\t\tinspectionSectionFailed = true;\n\t\t\t\t\t\tthis.warnings.push(`Error parsing /XRefStm at ${xrefStmOffset}: ${message}`);',
+    '\t\t\t\t\t\tif (!inspectionReadAsPdfium(xrefParser, xrefStmOffset, inspectionSection, message)) inspectionSectionFailed = true;\n\t\t\t\t\t\tthis.warnings.push(`Error parsing /XRefStm at ${xrefStmOffset}: ${message}`);',
   ],
   [
     '\t\t\t\tif (this.options.lenient) {\n\t\t\t\t\tthis.warnings.push(`Error parsing xref at ${offset}: ${message}`);',
@@ -756,12 +863,46 @@ for (const [shape, replacement] of [
   browserSource = browserSource.replace(shape, replacement);
 }
 
+// PDFium reads an /XRefStm stream the engine rejects for a missing /Size or for /Index ranges that run past its data, and
+// reads the /Index ranges as inspectionFittingRanges describes. When the engine rejects one, the adapter reads it again in
+// this mode to work out the entry PDFium keeps for the catalogue; the inspector's index still leaves the stream out. Other
+// faults stay errors, as PDFium handles them in different ways.
+for (const [shape, replacement] of [
+  [
+    '\t\tconst size = stream.getNumber("Size")?.value;\n\t\tif (size === void 0) throw new XRefParseError("XRef stream missing /Size");',
+    '\t\tconst size = stream.getNumber("Size")?.value ?? (inspectionPdfiumXRefStm ? 0 : void 0);\n\t\tif (size === void 0) throw new XRefParseError("XRef stream missing /Size");',
+  ],
+  [
+    '\t\tfor (const range of ranges) for (let i = 0; i < range.count; i++) {',
+    '\t\tfor (const range of inspectionPdfiumXRefStm ? inspectionFittingRanges(ranges, entrySize, decodedData.length) : ranges) for (let i = 0; i < range.count; i++) {',
+  ],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref stream shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
 // When the cross-references are broken, the engine rebuilt them and took the first /Type /Catalog object as the root,
 // ignoring every trailer. PDFium uses the /Root of the last trailer it finds, so a decoy catalogue placed first could hide
 // the actions readers run. Recovery now prefers trailer roots and records how it chose, so the viewer can say so.
 for (const [shape, replacement] of [
   ['\t\tconst entries = this.scanForObjects();', '\t\tinspectionRecoveryReset();\n\t\tconst entries = this.scanForObjects();'],
   ['\t\tconst root = this.findRoot(entries, compressedEntries);', '\t\tconst root = inspectionRecoveredRoot(this, xref, entries, compressedEntries);'],
+  // Copy /Encrypt, /ID and /Info into the rebuilt trailer, so a recovered encrypted file decrypts and keeps its info.
+  [
+    '\t\tconst trailer = new PdfDict([["Root", result.trailer.Root], ["Size", new PdfNumber(result.trailer.Size)]]);',
+    '\t\tconst trailer = inspectionRecoveredTrailer(new PdfDict([["Root", result.trailer.Root], ["Size", new PdfNumber(result.trailer.Size)]]));',
+  ],
+  // Count the object streams recovery can't read, so the inspector can say objects are missing. In an encrypted file that
+  // is every object stream, because recovery reads them before the file is decrypted.
+  [
+    '\t\t\t\tthis.warnings.push(`Failed to extract object at index ${i} from stream ${entry.objNum}: ${message}`);\n\t\t\t}\n\t\t} catch {}',
+    '\t\t\t\tthis.warnings.push(`Failed to extract object at index ${i} from stream ${entry.objNum}: ${message}`);\n\t\t\t}\n\t\t} catch {\n\t\t\tinspectionRecoveryUnreadStream(entry.objNum, entry.genNum);\n\t\t}',
+  ],
+  [
+    '\t\tif (result === null) throw new UnrecoverableParseError("Could not recover PDF structure: no objects found");',
+    '\t\tif (result === null) throw new UnrecoverableParseError(inspectionRecoveryFailure());',
+  ],
   [
     '\t\t\tconst result = new IndirectObjectParser(this.scanner).parseObjectAt(offset);\n\t\t\tif (result.value instanceof PdfStream) return result.value;',
     '\t\t\tconst result = new IndirectObjectParser(this.scanner).parseObjectAt(offset);\n\t\t\tif (result.value instanceof PdfStream) inspectionRecoveryStream(offset, result, this.scanner);\n\t\t\tif (result.value instanceof PdfStream) return result.value;',
@@ -793,10 +934,10 @@ export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
-export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null }
+export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
-export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean };
+export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
 export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
 export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:(objectNumber:number, offset:number)=>PdfStream|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[] };

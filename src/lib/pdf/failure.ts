@@ -26,11 +26,35 @@ const reportsLimit = function reportsLimit(message: string): boolean {
   });
 };
 
-export const inspectionFailure = function inspectionFailure(message?: string): {
+interface FailureHint {
   title: string;
   explanation: string;
   suggestion: string;
-} {
+}
+
+const encryptionFailure = function encryptionFailure(message: string): FailureHint | undefined {
+  // The parser's recovery error ends with this when the file is encrypted and an object stream it couldn't read may hold the catalogue.
+  if (message.includes('reads object streams before it decrypts the file')) {
+    return {
+      explanation:
+        'The cross-references are damaged, so the parser rebuilt them by scanning the file. The file is encrypted, and its catalogue may be in an object stream, which the scan reads before it can decrypt anything.',
+      suggestion: 'Try opening it in another PDF reader or export a fresh copy from the source application.',
+      title: 'Damaged encrypted file could not be read',
+    };
+  }
+
+  if (/password required|unsupported encryption|unsupported security handler/i.test(message)) {
+    return {
+      explanation: 'The parser reported a password or encryption limitation.',
+      suggestion: 'This encryption could not be processed. Try an unencrypted copy exported from the source application.',
+      title: 'Encryption could not be opened',
+    };
+  }
+
+  return undefined;
+};
+
+export const inspectionFailure = function inspectionFailure(message?: string): FailureHint {
   if (message && isWorkerFailure(message)) {
     return {
       explanation:
@@ -56,12 +80,10 @@ export const inspectionFailure = function inspectionFailure(message?: string): {
     };
   }
 
-  if (message && /password required|unsupported encryption|unsupported security handler/i.test(message)) {
-    return {
-      explanation: 'The parser reported a password or encryption limitation.',
-      suggestion: 'This encryption could not be processed. Try an unencrypted copy exported from the source application.',
-      title: 'Encryption could not be opened',
-    };
+  const encryption = message ? encryptionFailure(message) : undefined;
+
+  if (encryption) {
+    return encryption;
   }
 
   return {

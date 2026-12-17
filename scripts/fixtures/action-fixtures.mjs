@@ -223,10 +223,17 @@ const streamRows = (rows) => {
     return { data: Buffer.concat(rows.map(([, row]) => { return xrefRow(row); })), index: rows.map(([id]) => { return `${id} 1`; }).join(' ') };
 };
 
-/** A cross-reference stream row for object 1: `free` (generation 0), `freed` (generation 1), `freed2` (generation 2) or a catalogue's key. */
+/**
+ * A cross-reference stream row for object 1: `free` (generation 0), `freed` (generation 1), `freed2` (generation 2), `stray`
+ * (an in-use entry whose offset, inside the header, holds no object) or a catalogue's key.
+ */
 const freedCatalogRow = (kind, catalogs) => {
     if (kind in FREE_GENERATIONS) {
         return [0, 0, FREE_GENERATIONS[kind]];
+    }
+
+    if (kind === 'stray') {
+        return [1, 3, 0];
     }
 
     return kind === 'packed' ? [2, 5, 0] : [1, catalogs[kind].offset, catalogs[kind].generation];
@@ -246,11 +253,12 @@ const freedCatalogSubsection = (kind, catalogs) => {
 };
 
 /** Writes a cross-reference stream object with `[id, row]` rows, and returns its offset. */
-const addRowsStream = (writer, id, rows, extra) => {
+const addRowsStream = (writer, id, rows, extra, { widths = '1 4 2', overrun = false } = {}) => {
     const at = writer.bytes.length;
     const { data, index } = streamRows([...rows, [id, [1, at, 0]]].toSorted((a, b) => { return a[0] - b[0]; }));
+    const ranges = overrun ? `${index} 20 5` : index;
 
-    writer.add(id, Buffer.concat([ascii(`<< /Type /XRef /Index [${index}] /W [1 4 2] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
+    writer.add(id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] /W [${widths}] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
 
     return at;
 };
@@ -268,8 +276,11 @@ const freedCatalogStream = (writer, { catalogs, index, others, section, trailer 
 
 /** An xref table section of `freedCatalogPdf`, with an /XRefStm stream for a `hybrid` one. */
 const freedCatalogTable = (writer, { catalogs, index, others, section, size, trailer }) => {
-    const { catalogue, format, unsized, xrefStm } = section;
-    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, xrefStm === 'omit' ? [] : [[1, freedCatalogRow(xrefStm, catalogs)]], unsized ? '' : ` /Size ${size}`) : undefined;
+    const { catalogue, format, overrun, unreadable, unsized, xrefStm } = section;
+    const rows = () => { return xrefStm === 'omit' ? [] : [[1, freedCatalogRow(xrefStm, catalogs)]]; };
+
+    const options = { overrun, widths: unreadable ? '1 4' : undefined };
+    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, rows(), unsized ? '' : ` /Size ${size}`, options) : undefined;
     const listed = [...others, ...(stm === undefined ? [] : [[9 + index, stm]])].map(([id, offset]) => { return `${id} 1\n${pad(offset)} 00000 n \n`; });
     const zero = index === 0 ? '0 1\n0000000000 65535 f \n' : '';
     const at = writer.bytes.length;
@@ -285,10 +296,14 @@ const freedCatalogTable = (writer, { catalogs, index, others, section, size, tra
  * the plain catalogue (612 by 792 page) and then the scripted one (300 by 300 page, JavaScript /OpenAction), so a reader that
  * rebuilds the cross-references by scanning reads the scripted one. `copies` lists the catalogue copies to write, in file
  * order, as `[key, generation]`. `sections`, oldest first, gives each section's `format`, `table`, `stream` or `hybrid`, and
- * object 1's entry: `free` (generation 0), `freed` (generation 1), `freed2` (generation 2), `omit` or a copy's key. A hybrid section's table takes
+ * object 1's entry: `free` (generation 0), `freed` (generation 1), `freed2` (generation 2), `omit` or a copy's key, and an
+ * /XRefStm stream can also take `stray`, an in-use entry whose offset holds no object. A hybrid section's table takes
  * `catalogue` and its /XRefStm stream takes `xrefStm`; `unsized` leaves out that stream's /Size, which PDFium reads without
- * and the inspector can't. The first section also lists the other objects. Section `i` uses object `9 + i` for a stream.
- * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to. `tail` is appended
+ * and the inspector's index can't, `overrun` adds an /Index range past the stream's rows, which PDFium skips and the
+ * inspector's index can't, and `unreadable` gives the stream a /W array of two widths, which PDFium rejects too. The first
+ * section also lists the other objects. Section `i` uses object `9 + i` for a stream.
+ * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to, and `twin` is a copy
+ * whose bytes match the plain one's. `tail` is appended
  * after the last section, and `root` is each trailer's /Root.
  */
 export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]], root = '1 0 R', tail = '' } = {}) => {
@@ -300,7 +315,7 @@ export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'tab
         [7, writer.add(7, '<< /Type /Page /Parent 6 0 R /MediaBox [0 0 300 300] >>')],
         [8, writer.add(8, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>')],
     ]);
-    const bodies = { plain: PLAIN_CATALOG, scripted: SCRIPTED_CATALOG };
+    const bodies = { plain: PLAIN_CATALOG, scripted: SCRIPTED_CATALOG, twin: PLAIN_CATALOG };
     const catalogs = {};
 
     for (const [key, generation] of copies) {

@@ -1,5 +1,5 @@
 import { Lead } from '@/components/prose';
-import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES } from '@/lib/pdf/limits';
+import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_DOWNLOAD_ENTRIES } from '@/lib/pdf/limits';
 export const AttachmentsGuide = function AttachmentsGuide() {
   return (
     <>
@@ -60,7 +60,8 @@ export const AttachmentsGuide = function AttachmentsGuide() {
       </p>
       <p>
         If part of an object is nested too deeply or holds too many values to read, Resources says attachments may be missing and links to
-        that object. Open its <strong>Source</strong> tab and look for <code>/EF</code> entries there.
+        that object. Open its <strong>Source</strong> tab and look for <code>/EF</code> entries there. The download list also stops at{' '}
+        {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, and Resources says so when a file reaches that limit.
       </p>
       <p>
         For files you do not trust, continue with <a href="/guides/investigate-suspicious-features">investigating suspicious features</a>{' '}
@@ -262,6 +263,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the
         catalogue free with a higher generation than the entry that lists it in use. Actions reads the catalogue the in-use entry gives, but
         PDFium keeps the free entry and reads another copy. Issues names it under PDFium reads a different catalogue.
+      </p>
+      <p>
+        An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same. Issues lists the
+        parse error, but PDFium still reads the stream, and if it frees the catalogue or points it at another copy, Issues names the copy
+        PDFium reads under the same heading and Actions notes it.
       </p>
       <p>
         A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the

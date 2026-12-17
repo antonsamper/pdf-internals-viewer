@@ -1,6 +1,6 @@
 import type { PdfObjectRecord, PdfValue } from './types';
 
-import { NESTING_LIMIT_TEXT } from './limits';
+import { MAX_DOWNLOAD_ENTRIES, NESTING_LIMIT_TEXT } from './limits';
 import { property } from './navigation';
 
 /**
@@ -112,26 +112,43 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     return resolved?.type === 'name' || resolved?.type === 'string' ? resolved.value : undefined;
   };
 
-  const add = (id: string, asset: EmbeddedDownload) => {
-    const list = index.get(id) ?? [];
+  // Keys of each list's rows and the lists with an attachment row, so a duplicate check doesn't scan a list. A file can name one stream
+  // from tens of thousands of file specifications.
+  const listed = new Map<string, Set<string>>();
+  const withAttachment = new Set<string>();
+  let rows = 0;
+  let truncated = false;
 
-    if (
-      !list.some((item) => {
-        return item.streamId === asset.streamId && item.filename === asset.filename && item.kind === asset.kind;
-      })
-    ) {
-      list.push(asset);
+  const add = (id: string, asset: EmbeddedDownload) => {
+    // The filename goes last: a kind or object id can't contain a colon, so no two rows share a key.
+    const key = `${asset.kind}:${asset.streamId}:${asset.filename}`;
+    const keys = listed.get(id) ?? new Set<string>();
+
+    if (keys.has(key)) {
+      return;
     }
 
+    if (rows >= MAX_DOWNLOAD_ENTRIES) {
+      truncated = true;
+
+      return;
+    }
+
+    keys.add(key);
+    listed.set(id, keys);
+    const list = index.get(id) ?? [];
+
+    list.push(asset);
     index.set(id, list);
+    rows++;
+
+    if (asset.kind === 'attachment') {
+      withAttachment.add(id);
+    }
   };
 
   const hasAttachment = (id: string) => {
-    return Boolean(
-      index.get(id)?.some((item) => {
-        return item.kind === 'attachment';
-      })
-    );
+    return withAttachment.has(id);
   };
 
   /**
@@ -147,32 +164,35 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     }
   };
 
+  /** The streams an /EF dictionary names, each once. The Unicode filename's stream comes first; alternative streams are kept. */
+  const embeddedStreams = (ef: { entries: { key: string; value: PdfValue }[] }) => {
+    const streams = new Map<string, PdfObjectRecord>();
+    const entries = [...ef.entries].toSorted((a, b) => {
+      return Number(b.key === 'UF') - Number(a.key === 'UF');
+    });
+
+    for (const { value } of entries) {
+      const stream = value.type === 'reference' ? objects.get(value.ref) : undefined;
+
+      if (stream?.stream) {
+        streams.set(stream.id, stream);
+      }
+    }
+
+    return streams.values();
+  };
+
   const addFileSpecification = (ownerId: string | undefined, value: PdfValue) => {
     const ef = resolve(property(value, 'EF'));
 
-    if (ef?.type !== 'dictionary') {
+    // A full index adds no more rows, so the filename work is skipped.
+    if (truncated || ef?.type !== 'dictionary') {
       return;
     }
 
     const filename = text(property(value, 'UF')) || text(property(value, 'F'));
-    // Prefer the Unicode filename's stream; retain alternative embedded streams.
-    const entries = [...ef.entries].toSorted((a, b) => {
-      return Number(b.key === 'UF') - Number(a.key === 'UF');
-    });
-    const seen = new Set<string>();
 
-    for (const entry of entries) {
-      if (entry.value.type !== 'reference' || seen.has(entry.value.ref)) {
-        continue;
-      }
-
-      const stream = objects.get(entry.value.ref);
-
-      if (!stream?.stream) {
-        continue;
-      }
-
-      seen.add(stream.id);
+    for (const stream of embeddedStreams(ef)) {
       addAsset(ownerId, {
         filename: downloadFilename(filename ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`),
         kind: 'attachment',
@@ -222,6 +242,10 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
   };
 
   const addFontFiles = (ownerId: string, value: PdfValue, name: string | undefined) => {
+    if (truncated) {
+      return;
+    }
+
     for (const key of ['FontFile', 'FontFile2', 'FontFile3']) {
       const ref = property(value, key);
 
@@ -330,7 +354,7 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     }
   }
 
-  return { downloads: index, gaps };
+  return { downloads: index, gaps, truncated };
 };
 
 export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
@@ -363,4 +387,6 @@ export interface AttachmentScan {
   downloads: Map<string, EmbeddedDownload[]>;
   /** Objects with properties the parser left out, past a value or nesting limit. A file specification stored in them directly isn't listed. */
   gaps: string[];
+  /** The index reached `MAX_DOWNLOAD_ENTRIES` rows, counting an object's and a stream's lists apart, and left a later download out. */
+  truncated: boolean;
 }

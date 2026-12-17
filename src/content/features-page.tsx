@@ -202,7 +202,8 @@ export const FeaturesPage = function FeaturesPage() {
         <dd>
           Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
           base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
-          object is past an inspection limit, it says attachments may be missing and links to that object.
+          object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when the download
+          list reaches its limit.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
@@ -225,9 +226,10 @@ export const FeaturesPage = function FeaturesPage() {
           such as When the document opens. Scripts, launch actions and form submissions are flagged. A note says when the xref table and its{' '}
           <code>/XRefStm</code> stream give the same object number different objects, so a reader may run other actions, and when PDFium
           would rebuild a hybrid file’s cross-references and read different objects, or read a catalogue that the cross-references mark free
-          or leave out, or a different copy when PDFium keeps a free entry with a higher generation than the in-use one. Others say when the
-          file has more than one catalogue and which one Actions reads, and when a rebuilt file's last trailer names no usable catalogue. A
-          note says when a source was read only in part, however many other notes the file causes.
+          or leave out, or a different copy when PDFium keeps a free entry with a higher generation than the in-use one or an entry from an{' '}
+          <code>/XRefStm</code> stream the inspector can’t parse. Others say when the file has more than one catalogue and which one Actions
+          reads, and when a rebuilt file's last trailer names no usable catalogue. A note says when a source was read only in part, however
+          many other notes the file causes.
         </dd>
         <dt>Triage</dt>
         <dd>

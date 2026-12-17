@@ -8,6 +8,7 @@ import type { ByteRange, ExtractStream, PdfObjectRecord, PdfValue, StreamResult 
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
+import { DownloadLimitText } from '@/components/attachment-gap-note';
 import { ContentStreamView } from '@/components/content-stream-view';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
@@ -468,16 +469,19 @@ const nonStreamTab = (tab: InspectorTab) => {
 const ObjectDownloads = ({
   attachmentGaps,
   downloadIndex,
+  downloadsTruncated,
   object,
   objects,
   extractImage,
   extractStream,
-}: Pick<ObjectInspectorProps, 'attachmentGaps' | 'downloadIndex' | 'object' | 'extractImage' | 'extractStream'> & {
+}: Pick<ObjectInspectorProps, 'attachmentGaps' | 'downloadIndex' | 'downloadsTruncated' | 'object' | 'extractImage' | 'extractStream'> & {
   objects: Map<string, PdfObjectRecord>;
 }) => {
   const scan = useMemo(() => {
-    return downloadIndex ? { downloads: downloadIndex, gaps: attachmentGaps ?? [] } : attachmentScan(objects);
-  }, [objects, downloadIndex, attachmentGaps]);
+    return downloadIndex
+      ? { downloads: downloadIndex, gaps: attachmentGaps ?? [], truncated: downloadsTruncated ?? false }
+      : attachmentScan(objects);
+  }, [objects, downloadIndex, attachmentGaps, downloadsTruncated]);
   const gaps = useMemo(() => {
     return new Set(scan.gaps);
   }, [scan]);
@@ -494,6 +498,11 @@ const ObjectDownloads = ({
       {gaps.has(object.id) && (
         <Note className="mx-5.5">
           Attachments may be missing. Part of this object is past the inspection limit, and files stored there directly aren't listed.
+        </Note>
+      )}
+      {scan.truncated && (
+        <Note className="mx-5.5">
+          <DownloadLimitText />
         </Note>
       )}
     </>
@@ -550,6 +559,8 @@ interface ObjectInspectorProps {
   downloadIndex?: Map<string, EmbeddedDownload[]>;
   /** Objects where attachments may be missing, from the same scan as `downloadIndex`. */
   attachmentGaps?: string[];
+  /** Whether `downloadIndex` stopped at its row limit. */
+  downloadsTruncated?: boolean;
   objects?: Map<string, PdfObjectRecord>;
   pages?: string[];
   contextPageId?: string;
@@ -636,6 +647,7 @@ export const ObjectInspector = function ObjectInspector({
   objects,
   downloadIndex,
   attachmentGaps,
+  downloadsTruncated,
   pages = [],
   contextPageId,
   textMatchRanges,
@@ -660,6 +672,7 @@ export const ObjectInspector = function ObjectInspector({
       <ObjectDownloads
         attachmentGaps={attachmentGaps}
         downloadIndex={downloadIndex}
+        downloadsTruncated={downloadsTruncated}
         object={object}
         objects={known}
         extractImage={extractImage}

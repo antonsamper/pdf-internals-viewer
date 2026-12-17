@@ -60,6 +60,7 @@ export interface InspectorPaneProps {
   resourceCategory: ResourceCategory;
   resourceEntries: ResourceEntry[];
   attachmentGaps: string[];
+  downloadsTruncated: boolean;
   resourceFilter: string;
   scrollPositionRef: ScrollPosition;
   section: Section;
@@ -276,6 +277,7 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         extractImage={props.extractImage}
         resources={props.resourceEntries}
         attachmentGaps={props.attachmentGaps}
+        downloadsTruncated={props.downloadsTruncated}
         category={props.resourceCategory}
         onCategoryChange={props.onCategoryChange}
         filter={props.resourceFilter}

@@ -18,6 +18,7 @@ import {
   MAX_ARRAY_ITEMS,
   MAX_DANGLING_WARNINGS,
   MAX_DOCUMENT_DANGLING_WARNINGS,
+  MAX_DOWNLOAD_ENTRIES,
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
   MAX_RENDER_PIXELS,
@@ -575,6 +576,11 @@ const Limitations = function Limitations() {
           {MAX_DANGLING_WARNINGS.toLocaleString('en-US')} per object and {MAX_DOCUMENT_DANGLING_WARNINGS.toLocaleString('en-US')} per
           document. Past that, each object gets one warning that counts the rest.
         </dd>
+        <dt>Attachment and font downloads</dt>
+        <dd>
+          {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, counting a file once under the object that holds it and once under its
+          stream. Past that, later files aren’t listed, and Resources and the object’s view say downloads may be missing.
+        </dd>
         <dt>Displayed source/stream preview</dt>
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>
         <dt>Page preview size</dt>
@@ -634,13 +640,18 @@ const Limitations = function Limitations() {
         cross-references. Issues and Actions say which copy it reads, and the inspector doesn’t index that copy either. PDFium also rebuilds
         when an entry it reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the catalogue free with
         a higher generation than the in-use entry, which it then won’t apply. The inspector reads the in-use entry, and Issues and Actions
-        say when PDFium reads another copy.
+        say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without <code>/Size</code>, or with an{' '}
+        <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that stream frees the catalogue or points
+        it at another copy, Issues and Actions say which copy PDFium reads.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
         <code>/Root</code> in the last readable trailer, as PDFium does. If that object is missing or is not a catalogue, or the file has no
         trailer, it reads an earlier trailer’s catalogue or the first catalogue it finds, and says so in Issues and Actions. PDFium does not
-        open such a file. Actions also notes when a file holds more than one catalogue and names the one it read.
+        open such a file. Actions also notes when a file holds more than one catalogue and names the one it read. A damaged encrypted file
+        takes its encryption details from the same trailer and decrypts as an intact one does, but the objects stored in its object streams
+        are missing, because recovery reads them before it decrypts the file. Issues says so, and a file whose catalogue is in one doesn’t
+        open.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is

@@ -84,8 +84,10 @@ export interface PdfiumRebuild {
    * find the catalogue or any page, so it rebuilds the cross-references. `unlisted-root`: the cross-references give the
    * catalogue no in-use entry, so it rebuilds them. `older-root`: they give it none, but PDFium keeps an older entry.
    * `freed-root`: they give it one, but PDFium keeps a free entry with a higher generation, so it rebuilds them.
+   * `unparsed-root`: PDFium keeps another entry for the catalogue from an `/XRefStm` stream the inspector can't parse.
+   * `unparsed-rebuild`: it keeps such an entry, which marks the catalogue free or doesn't lead to it, so it rebuilds them.
    */
-  reason: 'root' | 'pages' | 'unlisted-root' | 'older-root' | 'freed-root';
+  reason: 'root' | 'pages' | 'unlisted-root' | 'older-root' | 'freed-root' | 'unparsed-root' | 'unparsed-rebuild';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */

@@ -35,7 +35,7 @@ const concat = (...parts: Uint8Array[]) => {
   return result;
 };
 
-const summarise = (document: PdfDocumentInfo, actions?: PdfActionReport, gaps?: string[]) => {
+const summarise = (document: PdfDocumentInfo, actions?: PdfActionReport, gaps?: string[], truncated?: boolean) => {
   const objects = new Map(
     document.objects.map((object) => {
       return [object.id, object];
@@ -48,6 +48,7 @@ const summarise = (document: PdfDocumentInfo, actions?: PdfActionReport, gaps?: 
     attachmentGaps: gaps ?? scan.gaps,
     document,
     downloads: scan.downloads,
+    downloadsTruncated: truncated ?? scan.truncated,
     objects,
   });
 };
@@ -242,6 +243,12 @@ describe('triageSummary', () => {
 
     expect(rows.attachments).toMatchObject({ count: 1, target: { type: 'attachments' } });
     expect(rows.attachments.minimum).toBeUndefined();
+  });
+
+  it('shows the embedded file count as a minimum when the download list was cut', async () => {
+    const document = await open(resourcesPdf().bytes);
+
+    expect(byKey(summarise(document, undefined, [], true)).attachments).toMatchObject({ count: 1, minimum: true });
   });
 
   it('counts embedded files but not embedded fonts', async () => {

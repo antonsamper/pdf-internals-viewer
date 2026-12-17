@@ -33,6 +33,8 @@ import { size } from './types';
 export interface OverviewPaneProps {
   actionReport: PdfActionReport;
   attachmentGaps: string[];
+  /** The download index stopped at its row limit, so the attachment count is a minimum. */
+  downloadsTruncated: boolean;
   byteCount: number;
   document: PdfDocumentInfo | null;
   downloadIndex: Map<string, EmbeddedDownload[]>;
@@ -258,6 +260,7 @@ const TriageOverview = ({
   attachmentGaps,
   document,
   downloadIndex,
+  downloadsTruncated,
   objectMap,
   onCategoryChange,
   onChooseSection,
@@ -266,8 +269,15 @@ const TriageOverview = ({
   onSelectRange,
 }: DocumentProps) => {
   const rows = useMemo(() => {
-    return triageSummary({ actions: actionReport, attachmentGaps, document, downloads: downloadIndex, objects: objectMap });
-  }, [actionReport, attachmentGaps, document, downloadIndex, objectMap]);
+    return triageSummary({
+      actions: actionReport,
+      attachmentGaps,
+      document,
+      downloads: downloadIndex,
+      downloadsTruncated,
+      objects: objectMap,
+    });
+  }, [actionReport, attachmentGaps, document, downloadIndex, downloadsTruncated, objectMap]);
 
   return (
     <TriageSummary
