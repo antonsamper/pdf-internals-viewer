@@ -3278,6 +3278,19 @@ test('unlocks a password PDF after an incorrect attempt, previews it, and clears
   });
 });
 
+test('unlocks and previews an AES-256 PDF whose password SASLprep changes', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-saslprep.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on "pass word": SASLprep turns the non-breaking space into a space.
+  await password.fill('pass\u00a0word');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-256-saslprep.pdf, page 1/ })).toBeVisible();
+});
+
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-empty.pdf'));
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
