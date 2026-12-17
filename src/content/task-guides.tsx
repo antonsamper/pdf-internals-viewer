@@ -23,8 +23,9 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         invisible and text-direction characters, and the characters Windows rejects (<code>{'<>:"|?*'}</code>), become <code>_</code>. Emoji
         and scripts such as Persian keep a single joiner or variation selector where they need one. Any whitespace becomes an ordinary
         space, runs of it become one, and dots and spaces at either end are removed. Reserved Windows names such as <code>CON</code> get a{' '}
-        <code>_</code>. Long names are cut to 180 UTF-16 code units, so a name with emoji keeps fewer characters. The stored name is in the
-        file specification’s <code>/UF</code> or <code>/F</code> entry.
+        <code>_</code>. Long names are cut to 180 UTF-16 code units, so a name with emoji keeps fewer characters. A final extension of up to
+        16 code units with no spaces stays, and the cut comes out of the rest of the name. The stored name is in the file specification’s{' '}
+        <code>/UF</code> or <code>/F</code> entry.
       </p>
       <p>
         Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
