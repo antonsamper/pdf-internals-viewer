@@ -638,6 +638,7 @@ describe('the cross-reference format in the summary', () => {
     ['at the file header', withStartXref(classic.bytes, 0)],
     ['at whitespace before a cross-reference stream', withStartXref(compressed.bytes, compressed.xref - 1)],
     ['at a cross-reference stream the parser rejects', withStartXref(compressed.bytes, compressed.xref, ['/W [1 4 2]', '/W [9 4 2]'])],
+    ['at an xref table the parser rejects', withStartXref(classic.bytes, classic.xref, ['trailer\n<<', 'trailer\n[['])],
   ])('says the cross-references were rebuilt when startxref points %s', async (_case, bytes) => {
     const document = await new PdfInspector().open(bytes);
 
