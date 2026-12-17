@@ -263,7 +263,8 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, has a
         higher generation than the entry that lists the catalogue in use. Actions reads the catalogue the in-use entry gives, but PDFium
         keeps the first entry. If it marks the catalogue free, PDFium rebuilds the cross-references and reads another copy; if it is in use,
-        PDFium reads the copy it points to. Issues names that copy under PDFium reads a different catalogue.
+        PDFium reads the copy it points to, or rebuilds when no object is there. Issues names that copy under PDFium reads a different
+        catalogue.
       </p>
       <p>
         An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same. Issues lists the

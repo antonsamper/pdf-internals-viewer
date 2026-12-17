@@ -493,8 +493,8 @@ const keptRebuild = (
 /**
  * What PDFium reads through an in-use catalogue entry it keeps from a section the inspector parsed: the copy that entry gives
  * when its generation is higher than the inspector's, or a rebuild when the entry doesn't lead to the catalogue. Equal
- * generations leave the inspector's entry in place, and another in-use entry PDFium may then keep, such as the stream entry of
- * a hybrid section whose table entry can't hold an object, is left to the cross-reference conflict warnings.
+ * generations leave the inspector's entry in place. PDFium may then still keep another in-use entry, such as the table entry
+ * of a hybrid section that the inspector passes over because it can't hold an object, which the conflict warnings cover.
  */
 const outrankingEntry = (
   file: RebuildFile,
