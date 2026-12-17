@@ -197,7 +197,301 @@ describe('resource page context', () => {
 
     expect(resourcePageAccess(document, objects).incomplete).toBe(false);
   });
+
+  it('reads a resource that many pages share once, and lists every page', () => {
+    // The font's 2,000 widths are read once, not once per page.
+    const widths: PdfValue = {
+      items: Array.from({ length: 2000 }, () => {
+        return number(500);
+      }),
+      text: '[ ]',
+      type: 'array',
+    };
+    const font = object('font', { Type: name('Font'), Widths: widths });
+    const pageRecords = Array.from({ length: 206 }, (_, index) => {
+      return object(`page ${index}`, { Resources: dictionary({ Font: dictionary({ F1: ref('font') }) }) });
+    });
+    const result = resourcePageAccess(...pdf([font, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font')).toEqual(
+      Array.from({ length: 206 }, (_, index) => {
+        return index + 1;
+      })
+    );
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('reads resources that many pages inherit from one node once', () => {
+    const procSet: PdfValue = {
+      items: Array.from({ length: 2000 }, () => {
+        return name('PDF');
+      }),
+      text: '[ ]',
+      type: 'array',
+    };
+    const font = object('font', { Type: name('Font') });
+    const root = object('root', { Resources: dictionary({ Font: dictionary({ F1: ref('font') }), ProcSet: procSet }) });
+    const pageRecords = Array.from({ length: 206 }, (_, index) => {
+      return object(`page ${index}`, { Parent: ref('root') });
+    });
+    const result = resourcePageAccess(...pdf([font, root, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font')).toHaveLength(206);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('gives every object in a reference cycle the resources of the whole cycle, whichever one a page reaches first', () => {
+    const a = object('a', { Next: ref('b'), Type: name('Font') });
+    const b = object('b', { Next: ref('a'), Type: name('Font') });
+    const first = object('page 1', { Resources: dictionary({ Font: dictionary({ F1: ref('a') }) }) });
+    const second = object('page 2', { Resources: dictionary({ Font: dictionary({ F1: ref('b') }) }) });
+    const result = resourcePageAccess(...pdf([a, b, first, second], [first, second]));
+
+    expect(result.pages.get('a')).toEqual([1, 2]);
+    expect(result.pages.get('b')).toEqual([1, 2]);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('records the links of a shared /Resources value without following its references again', () => {
+    // 1,200 pages inherit 20 fonts of five objects each: following them on every page would take about 121,000 steps.
+    const records = Array.from({ length: 20 }, (_, index) => {
+      return [
+        object(`font ${index}`, { DescendantFonts: ref(`cid ${index}`), ToUnicode: ref(`map ${index}`), Type: name('Font') }),
+        object(`cid ${index}`, { FontDescriptor: ref(`descriptor ${index}`) }),
+        object(`descriptor ${index}`, { FontFile2: ref(`file ${index}`) }),
+        object(`file ${index}`, {}),
+        object(`map ${index}`, {}),
+      ];
+    }).flat();
+    const root = object('root', {
+      Resources: dictionary({
+        Font: dictionary(
+          Object.fromEntries(
+            Array.from({ length: 20 }, (_, index) => {
+              return [`F${index}`, ref(`font ${index}`)];
+            })
+          )
+        ),
+      }),
+    });
+    const pageRecords = Array.from({ length: 1200 }, (_, index) => {
+      return object(`page ${index}`, { Parent: ref('root') });
+    });
+    const result = resourcePageAccess(...pdf([...records, root, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font 19')).toHaveLength(1200);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('records the links of a shared indirect /Resources object without following its references again', () => {
+    const fonts = Array.from({ length: 100 }, (_, index) => {
+      return object(`font ${index}`, { Type: name('Font') });
+    });
+    const resources = object('resources', {
+      Font: dictionary(
+        Object.fromEntries(
+          fonts.map((record, index) => {
+            return [`F${index}`, ref(record.id)];
+          })
+        )
+      ),
+    });
+    const pageRecords = Array.from({ length: 1200 }, (_, index) => {
+      return object(`page ${index}`, { Resources: ref('resources') });
+    });
+    const result = resourcePageAccess(...pdf([...fonts, resources, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font 99')).toHaveLength(1200);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('stops following references and recording links after one million page steps', () => {
+    const fonts = Array.from({ length: 1001 }, (_, index) => {
+      return object(`font ${index}`, { Type: name('Font') });
+    });
+    const resources = object('resources', {
+      Font: dictionary(
+        Object.fromEntries(
+          fonts.map((record, index) => {
+            return [`F${index}`, ref(record.id)];
+          })
+        )
+      ),
+    });
+    const pageRecords = Array.from({ length: 1000 }, (_, index) => {
+      return object(`page ${index}`, { Resources: ref('resources') });
+    });
+    const result = resourcePageAccess(...pdf([...fonts, resources, ...pageRecords], pageRecords));
+    const total = [...result.pages.values()].reduce((sum, list) => {
+      return sum + list.length;
+    }, 0);
+
+    expect(total).toBeLessThan(1_000_000);
+    expect(result.pages.get('font 1000')).not.toContain(1000);
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('follows shared fonts from each page’s own /Resources without running out of steps', () => {
+    // Ten fonts of five objects each, listed by 2,000 separate page dictionaries.
+    const records = Array.from({ length: 10 }, (_, index) => {
+      return [
+        object(`font ${index}`, {
+          FontDescriptor: ref(`descriptor ${index}`),
+          ToUnicode: ref(`map ${index}`),
+          Type: name('Font'),
+          Widths: ref(`widths ${index}`),
+        }),
+        object(`descriptor ${index}`, { FontFile2: ref(`file ${index}`) }),
+        object(`file ${index}`, {}),
+        object(`map ${index}`, {}),
+        object(`widths ${index}`, {}),
+      ];
+    }).flat();
+    const pageRecords = Array.from({ length: 2000 }, (_, index) => {
+      return object(`page ${index}`, {
+        Resources: dictionary({
+          Font: dictionary(
+            Object.fromEntries(
+              Array.from({ length: 10 }, (_, slot) => {
+                return [`F${slot}`, ref(`font ${slot}`)];
+              })
+            )
+          ),
+        }),
+      });
+    });
+    const result = resourcePageAccess(...pdf([...records, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font 9')).toHaveLength(2000);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('says the result is incomplete when a page has no object', () => {
+    const result = resourcePageAccess({ objects: [], pages: ['1 0'] } as unknown as PdfDocumentInfo, new Map());
+
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('enters each object once per page, however many paths lead to it', () => {
+    // Ten levels of four forms, each listing all four forms on the next level: about a million paths from the top.
+    const forms = Array.from({ length: 40 }, (_, index) => {
+      const next = Math.floor(index / 4) + 1;
+      const children =
+        next < 10
+          ? [0, 1, 2, 3].map((slot) => {
+              return ref(`form ${next * 4 + slot}`);
+            })
+          : [];
+
+      return object(`form ${index}`, {
+        Resources: dictionary({ XObject: { items: children, text: '[ ]', type: 'array' } }),
+        Subtype: name('Form'),
+      });
+    });
+    const font = object('font', { Type: name('Font') });
+    const first = object('page 1', { Resources: dictionary({ XObject: dictionary({ Fm0: ref('form 0') }) }) });
+    const second = object('page 2', { Resources: dictionary({ Font: dictionary({ F1: ref('font') }) }) });
+    const result = resourcePageAccess(...pdf([...forms, font, first, second], [first, second]));
+
+    expect(result.pages.get('form 39')).toEqual([1]);
+    expect(result.pages.get('font')).toEqual([2]);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('lists every resource below one object that many others share', () => {
+    const images = Array.from({ length: 1000 }, (_, index) => {
+      const record = image();
+
+      record.id = `image ${index}`;
+
+      return record;
+    });
+    const shared = object('shared', {
+      Resources: dictionary({
+        XObject: dictionary(
+          Object.fromEntries(
+            images.map((record, index) => {
+              return [`Im${index}`, ref(record.id)];
+            })
+          )
+        ),
+      }),
+      Subtype: name('Form'),
+    });
+    const forms = Array.from({ length: 1000 }, (_, index) => {
+      return object(`form ${index}`, { Resources: dictionary({ XObject: dictionary({ S: ref('shared') }) }), Subtype: name('Form') });
+    });
+    const page = object('page', {
+      Resources: dictionary({
+        XObject: dictionary(
+          Object.fromEntries(
+            forms.map((record, index) => {
+              return [`Fm${index}`, ref(record.id)];
+            })
+          )
+        ),
+      }),
+    });
+    const result = resourcePageAccess(...pdf([...images, shared, ...forms, page], [page]));
+
+    expect(result.pages.size).toBe(2001);
+    expect(result.pages.get('image 999')).toEqual([1]);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('keeps the links a page found before the step budget ran out', () => {
+    const font = object('font', { Type: name('Font') });
+    const big: PdfValue = {
+      items: Array.from({ length: 200_000 }, () => {
+        return number(0);
+      }),
+      text: '[ ]',
+      type: 'array',
+    };
+    // The font comes before the array that uses up the budget.
+    const resources: PdfValue = {
+      entries: [
+        { key: 'Font', value: dictionary({ F1: ref('font') }) },
+        { key: 'Big', value: big },
+      ],
+      text: '<< >>',
+      type: 'dictionary',
+    };
+    const page = object('page', { Resources: resources });
+    const result = resourcePageAccess(...pdf([font, page], [page]));
+
+    expect(result.pages.get('font')).toEqual([1]);
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('says the result is incomplete when one value nests past the depth limit', () => {
+    const font = object('font', { Type: name('Font') });
+    const deep = Array.from({ length: 40 }).reduce<PdfValue>((inner) => {
+      return { items: [inner], text: '[ ]', type: 'array' };
+    }, ref('font'));
+    const page = object('page', { Resources: dictionary({ Deep: deep }) });
+    const result = resourcePageAccess(...pdf([font, page], [page]));
+
+    expect(result.pages.has('font')).toBe(false);
+    expect(result.incomplete).toBe(true);
+  });
 });
+
+const pdf = (records: PdfObjectRecord[], pageRecords: PdfObjectRecord[]) => {
+  return [
+    {
+      objects: records,
+      pages: pageRecords.map((page) => {
+        return page.id;
+      }),
+    } as PdfDocumentInfo,
+    new Map(
+      records.map((record) => {
+        return [record.id, record];
+      })
+    ),
+  ] as const;
+};
 
 /** `pages` pages whose `/Parent` leads up `depth` nodes to a root that lists font `font` in its `/Resources`. */
 const chainedPages = (pages: number, depth: number) => {
