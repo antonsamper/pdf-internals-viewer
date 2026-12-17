@@ -12,7 +12,16 @@ import {
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
-import type { ByteRange, PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
+import type {
+  ByteRange,
+  PdfDocumentInfo,
+  PdfiumRebuild,
+  PdfObjectRecord,
+  RecoveredCatalog,
+  RecoveredTrailer,
+  StreamResult,
+  XRefConflicts,
+} from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES, MAX_FILTER_CHAIN } from './limits.ts';
@@ -38,6 +47,7 @@ interface OpenedDocument {
   parsed: ParsedDocument;
   pdfiumRebuild?: PdfiumRebuild;
   recoveredCatalog?: RecoveredCatalog;
+  recoveredTrailer?: RecoveredTrailer;
   records: Map<string, PdfObjectRecord>;
   startXref: number | undefined;
   warnings: string[];
@@ -173,6 +183,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     recovered: parsed.recoveredViaBruteForce,
     ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
     ...(opened.recoveredCatalog ? { recoveredCatalog: opened.recoveredCatalog } : {}),
+    ...(opened.recoveredTrailer ? { recoveredTrailer: opened.recoveredTrailer } : {}),
     size: bytes.length,
     startXref: opened.startXref,
     trailer,
@@ -312,6 +323,7 @@ export class PdfInspector {
       pdfiumRebuild: rebuild.summary,
       records,
       recoveredCatalog: recovered.summary,
+      recoveredTrailer: recovery ? { keys: recovery.trailerKeys } : undefined,
       startXref,
       warnings,
       xrefConflicts: conflicts.summary,

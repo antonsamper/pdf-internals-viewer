@@ -806,6 +806,36 @@ test('lists the open action from the catalogue the trailer names in a recovered 
   await page.screenshot({ animations: 'disabled', path: screenshotPath('recovered-catalog-actions.png') });
 });
 
+test('labels the trailer of a recovered file as rebuilt and says where its values come from', async ({ page }) => {
+  const { bytes } = recoveredCatalogPdf({
+    trailers: [
+      {
+        raw: 'trailer\n<< /Size 30 /Root 4 0 R /ID [<01> <02>] /Info 7 0 R >>\n',
+      },
+    ],
+  });
+  const offset = Buffer.from(bytes).indexOf('trailer');
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'recovered-trailer.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Trailer dictionary Rebuilt' })).toBeVisible();
+  await expect(page.getByText('The parser built this dictionary')).toHaveText(
+    `The parser built this dictionary when it rebuilt the cross-references by scanning the file, so it is not in the file. /Size is the highest object number found, plus one. /Root is 4 0 obj, the object the trailer at offset ${offset} names. /ID and /Info come from the trailer at offset ${offset}.`
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({
+    animations: 'disabled',
+    path: screenshotPath('recovered-trailer.png'),
+  });
+});
+
 test('says which catalogue a recovered file with no trailer is read from, in Actions and Issues', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Open local PDF').setInputFiles({
@@ -2226,6 +2256,7 @@ test('restores sections and exact byte selections through history', async ({ pag
 
   await sections.getByRole('button', { exact: true, name: 'File structure' }).click();
   await expect(page.getByRole('heading', { name: 'Cross-reference entry point' })).toBeVisible();
+  await expect(page.getByRole('heading', { exact: true, name: 'Trailer dictionary' })).toBeVisible();
   await page.getByRole('button', { name: /startxref →/ }).click();
   const xrefSelection = await page.locator('[data-hex-status]').innerText();
 

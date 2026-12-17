@@ -327,6 +327,8 @@ let inspectionRecoveryStreams = [];
 let inspectionRecoveryTrailer = null;
 /** Object streams the latest recovery found but couldn't read: how many, and the first. */
 let inspectionRecoveryUnread = null;
+/** The trailer each copied key came from, by key, so the inspector can say where the rebuilt trailer's values come from. */
+let inspectionRecoveryTrailerSources = new Map();
 /** Keys recovery copies from the file's own trailer into the one it builds, so the file decrypts and keeps its info. */
 const INSPECTION_RECOVERED_TRAILER_KEYS = ["Encrypt", "ID", "Info"];
 /** Trailers checked for a usable /Root, newest first. Past this, recovery falls back to the scan. */
@@ -338,6 +340,7 @@ function inspectionRecoveryReset() {
   inspectionRecoveryStreams = [];
   inspectionRecoveryTrailer = null;
   inspectionRecoveryUnread = null;
+  inspectionRecoveryTrailerSources = new Map();
 }
 function inspectionRecoveryUnreadStream(objectNumber, generation) {
   if (inspectionRecoveryUnread) inspectionRecoveryUnread.count++;
@@ -350,21 +353,27 @@ function inspectionRecoveredTrailer(trailer) {
   return trailer;
 }
 /**
- * The /Encrypt, /ID and /Info values for a recovered file: those of the preferred trailer, and each one it lacks from the
- * newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds. Candidates already parsed are reused.
+ * The /Encrypt, /ID and /Info values for a recovered file: those of the preferred candidate, given by index, and each one
+ * it lacks from the newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds. Candidates already
+ * parsed are reused. Records which candidate each key came from.
  */
 function inspectionRecoveredTrailerKeys(bytes, candidates, parsed, preferred) {
   const keys = new Map();
-  const take = (dict) => {
-    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) if (!keys.has(key) && dict?.has(key)) keys.set(key, dict.get(key));
+  inspectionRecoveryTrailerSources = new Map();
+  const take = (dict, { offset, kind }) => {
+    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) {
+      if (keys.has(key) || !dict?.has(key)) continue;
+      keys.set(key, dict.get(key));
+      inspectionRecoveryTrailerSources.set(key, { offset, kind });
+    }
   };
-  take(preferred);
+  if (preferred !== undefined) take(parsed.get(preferred), candidates[preferred]);
   let read = 0;
   for (let i = candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
     const dict = parsed.has(i) ? parsed.get(i) : inspectionCandidateDict(bytes, candidates[i]);
     if (!dict) continue;
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
-    take(dict);
+    take(dict, candidates[i]);
   }
   return keys;
 }
@@ -606,7 +615,7 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   const dicts = inspectionRecoveredDicts(bytes, xref, compressedEntries);
   const checks = new Map();
   let read = 0;
-  let latest = null;
+  let latest;
   const parsed = new Map();
   inspectionRecovery = { source: "scan", rejected: null, limited: false };
   for (let i = candidates.length - 1; i >= 0; i--) {
@@ -614,7 +623,7 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
     const dict = inspectionCandidateDict(bytes, candidate);
     const root = dict?.getRef("Root");
     parsed.set(i, dict);
-    latest ??= dict;
+    if (dict) latest ??= i;
     // Stream objects that aren't cross-reference streams, the usual case, cost only their dictionary.
     if (candidate.kind === "stream" && !root) continue;
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) {
@@ -631,7 +640,7 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
     }
     inspectionRecovery.source = "trailer";
     inspectionRecovery.trailer = { offset: candidate.offset, kind: candidate.kind };
-    inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, candidates, parsed, dict);
+    inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, candidates, parsed, i);
     return PdfRef.of(root.objectNumber, check.generation);
   }
   inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, candidates, parsed, latest);
@@ -641,7 +650,8 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   return root;
 }
 function inspectionRecoveryReport() {
-  return inspectionRecovery && { ...inspectionRecovery, unreadStreams: inspectionRecoveryUnread && { ...inspectionRecoveryUnread } };
+  const trailerKeys = INSPECTION_RECOVERED_TRAILER_KEYS.filter((key) => inspectionRecoveryTrailerSources.has(key)).map((key) => ({ key, ...inspectionRecoveryTrailerSources.get(key) }));
+  return inspectionRecovery && { ...inspectionRecovery, unreadStreams: inspectionRecoveryUnread && { ...inspectionRecoveryUnread }, trailerKeys };
 }
 /** PDFium's highest object number. Its rebuild skips headers above it. */
 const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
@@ -934,7 +944,7 @@ export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
-export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null }
+export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; trailerKeys:{ key:'Encrypt'|'ID'|'Info'; offset:number; kind:'trailer'|'stream' }[] }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };

@@ -290,6 +290,11 @@ describe('encrypted files with damaged cross-references', () => {
 
     expect(locked.locked).toBe(true);
     expect(document.recoveredCatalog).toEqual({ source: 'trailer', trailer: { kind: 'stream', offset: expect.any(Number) } });
+    expect(document.recoveredTrailer?.keys).toEqual(
+      ['Encrypt', 'ID'].map((key) => {
+        return { key, kind: 'stream', offset: document.recoveredCatalog?.trailer?.offset };
+      })
+    );
     expect(document.locked).toBe(false);
     expect(document.pages).toHaveLength(1);
     expect(document.warnings).toContain(

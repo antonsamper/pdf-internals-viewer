@@ -64,7 +64,11 @@ export const FeaturesPage = function FeaturesPage() {
           inherited, and shared references are marked.
         </dd>
         <dt>File structure</dt>
-        <dd>The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes.</dd>
+        <dd>
+          The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes. In a file whose
+          cross-references were rebuilt by scanning, the trailer is labelled as rebuilt, with a note on which trailer in the file each of
+          its values comes from.
+        </dd>
         <dt>Exploration trail</dt>
         <dd>
           A clickable breadcrumb of the route you took, such as a page, its <code>/Resources</code>, its <code>/Font</code> and the font

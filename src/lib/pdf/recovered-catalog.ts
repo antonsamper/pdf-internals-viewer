@@ -1,6 +1,6 @@
 import type { RecoveryRoot } from 'pdf-internals-viewer/inspection';
 
-import type { RecoveredCatalog } from './types';
+import type { RecoveredCatalog, RecoveredTrailer } from './types';
 
 import { MAX_RECOVERY_TRAILERS } from './limits.ts';
 
@@ -43,6 +43,52 @@ export const recoveredCatalogFallback = function recoveredCatalogFallback(
   }[recovered.source];
 
   return `${reason}${limited} ${used} PDFium does not open such a file.`;
+};
+
+const keyList = (keys: string[]) => {
+  const names = keys.map((key) => {
+    return `/${key}`;
+  });
+
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+};
+
+/** Where each value of the trailer the parser built for a recovered file comes from, as sentences. */
+export const recoveredTrailerNote = function recoveredTrailerNote(
+  recovered: RecoveredCatalog | undefined,
+  trailer: RecoveredTrailer | undefined,
+  catalogId: string | undefined
+): string {
+  const id = catalogId ?? 'no object';
+  const root =
+    recovered &&
+    {
+      pages: `/Root is ${id} obj, the first page tree found by scanning the file, as the file has no catalogue.`,
+      scan: `/Root is ${id} obj, the first catalogue found by scanning the file, as no readable trailer names a usable one.`,
+      trailer: `/Root is ${id} obj, the object ${recovered.trailer ? trailerName(recovered.trailer) : 'an earlier trailer'} names.`,
+    }[recovered.source];
+  const sources = new Map<string, { keys: string[]; kind: 'trailer' | 'stream'; offset: number }>();
+
+  for (const { key, kind, offset } of trailer?.keys ?? []) {
+    const source = sources.get(`${kind} ${offset}`);
+
+    if (source) {
+      source.keys.push(key);
+    } else {
+      sources.set(`${kind} ${offset}`, { keys: [key], kind, offset });
+    }
+  }
+
+  const copied = [...sources.values()].map((source) => {
+    return `${keyList(source.keys)} ${source.keys.length > 1 ? 'come' : 'comes'} from ${trailerName(source)}.`;
+  });
+
+  return [
+    'The parser built this dictionary when it rebuilt the cross-references by scanning the file, so it is not in the file.',
+    '/Size is the highest object number found, plus one.',
+    ...(root ? [root] : []),
+    ...copied,
+  ].join(' ');
 };
 
 /** The document warning and the summary the Actions report reads, for a file recovered by scanning. */

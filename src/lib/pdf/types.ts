@@ -74,6 +74,8 @@ export interface PdfDocumentInfo {
   xrefConflicts?: XRefConflicts;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
+  /** Which trailers in the file the values of the trailer recovery builds come from, for a file recovered by scanning it. */
+  recoveredTrailer?: RecoveredTrailer;
   /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps an older entry for the catalogue. */
   pdfiumRebuild?: PdfiumRebuild;
   trailingData?: TrailingData;
@@ -118,6 +120,14 @@ export interface RecoveredCatalog {
   limited?: true;
   /** Readable trailers after the one used, or all of them, whose `/Root` names no usable catalogue. The last one in the file is described. */
   rejected?: { count: number; offset: number; kind: 'trailer' | 'stream'; root: string; reason: 'missing' | 'not-catalog' };
+}
+/**
+ * The trailer the parser builds for a file recovered by scanning. Its `/Size` is computed and its `/Root` follows
+ * `RecoveredCatalog`. The other keys are copied from trailers in the file.
+ */
+export interface RecoveredTrailer {
+  /** Each copied key, in the order `/Encrypt`, `/ID`, `/Info`, with the trailer it came from. `stream` is a cross-reference stream dictionary. */
+  keys: { key: 'Encrypt' | 'ID' | 'Info'; offset: number; kind: 'trailer' | 'stream' }[];
 }
 export interface XRefConflicts {
   /** Ids of the objects used, up to the warning limit. */
