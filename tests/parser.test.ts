@@ -325,7 +325,9 @@ describe('read-only PDF inspection', () => {
     ['/Columns 3 /BitsPerComponent 4', [0x12, 0x3f, 0x45, 0x6a], [0x13, 0x6f, 0x49, 0xfa]],
     ['/Columns 4 /Colors 2 /BitsPerComponent 1', [0b10011100, 0b11111111], [0b10110000, 0b11001100]],
     ['/Columns 3 /Colors 3 /BitsPerComponent 2', [0x6f, 0xf9, 0x2a], [0x6c, 0x6a, 0xaa]],
-    ['/Columns 2 /BitsPerComponent 16', [0, 10, 20, 30, 2, 5, 5, 5], [0, 10, 20, 40, 2, 5, 7, 10]],
+    ['/Columns 2 /Colors 9 /BitsPerComponent 1', [0xaa, 0xf1, 0xf3], [0xaa, 0xa4, 0xb3]],
+    ['/Columns 2 /Colors 5 /BitsPerComponent 2', [0x6c, 0x7f, 0xf9], [0x6c, 0x46, 0xc9]],
+    ['/Columns 2 /BitsPerComponent 16', [0, 0xff, 0, 0x01], [0, 0xff, 0x01, 0]],
   ])('decodes TIFF predictor rows sample by sample (/Predictor 2 %s)', async (entries, input, bytes) => {
     const inspector = new PdfInspector();
 

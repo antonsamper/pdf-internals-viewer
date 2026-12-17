@@ -212,16 +212,15 @@ function inspectionTiffTable(bpc, pixelBits) {
   return table;
 }
 /**
- * Decodes TIFF predictor rows of 1, 2 or 4 bits per component. The engine adds whole bytes, a pixel's worth of bytes back
- * rounded up to at least one, whatever the sample size. Each sample, packed high bits first, has the sample of the same colour
- * component one pixel before it in the row added modulo 2^bpc. Rows start on a byte boundary, and the padding bits at the end
- * of a row are kept as they are.
+ * Decodes TIFF predictor rows of 1, 2 or 4 bits per component. For samples under a byte the engine adds whole bytes, a
+ * pixel's worth of bytes back rounded up to at least one. Each sample, packed high bits first, has the sample of the same
+ * colour component one pixel before it in the row added modulo 2^bpc. Rows start on a byte boundary, and the padding bits at
+ * the end of a row are kept as they are.
  *
- * The work goes a byte at a time, as the engine's other predictors do: a sample at a time made a 32 MiB stream at 1 bit per
- * component take about a second. A pixel of 8 bits or more lies wholly before the byte that follows it, so its bits add to
- * that byte sample by sample. A smaller pixel can depend on samples in its own byte, so a table gives the decoded byte
- * instead. A row fits in the decoded data, which Flate keeps to 32 MiB, so bit offsets within it stay small enough for
- * bitwise operators.
+ * The work goes a byte at a time, as the engine's other predictors do, to keep a large stream at 1 bit per component fast.
+ * A pixel of 8 bits or more lies wholly before the byte that follows it, so its bits add to that byte sample by sample. A
+ * smaller pixel can depend on samples in its own byte, so a table gives the decoded byte instead. A row fits in the decoded
+ * data, which Flate keeps to 32 MiB, so bit offsets within it stay small enough for bitwise operators.
  */
 function inspectionDecodeTiffSubByte(data, params) {
   const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
