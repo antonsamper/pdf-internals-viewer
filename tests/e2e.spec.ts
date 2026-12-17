@@ -222,6 +222,25 @@ test('animates the home page only while motion is allowed', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Pause animations' })).toBeHidden();
 });
 
+for (const height of [860, 900, 1100]) {
+  test(`starts the section below the byte ticker above the fold at 1512×${height}`, async ({ page }) => {
+    const heading = page.getByRole('heading', { level: 2, name: 'Follow a word from the page to its bytes.' });
+
+    for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize({ height, width: 1512 });
+      await page.reload();
+      await expect(page.getByText('% one word, four layers down')).toBeInViewport();
+      await expect(heading.locator('..')).toHaveCSS('opacity', '1');
+
+      // At 860 only the marker clears the fold; the heading follows it.
+      if (height > 860) {
+        await expect(heading).toBeInViewport();
+      }
+    }
+  });
+}
+
 test('stops each home page loop within five seconds or pauses it from the page', async ({ page }) => {
   const home = page.locator('[data-welcome]');
   const pause = home.getByRole('button', { name: 'Pause animations' });
@@ -937,6 +956,48 @@ test('notes the catalogue PDFium reads when an older section frees the catalogue
   );
   await heading.scrollIntoViewIfNeeded();
   await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-generation-issues.png') });
+});
+
+test('notes the catalogue PDFium reads when an older section gives it in use with a higher generation', async ({ page }) => {
+  const fixture = freedCatalogPdf({
+    copies: [
+      ['scripted', 1],
+      ['plain', 0],
+    ],
+    sections: [
+      { catalogue: 'scripted', format: 'table' },
+      { catalogue: 'plain', format: 'table' },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'kept-generation-catalogue.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    'PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses and reads an unindexed copy of object 1 as the catalogue.'
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText(
+    `Object 1 0: PDFium reads a different catalogue. It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it, so it reads the copy the first entry gives, at offset ${fixture.catalogs.scripted}, generation 1.`
+  );
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-issues.png') });
 });
 
 test('notes the catalogue PDFium reads when an /XRefStm stream the inspector cannot parse frees it', async ({ page }) => {
@@ -2720,14 +2781,23 @@ const collectPolicyViolations = async (page: Page) => {
   return violations;
 };
 
-test('sends the content security policy and framing headers on pages and assets', async ({ page }) => {
+test('sends the security and permissions policy headers on pages, assets and security.txt', async ({ page }) => {
   test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
   // Workers take their policy from their own script's response, so hashed assets need it too.
   const home = await (await page.request.get('/')).text();
   const asset = home.match(/\/assets\/[\w-]+\.js/)?.[0];
 
   expect(asset).toBeDefined();
-  for (const path of ['/', '/about', '/examples/large-pdf', '/missing-page', '/theme.js', '/samples/minimal.pdf', asset!]) {
+  for (const path of [
+    '/',
+    '/about',
+    '/examples/large-pdf',
+    '/missing-page',
+    '/theme.js',
+    '/samples/minimal.pdf',
+    '/.well-known/security.txt',
+    asset!,
+  ]) {
     const response = await page.request.get(path);
     const headers = response.headers();
 
@@ -2738,7 +2808,48 @@ test('sends the content security policy and framing headers on pages and assets'
     );
     expect(headers['cross-origin-opener-policy'], path).toBe('same-origin');
     expect(headers['x-frame-options'], path).toBe('DENY');
+    expect(headers['strict-transport-security'], path).toBe('max-age=31536000; includeSubDomains');
+    expect(headers['permissions-policy'], path).toBe(
+      'accelerometer=(), autoplay=(), bluetooth=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), ' +
+        'geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), ' +
+        'picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=(), ' +
+        'clipboard-read=(), clipboard-write=(self)'
+    );
   }
+});
+
+test('serves security.txt as plain text with a contact and a future expiry', async ({ page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime serves public/ as deployed');
+  const response = await page.request.get('/.well-known/security.txt');
+  const body = await response.text();
+  const expires = body.match(/^Expires: (.+)$/m)?.[1];
+
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/^text\/plain/);
+  expect(body).toMatch(/^Contact: https:\/\/github\.com\/antonsamper\/pdf-internals-viewer\/security\/advisories\/new$/m);
+  expect(body).not.toContain('@');
+  expect(expires).toBeDefined();
+  // Fails a month early so the renewal lands before readers see an expired file.
+  expect(Date.parse(expires!), 'Renew Expires in public/.well-known/security.txt').toBeGreaterThan(Date.now() + 30 * 24 * 60 * 60 * 1000);
+});
+
+test('copies hex bytes under the permissions policy', async ({ browserName, context, page }) => {
+  test.skip(!servesHeaders(), 'Only the Pages runtime applies public/_headers');
+
+  // Only Chromium enforces clipboard-write from Permissions-Policy, and only it lets Playwright grant clipboard access.
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-write']);
+  }
+
+  await openMinimal(page);
+  await selectSearchScope(page, 'hex');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('25 50 44 46');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await page.getByRole('region', { exact: true, name: 'Search results' }).getByRole('button', { name: /0x0/ }).click();
+  await expect(page.locator('[data-hex-status]')).toContainText('4 bytes selected');
+  await page.getByRole('button', { exact: true, name: 'Copy selected bytes as hexadecimal' }).click();
+  await expect(page.locator('[data-hex-status]')).toContainText('Copied 4 bytes as hexadecimal.');
+  await expect(page.getByText('Clipboard unavailable')).toHaveCount(0);
 });
 
 test('walks every public page and opens every sample without a policy violation', async ({ page }) => {
@@ -5942,6 +6053,81 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await inspector.getByRole('button', { name: 'Show more warnings (2 remaining)' }).focus();
   await page.keyboard.press('Enter');
   await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
+});
+
+test('keeps keyboard focus in Resources, Issues and Actions after their last Show more click', async ({ page }) => {
+  // 120 fonts that each name a missing descriptor give 120 resources and 120 issues; 210 link annotations give 210 actions.
+  const fonts = Array.from({ length: 120 }, (_, index) => {
+    return [index + 10, `<< /Type /Font /Subtype /Type1 /BaseFont /Font${index} /FontDescriptor ${index + 1000} 0 R >>`];
+  });
+  const fontNames = fonts
+    .map(([id], index) => {
+      return `/F${index} ${id} 0 R`;
+    })
+    .join(' ');
+  const links = Array.from({ length: 210 }, (_, index) => {
+    return `<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI (https://example.com/${index}) >> >>`;
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << ${fontNames} >> >> /Annots [${links}] >>`],
+    ...fonts,
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'long-panels.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  // A click that leaves rows to load keeps focus on its button. The last click removes it, so focus moves to the
+  // first row that click revealed, and Tab continues inside that row.
+  await sections.getByRole('button', { exact: true, name: 'Resources' }).click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('button', { name: 'Show 50 more resources' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(resources.getByRole('button', { name: 'Show 50 more resources' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(resources.getByRole('button', { name: 'Show 50 more resources' })).toHaveCount(0);
+  await expect(resources.getByRole('article')).toHaveCount(120);
+  await expect(resources.getByRole('article').nth(100)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(resources.getByRole('article').nth(100).getByRole('button').first()).toBeFocused();
+
+  await sections.getByRole('button', { name: /^Issues/ }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const issueRows = issues.locator('ol > li');
+
+  await issues.getByRole('button', { name: 'Show more (70 remaining)' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(issues.getByRole('button', { name: 'Show more (20 remaining)' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(issues.getByRole('button', { name: /^Show more/ })).toHaveCount(0);
+  await expect(issueRows).toHaveCount(120);
+  await expect(issueRows.nth(100)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(issueRows.nth(100).getByRole('button')).toBeFocused();
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+  const actionRows = actions.getByRole('list', { name: 'Actions' }).locator(':scope > li');
+
+  await actions.getByRole('button', { name: 'Show more (110 remaining)' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(actions.getByRole('button', { name: 'Show more (10 remaining)' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(actions.getByRole('button', { name: /^Show more/ })).toHaveCount(0);
+  await expect(actionRows).toHaveCount(210);
+  await expect(actionRows.nth(200)).toBeFocused();
+  await actionRows.nth(200).scrollIntoViewIfNeeded();
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('panel-list-focus.png') });
+  await page.keyboard.press('Tab');
+  await expect(actionRows.nth(200).getByRole('button').first()).toBeFocused();
 });
 
 test('pages long download lists in Resources and the object view and keeps keyboard focus in them', async ({ page }) => {

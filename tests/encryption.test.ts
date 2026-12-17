@@ -197,6 +197,28 @@ const title = (document: PdfDocumentInfo) => {
   return undefined;
 };
 
+const compressedFixture = (name: string) => {
+  return new Uint8Array(readFileSync(`tests/fixtures/encryption/${name}`));
+};
+
+/** The /Message string stored in the fixtures' object stream. */
+const message = (document: PdfDocumentInfo) => {
+  for (const object of document.objects) {
+    const entry =
+      object.value.type === 'dictionary'
+        ? object.value.entries.find((item) => {
+            return item.key === 'Message';
+          })
+        : undefined;
+
+    if (entry) {
+      return entry.value.type === 'string' ? entry.value.value : undefined;
+    }
+  }
+
+  return undefined;
+};
+
 const trailerKeys = (document: PdfDocumentInfo) => {
   return document.trailer.type === 'dictionary'
     ? document.trailer.entries.map((entry) => {
@@ -236,7 +258,7 @@ describe('encrypted files with damaged cross-references', () => {
     }
   });
 
-  it('takes the encryption details from the earlier trailer whose /Root is used', async () => {
+  it('takes the encryption details from an earlier trailer when the last trailer with a /Root lacks them', async () => {
     const bytes = damaged(fixture('AES-128', false), (text) => {
       return `${text}trailer\n<< /Size 8 /Root 99 0 R >>\n`;
     });
@@ -247,7 +269,7 @@ describe('encrypted files with damaged cross-references', () => {
     expect(title(document)).toBe('Encrypted fixture title');
   });
 
-  it('takes the encryption details from the last readable trailer when the catalogue comes from a scan', async () => {
+  it('takes the encryption details from the last trailer with a /Root when the catalogue comes from a scan', async () => {
     const bytes = damaged(fixture('AES-128', false), (text) => {
       return text.replace('/Root 1 0 R', '/Root 99 0 R');
     });
@@ -270,30 +292,124 @@ describe('encrypted files with damaged cross-references', () => {
     expect(title(document)).toBe('Encrypted fixture title');
   });
 
-  it('says why a damaged encrypted file whose catalogue may be in an object stream cannot open', async () => {
-    const bytes = damaged(new Uint8Array(readFileSync('tests/fixtures/encryption/AES-128-compressed.pdf')), (text) => {
+  it('decrypts the object streams of a damaged encrypted file', async () => {
+    const intact = await new PdfInspector().open(compressedFixture('AES-128-compressed.pdf'), 'compressed.pdf', 'secret');
+    const bytes = damaged(compressedFixture('AES-128-compressed.pdf'));
+    const original = bytes.slice();
+    const locked = await new PdfInspector().open(bytes);
+    const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
+
+    expect(locked.locked).toBe(true);
+    expect(locked.warnings.join('\n')).not.toContain('Recovered structure: the objects stored in');
+    expect(document.recoveredCatalog).toEqual({ source: 'trailer', trailer: { kind: 'stream', offset: expect.any(Number) } });
+    expect(document.locked).toBe(false);
+    expect(values(document)).toEqual(values(intact));
+    expect(message(document)).toBe('Compressed secret');
+    expect(document.warnings).toContain(
+      'Recovered structure: the objects stored in object stream 7 0 obj were read by decrypting it. PDFium rebuilds the cross-references before it decrypts the file, so it does not read them.'
+    );
+    expect(document.warnings.join('\n')).not.toContain('are missing');
+    expect(document.warnings.join('\n')).not.toContain('Recovered catalogue');
+    expect(bytes).toEqual(original);
+  });
+
+  it('opens a damaged encrypted file whose catalogue and page tree are in an object stream with that catalogue', async () => {
+    const intact = await new PdfInspector().open(compressedFixture('AES-128-compressed-catalog.pdf'), 'compressed.pdf', 'secret');
+    const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'));
+    const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
+
+    expect(intact.catalogId).toBe('8 0');
+    expect(document.catalogId).toBe('8 0');
+    expect(document.recoveredCatalog).toEqual({
+      encryptedRoot: 'unusable',
+      source: 'trailer',
+      trailer: { kind: 'stream', offset: expect.any(Number) },
+    });
+    expect(document.pages).toEqual(intact.pages);
+    expect(values(document)).toEqual(values(intact));
+    expect(message(document)).toBe('Compressed secret');
+    expect(document.warnings).toContain(
+      'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 8 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
+    );
+  });
+
+  it('opens a damaged encrypted file whose page tree is in an object stream with the trailer catalogue', async () => {
+    const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'), (text) => {
+      return text.replace('/Root 8 0 R', '/Root 1 0 R').replace('/Pages 2 0 R', '/Pages 9 0 R');
+    });
+    const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog).toEqual({
+      encryptedRoot: 'unusable',
+      source: 'trailer',
+      trailer: { kind: 'stream', offset: expect.any(Number) },
+    });
+    expect(document.pages).toHaveLength(1);
+    expect(document.warnings).toContain(
+      'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 1 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
+    );
+  });
+
+  it('says PDFium reads another copy of a page tree the inspector reads from an encrypted object stream', async () => {
+    const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'), (text) => {
+      return `${text.replace('/Root 8 0 R', '/Root 1 0 R').replace('/Pages 2 0 R', '/Pages 9 0 R')}9 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n`;
+    });
+    const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog).toMatchObject({ encryptedRoot: 'other', source: 'trailer' });
+    expect(document.pages).toHaveLength(1);
+    expect(document.warnings).toContain(
+      'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 1 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it reads another copy.'
+    );
+  });
+
+  it('still rejects a missing trailer catalogue in a locked damaged file when an earlier trailer names a usable one', async () => {
+    const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'), (text) => {
+      return `${text}trailer\n<< /Size 12 /Root 99 0 R >>\n`;
+    });
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.locked).toBe(true);
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog).toMatchObject({ rejected: { count: 2, root: '99 0' }, source: 'trailer' });
+  });
+
+  it('asks for the password of a damaged file whose only catalogue is in an encrypted object stream', async () => {
+    const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'), (text) => {
       return text
         .replaceAll('/Root 1 0 R', '/Root 8 0 R')
         .replace('/Type /Catalog', '/Type /Catalox')
         .replace('/Type /Pages', '/Type /Pagesx');
     });
+    const inspector = new PdfInspector();
 
-    await expect(new PdfInspector().open(bytes, 'compressed.pdf', 'secret')).rejects.toThrow(
-      "Could not recover PDF structure: no objects found. The file is encrypted, and its catalogue may be in its object stream, which recovery can't read because it reads object streams before it decrypts the file."
-    );
+    for (const password of [undefined, 'wrong', 'secret']) {
+      const document = await inspector.open(bytes, 'compressed.pdf', password);
+      const locked = password !== 'secret';
+
+      expect(document.locked).toBe(locked);
+      expect(document.catalogId).toBe('8 0');
+      expect(document.pages).toHaveLength(locked ? 0 : 1);
+      expect(document.warnings.join('\n')).not.toContain('are missing');
+    }
   });
 
-  it('reads the encryption details from a cross-reference stream and says why objects in an object stream are missing', async () => {
-    const bytes = damaged(new Uint8Array(readFileSync('tests/fixtures/encryption/AES-128-compressed.pdf')));
-    const locked = await new PdfInspector().open(bytes);
-    const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
+  it('says objects are missing when a damaged encrypted file has an object stream that does not decrypt', async () => {
+    const source = compressedFixture('AES-128-compressed.pdf');
+    const text = Buffer.from(source).toString('latin1');
+    // A byte of the encrypted object stream's data, after its 16-byte AES initialisation vector.
+    const at = text.indexOf('stream', text.indexOf('7 0 obj')) + 'stream\n'.length + 20;
+    const corrupt = source.slice();
 
-    expect(locked.locked).toBe(true);
-    expect(document.recoveredCatalog).toEqual({ source: 'trailer', trailer: { kind: 'stream', offset: expect.any(Number) } });
+    corrupt[at] = corrupt[at]! ^ 0xff;
+    const document = await new PdfInspector().open(damaged(corrupt), 'compressed.pdf', 'secret');
+
     expect(document.locked).toBe(false);
     expect(document.pages).toHaveLength(1);
     expect(document.warnings).toContain(
-      'Recovered structure: the objects stored in object stream 7 0 obj are missing, because it could not be read while the cross-references were rebuilt. Recovery reads object streams before it decrypts the file.'
+      'Recovered structure: the objects stored in object stream 7 0 obj are missing, because it could not be read while the cross-references were rebuilt.'
     );
   });
 
