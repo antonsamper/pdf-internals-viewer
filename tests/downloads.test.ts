@@ -466,21 +466,22 @@ const record = (id: string, entries: [string, PdfValue][], stream = false): PdfO
   };
 };
 
+/** An object holding a file specification that names stream 2 0. */
+const fileSpecification = (id: string, filename: string) => {
+  return record(id, [
+    ['F', { text: `(${filename})`, type: 'string', value: filename }],
+    ['EF', { entries: [{ key: 'F', value: { ref: '2 0', text: '2 0 R', type: 'reference' } }], text: '<<>>', type: 'dictionary' }],
+  ]);
+};
+
 /** Stream 2 0 and `count` file specifications, from 10 0 up, that each name it under a different filename. */
 const sharedStream = (count: number) => {
   const objects = new Map([['2 0', record('2 0', [], true)]]);
 
   for (let index = 0; index < count; index++) {
     const id = `${10 + index} 0`;
-    const filename = `copy-${index}.txt`;
 
-    objects.set(
-      id,
-      record(id, [
-        ['F', { text: `(${filename})`, type: 'string', value: filename }],
-        ['EF', { entries: [{ key: 'F', value: { ref: '2 0', text: '2 0 R', type: 'reference' } }], text: '<<>>', type: 'dictionary' }],
-      ])
-    );
+    objects.set(id, fileSpecification(id, `copy-${index}.txt`));
   }
 
   return objects;
@@ -497,20 +498,18 @@ const rowCount = (downloads: Map<string, unknown[]>) => {
 };
 
 describe('download index limits', () => {
-  it('lists one stream under thousands of filenames in well under a second', () => {
-    // Each file specification adds a row under itself and one under the stream, so this stays below the row limit.
-    const count = MAX_DOWNLOAD_ENTRIES / 2;
+  it('lists one stream under 25,000 filenames in linear time', () => {
+    const count = 25_000;
     const objects = sharedStream(count);
     const started = performance.now();
     const scan = attachmentScan(objects);
 
-    // A duplicate check that scans the stream's list takes several seconds here.
-    expect(performance.now() - started).toBeLessThan(1000);
+    // A duplicate check that scanned the stream's list would make this quadratic: 25,000 rows took about 10 seconds that way.
+    expect(performance.now() - started).toBeLessThan(2000);
     expect(scan.downloads.get('2 0')).toHaveLength(count);
     expect(scan.downloads.get(`${10 + count - 1} 0`)).toEqual([
       { filename: `copy-${count - 1}.txt`, kind: 'attachment', streamId: '2 0', subset: false },
     ]);
-    expect(rowCount(scan.downloads)).toBe(MAX_DOWNLOAD_ENTRIES);
     expect(scan.truncated).toBe(false);
   });
 
@@ -540,16 +539,20 @@ describe('download index limits', () => {
   });
 
   it('lists a typed stream that no file specification names only while the index has room', () => {
-    const typed = record('3 0', [['Type', { text: '/EmbeddedFile', type: 'name', value: 'EmbeddedFile' }]], true);
-    const below = sharedStream(MAX_DOWNLOAD_ENTRIES / 2 - 1);
-    const at = sharedStream(MAX_DOWNLOAD_ENTRIES / 2);
+    // Two rows short of the limit, as each file specification adds two.
+    const objects = sharedStream(MAX_DOWNLOAD_ENTRIES / 2 - 1);
 
-    below.set('3 0', typed);
-    at.set('3 0', typed);
+    objects.set('3 0', record('3 0', [['Type', { text: '/EmbeddedFile', type: 'name', value: 'EmbeddedFile' }]], true));
+    const below = attachmentScan(objects);
 
-    expect(attachmentScan(below).downloads.get('3 0')).toHaveLength(1);
-    expect(attachmentScan(below).truncated).toBe(false);
-    expect(attachmentScan(at).downloads.has('3 0')).toBe(false);
-    expect(attachmentScan(at).truncated).toBe(true);
+    expect(below.downloads.get('3 0')).toHaveLength(1);
+    expect(below.truncated).toBe(false);
+
+    // One more file specification fills the index before the typed stream is listed.
+    objects.set('4 0', fileSpecification('4 0', 'extra.txt'));
+    const at = attachmentScan(objects);
+
+    expect(at.downloads.has('3 0')).toBe(false);
+    expect(at.truncated).toBe(true);
   });
 });

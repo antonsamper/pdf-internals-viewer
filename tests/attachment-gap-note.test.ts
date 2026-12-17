@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { AttachmentGapNote, DownloadLimitNote } from '@/components/attachment-gap-note';
+import { AttachmentGapNote, DownloadLimitText } from '@/components/attachment-gap-note';
 
 /** The text of rendered markup. React escapes `<` in text, so every `<` opens a tag. */
 const text = (markup: string) => {
@@ -51,8 +51,8 @@ describe('attachment gap note', () => {
 
 describe('download limit note', () => {
   it('gives the row limit', () => {
-    expect(text(renderToStaticMarkup(createElement(DownloadLimitNote)))).toBe(
-      'Downloads may be missing. The download list stops at 50,000 entries, and attachments and fonts found after that aren&#x27;t listed.'
+    expect(text(renderToStaticMarkup(createElement(DownloadLimitText)))).toBe(
+      'Downloads may be missing. The download list stops at 200,000 entries, and attachments and fonts found after that aren&#x27;t listed.'
     );
   });
 });

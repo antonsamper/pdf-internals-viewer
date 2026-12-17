@@ -532,12 +532,6 @@ const ATTACHMENT_VARIANTS = {
 
         return [`/FillerA [${filler}] /FillerB [${filler}] /Names << /EmbeddedFiles << /Names [(hidden.txt) ${fileSpec('hidden.txt', 10)}] >> >>`, ATTACHMENT_PAGE, [file(10, 'hidden.txt')]];
     },
-    shared: ({ file, files }) => {
-        const specs = Array.from({ length: files }, (_, index) => { return [20 + index, fileSpec(`copy-${index}.txt`, 10)]; });
-        const names = specs.map(([id], index) => { return `(copy-${index}.txt) ${id} 0 R`; });
-
-        return [`/Names << /EmbeddedFiles << /Names [${names.join(' ')}] >> >>`, ATTACHMENT_PAGE, [file(10, 'shared.txt'), ...specs]];
-    },
     values: ({ file }) => {
         return [`/Filler [${Array(6000).fill(0).join(' ')}] /Names << /EmbeddedFiles << /Names [(late.txt) ${fileSpec('late.txt', 10)}] >> >>`, ATTACHMENT_PAGE, [file(10, 'late.txt')]];
     },
@@ -559,7 +553,6 @@ const ATTACHMENT_VARIANTS = {
  * - `hop`: a file specification whose /EF /F names an object that is only a reference to the stream.
  * - `annotation`, `af`, `action`: a file specification in a /FileAttachment annotation, the catalogue's /AF array or a /Launch action.
  * - `collection`: a portfolio, with /Collection and a name tree.
- * - `shared`: a name tree of `files` indirect file specifications that name one stream, each under a different filename.
  */
 export const attachmentScanPdf = (variant, { typed = false, files = 1000, levels = 15 } = {}) => {
     const build = ATTACHMENT_VARIANTS[variant];

@@ -119,19 +119,18 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
   let rows = 0;
   let truncated = false;
 
-  /** Whether the index is at its limit. Asked before building a row, so a row it would refuse costs no filename work. */
-  const full = () => {
-    truncated ||= rows >= MAX_DOWNLOAD_ENTRIES;
-
-    return truncated;
-  };
-
   const add = (id: string, asset: EmbeddedDownload) => {
     // The filename goes last: a kind or object id can't contain a colon, so no two rows share a key.
     const key = `${asset.kind}:${asset.streamId}:${asset.filename}`;
     const keys = listed.get(id) ?? new Set<string>();
 
-    if (keys.has(key) || full()) {
+    if (keys.has(key)) {
+      return;
+    }
+
+    if (rows >= MAX_DOWNLOAD_ENTRIES) {
+      truncated = true;
+
       return;
     }
 
@@ -155,20 +154,14 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
   /**
    * Without an owner, an attachment is listed under its stream only, and only if the stream has none yet.
    * So an object with any number of file specifications adds at most one row per stream it names.
-   * The row is built only when it can be added, so a file past the limit costs no filename work.
    */
-  const addAsset = (ownerId: string | undefined, streamId: string, build: () => EmbeddedDownload) => {
-    if ((!ownerId && hasAttachment(streamId)) || full()) {
-      return;
-    }
-
-    const asset = build();
-
+  const addAsset = (ownerId: string | undefined, asset: EmbeddedDownload) => {
     if (ownerId) {
       add(ownerId, asset);
+      add(asset.streamId, asset);
+    } else if (!hasAttachment(asset.streamId)) {
+      add(asset.streamId, asset);
     }
-
-    add(streamId, asset);
   };
 
   const addFileSpecification = (ownerId: string | undefined, value: PdfValue) => {
@@ -197,14 +190,11 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
       }
 
       seen.add(stream.id);
-
-      addAsset(ownerId, stream.id, () => {
-        return {
-          filename: downloadFilename(filename ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`),
-          kind: 'attachment',
-          streamId: stream.id,
-          subset: false,
-        };
+      addAsset(ownerId, {
+        filename: downloadFilename(filename ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`),
+        kind: 'attachment',
+        streamId: stream.id,
+        subset: false,
       });
     }
   };
@@ -262,15 +252,13 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
         continue;
       }
 
-      addAsset(ownerId, stream.id, () => {
-        const extension = fontExtension(key, text(property(stream.value, 'Subtype')));
+      const extension = fontExtension(key, text(property(stream.value, 'Subtype')));
 
-        return {
-          filename: `${downloadFilename(name ?? '', `font-${stream.id.replace(/ /g, '-')}`)}.${extension}`,
-          kind: 'font',
-          streamId: stream.id,
-          subset: /^[A-Z]{6}\+/.test(name ?? ''),
-        };
+      addAsset(ownerId, {
+        filename: `${downloadFilename(name ?? '', `font-${stream.id.replace(/ /g, '-')}`)}.${extension}`,
+        kind: 'font',
+        streamId: stream.id,
+        subset: /^[A-Z]{6}\+/.test(name ?? ''),
       });
     }
   };
@@ -392,6 +380,6 @@ export interface AttachmentScan {
   downloads: Map<string, EmbeddedDownload[]>;
   /** Objects with properties the parser left out, past a value or nesting limit. A file specification stored in them directly isn't listed. */
   gaps: string[];
-  /** The index reached `MAX_DOWNLOAD_ENTRIES` rows, counting an object's and a stream's lists apart, and left later downloads out. */
+  /** The index reached `MAX_DOWNLOAD_ENTRIES` rows, counting an object's and a stream's lists apart, and left a later download out. */
   truncated: boolean;
 }

@@ -5,7 +5,7 @@ import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog
 import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
-import { AttachmentGapNote, AttachmentNote, DownloadLimitNote } from '@/components/attachment-gap-note';
+import { AttachmentGapNote, AttachmentNote, DownloadLimitText } from '@/components/attachment-gap-note';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
 import { ReferenceButton } from '@/components/inspector/reference-button';
@@ -37,7 +37,11 @@ const AttachmentNotes = ({
 }) => {
   return (
     <>
-      {truncated && (category === 'All' || category === 'Attachment' || category === 'Font') && <DownloadLimitNote />}
+      {truncated && (category === 'All' || category === 'Attachment' || category === 'Font') && (
+        <AttachmentNote role="note">
+          <DownloadLimitText />
+        </AttachmentNote>
+      )}
       {(category === 'All' || category === 'Attachment') && gaps.length > 0 && <AttachmentGapNote gaps={gaps} onNavigate={onNavigate} />}
       {category === 'Attachment' && (
         <AttachmentNote>Attachments found in indexed objects. Unavailable or unparsed objects may contain other files.</AttachmentNote>

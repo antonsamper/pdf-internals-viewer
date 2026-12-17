@@ -8,6 +8,7 @@ import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/p
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
+import { DownloadLimitText } from '@/components/attachment-gap-note';
 import { ContentStreamView } from '@/components/content-stream-view';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
@@ -23,7 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValueView } from '@/components/value-view';
 import { attachmentScan } from '@/lib/pdf/downloads';
-import { MAX_DOWNLOAD_ENTRIES, MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
+import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { objectName, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
@@ -501,8 +502,7 @@ const ObjectDownloads = ({
       )}
       {scan.truncated && (
         <Note className="mx-5.5">
-          Downloads may be missing. The download list stops at {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, and attachments and
-          fonts found after that aren't listed.
+          <DownloadLimitText />
         </Note>
       )}
     </>

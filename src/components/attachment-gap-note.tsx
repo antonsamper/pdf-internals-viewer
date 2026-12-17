@@ -40,12 +40,12 @@ export const AttachmentGapNote = ({ gaps, onNavigate }: { gaps: string[]; onNavi
   );
 };
 
-/** Says the download index stopped at its row limit, so attachments and fonts found after it aren't listed. */
-export const DownloadLimitNote = ({ className }: { className?: string }) => {
+/** Says the download index stopped at its row limit, so attachments and fonts found after it aren't listed. Its parent sets the style. */
+export const DownloadLimitText = () => {
   return (
-    <AttachmentNote role="note" className={className}>
+    <>
       Downloads may be missing. The download list stops at {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, and attachments and fonts
       found after that aren't listed.
-    </AttachmentNote>
+    </>
   );
 };
