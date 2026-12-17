@@ -302,7 +302,8 @@ const freedCatalogTable = (writer, { catalogs, index, others, section, size, tra
  * and the inspector's index can't, `overrun` adds an /Index range past the stream's rows, which PDFium skips and the
  * inspector's index can't, and `unreadable` gives the stream a /W array of two widths, which PDFium rejects too. The first
  * section also lists the other objects. Section `i` uses object `9 + i` for a stream.
- * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to. `tail` is appended
+ * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to, and `twin` is a copy
+ * whose bytes match the plain one's. `tail` is appended
  * after the last section, and `root` is each trailer's /Root.
  */
 export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]], root = '1 0 R', tail = '' } = {}) => {
@@ -314,7 +315,7 @@ export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'tab
         [7, writer.add(7, '<< /Type /Page /Parent 6 0 R /MediaBox [0 0 300 300] >>')],
         [8, writer.add(8, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>')],
     ]);
-    const bodies = { plain: PLAIN_CATALOG, scripted: SCRIPTED_CATALOG };
+    const bodies = { plain: PLAIN_CATALOG, scripted: SCRIPTED_CATALOG, twin: PLAIN_CATALOG };
     const catalogs = {};
 
     for (const [key, generation] of copies) {

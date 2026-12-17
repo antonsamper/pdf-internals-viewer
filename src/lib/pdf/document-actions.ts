@@ -1545,7 +1545,7 @@ const rebuildCause = (reason: PdfiumRebuild['reason']) => {
   }
 
   if (reason === 'unparsed-root') {
-    return "PDFium keeps another entry for the catalogue from an /XRefStm stream the inspector couldn't parse";
+    return "PDFium takes the catalogue entry from an /XRefStm stream the inspector couldn't parse";
   }
 
   if (reason === 'unparsed-rebuild') {

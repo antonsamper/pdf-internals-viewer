@@ -33,6 +33,13 @@ type CheckLimit = RebuildLimit | 'comparisons' | 'sections';
 
 type UsedEntry = Exclude<XRefEntry, { type: 'free' }>;
 
+/** The file the check reads: its bytes, the inspector's parse and the records it indexed. */
+interface RebuildFile {
+  bytes: Uint8Array;
+  parsed: ParsedDocument;
+  records: Iterable<PdfObjectRecord>;
+}
+
 interface Difference {
   objectNumber: number;
   /** The inspector's entry. A number the inspector has no object for is reported when an indexed object refers to it. */
@@ -47,8 +54,9 @@ export interface RebuildCheck {
   /** The catalogue PDFium reads, when the last trailer in the file names a different one. */
   root?: string;
   /**
-   * The trailer's catalogue number, for a file whose cross-references give it no in-use entry, or whose entry PDFium keeps
-   * free, and whose last trailer names it too.
+   * The trailer's catalogue number, when PDFium reads another copy of it than the inspector and the last trailer names it
+   * too: the cross-references give it no in-use entry, PDFium keeps a free entry for it, or PDFium keeps an entry from an
+   * `/XRefStm` stream the inspector can't parse.
    */
   catalogue?: number;
   /** The generation of the free entry PDFium keeps for the catalogue, when it keeps one although the inspector has an in-use entry. */
@@ -343,7 +351,7 @@ const differences = (compare: Compare, tracked: Set<number>) => {
 
 /** Runs PDFium's rebuild scan over the file and lists the objects it would read differently. */
 const rebuildCheck = (
-  { bytes, parsed, records }: { bytes: Uint8Array; parsed: ParsedDocument; records: Iterable<PdfObjectRecord> },
+  { bytes, parsed, records }: RebuildFile,
   reason: RebuildReason,
   skips: (objectNumber: number) => boolean,
   catalogue?: number
@@ -401,7 +409,7 @@ const keptEntry = (bytes: Uint8Array, objectNumber: number, kept: XRefEntry | un
  * When the scan finds no catalogue either, PDFium can't open the file, and the check stays quiet.
  */
 const catalogueWithoutEntry = (
-  file: { bytes: Uint8Array; parsed: ParsedDocument; records: Iterable<PdfObjectRecord> },
+  file: RebuildFile,
   catalogue: number,
   skips: (objectNumber: number) => boolean
 ): RebuildCheck | undefined => {
@@ -435,20 +443,22 @@ const isQuiet = (check: RebuildCheck | undefined): check is undefined => {
   return !check || (!check.differences.length && !check.root && !check.limited.length && !check.error);
 };
 
-type File = { bytes: Uint8Array; parsed: ParsedDocument; records: Iterable<PdfObjectRecord> };
-
-/** The copy PDFium reads through the catalogue entry it keeps from an `/XRefStm` stream the inspector can't parse. */
-const unparsedCopy = (file: File, catalogue: number, kept: UsedEntry, limited: CheckLimit[]): RebuildCheck | undefined => {
+/**
+ * The copy PDFium reads through the catalogue entry it keeps from an `/XRefStm` stream the inspector can't parse. A copy at
+ * the inspector's entry, or one whose bytes match it exactly, is the same catalogue.
+ */
+const unparsedCopy = (file: RebuildFile, catalogue: number, kept: UsedEntry, limited: CheckLimit[]): RebuildCheck | undefined => {
   const used = file.parsed.xref.get(catalogue) as UsedEntry;
+  const same =
+    sameLocation(file.bytes, used, kept) ||
+    (used.type === 'uncompressed' && kept.type === 'uncompressed' && sameBytes(file.bytes, used.offset, kept.offset, file.parsed));
 
-  return sameLocation(file.bytes, used, kept)
-    ? undefined
-    : { catalogue, differences: [{ objectNumber: catalogue, pdfium: kept, used }], limited, reason: 'unparsed-root' };
+  return same ? undefined : { catalogue, differences: [{ objectNumber: catalogue, pdfium: kept, used }], limited, reason: 'unparsed-root' };
 };
 
 /** What PDFium reads after it rebuilds the cross-references because the entry it keeps doesn't lead to the catalogue. */
 const keptRebuild = (
-  file: File,
+  file: RebuildFile,
   catalogue: number,
   skips: (objectNumber: number) => boolean,
   { kept, reason, limited }: { kept?: XRefEntry; reason: RebuildReason; limited: CheckLimit[] }
@@ -475,7 +485,7 @@ const keptRebuild = (
  * cross-references by scanning the file. The check stays quiet when PDFium keeps the inspector's entry or another in-use
  * entry from a section the inspector parsed, and when the rebuild reads the same objects as the inspector.
  */
-const keptCatalogue = (file: File, catalogue: number, skips: (objectNumber: number) => boolean): RebuildCheck | undefined => {
+const keptCatalogue = (file: RebuildFile, catalogue: number, skips: (objectNumber: number) => boolean): RebuildCheck | undefined => {
   const { complete, entry: kept, unparsed } = inspectionReaderEntry(catalogue);
   const limited: CheckLimit[] = complete ? [] : ['sections'];
 

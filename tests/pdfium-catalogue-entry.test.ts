@@ -491,7 +491,7 @@ describe("an /XRefStm stream the inspector can't parse but PDFium reads", () => 
       `Object 1 0: PDFium reads a different catalogue. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset ${fixture.catalogs.scripted}. The inspector uses the cross-reference entry, offset ${fixture.catalogs.plain}.`,
     ]);
     expect(actions.notes[0]).toBe(
-      "PDFium keeps another entry for the catalogue from an /XRefStm stream the inspector couldn't parse and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+      "PDFium takes the catalogue entry from an /XRefStm stream the inspector couldn't parse and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
     );
   });
 
@@ -507,8 +507,30 @@ describe("an /XRefStm stream the inspector can't parse but PDFium reads", () => 
     expect(catalogueIssue(document)).toMatchObject({ severity: 'warning' });
   });
 
+  it('skips an /Index range with a negative start, as PDFium does', async () => {
+    const fixture = freedCatalogPdf({ sections: [table('plain'), unsized('omit', 'scripted')] });
+    // The stream's rows are object 1, then object 10. PDFium skips [-1 1] and reads object 1 from the first row.
+    const text = Buffer.from(fixture.bytes).toString('latin1');
+    const bytes = new Uint8Array(Buffer.from(text.replace('/Index [1 1 10 1]', '/Index [-1 1 1 1]'), 'latin1'));
+    const { document } = await inspect(bytes);
+
+    expect(document.pdfiumRebuild?.reason).toBe('unparsed-root');
+    expect(document.warnings.at(-1)).toContain(`which PDFium keeps, at offset ${fixture.catalogs.scripted}.`);
+  });
+
   it.each<[string, Parameters<typeof freedCatalogPdf>[0]]>([
     ['it leaves the catalogue out', { sections: [table('plain'), unsized('omit', 'omit')] }],
+    [
+      'it gives a copy whose bytes match the one the inspector reads',
+      {
+        copies: [
+          ['plain', 0],
+          ['twin', 0],
+          ['scripted', 0],
+        ],
+        sections: [table('plain'), unsized('omit', 'twin')],
+      },
+    ],
     ['its table gives the catalogue in use after it frees it with generation 0', { sections: [table('plain'), unsized('plain', 'free')] }],
     ["it is the oldest section's, which PDFium skips", { sections: [unsized('plain', 'freed'), table('omit')] }],
     ['it gives the entry the inspector uses', { sections: [table('plain'), unsized('omit', 'plain')] }],

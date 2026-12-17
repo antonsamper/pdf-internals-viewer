@@ -194,14 +194,18 @@ let inspectionSectionFailed = false;
 /** Set while an /XRefStm stream the parser rejected is read again as PDFium reads it. */
 let inspectionPdfiumXRefStm = false;
 /**
- * The /Index ranges PDFium reads from a cross-reference stream. It skips a range whose rows run past the stream data, and the
- * next range it reads starts where the last one it read ended.
+ * The /Index ranges PDFium reads from a cross-reference stream. It truncates each start and count to an integer, skips a
+ * range with a negative start or no rows, and reads [0 /Size] when no range is left. It also skips a range whose rows run past
+ * the stream data, and the next range it reads starts where the last one it read ended. Rows of no width are refused, as
+ * every range would fit however many rows it claims.
  */
-function inspectionFittingRanges(ranges, entrySize, length) {
+function inspectionFittingRanges(ranges, entrySize, length, size) {
+  if (entrySize === 0) throw new Error('XRef stream rows have no width');
+  const valid = ranges.map(range => ({ first: Math.trunc(range.first), count: Math.trunc(range.count) })).filter(range => range.first >= 0 && range.count > 0);
   const fitting = [];
   let rows = 0;
-  for (const range of ranges) {
-    if (range.count <= 0 || (rows + range.count) * entrySize > length) continue;
+  for (const range of valid.length ? valid : [{ first: 0, count: Math.trunc(size) }]) {
+    if ((rows + range.count) * entrySize > length) continue;
     fitting.push(range);
     rows += range.count;
   }
@@ -213,6 +217,8 @@ function inspectionFittingRanges(ranges, entrySize, length) {
  * inspector's index. Returns whether the stream could be read that way.
  */
 function inspectionReadAsPdfium(xrefParser, offset, section) {
+  // The stream is decoded again here, and nothing keeps the second copy, so it doesn't count towards the document's total.
+  const decodedBefore = inspectionDecodedBytes;
   inspectionPdfiumXRefStm = true;
   try {
     inspectionSectionEntries[section].xrefStm = xrefParser.parseAt(offset).entries;
@@ -222,6 +228,7 @@ function inspectionReadAsPdfium(xrefParser, offset, section) {
     return false;
   } finally {
     inspectionPdfiumXRefStm = false;
+    inspectionDecodedBytes = decodedBefore;
   }
 }
 /** Where an object's syntax starts: an offset may point at whitespace before it. */
@@ -796,9 +803,10 @@ for (const [shape, replacement] of [
   browserSource = browserSource.replace(shape, replacement);
 }
 
-// PDFium reads an /XRefStm stream the engine rejects for a missing /Size or for /Index ranges that run past its data. When the
-// engine rejects one, the adapter reads it again in this mode to work out the entry PDFium keeps for the catalogue; the
-// inspector's index still leaves the stream out. Other faults stay errors, as PDFium handles them in different ways.
+// PDFium reads an /XRefStm stream the engine rejects for a missing /Size or for /Index ranges that run past its data, and
+// reads the /Index ranges as inspectionFittingRanges describes. When the engine rejects one, the adapter reads it again in
+// this mode to work out the entry PDFium keeps for the catalogue; the inspector's index still leaves the stream out. Other
+// faults stay errors, as PDFium handles them in different ways.
 for (const [shape, replacement] of [
   [
     '\t\tconst size = stream.getNumber("Size")?.value;\n\t\tif (size === void 0) throw new XRefParseError("XRef stream missing /Size");',
@@ -806,7 +814,7 @@ for (const [shape, replacement] of [
   ],
   [
     '\t\tfor (const range of ranges) for (let i = 0; i < range.count; i++) {',
-    '\t\tfor (const range of inspectionPdfiumXRefStm ? inspectionFittingRanges(ranges, entrySize, decodedData.length) : ranges) for (let i = 0; i < range.count; i++) {',
+    '\t\tfor (const range of inspectionPdfiumXRefStm ? inspectionFittingRanges(ranges, entrySize, decodedData.length, size) : ranges) for (let i = 0; i < range.count; i++) {',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref stream shape: ${shape.trim().slice(0, 40)}`); }
