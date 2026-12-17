@@ -76,7 +76,13 @@ const xrefStreamEntry = (id, compressedIndex, offsets) => {
     return [1, offsets.get(id), 0];
 };
 
-const xrefStreamObject = (compressed, offsets) => {
+const XREF_ENCODERS = {
+    '/AHx': (table) => { return ascii(`${table.toString('hex')}>`); },
+    '/Fl': deflateSync,
+    '/FlateDecode': deflateSync,
+};
+
+const xrefStreamObject = (compressed, offsets, filter) => {
     const table = Buffer.alloc(8 * 7);
 
     for (let id = 0; id < 8; id++) {
@@ -88,7 +94,9 @@ const xrefStreamObject = (compressed, offsets) => {
         table.writeUInt16BE(generation, position + 5);
     }
 
-    const xrefStream = Buffer.concat([ascii(`<< /Type /XRef /Size 8 /Root 1 0 R /W [1 4 2] /Length ${table.length} >>\nstream\n`), table, ascii('\nendstream')]);
+    const data = filter ? XREF_ENCODERS[filter](table) : table;
+    const filterEntry = filter ? ` /Filter ${filter}` : '';
+    const xrefStream = Buffer.concat([ascii(`<< /Type /XRef /Size 8 /Root 1 0 R /W [1 4 2]${filterEntry} /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]);
 
     return Buffer.concat([ascii('7 0 obj\n'), xrefStream, ascii('\nendobj')]);
 };
@@ -104,7 +112,7 @@ const legacyXref = (offsets, xrefOffset) => {
     return ascii(`${legacy}trailer\n<< /Size 8 /Root 1 0 R /XRefStm ${xrefOffset} >>\n`);
 };
 
-export const compressedPdf = (hybrid = false) => {
+export const compressedPdf = (hybrid = false, xrefFilter = undefined) => {
     const objects = baseObjects();
     const compressed = objects.filter(([id]) => { return id !== 4; });
     const { locations, objStream } = objectStream(compressed);
@@ -123,7 +131,7 @@ export const compressedPdf = (hybrid = false) => {
     const xrefOffset = result.length;
 
     offsets.set(7, xrefOffset);
-    const xrefObj = xrefStreamObject(compressed, offsets);
+    const xrefObj = xrefStreamObject(compressed, offsets, xrefFilter);
 
     ranges.set(7, { end: result.length + xrefObj.length, start: result.length });
     result = Buffer.concat([result, xrefObj, ascii('\n')]);

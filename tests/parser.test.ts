@@ -114,6 +114,16 @@ describe('read-only PDF inspection', () => {
     expect(documentIssues(document)).toEqual(documentIssues(full));
   });
 
+  it.each(['/Fl', '/AHx'])('reads a cross-reference stream filtered with %s', async (filter) => {
+    const full = await new PdfInspector().open(compressedPdf(false, '/FlateDecode').bytes);
+    const document = await new PdfInspector().open(compressedPdf(false, filter).bytes);
+
+    expect(document.xrefFormat).toBe('stream');
+    expect(document.objects).toHaveLength(7);
+    expect(documentIssues(full)).toEqual([]);
+    expect(documentIssues(document)).toEqual([]);
+  });
+
   it('selects current incremental objects and respects free xref entries', async () => {
     const fixture = incrementalPdf();
     const document = await new PdfInspector().open(fixture.bytes);
