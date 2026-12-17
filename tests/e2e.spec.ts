@@ -3478,6 +3478,74 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
   });
 });
 
+test('warns before saving an attachment that can run code', async ({ page }) => {
+  const fixture = embeddedFilesPdf({ name: 'setup.exe' });
+  const downloads: string[] = [];
+
+  page.on('download', (download) => {
+    downloads.push(download.suggestedFilename());
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'executable.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  const list = page
+    .getByRole('region', { name: 'Visual resource browser' })
+    .getByRole('region', { name: 'Embedded file downloads' })
+    .filter({ hasText: 'setup.exe' });
+  const button = list.getByRole('button', { exact: true, name: 'Download attachment' });
+  const warning = list.getByRole('alert');
+
+  await button.click();
+  await expect(warning).toHaveText('setup.exe is a .exe file, a type that can run code when opened. Save it only if you trust this PDF.');
+  await expect(list.getByRole('button', { exact: true, name: 'Cancel' })).toBeFocused();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('executable-attachment-warning.png') });
+
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  // A second click closes the warning, so a double-click saves nothing.
+  await button.dblclick();
+  await expect(warning).toHaveCount(0);
+
+  await button.click();
+  await page.keyboard.press('Escape');
+  await expect(warning).toHaveCount(0);
+  expect(downloads).toEqual([]);
+
+  await button.click();
+  const [attachment] = await Promise.all([
+    page.waitForEvent('download'),
+    list.getByRole('button', { exact: true, name: 'Save anyway' }).click(),
+  ]);
+
+  expect(attachment.suggestedFilename()).toBe('setup.exe');
+  await expect(warning).toHaveCount(0);
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of (await attachment.createReadStream())!) {
+    chunks.push(Buffer.from(chunk));
+  }
+
+  expect(Buffer.concat(chunks)).toEqual(fixture.attachment);
+
+  const [font] = await Promise.all([
+    page.waitForEvent('download'),
+    page
+      .getByRole('region', { name: 'Visual resource browser' })
+      .getByRole('button', { exact: true, name: 'Download font' })
+      .first()
+      .click(),
+  ]);
+
+  expect(font.suggestedFilename()).toBe('ABCDEF+Example.ttf');
+});
+
 test('says attachments may be missing when the parser cut an object, in Resources and on the object', async ({ page }) => {
   await page.goto('/');
   // The file specification sits 28 /Kids levels deep, past the parser's nesting limit, where PDFium still lists it.
