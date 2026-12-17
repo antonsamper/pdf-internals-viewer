@@ -334,6 +334,9 @@ describe('encrypted files with damaged cross-references', () => {
       source: 'trailer',
       trailer: { kind: 'stream', offset: expect.any(Number) },
     });
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      `/Root is 8 0 obj, the object whose number the cross-reference stream at offset ${document.recoveredCatalog?.trailer?.offset} names.`
+    );
     expect(document.pages).toEqual(intact.pages);
     expect(values(document)).toEqual(values(intact));
     expect(message(document)).toBe('Compressed secret');
@@ -400,6 +403,9 @@ describe('encrypted files with damaged cross-references', () => {
 
       expect(document.locked).toBe(locked);
       expect(document.catalogId).toBe('8 0');
+      expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+        `/Root is 8 0 obj, the object whose number the cross-reference stream at offset ${document.recoveredCatalog?.trailer?.offset} names.`
+      );
       expect(document.pages).toHaveLength(locked ? 0 : 1);
       expect(document.warnings.join('\n')).not.toContain('are missing');
     }
