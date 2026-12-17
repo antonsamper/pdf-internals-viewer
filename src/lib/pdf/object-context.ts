@@ -3,19 +3,24 @@ import type { PdfObjectRecord, PdfValue } from './types';
 import { hasSubtype, property } from './navigation';
 /** Walk only the stored value, never follow references into the document graph. */
 export const referencePaths = function referencePaths(object: PdfObjectRecord) {
+  // A full list is only incomplete once a further reference turns up, so other values after the 200th path are still walked.
   const exhausted = () => {
-    return remaining <= 0 || links.length >= 200;
+    return remaining <= 0 || (incomplete && links.length >= 200);
   };
 
   const walk = function walk(value: PdfValue, path: string[], depth: number) {
-    if (--remaining < 0 || depth > 32 || links.length >= 200) {
+    if (--remaining < 0 || depth > 32) {
       incomplete = true;
 
       return;
     }
 
     if (value.type === 'reference') {
-      links.push({ path, sourceId: object.id, targetId: value.ref });
+      if (links.length >= 200) {
+        incomplete = true;
+      } else {
+        links.push({ path, sourceId: object.id, targetId: value.ref });
+      }
     } else {
       walkChildren(value, path, depth);
     }
