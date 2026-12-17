@@ -261,14 +261,21 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         file, and may run its <code>/OpenAction</code>. Issues gives that copy’s offset; go to it in the Hex view to read it.
       </p>
       <p>
-        The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the
-        catalogue free with a higher generation than the entry that lists it in use. Actions reads the catalogue the in-use entry gives, but
-        PDFium keeps the free entry and reads another copy. Issues names it under PDFium reads a different catalogue.
+        The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, has a
+        higher generation than the entry that lists the catalogue in use. Actions reads the catalogue the in-use entry gives, but PDFium
+        keeps the first entry. If it marks the catalogue free, PDFium rebuilds the cross-references and reads another copy; if it is in use,
+        PDFium reads the copy it points to, or rebuilds when no object is there. Issues names that copy under PDFium reads a different
+        catalogue.
       </p>
       <p>
         An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same. Issues lists the
         parse error, but PDFium still reads the stream, and if it frees the catalogue or points it at another copy, Issues names the copy
         PDFium reads under the same heading and Actions notes it.
+      </p>
+      <p>
+        In an encrypted file whose cross-references were rebuilt, the catalogue or its page tree can be in an encrypted object stream. The
+        inspector decrypts the stream and Actions reads that catalogue, but PDFium rebuilds before it decrypts the file, so it can’t read
+        the stream. A note says whether PDFium reads another copy or doesn’t open the file.
       </p>
       <p>
         A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the

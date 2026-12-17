@@ -74,7 +74,7 @@ export interface PdfDocumentInfo {
   xrefConflicts?: XRefConflicts;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
-  /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps an older entry for the catalogue. */
+  /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps another entry for the catalogue. */
   pdfiumRebuild?: PdfiumRebuild;
   trailingData?: TrailingData;
 }
@@ -86,8 +86,19 @@ export interface PdfiumRebuild {
    * `freed-root`: they give it one, but PDFium keeps a free entry with a higher generation, so it rebuilds them.
    * `unparsed-root`: PDFium keeps another entry for the catalogue from an `/XRefStm` stream the inspector can't parse.
    * `unparsed-rebuild`: it keeps such an entry, which marks the catalogue free or doesn't lead to it, so it rebuilds them.
+   * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps one with a higher generation, which
+   * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
    */
-  reason: 'root' | 'pages' | 'unlisted-root' | 'older-root' | 'freed-root' | 'unparsed-root' | 'unparsed-rebuild';
+  reason:
+    | 'root'
+    | 'pages'
+    | 'unlisted-root'
+    | 'older-root'
+    | 'freed-root'
+    | 'unparsed-root'
+    | 'unparsed-rebuild'
+    | 'generation-root'
+    | 'generation-rebuild';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
@@ -118,6 +129,11 @@ export interface RecoveredCatalog {
   limited?: true;
   /** Readable trailers after the one used, or all of them, whose `/Root` names no usable catalogue. The last one in the file is described. */
   rejected?: { count: number; offset: number; kind: 'trailer' | 'stream'; root: string; reason: 'missing' | 'not-catalog' };
+  /**
+   * Set when the catalogue or its page tree comes from an encrypted object stream, which PDFium's rebuild reads before it
+   * decrypts the file. `unusable`: PDFium then has no usable catalogue and doesn't open the file. `other`: it reads another copy.
+   */
+  encryptedRoot?: 'unusable' | 'other';
 }
 export interface XRefConflicts {
   /** Ids of the objects used, up to the warning limit. */
