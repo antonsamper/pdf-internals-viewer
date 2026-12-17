@@ -34,22 +34,26 @@ const trimDotsAndSpaces = (value: string) => {
 const MAX_FILENAME_LENGTH = 180;
 
 /**
- * Characters a name can't show: controls, format characters (bidi marks, zero-width, U+FEFF), line and paragraph separators, lone surrogates,
- * characters that render as nothing, and characters Windows rejects in filenames. Joiners are left to `STRAY_JOINERS`.
+ * Characters a name can't show: controls, format and other default-ignorable characters (bidi marks, zero-width, U+FEFF, fillers), line and
+ * paragraph separators, lone surrogates, U+2800 and characters Windows rejects in filenames. Joiners and variation selectors are left to the
+ * two patterns below.
  */
 const UNSAFE_FILENAME_CHARS =
-  /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u115f\u1160\u2800\u3164\uffa0<>:"|?*]|\u034f|\u17b4|\u17b5/gu;
+  /(?!\u200c|\u200d|[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}\u2800<>:"|?*]/gu;
 
 /**
- * A variation selector stays only straight after a letter, digit, symbol or emoji that isn't an ASCII letter, as emoji such as U+2764 U+FE0F
- * and keycaps need it. No name needs one after a Latin letter, where lookalikes matter most.
+ * A variation selector stays only after a letter, digit, symbol or emoji outside ASCII and the Latin script, as U+2764 U+FE0F and CJK variants
+ * need it, or in a keycap such as 1 U+FE0F U+20E3. No name needs one after a Latin letter, where lookalikes matter most.
  */
 const STRAY_VARIATION_SELECTORS =
-  /(?<!(?![A-Za-z])[\p{L}\p{N}\p{S}\p{Extended_Pictographic}])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
+  /(?<!(?![ -~]|\p{Script=Latin})[\p{L}\p{N}\p{S}\p{Extended_Pictographic}]|[0-9#*])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|(?<=[0-9#*])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}](?!\u20e3)/gu;
 
-/** A joiner stays only between two letters, marks or emoji that aren't ASCII letters, as Persian, Indic and emoji sequence names need it. */
+/**
+ * A joiner stays only after a letter or emoji outside the Latin script, with any marks after it, and before another, as Persian, Indic and
+ * emoji sequence names need it.
+ */
 const STRAY_JOINERS =
-  /(?<!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]|[\u200c\u200d](?!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])/gu;
+  /(?<!(?!\p{Script=Latin})[\p{L}\p{Extended_Pictographic}\p{Emoji_Modifier}]\p{M}*)[\u200c\u200d]|[\u200c\u200d](?!(?!\p{Script=Latin})[\p{L}\p{M}\p{Extended_Pictographic}])/gu;
 
 /** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */
 const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;

@@ -104,10 +104,13 @@ describe('embedded file extraction', () => {
     expect(downloadFilename('\ufeffinvoice\u2028.pdf\u2029', 'fallback.bin')).toBe('_invoice_.pdf_');
     expect(downloadFilename('invoice\u0085\u061c\u3164.pdf', 'fallback.bin')).toBe('invoice___.pdf');
     expect(downloadFilename('in\u034fvoice\u17b4.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
+    expect(downloadFilename('in\u2065vo\ufff0ice\u{e0080}.pdf', 'fallback.bin')).toBe('in_vo_ice_.pdf');
     expect(downloadFilename('invoice\ud800.pdf', 'fallback.bin')).toBe('invoice_.pdf');
     expect(downloadFilename(`invoice.pdf${'\u2800'.repeat(60)}.exe`, 'fallback.bin')).toBe(`invoice.pdf${'_'.repeat(60)}.exe`);
     expect(downloadFilename('in\ufe0f\ufe0fvoice.pdf', 'fallback.bin')).toBe('in__voice.pdf');
     expect(downloadFilename('in\u200cvoice\u200d.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
+    expect(downloadFilename('caf\u00e9\u200d\u00e9 a\u0301\u200d\u0301b.pdf', 'fallback.bin')).toBe('caf\u00e9_\u00e9 a\u0301_\u0301b.pdf');
+    expect(downloadFilename('\u00e9\ufe0f 1\ufe0f $\ufe0f.pdf', 'fallback.bin')).toBe('\u00e9_ 1_ $_.pdf');
     expect(downloadFilename('\u0645\u200cvoice\u0645\ufe0f.pdf', 'fallback.bin')).toBe('\u0645_voice\u0645\ufe0f.pdf');
     expect(downloadFilename('.\ufe0fpdf a\u200c\u200cb \u200d.pdf', 'fallback.bin')).toBe('_pdf a__b _.pdf');
   });
@@ -120,6 +123,8 @@ describe('embedded file extraction', () => {
       '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}.png'
     );
     expect(downloadFilename('\u2764\ufe0f.pdf', 'fallback.bin')).toBe('\u2764\ufe0f.pdf');
+    expect(downloadFilename('1\ufe0f\u20e3 #\ufe0f\u20e3.png', 'fallback.bin')).toBe('1\ufe0f\u20e3 #\ufe0f\u20e3.png');
+    expect(downloadFilename('\u0915\u094d\u200d\u0937.pdf', 'fallback.bin')).toBe('\u0915\u094d\u200d\u0937.pdf');
     expect(downloadFilename('\u{1f468}\u{1f3fd}\u200d\u{1f4bb}.png', 'fallback.bin')).toBe('\u{1f468}\u{1f3fd}\u200d\u{1f4bb}.png');
   });
 
@@ -168,6 +173,8 @@ describe('embedded file extraction', () => {
       '\u0001',
       '/',
       'a',
+      '\u00e9',
+      '\u200c',
       '\u0645',
       '\ud83d',
       '\ude00',
@@ -199,9 +206,9 @@ describe('embedded file extraction', () => {
       `${'\u0645'.repeat(179)}\u200c\u0645`,
       `${'\u0645'.repeat(179)}\u200d\u0645\u200c`
     );
-    // A joiner may stay only between two letters, marks or emoji that aren't ASCII letters.
+    // A joiner or variation selector may stay only beside characters outside ASCII and the Latin script.
     const unsafe =
-      /(?!\u200d)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}<>:"|?*\\/]|(?<!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}])\u200d|\u200d(?!(?![A-Za-z])[\p{L}\p{M}\p{Extended_Pictographic}])|\s\s|^[.\s]|[.\s]$|^(?:con|prn|aux|nul|com\d|lpt\d) ?(?:\.|$)/iu;
+      /(?!(?:\u200c|\u200d|\ufe0f))[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}<>:"|?*\\/]|[\p{Script=Latin} -~](?:\u200c|\u200d|\ufe0f)|[\u200c\u200d][\p{Script=Latin} -~]|^(?:\u200c|\u200d|\ufe0f)|[\u200c\u200d]$|\s\s|^[.\s]|[.\s]$|^(?:con|prn|aux|nul|com\d|lpt\d) ?(?:\.|$)/iu;
     const problems = names.filter((name) => {
       const filename = downloadFilename(name, 'fallback.bin');
 
