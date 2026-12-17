@@ -939,6 +939,44 @@ test('notes the catalogue PDFium reads when an older section frees the catalogue
   await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-generation-issues.png') });
 });
 
+test('notes the catalogue PDFium reads when an /XRefStm stream the inspector cannot parse frees it', async ({ page }) => {
+  const fixture = freedCatalogPdf({
+    sections: [
+      { catalogue: 'plain', format: 'table' },
+      { catalogue: 'omit', format: 'hybrid', unsized: true, xrefStm: 'freed' },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'unparsed-xrefstm-catalogue.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue."
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('unparsed-xrefstm-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText(
+    `Object 1 0: PDFium reads a different catalogue. An /XRefStm stream the inspector couldn't parse marks the catalogue free with generation 1, and PDFium keeps that entry, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at offset ${fixture.catalogs.scripted}.`
+  );
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('unparsed-xrefstm-issues.png') });
+});
+
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();

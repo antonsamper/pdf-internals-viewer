@@ -1544,6 +1544,14 @@ const rebuildCause = (reason: PdfiumRebuild['reason']) => {
     return "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file";
   }
 
+  if (reason === 'unparsed-root') {
+    return "PDFium takes the catalogue entry from an /XRefStm stream the inspector couldn't parse";
+  }
+
+  if (reason === 'unparsed-rebuild') {
+    return "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file";
+  }
+
   return reason === 'unlisted-root'
     ? 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file'
     : `Without the /XRefStm entries it skips, PDFium can't find ${REBUILD_REASON[reason]}, so it rebuilds the cross-references by scanning the file`;

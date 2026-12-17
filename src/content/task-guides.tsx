@@ -264,6 +264,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         PDFium keeps the free entry and reads another copy. Issues names it under PDFium reads a different catalogue.
       </p>
       <p>
+        An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same. Issues lists the
+        parse error, but PDFium still reads the stream, and if it frees the catalogue or points it at another copy, Issues names the copy
+        PDFium reads under the same heading and Actions notes it.
+      </p>
+      <p>
         A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the
         others, which it does not read. In a file whose cross-references were rebuilt, a reader that picks another catalogue may run
         different actions, so inspect the others too.
