@@ -591,7 +591,10 @@ const Limitations = function Limitations() {
           such as a narrow strip several metres long, shows a message instead of a render.
         </dd>
         <dt>Parser operation timeout</dt>
-        <dd>{OPERATION_TIMEOUT_MS / 1000} seconds</dd>
+        <dd>
+          {OPERATION_TIMEOUT_MS / 1000} seconds for each operation, counted from when the parser starts it. Time spent waiting for another
+          operation to finish doesn’t count.
+        </dd>
         <dt>Page text search timeout</dt>
         <dd>
           {OPERATION_TIMEOUT_MS / 1000} seconds for each step (opening the file, listing pages, each batch of 25 pages), counted once the
