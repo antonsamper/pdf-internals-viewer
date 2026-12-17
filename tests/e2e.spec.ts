@@ -5994,6 +5994,81 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
 });
 
+test('keeps keyboard focus in Resources, Issues and Actions after their last Show more click', async ({ page }) => {
+  // 120 fonts that each name a missing descriptor give 120 resources and 120 issues; 210 link annotations give 210 actions.
+  const fonts = Array.from({ length: 120 }, (_, index) => {
+    return [index + 10, `<< /Type /Font /Subtype /Type1 /BaseFont /Font${index} /FontDescriptor ${index + 1000} 0 R >>`];
+  });
+  const fontNames = fonts
+    .map(([id], index) => {
+      return `/F${index} ${id} 0 R`;
+    })
+    .join(' ');
+  const links = Array.from({ length: 210 }, (_, index) => {
+    return `<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI (https://example.com/${index}) >> >>`;
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << ${fontNames} >> >> /Annots [${links}] >>`],
+    ...fonts,
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'long-panels.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  // A click that leaves rows to load keeps focus on its button. The last click removes it, so focus moves to the
+  // first row that click revealed, and Tab continues inside that row.
+  await sections.getByRole('button', { exact: true, name: 'Resources' }).click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('button', { name: 'Show 50 more resources' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(resources.getByRole('button', { name: 'Show 50 more resources' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(resources.getByRole('button', { name: 'Show 50 more resources' })).toHaveCount(0);
+  await expect(resources.getByRole('article')).toHaveCount(120);
+  await expect(resources.getByRole('article').nth(100)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(resources.getByRole('article').nth(100).getByRole('button').first()).toBeFocused();
+
+  await sections.getByRole('button', { name: /^Issues/ }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const issueRows = issues.locator('ol > li');
+
+  await issues.getByRole('button', { name: 'Show more (70 remaining)' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(issues.getByRole('button', { name: 'Show more (20 remaining)' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(issues.getByRole('button', { name: /^Show more/ })).toHaveCount(0);
+  await expect(issueRows).toHaveCount(120);
+  await expect(issueRows.nth(100)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(issueRows.nth(100).getByRole('button')).toBeFocused();
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+  const actionRows = actions.getByRole('list', { name: 'Actions' }).locator(':scope > li');
+
+  await actions.getByRole('button', { name: 'Show more (110 remaining)' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(actions.getByRole('button', { name: 'Show more (10 remaining)' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(actions.getByRole('button', { name: /^Show more/ })).toHaveCount(0);
+  await expect(actionRows).toHaveCount(210);
+  await expect(actionRows.nth(200)).toBeFocused();
+  await actionRows.nth(200).scrollIntoViewIfNeeded();
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('panel-list-focus.png') });
+  await page.keyboard.press('Tab');
+  await expect(actionRows.nth(200).getByRole('button').first()).toBeFocused();
+});
+
 test('pages long download lists in Resources and the object view and keeps keyboard focus in them', async ({ page }) => {
   // 150 file specifications share one /EF dictionary of 150 streams, so object 5 lists 22,500 downloads and each stream 150.
   const streams = Array.from({ length: 150 }, (_, index) => {
