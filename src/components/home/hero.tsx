@@ -83,7 +83,7 @@ const LogoSticker = () => {
   return (
     <a
       className={cn(
-        'absolute -bottom-12 -left-20 block w-[clamp(170px,19vw,270px)] home-stick',
+        'absolute -bottom-12 -left-20 block w-[clamp(170px,19vw,270px)] home-stick short:-bottom-4',
         '-rotate-8 drop-shadow-sticker',
         'transition-[scale,rotate] duration-300 hover:scale-105 hover:-rotate-5'
       )}
@@ -162,7 +162,7 @@ const SampleCard = ({ sample, onSample }: { sample: (typeof SAMPLES)[number]; on
 const OpenActions = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSample: (file: string) => void }) => {
   return (
     <div className="home-rise [--home-delay:440ms]">
-      <div className="mt-10 flex flex-wrap gap-3 narrow:flex-col">
+      <div className="mt-10 flex flex-wrap gap-3 narrow:flex-col short:mt-8">
         <CallToAction className="narrow:justify-center" primary onClick={onOpenFile}>
           <FilePlus2 size={16} aria-hidden="true" />
           Open a PDF<span className="ml-3 text-detail opacity-90">⌘ O</span>
@@ -179,7 +179,7 @@ const OpenActions = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
       <p className="mt-4 text-detail text-muted-foreground">
         or drop a file anywhere · up to {MAX_INPUT_BYTES / 1024 / 1024} MiB · processed locally, read-only
       </p>
-      <h2 id="home-samples" className="mt-8 mb-2.5 font-mono text-small font-normal text-muted-foreground">
+      <h2 id="home-samples" className="mt-8 mb-2.5 font-mono text-small font-normal text-muted-foreground short:mt-6">
         % samples
       </h2>
       <div className="grid grid-cols-3 gap-2 narrow:grid-cols-1" role="group" aria-labelledby="home-samples">
@@ -193,7 +193,7 @@ const OpenActions = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
 
 export const Hero = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSample: (file: string) => void }) => {
   return (
-    <section className="relative overflow-hidden px-6 pt-20 pb-24 surface-dark max-w760:pt-12 max-w760:pb-16">
+    <section className="relative overflow-hidden px-6 pt-20 pb-24 surface-dark max-w760:pt-12 max-w760:pb-16 short:pt-8 short:pb-10">
       <div
         className={cn(
           'pointer-events-none absolute inset-0',
@@ -211,7 +211,7 @@ export const Hero = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
       >
         <div>
           <Marker className="home-rise text-ring">%PDF-1.7 · read-only inspector</Marker>
-          <h1 id="home-title" className="mt-5 text-[clamp(40px,5.6vw,78px)] leading-[0.98] font-[600] tracking-[-0.055em]">
+          <h1 id="home-title" className="mt-5 text-[clamp(40px,min(5.6vw,7svh),78px)] leading-[0.98] font-[600] tracking-[-0.055em]">
             <span className="block home-rise [--home-delay:80ms]">See how a PDF</span>{' '}
             <span className="block home-rise [--home-delay:180ms]">
               is{' '}
@@ -223,7 +223,7 @@ export const Hero = ({ onOpenFile, onSample }: { onOpenFile: () => void; onSampl
           </h1>
           <p
             className={cn(
-              'mt-8 max-w-125 text-[clamp(16px,1.5vw,19px)] leading-[1.6] text-muted-foreground',
+              'mt-8 max-w-125 text-[clamp(16px,1.5vw,19px)] leading-[1.6] text-muted-foreground short:mt-6',
               'home-rise [--home-delay:320ms]'
             )}
           >

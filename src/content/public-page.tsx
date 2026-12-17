@@ -399,9 +399,10 @@ Q`}</code>
       </p>
       <h2>Decoding limits</h2>
       <p>
-        The inspector supports Flate, ASCIIHex, ASCII85, and supported chains of those filters. A filter chain applies several encodings in
-        sequence. For other encodings, you can still inspect raw bytes where available. Page preview uses a separate renderer, so it may
-        display content that the inspector cannot decode.
+        The inspector supports Flate, ASCIIHex, ASCII85, and supported chains of those filters, under their full or abbreviated names (
+        <code>/Fl</code>, <code>/AHx</code>, <code>/A85</code>). A filter chain applies several encodings in sequence. For other encodings,
+        you can still inspect raw bytes where available. Page preview uses a separate renderer, so it may display content that the inspector
+        cannot decode.
       </p>
       <p>
         Displayed stream previews stop at {MAX_DISPLAY_BYTES / 1024} KiB. Decoded search only checks those previews. It reads bytes as
@@ -614,10 +615,10 @@ const Limitations = function Limitations() {
       </p>
       <h2>Decoding and encrypted PDFs</h2>
       <p>
-        Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains. Other filters retain raw inspection when available.
-        Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>, <code>/Colors</code> and{' '}
-        <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded view reports an error.
-        Preview uses an independent renderer with different capabilities.
+        Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains, under full or abbreviated names. Other filters
+        retain raw inspection when available. Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>,{' '}
+        <code>/Colors</code> and <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded
+        view reports an error. Preview uses an independent renderer with different capabilities.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
