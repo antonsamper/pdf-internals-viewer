@@ -13,7 +13,10 @@ export const MAX_DECODED_BYTES = 32 * 1024 * 1024;
  */
 export const MAX_FILTER_CHAIN = 8;
 export const OPERATION_TIMEOUT_MS = 15_000;
-/** How long page-text search spends mapping its matches to source bytes. Pages left after that list partial or no source locations. */
+/**
+ * How long page-text search maps its matches to source bytes before it starts no new font or content stream. Pages left after
+ * that list partial or no source locations.
+ */
 export const PAGE_TEXT_MAPPING_MS = 10_000;
 /** How long page text search waits for its engine to download and start, before the search time limit begins. */
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;

@@ -243,7 +243,7 @@ const SourceNotes = ({ location }: { location: PageTextLocation }) => {
           incomplete or missing.
         </SourcesNote>
       )}
-      {!mapped && !location.mappingStopped && (
+      {!mapped && (!location.mappingStopped || location.sources.length > 0) && (
         <SourcesNote>Exact word bytes could not be mapped. Stream inspection highlights a candidate container, not the word.</SourcesNote>
       )}
       {location.sourcesLimited && (

@@ -594,8 +594,8 @@ const Limitations = function Limitations() {
         </dd>
         <dt>Page text source mapping</dt>
         <dd>
-          {PAGE_TEXT_MAPPING_MS / 1000} seconds for each search, after the page text search itself. Pages left when it stops list partial or
-          no source locations, and the results say they may be partial.
+          {PAGE_TEXT_MAPPING_MS / 1000} seconds for each search, after the page text search itself. Mapping starts no new font or content
+          stream after that. Pages left when it stops list partial or no source locations, and the results say they may be partial.
         </dd>
       </dl>
       <p>
@@ -690,8 +690,9 @@ const Limitations = function Limitations() {
         compressed or encrypted streams the decoded bytes are exact, while the original file highlights only the containing stream. Mapped
         locations are candidates for the page text and may differ from reading order. Each page lists at most 100 source locations; a page
         that reaches the limit says so, and the matches and content streams after it are not listed. Mapping follows the first 10,000{' '}
-        <code>/Contents</code> references on a page and says so when a page has more. Mapping stops after {PAGE_TEXT_MAPPING_MS / 1000}{' '}
-        seconds for each search. The pages it didn’t finish say their source locations may be incomplete.
+        <code>/Contents</code> references on a page and says so when a page has more. Mapping starts no new font or content stream once it
+        has run for {PAGE_TEXT_MAPPING_MS / 1000} seconds in a search. The pages it didn’t finish say their source locations may be
+        incomplete.
       </p>
       <p>
         Some words are found but cannot be mapped: text with unsupported font encodings or inside Form XObjects, <code>/ActualText</code>{' '}
