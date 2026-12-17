@@ -1,13 +1,16 @@
 # The policy covers every path, not only pages: a worker takes its policy from its own script's
 # response, and the PDFium worker needs 'wasm-unsafe-eval' and connect-src for its .wasm file.
 # Cloudflare Web Analytics loads its beacon from static.cloudflareinsights.com and posts to
-# cloudflareinsights.com/cdn-cgi/rum, or to the site's own /cdn-cgi/rum. See docs/HOSTING.md.
+# cloudflareinsights.com/cdn-cgi/rum, or to the site's own /cdn-cgi/rum. The hex view copies
+# selections with the Clipboard API, so Permissions-Policy keeps clipboard-write. See docs/HOSTING.md.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
   Cross-Origin-Opener-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Permissions-Policy: accelerometer=(), autoplay=(), bluetooth=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=(), clipboard-read=(), clipboard-write=(self)
 
 /
   Cache-Control: no-cache

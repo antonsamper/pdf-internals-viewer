@@ -9,7 +9,8 @@ const walk = async function walk(directory) {
         const local = relative(dist, path).split('\\').join('/');
 
         assert.ok(!info.isSymbolicLink(), `Upload contains a symlink: ${local}`);
-        assert.ok(!name.startsWith('.'), `Upload contains a hidden file: ${local}`);
+        // RFC 8615 puts site metadata such as security.txt under /.well-known/.
+        assert.ok(!name.startsWith('.') || local === '.well-known', `Upload contains a hidden file: ${local}`);
         assert.ok(!['node_modules', 'functions', '_worker.js', '_worker.js.map'].includes(name), `Unexpected private/server-side upload: ${local}`);
         if (info.isDirectory()) {
             await walk(path);

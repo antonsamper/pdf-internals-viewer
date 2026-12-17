@@ -43,8 +43,14 @@ With a page preview open, the largest paint can be the preview: the report then 
 | `Content-Security-Policy`                          | Limits what the pages can load and where they can connect. The directives are listed below. |
 | `X-Frame-Options: DENY`                            | Stops other sites from framing the pages in older browsers that ignore `frame-ancestors`.   |
 | `Cross-Origin-Opener-Policy: same-origin`          | A cross-origin page the site opens, or that opens the site, gets no handle to its window.   |
+| `Strict-Transport-Security`                        | Browsers use HTTPS for the site and its subdomains for a year. Listed below.                |
+| `Permissions-Policy`                               | Turns off browser features the site doesn't use. Listed below.                              |
 
-The policy also covers scripts and other assets, because a worker takes its policy from its own script's response.
+`Strict-Transport-Security: max-age=31536000; includeSubDomains` has no `preload`, so the domain isn't in the browsers' built-in HSTS list and can leave HTTPS-only by sending a shorter `max-age`. Browsers ignore the header on plain HTTP, including `wrangler pages dev` on `http://127.0.0.1:8787`. If HSTS is also turned on in the Cloudflare dashboard (SSL/TLS, Edge Certificates, HTTP Strict Transport Security), keep it off or set it to the same value, so the two don't disagree.
+
+`Permissions-Policy` sets these features to `()`, which blocks them for the site and for anything it might frame: `accelerometer`, `autoplay`, `bluetooth`, `camera`, `display-capture`, `encrypted-media`, `fullscreen`, `geolocation`, `gyroscope`, `hid`, `idle-detection`, `magnetometer`, `microphone`, `midi`, `payment`, `picture-in-picture`, `publickey-credentials-get`, `screen-wake-lock`, `serial`, `usb`, `xr-spatial-tracking` and `clipboard-read`. It keeps `clipboard-write=(self)`, because the hex view copies selected bytes with `navigator.clipboard.writeText`, and Chromium rejects that call when the policy blocks `clipboard-write`. Chromium logs a console warning for a feature name it doesn't recognise, so add only names it knows. Playwright's Chromium, for example, doesn't recognise `web-share`. Firefox ignores the header.
+
+The Content Security Policy also covers scripts and other assets, because a worker takes its policy from its own script's response.
 
 | Directive                                                                    | Why                                                                                                                                                                                                                                                     |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -65,6 +71,12 @@ Browsers neither run the JSON-LD `<script type="application/ld+json">` block on 
 Cloudflare injects the beacon only in production, so local runs and the browser tests don't load it. The allowed host and endpoint are the ones in the injected tag and in `beacon.min.js`. If Cloudflare moves either one, the browser blocks the beacon and analytics stop counting, but the site keeps working.
 
 The browser tests check these headers and fail on any policy violation while they use the site (see [BROWSERS.md](BROWSERS.md#what-the-suite-covers)). They run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
+
+## security.txt
+
+`public/.well-known/security.txt` follows RFC 9116 and is served at https://pdfinternals.com/.well-known/security.txt. Its `Contact` is the repository's GitHub private vulnerability reporting form, the same one `SECURITY.md` names, and it lists no email address. `scripts/check-pages-assets.mjs` rejects hidden files and folders in the upload except `.well-known` at the root of `dist/`.
+
+RFC 9116 requires an `Expires` field, and readers should treat the file as stale after that date. The current one is 2027-12-17. Before then, set it to a date no more than a year ahead. The browser test that checks the file fails once the date has passed.
 
 ### After changing the headers
 
