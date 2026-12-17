@@ -133,12 +133,6 @@ const recoveredStreamWarnings = (recovery: RecoveryRoot | null, locked: boolean)
     );
   }
 
-  if (recovery?.encryptedRoot) {
-    warnings.push(
-      'Recovered catalogue: the catalogue or its page tree is stored in an encrypted object stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
-    );
-  }
-
   return warnings;
 };
 

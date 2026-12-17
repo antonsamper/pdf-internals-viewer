@@ -650,8 +650,8 @@ const Limitations = function Limitations() {
         trailer, it reads an earlier trailer’s catalogue or the first catalogue it finds, and says so in Issues and Actions. PDFium does not
         open such a file. Actions also notes when a file holds more than one catalogue and names the one it read. A damaged encrypted file
         takes its encryption details from the last trailer with a <code>/Root</code> and decrypts as an intact one does, object streams
-        included. PDFium rebuilds before it decrypts the file, so it misses the objects stored in object streams and doesn’t open a file
-        whose catalogue or page tree is in one. Issues says so.
+        included. PDFium rebuilds before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its
+        page tree is in one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is

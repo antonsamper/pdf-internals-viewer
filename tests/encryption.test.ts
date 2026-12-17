@@ -320,12 +320,16 @@ describe('encrypted files with damaged cross-references', () => {
 
     expect(intact.catalogId).toBe('8 0');
     expect(document.catalogId).toBe('8 0');
-    expect(document.recoveredCatalog).toEqual({ source: 'trailer', trailer: { kind: 'stream', offset: expect.any(Number) } });
+    expect(document.recoveredCatalog).toEqual({
+      encryptedRoot: 'unusable',
+      source: 'trailer',
+      trailer: { kind: 'stream', offset: expect.any(Number) },
+    });
     expect(document.pages).toEqual(intact.pages);
     expect(values(document)).toEqual(values(intact));
     expect(message(document)).toBe('Compressed secret');
     expect(document.warnings).toContain(
-      'Recovered catalogue: the catalogue or its page tree is stored in an encrypted object stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
+      'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 8 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
     );
   });
 
@@ -336,11 +340,40 @@ describe('encrypted files with damaged cross-references', () => {
     const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
 
     expect(document.catalogId).toBe('1 0');
-    expect(document.recoveredCatalog).toEqual({ source: 'trailer', trailer: { kind: 'stream', offset: expect.any(Number) } });
+    expect(document.recoveredCatalog).toEqual({
+      encryptedRoot: 'unusable',
+      source: 'trailer',
+      trailer: { kind: 'stream', offset: expect.any(Number) },
+    });
     expect(document.pages).toHaveLength(1);
     expect(document.warnings).toContain(
-      'Recovered catalogue: the catalogue or its page tree is stored in an encrypted object stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
+      'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 1 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
     );
+  });
+
+  it('says PDFium reads another copy of a page tree the inspector reads from an encrypted object stream', async () => {
+    const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'), (text) => {
+      return `${text.replace('/Root 8 0 R', '/Root 1 0 R').replace('/Pages 2 0 R', '/Pages 9 0 R')}9 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n`;
+    });
+    const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog).toMatchObject({ encryptedRoot: 'other', source: 'trailer' });
+    expect(document.pages).toHaveLength(1);
+    expect(document.warnings).toContain(
+      'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 1 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it reads another copy.'
+    );
+  });
+
+  it('still rejects a missing trailer catalogue in a locked damaged file when an earlier trailer names a usable one', async () => {
+    const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'), (text) => {
+      return `${text}trailer\n<< /Size 12 /Root 99 0 R >>\n`;
+    });
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.locked).toBe(true);
+    expect(document.catalogId).toBe('1 0');
+    expect(document.recoveredCatalog).toMatchObject({ rejected: { count: 2, root: '99 0' }, source: 'trailer' });
   });
 
   it('asks for the password of a damaged file whose only catalogue is in an encrypted object stream', async () => {
