@@ -181,6 +181,33 @@ function inspectionPredictorRowBytes(length, params) {
   }
   return length - remainder;
 }
+/**
+ * Decodes TIFF predictor rows of 1, 2 or 4 bits per component sample by sample. The engine adds whole bytes, one byte back,
+ * whatever the sample size. Each sample, packed high bits first, has the sample of the same colour component before it in
+ * the row added modulo 2^bpc. Rows start on a byte boundary, and the padding bits at the end of a row are kept as they are.
+ * A row fits in the decoded data, which Flate keeps to 32 MiB, so bit offsets within it stay small enough for bitwise operators.
+ */
+function inspectionDecodeTiffSubByte(data, params) {
+  const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
+  const colors = inspectionDecodeSetting(params, 'Colors') ?? 1;
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
+  const samples = columns * colors;
+  const rowSize = Math.floor((samples * bpc + 7) / 8);
+  const mask = (1 << bpc) - 1;
+  const output = new Uint8Array(data);
+  for (let start = 0; start < output.length; start += rowSize) {
+    for (let sample = colors; sample < samples; sample++) {
+      const bit = sample * bpc;
+      const index = start + (bit >> 3);
+      const shift = 8 - bpc - (bit & 7);
+      const before = (sample - colors) * bpc;
+      const previous = (output[start + (before >> 3)] >> (8 - bpc - (before & 7))) & mask;
+      const value = (((output[index] >> shift) & mask) + previous) & mask;
+      output[index] = (output[index] & ~(mask << shift)) | (value << shift);
+    }
+  }
+  return output;
+}
 const inspectionApplyPredictorOriginal = applyPredictor;
 applyPredictor = function(data, params) {
   for (const key of INSPECTION_PREDICTOR_SETTINGS) {
@@ -190,7 +217,12 @@ applyPredictor = function(data, params) {
     }
   }
   const whole = inspectionPredictorRowBytes(data.length, params);
-  return inspectionApplyPredictorOriginal(whole === data.length ? data : data.subarray(0, whole), params);
+  const rows = whole === data.length ? data : data.subarray(0, whole);
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
+  if (inspectionDecodeSetting(params, 'Predictor') === 2 && (bpc === 1 || bpc === 2 || bpc === 4)) {
+    return inspectionDecodeTiffSubByte(rows, params);
+  }
+  return inspectionApplyPredictorOriginal(rows, params);
 };
 /**
  * Each stream's /DecodeParms entries with references resolved, by filter position. The engine reads only a direct dictionary
