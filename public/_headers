@@ -1,8 +1,8 @@
 # The policy covers every path, not only pages: a worker takes its policy from its own script's
 # response, and the PDFium worker needs 'wasm-unsafe-eval' and connect-src for its .wasm file.
 # Cloudflare Web Analytics loads its beacon from static.cloudflareinsights.com and posts to
-# cloudflareinsights.com/cdn-cgi/rum, or to the site's own /cdn-cgi/rum. The hex view copies
-# selections with the Clipboard API, so Permissions-Policy keeps clipboard-write. See docs/HOSTING.md.
+# cloudflareinsights.com/cdn-cgi/rum, or to the site's own /cdn-cgi/rum. The hex view and Copy as
+# Markdown use the Clipboard API, so Permissions-Policy keeps clipboard-write. See docs/HOSTING.md.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

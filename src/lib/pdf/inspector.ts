@@ -8,17 +8,28 @@ import {
   inspectionClearObjectLocations,
   inspectionRecoveryReport,
   inspectionResetDecodedCache,
+  inspectionShortRowMessage,
   inspectionXRefConflictList,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
-import type { ByteRange, PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
+import type {
+  ByteRange,
+  PdfDocumentInfo,
+  PdfiumRebuild,
+  PdfObjectRecord,
+  RecoveredCatalog,
+  RecoveredTrailer,
+  StreamResult,
+  XRefConflicts,
+} from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES, MAX_FILTER_CHAIN } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumRebuild, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
+import { saslPrep } from './saslprep.ts';
 import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
@@ -37,7 +48,9 @@ interface OpenedDocument {
   pages: string[];
   parsed: ParsedDocument;
   pdfiumRebuild?: PdfiumRebuild;
+  preparedPassword: boolean;
   recoveredCatalog?: RecoveredCatalog;
+  recoveredTrailer?: RecoveredTrailer;
   records: Map<string, PdfObjectRecord>;
   startXref: number | undefined;
   warnings: string[];
@@ -62,6 +75,37 @@ const parseDocument = (bytes: Uint8Array, password: string | undefined) => {
     credentials: password,
     lenient: true,
   }).parse();
+};
+
+const resetParserState = () => {
+  inspectionResetDecodedCache();
+  inspectionClearObjectLocations();
+};
+
+/**
+ * Parses with the password as typed and, when that leaves an AES-256 file locked, tries its SASLprep form. The typed
+ * password goes first so a file from a writer that skips SASLprep still opens.
+ */
+const parseWithPassword = (bytes: Uint8Array, password: string | undefined) => {
+  const parsed = parseDocument(bytes, password);
+
+  if (password === undefined || parsed.isAuthenticated || !parsed.securityHandler || (parsed.encryption?.revision ?? 0) < 5) {
+    return { parsed, preparedPassword: false };
+  }
+
+  const prepared = saslPrep(password);
+
+  // Checking the password costs far less than a parse, so a wrong password doesn't parse the file twice. Objects the
+  // locked parse already read weren't decrypted, so a password that unlocks the file parses it again.
+  if (prepared === undefined || prepared === password || !parsed.authenticate(prepared)) {
+    return { parsed, preparedPassword: false };
+  }
+
+  // The parser keeps module state for the document it read last, so the second parse replaces the first one's result.
+  resetParserState();
+  const retried = parseDocument(bytes, prepared);
+
+  return { parsed: retried, preparedPassword: retried.isAuthenticated };
 };
 
 const findStartXref = (bytes: Uint8Array) => {
@@ -162,6 +206,10 @@ const pageIds = (parsed: ParsedDocument, locked: boolean, warnings: string[]) =>
   }
 };
 
+const recoveryFields = ({ recoveredCatalog, recoveredTrailer }: OpenedDocument) => {
+  return { ...(recoveredCatalog ? { recoveredCatalog } : {}), ...(recoveredTrailer ? { recoveredTrailer } : {}) };
+};
+
 const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   const { bytes, parsed } = opened;
   const root = parsed.trailer.getRef('Root');
@@ -182,9 +230,10 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     locked: opened.locked,
     objects: [...opened.records.values()],
     pages: opened.pages,
+    ...(opened.preparedPassword ? { preparedPassword: true as const } : {}),
     recovered: parsed.recoveredViaBruteForce,
     ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
-    ...(opened.recoveredCatalog ? { recoveredCatalog: opened.recoveredCatalog } : {}),
+    ...recoveryFields(opened),
     size: bytes.length,
     startXref: opened.startXref,
     trailer,
@@ -267,9 +316,8 @@ export class PdfInspector {
     assertInspectable(bytes);
     this.streams.clear();
     this.rawStreams.clear();
-    inspectionResetDecodedCache();
-    inspectionClearObjectLocations();
-    const parsed = parseDocument(bytes, password);
+    resetParserState();
+    const { parsed, preparedPassword } = parseWithPassword(bytes, password);
 
     this.encrypted = parsed.isEncrypted;
     const startXref = findStartXref(bytes);
@@ -322,8 +370,10 @@ export class PdfInspector {
       pages: pageIds(parsed, locked, warnings),
       parsed,
       pdfiumRebuild: rebuild.summary,
+      preparedPassword,
       records,
       recoveredCatalog: recovered.summary,
+      recoveredTrailer: recovery ? { keys: recovery.trailerKeys } : undefined,
       startXref,
       warnings,
       xrefConflicts: conflicts.summary,
@@ -364,8 +414,9 @@ export class PdfInspector {
     const data = this.streamData(objectId, object, mode, nativeJpeg);
 
     assertDeliverable(data, mode, purpose);
+    const warning = mode === 'decoded' && !nativeJpeg ? inspectionShortRowMessage(object) : undefined;
 
-    return deliveredStream(data, purpose, nativeJpeg);
+    return { ...deliveredStream(data, purpose, nativeJpeg), ...(warning ? { warning } : {}) };
   }
   private streamData(objectId: string, object: PdfStream, mode: StreamMode, nativeJpeg: boolean) {
     if (nativeJpeg) {
