@@ -70,12 +70,14 @@ export interface PdfDocumentInfo {
   indexes?: InspectionIndexes;
   trailer: PdfValue;
   warnings: string[];
-  xrefFormat: 'table' | 'stream' | 'hybrid' | 'unknown';
+  xrefFormat: 'table' | 'stream' | 'hybrid' | 'rebuilt';
   startXref?: number;
   /** Object numbers whose in-use xref table entry and `/XRefStm` entry disagree in one section. The table entry is used. */
   xrefConflicts?: XRefConflicts;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
+  /** Which trailers in the file the values of the trailer recovery builds come from, for a file recovered by scanning it. */
+  recoveredTrailer?: RecoveredTrailer;
   /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps another entry for the catalogue. */
   pdfiumRebuild?: PdfiumRebuild;
   trailingData?: TrailingData;
@@ -139,6 +141,14 @@ export interface RecoveredCatalog {
    */
   encryptedRoot?: 'unusable' | 'other';
 }
+/**
+ * The trailer the parser builds for a file recovered by scanning. Its `/Size` is computed and its `/Root` follows
+ * `RecoveredCatalog`. The other keys are copied from trailers in the file.
+ */
+export interface RecoveredTrailer {
+  /** Each copied key, in the order `/Encrypt`, `/ID`, `/Info`, with the trailer it came from. `stream` is a cross-reference stream dictionary. */
+  keys: { key: 'Encrypt' | 'ID' | 'Info'; offset: number; kind: 'trailer' | 'stream' }[];
+}
 export interface XRefConflicts {
   /** Ids of the objects used, up to the warning limit. */
   ids: string[];
@@ -158,6 +168,8 @@ export interface StreamResult {
   encoding?: 'jpeg';
   byteLength?: number;
   error?: string;
+  /** A problem found while decoding that left the decoded bytes usable, such as a cut-off last predictor row. */
+  warning?: string;
 }
 export type ParserRequest =
   | {

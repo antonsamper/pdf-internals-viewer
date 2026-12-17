@@ -60,6 +60,7 @@ const inspectionObjectLocations = new Map();
 function inspectionResetDecodedCache() {
   inspectionDecodedCache = new WeakMap();
   inspectionDecodeFailures = new WeakMap();
+  inspectionShortRows = new WeakMap();
   inspectionDecodedBytes = 0;
 }
 /** The locations belong to one document's indexing: clear them before parsing it and once its records are built. */
@@ -82,6 +83,16 @@ function inspectionDecodeAttemptCount() {
 }
 const INSPECTION_MAX_FILTERS = 8;
 const INSPECTION_DECODE_FILTERS = ['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85'];
+/**
+ * Each decoded stream whose data ended partway through a predictor row, with the message to show beside its decoded bytes.
+ * The decoded data keeps the whole rows, so the cross-reference and object stream parsers still read every complete entry.
+ */
+let inspectionShortRows = new WeakMap();
+/** The message for the decode in progress. In a filter chain, the first filter with a short row sets it. */
+let inspectionShortRow;
+function inspectionShortRowMessage(stream) {
+  return inspectionShortRows.get(stream);
+}
 PdfStream.prototype.getDecodedData = function() {
   const cached = inspectionDecodedCache.get(this);
   if (cached) return cached;
@@ -97,6 +108,7 @@ PdfStream.prototype.getDecodedData = function() {
       if (!INSPECTION_DECODE_FILTERS.includes(name)) throw new Error('Unsupported inspection stream filter: /' + name);
     }
     inspectionDecodeAttempts++;
+    inspectionShortRow = undefined;
     const decoded = inspectionDecodeOriginal.call(this);
     if (decoded.length > INSPECTION_MAX_DECODED) throw new Error('Decoded stream exceeds the 32 MiB inspection limit');
     if (inspectionDecodedBytes + decoded.length > 128 * 1024 * 1024) {
@@ -105,6 +117,8 @@ PdfStream.prototype.getDecodedData = function() {
     }
     inspectionDecodedCache.set(this, decoded);
     inspectionDecodedBytes += decoded.length;
+    if (inspectionShortRow) inspectionShortRows.set(this, inspectionShortRow);
+    else inspectionShortRows.delete(this);
     return decoded;
   } catch (error) {
     // A RangeError can come from memory pressure or the stack, so the same stream may decode later.
@@ -140,6 +154,33 @@ FlateFilter.prototype.decode = function(data, params) {
  * loop forever, and settings past the largest exact integer can multiply to an endless row.
  */
 const INSPECTION_PREDICTOR_SETTINGS = ['Columns', 'Colors', 'BitsPerComponent'];
+/**
+ * The decoded data must hold whole predictor rows. The engine leaves the bytes of a short TIFF row as zeros and drops a short
+ * PNG row, so on its own a row longer than the data decodes to zeros or to nothing without an error. Here that throws, and a
+ * short last row is left out and recorded for the stream's decode. Returns how many bytes of whole rows the data holds.
+ * Row sizes follow the engine's own defaults and arithmetic. Other predictor values are left to the engine, which rejects them.
+ */
+function inspectionPredictorRowBytes(length, params) {
+  const predictor = inspectionDecodeSetting(params, 'Predictor') ?? 1;
+  const png = predictor >= 10 && predictor <= 15;
+  if ((predictor !== 2 && !png) || length === 0) return length;
+  const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
+  const colors = inspectionDecodeSetting(params, 'Colors') ?? 1;
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent') ?? 8;
+  const rowSize = Math.floor((columns * colors * bpc + 7) / 8) + (png ? 1 : 0);
+  const kind = png ? 'PNG' : 'TIFF';
+  if (rowSize > length) {
+    const rows = Number.isSafeInteger(rowSize) ? 'rows of ' + rowSize + ' bytes,' : 'rows';
+    throw new Error('The ' + kind + ' predictor settings give ' + rows + ' longer than the ' + length + ' decoded bytes.');
+  }
+  const remainder = length % rowSize;
+  if (remainder) {
+    inspectionShortRow ??= 'The data ends partway through a ' + kind + ' predictor row: the last row has ' + remainder + ' of its ' + rowSize
+      + ' bytes' + (png ? ', including its filter-type byte' : '') + '. '
+      + (remainder === 1 ? 'That byte is' : 'Those ' + remainder + ' bytes are') + ' left out of the decoded data.';
+  }
+  return length - remainder;
+}
 const inspectionApplyPredictorOriginal = applyPredictor;
 applyPredictor = function(data, params) {
   for (const key of INSPECTION_PREDICTOR_SETTINGS) {
@@ -148,7 +189,8 @@ applyPredictor = function(data, params) {
       throw new Error('Predictor /' + key + ' must be a positive integer, not ' + value + '.');
     }
   }
-  return inspectionApplyPredictorOriginal(data, params);
+  const whole = inspectionPredictorRowBytes(data.length, params);
+  return inspectionApplyPredictorOriginal(whole === data.length ? data : data.subarray(0, whole), params);
 };
 /**
  * Each stream's /DecodeParms entries with references resolved, by filter position. The engine reads only a direct dictionary
@@ -186,6 +228,7 @@ function inspectionResolveDecodeParms(stream, resolve) {
   // Bytes decoded before the parameters were known are wrong. They stay counted, because the engine may still hold them.
   inspectionDecodedCache.delete(stream);
   inspectionDecodeFailures.delete(stream);
+  inspectionShortRows.delete(stream);
 }
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
@@ -429,6 +472,8 @@ let inspectionRecoveryStreams = [];
 let inspectionRecoveryTrailer = null;
 /** Object streams the latest recovery found but couldn't read: how many, and the first. */
 let inspectionRecoveryUnread = null;
+/** The trailer each copied key came from, by key, so the inspector can say where the rebuilt trailer's values come from. */
+let inspectionRecoveryTrailerSources = new Map();
 /** Object streams the latest recovery read only by decrypting them: how many, and the first. */
 let inspectionRecoveryDecrypted = null;
 /** Whether the latest recovery found an encrypted file it couldn't decrypt, as without its password. */
@@ -448,6 +493,7 @@ function inspectionRecoveryReset() {
   inspectionRecoveryStreams = [];
   inspectionRecoveryTrailer = null;
   inspectionRecoveryUnread = null;
+  inspectionRecoveryTrailerSources = new Map();
   inspectionRecoveryDecrypted = null;
   inspectionRecoveryLocked = false;
   inspectionRecoveryCandidates = null;
@@ -498,6 +544,7 @@ function inspectionCandidateAt(bytes, list, i) {
  * The /Encrypt, /ID and /Info values for a recovered file, worked out before its root is chosen so that its object streams
  * can be decrypted: those of the last trailer with a /Root, or of the last trailer that parses when none has one, and each
  * one that trailer lacks from the newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds.
+ * Records which trailer each key came from.
  */
 function inspectionRecoveredTrailerKeys(bytes, list) {
   let preferred = null;
@@ -505,24 +552,29 @@ function inspectionRecoveredTrailerKeys(bytes, list) {
   for (let i = list.candidates.length - 1; i >= 0; i--) {
     const dict = inspectionCandidateAt(bytes, list, i);
     if (!dict) continue;
-    preferred ??= dict;
+    preferred ??= i;
     if (dict.getRef("Root")) {
-      preferred = dict;
+      preferred = i;
       break;
     }
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
   }
   const keys = new Map();
-  const take = (dict) => {
-    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) if (!keys.has(key) && dict?.has(key)) keys.set(key, dict.get(key));
+  inspectionRecoveryTrailerSources = new Map();
+  const take = (i) => {
+    const dict = inspectionCandidateAt(bytes, list, i);
+    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) {
+      if (keys.has(key) || !dict?.has(key)) continue;
+      keys.set(key, dict.get(key));
+      inspectionRecoveryTrailerSources.set(key, { offset: list.candidates[i].offset, kind: list.candidates[i].kind });
+    }
   };
-  take(preferred);
+  if (preferred !== null) take(preferred);
   read = 0;
   for (let i = list.candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
-    const dict = inspectionCandidateAt(bytes, list, i);
-    if (!dict) continue;
+    if (!inspectionCandidateAt(bytes, list, i)) continue;
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
-    take(dict);
+    take(i);
   }
   return keys;
 }
@@ -889,6 +941,7 @@ function inspectionRecoveryReport() {
     ...inspectionRecovery,
     unreadStreams: inspectionRecoveryUnread && { ...inspectionRecoveryUnread },
     decryptedStreams: inspectionRecoveryDecrypted && { ...inspectionRecoveryDecrypted },
+    trailerKeys: INSPECTION_RECOVERED_TRAILER_KEYS.filter((key) => inspectionRecoveryTrailerSources.has(key)).map((key) => ({ key, ...inspectionRecoveryTrailerSources.get(key) })),
   };
 }
 /** PDFium's highest object number. Its rebuild skips headers above it. */
@@ -1010,7 +1063,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -1174,9 +1227,10 @@ export class InspectionDocumentParser { constructor(scanner:InspectionScanner, o
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
+export function inspectionShortRowMessage(stream:PdfStream):string|undefined;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
-export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other' }
+export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other'; trailerKeys:{ key:'Encrypt'|'ID'|'Info'; offset:number; kind:'trailer'|'stream' }[] }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
