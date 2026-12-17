@@ -63,16 +63,20 @@ const causeWarning = (bytes: Uint8Array, fault: string) => {
 const rebuildWarnings = (fixture: Fixture, bytes: Uint8Array, fault: string) => {
   return [
     causeWarning(bytes, fault),
-    `Object 1 0: PDFium reads a different object for this number. PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${fixture.catalogs.scripted}. The inspector uses the cross-reference entry, offset ${fixture.catalogs.plain}.`,
+    `Object 1 0: PDFium reads a different catalogue. It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at offset ${fixture.catalogs.scripted}. The inspector uses the cross-reference entry, offset ${fixture.catalogs.plain}.`,
   ];
 };
 
 /**
  * A plain catalogue, its pages and object 12, `helper`, in the oldest section, a scripted copy of the catalogue, and a newer
- * section whose /XRefStm stream dictionary holds `keys`. `helperNewer` lists object 12 in the newer section instead, and `prev`
- * replaces the newer section's /Prev.
+ * section whose /XRefStm stream dictionary holds `keys`. `helperNewer` lists object 12 in the newer section instead,
+ * `redefined` adds a copy of object 12 with that body which the newer section lists, and `prev` replaces its /Prev.
  */
-const helperPdf = (helper: string, keys: string, { helperNewer = false, prev }: { helperNewer?: boolean; prev?: number } = {}) => {
+const helperPdf = (
+  helper: string,
+  keys: string,
+  { helperNewer = false, prev, redefined }: { helperNewer?: boolean; prev?: number; redefined?: string } = {}
+) => {
   let text = '%PDF-1.7\n';
   const offsets = new Map<number, number>();
   const add = (id: number, body: string) => {
@@ -97,13 +101,18 @@ const helperPdf = (helper: string, keys: string, { helperNewer = false, prev }: 
   add(5, '<< /Type /Pages /Kids [4 0 R] /Count 1 >>');
   add(1, '<< /Type /Catalog /Pages 5 0 R >>');
   const scripted = offsets.get(1);
+
+  if (redefined) {
+    add(12, redefined);
+  }
+
   const stream = text.length;
   const data = String.fromCodePoint(1, 0, 0, (stream >> 8) & 255, stream & 255, 0, 0);
 
   add(10, `<< /Type /XRef /Index [10 1] /Length 7 ${keys} >>\nstream\n${data}\nendstream`);
   const newer = text.length;
 
-  text += `xref\n${row(10)}${helperNewer ? row(12) : ''}trailer\n<< /Size 13 /Root 1 0 R /Prev ${prev ?? oldest} /XRefStm ${stream} >>\n`;
+  text += `xref\n${row(10)}${helperNewer || redefined ? row(12) : ''}trailer\n<< /Size 13 /Root 1 0 R /Prev ${prev ?? oldest} /XRefStm ${stream} >>\n`;
   text += `startxref\n${newer}\n%%EOF\n`;
 
   return { bytes: Buffer.from(text, 'latin1'), catalogs: { plain, scripted } as Record<string, number> };
@@ -117,25 +126,25 @@ describe('an /XRefStm stream PDFium fails to load', () => {
     const { actions, document } = await inspect(fixture.bytes);
 
     expect(document.catalogId).toBe('1 0');
-    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'xrefstm-rebuild' });
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'xrefstm-rebuild' });
     expect(document.warnings).toEqual([
       `Error parsing /XRefStm at ${xrefStmOffset(fixture.bytes)}: XRef stream missing or invalid /W array`,
       ...rebuildWarnings(fixture, fixture.bytes, WIDTHS),
     ]);
     expect(actions.notes).toEqual([
-      "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads a different object for object number 1. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.",
+      "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.",
     ]);
     expect(
       documentIssues(document)
         .filter((issue) => {
-          return issue.title === 'PDFium reads a different object';
+          return issue.title.startsWith('PDFium reads');
         })
-        .map(({ objectId, severity }) => {
-          return { objectId, severity };
+        .map(({ objectId, severity, title }) => {
+          return { objectId, severity, title };
         })
     ).toEqual([
-      { objectId: undefined, severity: 'warning' },
-      { objectId: '1 0', severity: 'warning' },
+      { objectId: undefined, severity: 'warning', title: 'PDFium reads a different object' },
+      { objectId: '1 0', severity: 'warning', title: 'PDFium reads a different catalogue' },
     ]);
   });
 
@@ -159,7 +168,8 @@ describe('an /XRefStm stream PDFium fails to load', () => {
 
   it.each<[string, string, string, string]>([
     ['its object number is 0', '\n10 0 obj\n', '\n00 0 obj\n', 'its object number is 0'],
-    ['the offset holds no stream', '>>\nstream\n', '>>\nstreem\n', "it isn't a stream object"],
+    ['the object there is not a stream', '>>\nstream\n', '>>\nstreem\n', "the object there isn't a stream"],
+    ['no object starts at the offset', '/XRefStm 707', '/XRefStm 999', 'no object starts at that offset'],
   ])('warns when %s', async (_, from, to, fault) => {
     const fixture = newerStream({});
     const bytes = patchLast(fixture.bytes, from, to);
@@ -230,13 +240,21 @@ describe('an /XRefStm stream PDFium fails to load', () => {
     const { document } = await inspect(fixture.bytes);
 
     expect(document.pdfiumRebuild?.reason).toBe('xrefstm-rebuild');
-    expect(pdfiumWarnings(document.warnings)[1]).toContain(`takes the last copy, at offset ${fixture.catalogs.scripted}.`);
+    expect(pdfiumWarnings(document.warnings)[1]).toContain(`highest generation, at offset ${fixture.catalogs.scripted}.`);
   });
 
   it('stays quiet when a reference leads to widths PDFium accepts', async () => {
     const { document } = await inspect(helperPdf('[1 4 2]', '/W 12 0 R /Size 13').bytes);
 
     expect(document.pdfiumRebuild).toBeUndefined();
+  });
+
+  it('reads the copy of a referenced object that PDFium holds, not a later one the same section lists', async () => {
+    const accepted = await inspect(helperPdf('13', '/W [1 4 2] /Size 12 0 R', { redefined: '-1' }).bytes);
+    const rejected = await inspect(helperPdf('-1', '/W [1 4 2] /Size 12 0 R', { redefined: '13' }).bytes);
+
+    expect(accepted.document.pdfiumRebuild).toBeUndefined();
+    expect(rejected.document.pdfiumRebuild?.reason).toBe('xrefstm-rebuild');
   });
 
   it("checks the last section the parser read when it can't read the one /Prev points to", async () => {

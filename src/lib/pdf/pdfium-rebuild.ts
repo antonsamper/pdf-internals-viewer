@@ -552,9 +552,9 @@ const hasEntry = (parsed: ParsedDocument, objectNumber: number) => {
 };
 
 /**
- * What PDFium reads after it fails to load an `/XRefStm` stream and rebuilds the cross-references. When the cross-references
- * give the catalogue no in-use entry, the copy the scan finds is the catalogue PDFium reads, and when the scan finds none
- * either, PDFium can't open the file and the check stays quiet.
+ * What PDFium reads after it fails to load an `/XRefStm` stream and rebuilds the cross-references. A different copy of the
+ * trailer's catalogue is reported as the catalogue. When the cross-references give the catalogue no in-use entry and the
+ * scan finds no copy either, PDFium can't open the file and the check stays quiet.
  */
 const xrefStmRebuild = (
   file: RebuildFile,
@@ -563,21 +563,16 @@ const xrefStmRebuild = (
 ): RebuildCheck | undefined => {
   const root = file.parsed.trailer.getRef('Root');
   const check = rebuildCheck(file, 'xrefstm-rebuild', skips, root?.objectNumber);
-
-  if (!root || hasEntry(file.parsed, root.objectNumber)) {
-    return isQuiet(check) ? undefined : { ...check, xrefStm };
-  }
-
   const found = check.differences.some(({ objectNumber }) => {
-    return objectNumber === root.objectNumber;
+    return objectNumber === root?.objectNumber;
   });
 
   // Without a catalogue PDFium can't open the file, so the objects it would read don't matter.
-  if (!found && settled(check)) {
+  if (isQuiet(check) || (root && !hasEntry(file.parsed, root.objectNumber) && !found && settled(check))) {
     return undefined;
   }
 
-  return { ...check, xrefStm, ...(found && !check.root ? { catalogue: root.objectNumber } : {}) };
+  return { ...check, xrefStm, ...(root && found && !check.root ? { catalogue: root.objectNumber } : {}) };
 };
 
 /**
@@ -599,8 +594,10 @@ export const pdfiumRebuild = function pdfiumRebuild(
   const root = parsed.trailer.getRef('Root');
   const skipped = new Set(inspectionReaderSkippedNumbers());
   const skips = skippedBy(parsed, skipped);
-  const xrefStm = inspectionReaderXRefStmFailure(bytes, (ref) => {
-    return parsed.getObject(ref);
+  const xrefStm = inspectionReaderXRefStmFailure(bytes, (ref, entry) => {
+    const used = parsed.xref.get(ref.objectNumber);
+
+    return used && sameLocation(bytes, used, entry) ? parsed.getObject(ref) : undefined;
   });
 
   // PDFium rebuilds as soon as it fails to load an /XRefStm stream, before any of the entry rules below apply.
@@ -639,10 +636,11 @@ const REASON_TEXT: Record<'pages' | 'root', string> = {
 
 /** Why PDFium fails to load an `/XRefStm` stream, as the end of a sentence. */
 const XREFSTM_FAULT_TEXT: Record<XRefStmFault, string> = {
+  missing: 'no object starts at that offset',
   'object-number': 'its object number is 0',
   prev: 'its /Prev is negative',
   size: `its /Size is negative or above ${inspectionPdfiumMaxXRefSize.toLocaleString('en-US')}`,
-  stream: "it isn't a stream object",
+  stream: "the object there isn't a stream",
   'width-sum': 'its /W widths overflow a 32-bit total, as PDFium reads a negative width as a large unsigned number',
   widths: "its /W isn't an array of at least three widths",
 };
@@ -686,6 +684,10 @@ const keptCause = (check: RebuildCheck, used: UsedEntry, pdfium: RebuildEntry) =
 
   if (check.reason === 'generation-root') {
     return `It keeps an in-use entry it reads first, with generation ${generationOf(pdfium)}, and doesn't let the in-use entry, generation ${generationOf(used)}, replace it, so it reads the copy the first entry gives`;
+  }
+
+  if (check.reason === 'xrefstm-rebuild') {
+    return "It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation";
   }
 
   if (check.reason === 'generation-rebuild') {

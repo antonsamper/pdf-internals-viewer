@@ -215,22 +215,30 @@ function inspectionPdfiumInteger(value) {
   return Number.isNaN(truncated) ? 0 : Math.min(Math.max(truncated, -(2 ** 31)), 2 ** 31 - 1);
 }
 /**
- * Why PDFium fails to load the /XRefStm stream at an offset, as its LoadCrossRefStream checks it, or undefined when it
- * loads it. PDFium resolves a reference in the stream's dictionary through the sections it loaded before, which resolve
- * does, and reads nothing for one it can't resolve. A failure makes PDFium stop loading the cross-reference sections and
- * rebuild them by scanning the file.
+ * The object at an offset, read leniently, as PDFium's parser is: missing when no object header starts there, and neither
+ * when one does but the object can't be read, which PDFium may still read.
  */
-function inspectionXRefStmFault(bytes, offset, resolve) {
-  let object;
+function inspectionXRefStmObject(bytes, offset) {
+  const start = inspectionObjectStart(bytes, offset);
   try {
-    object = inspectionReadIndirect(bytes, inspectionObjectStart(bytes, offset), () => null);
+    return { read: new IndirectObjectParser(new Scanner(bytes), () => null, { recoveryMode: true }).parseObjectAt(start) };
   } catch {
-    return 'stream';
+    const header = new TextDecoder('latin1').decode(bytes.subarray(start, start + 48));
+    return { missing: !/^\d+[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+obj/.test(header) };
   }
-  if (object.value?.type !== 'stream') return 'stream';
-  if (object.objNum === 0) return 'object-number';
-  const dict = object.value;
-  const direct = (value) => value?.type === 'ref' ? resolve(value) : value;
+}
+/**
+ * Why PDFium fails to load an /XRefStm stream, as its LoadCrossRefStream checks it, or undefined when it loads it or the
+ * inspector can't tell. held resolves a reference to the object PDFium holds for it, or undefined, and PDFium reads
+ * nothing for a reference it can't resolve. A failure makes PDFium stop loading the cross-reference sections and rebuild
+ * them by scanning the file.
+ */
+function inspectionXRefStmFault({ read, missing }, held) {
+  if (!read) return missing ? 'missing' : undefined;
+  if (read.value?.type !== 'stream') return 'stream';
+  if (read.objNum === 0) return 'object-number';
+  const dict = read.value;
+  const direct = (value) => value?.type === 'ref' ? held(value) : value;
   const integer = (value) => inspectionPdfiumInteger(direct(value));
   if (integer(dict.get('Prev')) < 0) return 'prev';
   const size = integer(dict.get('Size'));
@@ -326,24 +334,29 @@ function inspectionStmOffset(trailer) {
 /**
  * The first /XRefStm stream PDFium fails to load, in the order it loads them: that of each xref table section except the
  * oldest, oldest first. When the chain stopped at a section the parser couldn't read, the last one parsed isn't the oldest,
- * so its stream is checked too. Before it loads a section's stream, PDFium has loaded the older sections and, while it
- * followed /Prev, every cross-reference stream section, so resolve gives an object only when one of those lists it in use.
- * Undefined when PDFium loads them all and keeps the cross-reference sections.
+ * so its stream is checked too; if PDFium can't read that section either, it rebuilds before it gets to the stream. A
+ * reference in the stream's dictionary leads to the object at the entry PDFium holds at that point. resolve reads a
+ * packed one, given the entry, or gives undefined when it can't. Undefined when PDFium loads every stream.
  */
 function inspectionReaderXRefStmFailure(bytes, resolve) {
   const sections = inspectionSectionEntries;
   const oldest = inspectionChainCut ? sections.length : sections.length - 1;
-  const inUse = (entries, objectNumber) => {
-    const entry = entries?.get(objectNumber);
-    return entry !== undefined && entry.type !== 'free';
+  const objects = new Map();
+  const objectAt = (offset) => {
+    if (!objects.has(offset)) objects.set(offset, inspectionXRefStmObject(bytes, offset));
+    return objects.get(offset);
   };
-  const listed = (objectNumber, newest) => sections.some((section, i) => {
-    if (section.kind === 'stream') return inUse(section.entries, objectNumber);
-    return i > newest && (inUse(section.entries, objectNumber) || (i < oldest && inUse(section.xrefStm, objectNumber)));
-  });
   for (let i = oldest - 1; i >= 0; i--) {
     const offset = sections[i].stmOffset;
-    const fault = offset > 0 ? inspectionXRefStmFault(bytes, offset, (ref) => listed(ref.objectNumber, i) ? resolve(ref) : undefined) : undefined;
+    if (!(offset > 0)) continue;
+    const held = (ref) => {
+      const { current } = inspectionPdfiumEntry(ref.objectNumber, sections.length - 1 - i);
+      if (current?.type === 'compressed') return resolve(ref, current);
+      if (current?.type !== 'uncompressed') return undefined;
+      const object = objectAt(current.offset);
+      return object.read?.objNum === ref.objectNumber ? object.read.value : undefined;
+    };
+    const fault = inspectionXRefStmFault(objectAt(offset), held);
     if (fault) return { offset, fault };
   }
   return undefined;
@@ -359,6 +372,17 @@ function inspectionReaderXRefStmFailure(bytes, resolve) {
  * with a non-zero generation.
  */
 function inspectionReaderEntry(objectNumber) {
+  const complete = !inspectionSectionFailed;
+  const { current, unparsed } = inspectionPdfiumEntry(objectNumber);
+  if (!current) return { complete };
+  return unparsed ? { entry: { ...current }, complete, unparsed } : { entry: { ...current }, complete };
+}
+/**
+ * The entry PDFium holds for a number, as inspectionReaderEntry works it out, and whether it came from an /XRefStm stream the
+ * parser rejected. With stop, the position of a section counted from the oldest, it stops before that section's /XRefStm
+ * stream, at the point where PDFium loads it.
+ */
+function inspectionPdfiumEntry(objectNumber, stop = Infinity) {
   const sections = inspectionSectionEntries.slice().reverse();
   const last = sections.length - 1;
   let current;
@@ -378,12 +402,11 @@ function inspectionReaderEntry(objectNumber) {
     const floor = current ? generation(current) : 0;
     if (entry.type === 'uncompressed' ? floor <= entry.generation : floor === 0) keep(entry, fromUnparsed);
   };
-  const complete = !inspectionSectionFailed;
-  if (last < 0) return { complete };
+  if (last < 0) return {};
   if (sections[last].kind === 'stream') read(sections[last].entries, false);
   for (let i = last - 1; i >= 0; i--) if (sections[i].kind === 'stream') read(sections[i].entries, false);
-  if (sections[0].kind === 'table') read(sections[0].entries, true);
-  for (let i = 1; i <= last; i++) {
+  if (stop > 0 && sections[0].kind === 'table') read(sections[0].entries, true);
+  for (let i = 1; i <= last && i < stop; i++) {
     const section = sections[i];
     if (section.kind === 'stream') {
       read(section.entries, false);
@@ -392,8 +415,7 @@ function inspectionReaderEntry(objectNumber) {
       read(section.entries, true);
     }
   }
-  if (!current) return { complete };
-  return unparsed ? { entry: { ...current }, complete, unparsed } : { entry: { ...current }, complete };
+  return { current, unparsed };
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
@@ -1158,8 +1180,8 @@ export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
-export type XRefStmFault = 'stream'|'object-number'|'prev'|'size'|'widths'|'width-sum';
-export function inspectionReaderXRefStmFailure(bytes:Uint8Array, resolve:(ref:PdfRef)=>PdfObject|null|undefined):{ offset:number; fault:XRefStmFault }|undefined;
+export type XRefStmFault = 'missing'|'stream'|'object-number'|'prev'|'size'|'widths'|'width-sum';
+export function inspectionReaderXRefStmFailure(bytes:Uint8Array, resolve:(ref:PdfRef, entry:Extract<XRefEntry,{type:'compressed'}>)=>PdfObject|null|undefined):{ offset:number; fault:XRefStmFault }|undefined;
 export const inspectionPdfiumMaxXRefSize:number;
 export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
