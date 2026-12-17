@@ -717,12 +717,12 @@ function inspectionDictAt(bytes, start, end, skip) {
 }
 const INSPECTION_CORRUPTED = / appears corrupted or truncated$/;
 /**
- * Warns, in the engine's words, about each scanned object that even a lenient parse can't read, or whose array or
- * dictionary is still open where the next object starts. The engine warns only while it searches for a catalogue, so it
+ * Warns, in the engine's words, about each scanned object that even a lenient parse can't read, whose array or
+ * dictionary is still open where the next object starts, or whose stream data can't be read. The engine warns only while it searches for a catalogue, so it
  * misses objects after the first one, and all of them when a trailer gives the catalogue. Only objects the strict parse
- * rejected (in failed) are checked, each up to the next object header the tokenising pass found (offsets, in file
- * order), so a malformed one can't make every check read to the end of the file. That pass skips strings, comments and
- * stream data, so text such as "(5 0 obj)" doesn't cut a readable object short.
+ * rejected (in failed) are checked, and only at a header the tokenising pass found (offsets, in file order). That pass
+ * skips strings, comments and stream data, so text such as "(5 0 obj)" is neither checked nor cuts a readable object
+ * short. Each check reads up to the next header, so a malformed object can't make every check read to the end of the file.
  */
 function inspectionCorruptedWarnings(parser, failed, offsets) {
   for (const entry of failed) {
@@ -733,11 +733,15 @@ function inspectionCorruptedWarnings(parser, failed, offsets) {
       if (offsets[middle] <= entry.offset) low = middle + 1;
       else high = middle;
     }
+    // The engine's byte scan also finds "N G obj" inside strings and stream data, which is no object at all.
+    if (offsets[low - 1] !== entry.offset) continue;
     let corrupted = false;
     try {
-      inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3, (message) => {
+      const result = inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3, (message) => {
         if (message.startsWith("Unterminated ")) corrupted = true;
       });
+      // The dictionary reads, so the strict parse failed on the stream data: a /Length past it and no endstream.
+      if (result?.hasStream) corrupted = true;
     } catch {
       corrupted = true;
     }

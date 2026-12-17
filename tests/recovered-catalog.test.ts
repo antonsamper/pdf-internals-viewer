@@ -335,9 +335,11 @@ describe('catalogue choice in a file recovered by scanning', () => {
     { case: 'the scan', catalogs: true, source: 'scan', trailers: [] },
     { case: 'a page tree', catalogs: false, source: 'pages', trailers: [] },
   ])('lists each corrupted object once in Issues when the catalogue comes from $case', async ({ catalogs, source, trailers }) => {
-    // Object 13 0 follows every catalogue, as the first item written after the objects. Object 14 0 is cut off.
+    // Object 13 0 follows every catalogue, as the first item written after the objects. Object 14 0 is cut off, and the
+    // stream data of 16 0 ends the file before its /Length or an endstream.
     const after = { raw: '13 0 obj\n]\nendobj\n14 0 obj\n<< /Kids [ 1 2\n15 0 obj\n<< >>\nendobj\n' };
-    const { document } = await inspect(recoveredCatalogPdf({ catalogs, corrupted: true, trailers: [after, ...trailers] }).bytes);
+    const cutStream = { raw: '16 0 obj\n<< /Length 500 >>\nstream\nabc\n' };
+    const { document } = await inspect(recoveredCatalogPdf({ catalogs, corrupted: true, trailers: [after, ...trailers, cutStream] }).bytes);
     const corrupted = documentIssues(document).filter((issue) => {
       return issue.evidence.endsWith('appears corrupted or truncated');
     });
@@ -351,16 +353,19 @@ describe('catalogue choice in a file recovered by scanning', () => {
       'Object 12 0 appears corrupted or truncated',
       'Object 13 0 appears corrupted or truncated',
       'Object 14 0 appears corrupted or truncated',
+      'Object 16 0 appears corrupted or truncated',
     ]);
   });
 
   it.each([
     { case: 'the scan', trailers: [] },
     { case: 'a trailer', trailers: [{ root: 'scripted' }] },
-  ])('does not cut an object short at object syntax inside its string, catalogue from $case', async ({ trailers }) => {
-    // Object 14 0 has a bad keyword, so it is checked, and the scan also finds an object 15 0 inside its string.
+  ])('ignores object syntax inside a string or stream data, catalogue from $case', async ({ trailers }) => {
+    // Object 14 0 has a bad keyword, so it is checked. The scan also finds an object 15 0 inside its string and an object
+    // 17 0 inside the stream data of 16 0; neither is an object, and 15 0 doesn't cut 14 0 short.
     const inString = { raw: '14 0 obj\n<< /Note (x 15 0 obj y) /K foo >>\nendobj\n' };
-    const { document } = await inspect(recoveredCatalogPdf({ trailers: [inString, ...trailers] }).bytes);
+    const inStream = { raw: '16 0 obj\n<< /Length 18 >>\nstream\nq 17 0 obj [ 1 2 Q\nendstream\nendobj\n' };
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [inString, inStream, ...trailers] }).bytes);
 
     expect(
       document.warnings.filter((warning) => {
