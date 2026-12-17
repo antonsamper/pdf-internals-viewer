@@ -7,6 +7,7 @@ import {
   inspectionObjectLocation,
   inspectionReadIndirect,
   inspectionResolveDecodeParms,
+  inspectionTruncatedCiphertext,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
@@ -241,6 +242,20 @@ const streamDetails = (object: PdfObject, original: Uint8Array | undefined, byte
     : {};
 };
 
+// The engine keeps the whole blocks and checks their padding, so a stream cut off mid-way fails to decrypt instead. The
+// bytes left out here usually follow a validly padded last block, such as an end-of-line that /Length counts.
+const truncatedCiphertextWarning = (stream: PdfStream, bytes: number) => {
+  const leftOut =
+    `Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last ${bytes} ` +
+    `${bytes === 1 ? 'byte was' : 'bytes were'} left out and not decrypted.`;
+
+  if (!stream.data.length) {
+    return `${leftOut} The decrypted stream is empty.`;
+  }
+
+  return `${leftOut} The blocks before them decrypt with valid padding, so the left-out bytes are probably extra data after the encrypted stream, such as an end-of-line that /Length counts.`;
+};
+
 const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | undefined => {
   const [number, entry] = item;
   const id = entryId(number, entry);
@@ -260,6 +275,11 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
   }
 
   const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
+  const truncated = isStream(object) && inspectionTruncatedCiphertext(object);
+
+  if (truncated) {
+    warnings.push(truncatedCiphertextWarning(object, truncated));
+  }
 
   return {
     generation: entryGeneration(entry),

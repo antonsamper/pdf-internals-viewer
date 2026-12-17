@@ -52,7 +52,7 @@ export interface PdfAction {
   type?: string;
   /** Why the action is marked, such as "Runs a script". Unset for the other types. */
   sensitive?: string;
-  /** Set when an `/OpenAction` holds a destination array instead of an action dictionary. */
+  /** Set when the row is a destination instead of an action: an `/OpenAction` array, or a link's or outline item's `/Dest`. */
   destination?: boolean;
   target?: PdfActionTarget;
   notes: string[];
@@ -63,7 +63,7 @@ export interface PdfActionReport {
   actions: PdfAction[];
   /** Problems met while walking the sources, outside any one action. */
   notes: string[];
-  /** The number of actions, chained ones included. */
+  /** The number of actions, chained ones included. Destination rows aren't counted. */
   total: number;
   /** Set when a source was only partly read or a walk limit was reached, so the list may miss actions. */
   partial?: true;
@@ -120,6 +120,10 @@ interface Walk {
   noted: Set<string>;
   hiddenNotes: number;
   total: number;
+  /** Destination rows, kept apart from `total` so a file with many links can't push its actions out of the list. */
+  destinationRows: number;
+  /** Set when a `/Dest` entry was left out because the list already holds `MAX_DESTINATIONS` of them. */
+  destinationsFull: boolean;
   /** Pages, annotations, action entries and tree items visited, repeats included. */
   steps: number;
   /** Sources the document has that the walk never started because it was full. */
@@ -152,6 +156,7 @@ export const ACTION_PAGE_SIZE = 100;
 const MAX_HOPS = 8;
 const MAX_CHAIN = 64;
 const MAX_ACTIONS = 5000;
+const MAX_DESTINATIONS = 5000;
 const MAX_NOTES = 200;
 const MAX_WALK = 10_000;
 const MAX_NAME_TREE_DEPTH = 32;
@@ -484,6 +489,9 @@ const cycleNote = (id: string) => {
 /** Fills in an action from its resolved value: a destination, a malformed value or an action dictionary and its chain. */
 const readValue = (walk: Walk, action: PdfAction, value: PdfValue, origin: Origin, chain: Chain) => {
   if (origin.allowDestination && value.type === 'array') {
+    // readAction counted the row as an action before it knew.
+    walk.total--;
+    walk.destinationRows++;
     action.destination = true;
     action.target = labelled('Destination', value.text);
     addDestinationPage(walk, action, value);
@@ -752,8 +760,14 @@ const addAnnotation = (walk: Walk, page: PdfObjectRecord, pageNumber: number, it
   }
 
   const place = annotation.id ?? `${page.id}/Annots[${index}]`;
+  const holderId = annotation.id ?? page.id;
+  const context = annotationContext(annotation.value, walk.objects, pageNumber);
 
-  addWidgetLike(walk, annotation.value, annotation.id ?? page.id, place, annotationContext(annotation.value, walk.objects, pageNumber));
+  addWidgetLike(walk, annotation.value, holderId, place, context);
+  // Only link annotations go to a destination through /Dest.
+  if (subtypeOf(annotation.value, walk.objects) === 'Link') {
+    addDirectDestination(walk, annotation.value, { context, holderId, trigger: activationTrigger('Link') }, place);
+  }
 };
 
 const addAnnotations = (walk: Walk, page: PdfObjectRecord, pageNumber: number) => {
@@ -948,12 +962,12 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
     const title = shortLabel(resolvedText(property(value, 'Title'), walk.objects));
     const origin = {
       context: title ? `Outline item (${title})` : 'Outline item',
-      entry: '/A',
       holderId: id,
       trigger: 'When the outline item is selected',
     };
 
-    addAction(walk, property(value, 'A'), origin, place);
+    addAction(walk, property(value, 'A'), { ...origin, entry: '/A' }, place);
+    addDirectDestination(walk, value, origin, place);
 
     // An outline item's /Next is its next sibling, not an action chain.
     return [property(value, 'First'), property(value, 'Next')].filter((child): child is PdfValue => {
@@ -1436,6 +1450,57 @@ const addDestinationPage = (walk: Walk, action: PdfAction, value: PdfValue | und
   }
 };
 
+/** A `/Dest` row's target and page. The destination resolves the same way as a go-to action's `/D`. */
+const readDirectDestination = (walk: Walk, row: PdfAction, value: PdfValue) => {
+  const resolved = resolve(value, walk.objects);
+
+  if (resolved.id && walk.objects.has(resolved.id)) {
+    row.actionId = resolved.id;
+  }
+
+  if (resolved.note || !resolved.value) {
+    return void row.notes.push(resolved.note ?? 'The /Dest entry is empty.');
+  }
+
+  row.target = labelled('Destination', textOf(resolved.value));
+  if (!row.target) {
+    return void row.notes.push('The /Dest entry is an empty name or string, so it names no destination.');
+  }
+
+  addDestinationPage(walk, row, resolved.value);
+};
+
+/** A row for a link's or outline item's `/Dest`, which goes to a destination without an action. */
+const addDirectDestination = (walk: Walk, holder: PdfValue, origin: Omit<Origin, 'entry'>, place: string) => {
+  const value = property(holder, 'Dest');
+  const key = `${place}|/Dest`;
+
+  if (!value || walk.rows.has(key)) {
+    return;
+  }
+
+  if (walk.destinationRows >= MAX_DESTINATIONS) {
+    walk.destinationsFull = true;
+
+    return;
+  }
+
+  if (!spend(walk)) {
+    return;
+  }
+
+  walk.destinationRows++;
+  const row = blankAction({ ...origin, entry: '/Dest' }, key);
+
+  row.destination = true;
+  walk.rows.set(key, row);
+  if (property(holder, 'A')) {
+    row.notes.push("It also has an /A action, which the format doesn't allow alongside /Dest. Readers may follow either one.");
+  }
+
+  readDirectDestination(walk, row, value);
+};
+
 /** The catalogue as a dictionary, or a note saying why catalogue, form and outline actions can't be read. */
 const readCatalog = (walk: Walk, document: PdfDocumentInfo) => {
   const catalog = document.catalogId ? walk.objects.get(document.catalogId) : undefined;
@@ -1636,9 +1701,16 @@ const hiddenCount = (count: number, about: string) => {
   return `${count.toLocaleString('en-US')} more ${count === 1 ? 'note' : 'notes'}${about} ${count === 1 ? 'is' : 'are'} not shown.`;
 };
 
-/** Whether the walk skipped part of a source, cut an action short or stopped at a limit. Later partial-read notes only come after a first one. */
+/**
+ * Whether the list may miss actions: the walk skipped part of a source, cut an action short or stopped at a limit.
+ * Limits on destinations and the named destination trees only affect destinations and pages, so they don't count.
+ */
 const partlyRead = (walk: Walk) => {
-  return walk.cut || walk.partial.length > 0 || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
+  const skipped = [...walk.partialKeys].some((key) => {
+    return !key.startsWith('destinations:');
+  });
+
+  return walk.cut || skipped || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
 };
 
 /** Partial-read notes and where the list stopped come first, so the notes about problems in the file can't bury them. */
@@ -1646,11 +1718,15 @@ const reportNotes = (walk: Walk) => {
   const notes = [...walk.partial];
 
   if (walk.total >= MAX_ACTIONS) {
-    notes.push(`The list stops at ${MAX_ACTIONS} actions. Later actions are not listed.`);
+    notes.push(`The list stops at ${MAX_ACTIONS} actions. Later actions and destinations are not listed.`);
+  }
+
+  if (walk.destinationsFull) {
+    notes.push(`The list stops at ${MAX_DESTINATIONS} destinations. Later /Dest entries are not listed.`);
   }
 
   if (walk.steps > MAX_STEPS) {
-    notes.push(`The list stops after ${MAX_STEPS} steps. Later actions are not listed.`);
+    notes.push(`The list stops after ${MAX_STEPS} steps. Later actions and destinations are not listed.`);
   }
 
   if (walk.unread.length) {
@@ -1679,10 +1755,15 @@ const pageNumbers = (pages: string[]) => {
   );
 };
 
-/** Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline. Nothing is run. */
+/**
+ * Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline,
+ * and the `/Dest` destinations of links and outline items. Nothing is run.
+ */
 export const documentActions = function documentActions(document: PdfDocumentInfo, objects: Objects): PdfActionReport {
   const walk: Walk = {
     cut: false,
+    destinationRows: 0,
+    destinationsFull: false,
     hiddenNotes: 0,
     hiddenPartial: 0,
     noted: new Set(),

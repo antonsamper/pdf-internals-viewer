@@ -63,14 +63,17 @@ describe('documentActions', () => {
       ['When the link is clicked', '/A', '11 0', undefined],
       ['When a keystroke or selection changes it', '/AA /K', '13 0', 'JavaScript'],
       ['When the field value is validated', '/AA /V', '13 0', 'ImportData'],
+      ['When the link is clicked', '/Dest', '22 0', undefined],
       ['When the outline item is selected', '/A', '17 0', 'GoTo'],
       ['When the outline item is selected', '/A', '18 0', undefined],
+      ['When the outline item is selected', '/Dest', '23 0', undefined],
     ]);
     expect(report.actions[2].context).toBe('Document-level script (init)');
     expect(report.actions[3].context).toBe('Page 1');
     expect(report.actions[5].context).toBe('Link annotation on page 1');
     expect(report.actions[7].context).toBe('Widget annotation (total) on page 2');
-    expect(report.actions[9].context).toBe('Outline item (Chapter one)');
+    expect(report.actions[9].context).toBe('Link annotation on page 2');
+    expect(report.actions[10].context).toBe('Outline item (Chapter one)');
   });
 
   it('summarises targets and keeps script text as a decoded string or a stream to read', async () => {
@@ -127,14 +130,14 @@ describe('documentActions', () => {
 
   it('notes malformed and unresolvable actions and keeps the rest', async () => {
     const report = await inspect(actionsPdf().bytes);
-    const [noType, missing] = [report.actions[6], report.actions[10]];
+    const [noType, missing] = [report.actions[6], report.actions[11]];
 
     expect(noType.notes).toEqual(['The action dictionary has no /S action type.']);
     expect(missing.notes).toEqual(['99 0 R could not be resolved.']);
     expect(missing.actionId).toBeUndefined();
     expect(report.notes).toEqual(['Page 2 (4 0 obj): annotation 3 30 0 R could not be resolved.']);
     expect(report.total).toBe(15);
-    expect(flattenActions(report.actions)).toHaveLength(15);
+    expect(flattenActions(report.actions)).toHaveLength(17);
   });
 
   it('lists a widget reached from both the page and the form fields once', async () => {
@@ -223,7 +226,7 @@ describe('documentActions', () => {
 
     expect(report.total).toBe(5000);
     expect(flattenActions(report.actions)).toHaveLength(5000);
-    expect(report.notes).toContain('The list stops at 5000 actions. Later actions are not listed.');
+    expect(report.notes).toContain('The list stops at 5000 actions. Later actions and destinations are not listed.');
   });
 
   it('stops a long chain of direct /Next dictionaries at 64 actions', async () => {
@@ -268,7 +271,7 @@ describe('documentActions', () => {
     const report = await inspect(minimal('/Outlines 9 0 R', '', [[9, '<< /Type /Outlines /First 10 0 R /Last 5010 0 R >>'], ...items]));
 
     expect(report.total).toBe(5000);
-    expect(report.notes).toEqual(['The list stops at 5000 actions. Later actions are not listed.']);
+    expect(report.notes).toEqual(['The list stops at 5000 actions. Later actions and destinations are not listed.']);
     expect(report.partial).toBe(true);
   });
 
@@ -551,7 +554,7 @@ describe('documentActions', () => {
     expect(report.partial).toBe(true);
     expect(report.actions.at(-1)?.context).toBe('Link annotation on page 50');
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions are not listed.',
+      'The list stops at 5000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
     ]);
   });
@@ -574,7 +577,7 @@ describe('documentActions', () => {
     expect(report.total).toBe(5000);
     expect(report.actions.at(-1)?.context).toBe('Document-level script (s4999)');
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions are not listed.',
+      'The list stops at 5000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: pages with their annotations, form fields, the outline.',
     ]);
   });
@@ -590,7 +593,7 @@ describe('documentActions', () => {
     );
 
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions are not listed.',
+      'The list stops at 5000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: document-level scripts, pages with their annotations.',
     ]);
   });
@@ -604,7 +607,7 @@ describe('documentActions', () => {
     const report = await inspect(minimal('/OpenAction 10 0 R /Names 99 0 R', '', more));
 
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions are not listed.',
+      'The list stops at 5000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: document-level scripts, pages with their annotations.',
     ]);
   });
@@ -660,7 +663,7 @@ describe('documentActions', () => {
       })
     ).toEqual([['When the page opens', 'Page 1', 'GoTo']]);
     expect(report?.notes).toEqual([
-      'The list stops after 500000 steps. Later actions are not listed.',
+      'The list stops after 500000 steps. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
     ]);
     expect(report?.partial).toBe(true);
@@ -866,8 +869,12 @@ const link = (destination: string, type = 'GoTo') => {
   return `<< /Subtype /Link /A << /S /${type} /D ${destination} >> >>`;
 };
 
-/** Two pages, 3 0 and 4 0. Page 1 holds a link for each destination, in order. */
-const links = async (catalog: string, destinations: string[], more: [number, string][] = []) => {
+const destLink = (destination: string) => {
+  return `<< /Subtype /Link /Dest ${destination} >>`;
+};
+
+/** Two pages, 3 0 and 4 0. Page 1 holds a link for each destination, in order, made by `make`. */
+const links = async (catalog: string, destinations: string[], more: [number, string][] = [], make = link) => {
   const bytes = classicPdf([
     [1, `<< /Type /Catalog /Pages 2 0 R ${catalog} >>`],
     [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'],
@@ -876,7 +883,7 @@ const links = async (catalog: string, destinations: string[], more: [number, str
       page(
         `/Annots [${destinations
           .map((destination) => {
-            return link(destination);
+            return make(destination);
           })
           .join(' ')}]`
       ),
@@ -913,7 +920,10 @@ describe('go-to destination pages', () => {
   });
 
   it('resolves an /OpenAction destination array', async () => {
-    const [open] = (await inspect(minimal('/OpenAction [3 0 R /Fit]'))).actions;
+    const report = await inspect(minimal('/OpenAction [3 0 R /Fit]'));
+    const [open] = report.actions;
+
+    expect(report.total).toBe(0);
 
     expect(open.target?.page).toEqual({ id: '3 0', number: 1 });
   });
@@ -1167,6 +1177,178 @@ describe('go-to destination pages', () => {
     const report = await inspect(actionsPdf().bytes);
 
     expect(report.actions[3].target?.page).toEqual({ id: '4 0', number: 2 });
-    expect(report.actions[9].target).toEqual({ label: 'Destination', page: { id: '3 0', number: 1 }, text: 'chapter-one' });
+    expect(report.actions[10].target).toEqual({ label: 'Destination', page: { id: '3 0', number: 1 }, text: 'chapter-one' });
+  });
+});
+
+describe('link and outline /Dest entries', () => {
+  it('lists a link /Dest as a destination and resolves explicit, string and name destinations', async () => {
+    const report = await inspect(
+      minimal(
+        '/Dests << /intro [3 0 R /Fit] >> /Names << /Dests << /Names [(toc) [3 0 R /XYZ 0 792 0]] >> >>',
+        `/Annots [${destLink('[3 0 R /Fit]')} ${destLink('(toc)')} ${destLink('/intro')}]`
+      )
+    );
+
+    expect(
+      report.actions.map((action) => {
+        return [action.trigger, action.entry, action.holderId, action.destination, action.type, action.target, action.notes];
+      })
+    ).toEqual([
+      [
+        'When the link is clicked',
+        '/Dest',
+        '3 0',
+        true,
+        undefined,
+        { label: 'Destination', page: { id: '3 0', number: 1 }, text: '[ 3 0 R /Fit ]' },
+        [],
+      ],
+      [
+        'When the link is clicked',
+        '/Dest',
+        '3 0',
+        true,
+        undefined,
+        { label: 'Destination', page: { id: '3 0', number: 1 }, text: 'toc' },
+        [],
+      ],
+      [
+        'When the link is clicked',
+        '/Dest',
+        '3 0',
+        true,
+        undefined,
+        { label: 'Destination', page: { id: '3 0', number: 1 }, text: 'intro' },
+        [],
+      ],
+    ]);
+    expect(report.actions[0].context).toBe('Link annotation on page 1');
+    // Destinations aren't actions, so the action count leaves them out.
+    expect(report.total).toBe(0);
+  });
+
+  it('lists an outline item /Dest the same way', async () => {
+    const report = await inspect(
+      minimal('/Outlines 4 0 R /Names << /Dests << /Names [(toc) [3 0 R /Fit]] >> >>', '', [
+        [4, '<< /First 5 0 R >>'],
+        [5, '<< /Title (Contents) /Dest (toc) /Next 6 0 R >>'],
+        [6, '<< /Title (Missing) /Dest (nowhere) /Next 7 0 R >>'],
+        [7, '<< /Title (Explicit) /Dest [3 0 R /Fit] >>'],
+      ])
+    );
+
+    expect(
+      report.actions.map((action) => {
+        return [action.trigger, action.entry, action.holderId, action.context, action.target?.page?.number, action.notes];
+      })
+    ).toEqual([
+      ['When the outline item is selected', '/Dest', '5 0', 'Outline item (Contents)', 1, []],
+      [
+        'When the outline item is selected',
+        '/Dest',
+        '6 0',
+        'Outline item (Missing)',
+        undefined,
+        ["The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved."],
+      ],
+      ['When the outline item is selected', '/Dest', '7 0', 'Outline item (Explicit)', 1, []],
+    ]);
+  });
+
+  it('gives a /Dest the same notes as a go-to destination when its page is not found', async () => {
+    const report = await links(
+      '/Dests << /Number 5 /Wrapped << /X 1 >> >>',
+      ['[5 /Fit]', '[99 0 R /Fit]', '[]', '7', '/Number', '/Wrapped', '/Absent', '99 0 R', '()'],
+      [],
+      destLink
+    );
+
+    expect(report.rows).toEqual([
+      [undefined, ['The destination starts with a number, not a page reference, so its page is not resolved.']],
+      [undefined, ["The destination's page 99 0 R is not one of the pages read from the page tree."]],
+      [undefined, ['The destination array is empty, so it names no page.']],
+      [undefined, ['The destination is a number, not an array, name or string.']],
+      [undefined, ['The named destination is a number, not a destination array.']],
+      [undefined, ["The named destination's /D is a missing value, not a destination array."]],
+      [undefined, ["The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved."]],
+      [undefined, ['99 0 R could not be resolved.']],
+      [undefined, ['The /Dest entry is an empty name or string, so it names no destination.']],
+    ]);
+  });
+
+  it('lists both rows, with a note, when a link has /A and /Dest', async () => {
+    const report = await inspect(
+      minimal('', '/Annots [<< /Subtype /Link /A << /S /URI /URI (https://example.invalid/) >> /Dest [3 0 R /Fit] >>]')
+    );
+
+    expect(
+      report.actions.map((action) => {
+        return [action.entry, action.type, action.notes];
+      })
+    ).toEqual([
+      ['/A', 'URI', []],
+      ['/Dest', undefined, ["It also has an /A action, which the format doesn't allow alongside /Dest. Readers may follow either one."]],
+    ]);
+  });
+
+  it('leaves out /Dest on annotations that are not links and on form fields', async () => {
+    const report = await inspect(
+      minimal('/AcroForm << /Fields [4 0 R] >>', '/Annots [<< /Subtype /Text /Dest [3 0 R /Fit] >> 4 0 R]', [
+        [4, '<< /FT /Btn /T (go) /Dest [3 0 R /Fit] >>'],
+      ])
+    );
+
+    expect(report.actions).toEqual([]);
+  });
+
+  it('reads a link reached through two pages once', async () => {
+    const report = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'],
+        [3, page('/Annots [5 0 R]')],
+        [4, page('/Annots [5 0 R]')],
+        [5, destLink('[4 0 R /Fit]')],
+      ]).bytes as Uint8Array
+    );
+
+    expect(report.actions).toHaveLength(1);
+    expect(report.actions[0].target?.page).toEqual({ id: '4 0', number: 2 });
+  });
+
+  it('stops at 5000 destinations without leaving out later actions', async () => {
+    const report = await inspect(minimal('', `/Annots [${destLink('[3 0 R /Fit]').repeat(5001)} ${link('[3 0 R /Fit]', 'GoTo')}]`));
+
+    expect(report.actions).toHaveLength(5001);
+    expect(report.actions.at(-1)).toMatchObject({ entry: '/A', type: 'GoTo' });
+    expect(report.total).toBe(1);
+    // No action was left out, so triage counts stay exact.
+    expect(report.partial).toBeUndefined();
+    expect(report.notes).toEqual(['The list stops at 5000 destinations. Later /Dest entries are not listed.']);
+  });
+
+  it('links an indirect /Dest to its object, and a broken name tree does not mark the actions partial', async () => {
+    const report = await inspect(
+      minimal('/Names << /Dests << /Kids [6 0 R] >> >>', '/Annots [<< /Subtype /Link /Dest 5 0 R >> << /Subtype /Link /Dest (a) >>]', [
+        [5, '[3 0 R /Fit]'],
+        [6, '<< /Kids 7 0 R >>'],
+      ])
+    );
+
+    expect(
+      report.actions.map((action) => {
+        return [action.actionId, action.target?.page?.number, action.notes];
+      })
+    ).toEqual([
+      ['5 0', 1, []],
+      [
+        undefined,
+        undefined,
+        ["The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved."],
+      ],
+    ]);
+    expect(report.notes).toEqual(['Named destinations: /Kids in 6 0 obj could not be read. 7 0 R could not be resolved.']);
+    expect(report.partial).toBeUndefined();
   });
 });
