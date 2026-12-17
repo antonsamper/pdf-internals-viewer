@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, Ref } from 'react';
 
 import { ShieldAlert, TriangleAlert, Zap } from 'lucide-react';
 import { useState } from 'react';
@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ACTION_PAGE_SIZE, flattenActions, scriptText } from '@/lib/pdf/document-actions';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
+import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 
 type ReadStream = (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
@@ -244,11 +245,15 @@ const ActionNotes = ({ notes }: { notes: string[] }) => {
 };
 
 const ActionItem = ({
+  ref,
+  tabIndex,
   action,
   chained = false,
   readStream,
   onNavigate,
 }: {
+  ref?: Ref<HTMLLIElement>;
+  tabIndex?: number;
   action: PdfAction;
   chained?: boolean;
   readStream: ReadStream;
@@ -258,8 +263,11 @@ const ActionItem = ({
 
   return (
     <li
+      ref={ref}
+      tabIndex={tabIndex}
       className={cn(
         'border-t py-4 text-small leading-[1.7]',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         action.sensitive && [SEVERITY_TONE.warning, 'border-l-3 border-l-(--issue-ink) pl-3.5']
       )}
       data-action-type={action.type ?? (action.destination ? 'destination' : 'none')}
@@ -336,6 +344,7 @@ export const ActionsPanel = ({
 }) => {
   const scroll = useScrollRestoration(scrollPositionRef);
   const { actions, notes } = report;
+  const focus = useRevealedItemFocus<HTMLLIElement>(limit, actions.length);
 
   return (
     <PaneBody {...scroll} role="region" aria-label="PDF actions">
@@ -347,8 +356,10 @@ export const ActionsPanel = ({
       <Coverage recovered={recovered} />
       <ActionNotes notes={notes} />
       <ol aria-label="Actions">
-        {actions.slice(0, limit).map((action) => {
-          return <ActionItem key={action.key} action={action} readStream={readStream} onNavigate={onNavigate} />;
+        {actions.slice(0, limit).map((action, index) => {
+          return (
+            <ActionItem key={action.key} {...focus.itemProps(index)} action={action} readStream={readStream} onNavigate={onNavigate} />
+          );
         })}
       </ol>
       {actions.length > limit && (
@@ -357,7 +368,9 @@ export const ActionsPanel = ({
           size="sm"
           className="narrow:min-h-11"
           onClick={() => {
-            return onLimitChange(limit + ACTION_PAGE_SIZE);
+            focus.showMore(limit + ACTION_PAGE_SIZE);
+
+            onLimitChange(limit + ACTION_PAGE_SIZE);
           }}
         >
           Show more ({actions.length - limit} remaining)

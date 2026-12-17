@@ -399,9 +399,10 @@ Q`}</code>
       </p>
       <h2>Decoding limits</h2>
       <p>
-        The inspector supports Flate, ASCIIHex, ASCII85, and supported chains of those filters. A filter chain applies several encodings in
-        sequence. For other encodings, you can still inspect raw bytes where available. Page preview uses a separate renderer, so it may
-        display content that the inspector cannot decode.
+        The inspector supports Flate, ASCIIHex, ASCII85, and supported chains of those filters, under their full or abbreviated names (
+        <code>/Fl</code>, <code>/AHx</code>, <code>/A85</code>). A filter chain applies several encodings in sequence. For other encodings,
+        you can still inspect raw bytes where available. Page preview uses a separate renderer, so it may display content that the inspector
+        cannot decode.
       </p>
       <p>
         Displayed stream previews stop at {MAX_DISPLAY_BYTES / 1024} KiB. Decoded search only checks those previews. It reads bytes as
@@ -614,10 +615,10 @@ const Limitations = function Limitations() {
       </p>
       <h2>Decoding and encrypted PDFs</h2>
       <p>
-        Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains. Other filters retain raw inspection when available.
-        Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>, <code>/Colors</code> and{' '}
-        <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded view reports an error.
-        Preview uses an independent renderer with different capabilities.
+        Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains, under full or abbreviated names. Other filters
+        retain raw inspection when available. Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>,{' '}
+        <code>/Colors</code> and <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded
+        view reports an error. Preview uses an independent renderer with different capabilities.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
@@ -642,19 +643,20 @@ const Limitations = function Limitations() {
         example because the xref table marks it free, opens without a catalogue. PDFium still reads one, usually after rebuilding the
         cross-references. Issues and Actions say which copy it reads, and the inspector doesn’t index that copy either. PDFium also rebuilds
         when an entry it reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the catalogue free with
-        a higher generation than the in-use entry, which it then won’t apply. The inspector reads the in-use entry, and Issues and Actions
-        say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without <code>/Size</code>, or with an{' '}
-        <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that stream frees the catalogue or points
-        it at another copy, Issues and Actions say which copy PDFium reads.
+        a higher generation than the in-use entry, which it then won’t apply. An in-use entry it reads first with a higher generation wins
+        in the same way, and PDFium reads the copy that entry gives, or rebuilds when that entry holds no object. The inspector reads the
+        in-use entry, and Issues and Actions say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without{' '}
+        <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that
+        stream frees the catalogue or points it at another copy, Issues and Actions say which copy PDFium reads.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
         <code>/Root</code> in the last readable trailer, as PDFium does. If that object is missing or is not a catalogue, or the file has no
         trailer, it reads an earlier trailer’s catalogue or the first catalogue it finds, and says so in Issues and Actions. PDFium does not
         open such a file. Actions also notes when a file holds more than one catalogue and names the one it read. A damaged encrypted file
-        takes its encryption details from the same trailer and decrypts as an intact one does, but the objects stored in its object streams
-        are missing, because recovery reads them before it decrypts the file. Issues says so, and a file whose catalogue is in one doesn’t
-        open.
+        takes its encryption details from the last trailer with a <code>/Root</code> and decrypts as an intact one does, object streams
+        included. PDFium rebuilds before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its
+        page tree is in one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
