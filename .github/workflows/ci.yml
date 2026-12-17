@@ -263,3 +263,4 @@ jobs:
           pnpm exec wrangler pages deploy dist --project-name pdf-internals-viewer --branch main
       - name: Check production responds
         run: curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 5 --max-time 30 https://pdfinternals.com/ --output /dev/null
+
