@@ -52,7 +52,7 @@ export interface PdfAction {
   type?: string;
   /** Why the action is marked, such as "Runs a script". Unset for the other types. */
   sensitive?: string;
-  /** Set when an `/OpenAction` holds a destination array instead of an action dictionary. */
+  /** Set when the row is a destination instead of an action: an `/OpenAction` array, or a link's or outline item's `/Dest`. */
   destination?: boolean;
   target?: PdfActionTarget;
   notes: string[];
@@ -752,8 +752,14 @@ const addAnnotation = (walk: Walk, page: PdfObjectRecord, pageNumber: number, it
   }
 
   const place = annotation.id ?? `${page.id}/Annots[${index}]`;
+  const holderId = annotation.id ?? page.id;
+  const context = annotationContext(annotation.value, walk.objects, pageNumber);
 
-  addWidgetLike(walk, annotation.value, annotation.id ?? page.id, place, annotationContext(annotation.value, walk.objects, pageNumber));
+  addWidgetLike(walk, annotation.value, holderId, place, context);
+  // Only link annotations go to a destination through /Dest.
+  if (subtypeOf(annotation.value, walk.objects) === 'Link') {
+    addDirectDestination(walk, annotation.value, { context, holderId, trigger: activationTrigger('Link') }, place);
+  }
 };
 
 const addAnnotations = (walk: Walk, page: PdfObjectRecord, pageNumber: number) => {
@@ -948,12 +954,12 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
     const title = shortLabel(resolvedText(property(value, 'Title'), walk.objects));
     const origin = {
       context: title ? `Outline item (${title})` : 'Outline item',
-      entry: '/A',
       holderId: id,
       trigger: 'When the outline item is selected',
     };
 
-    addAction(walk, property(value, 'A'), origin, place);
+    addAction(walk, property(value, 'A'), { ...origin, entry: '/A' }, place);
+    addDirectDestination(walk, value, origin, place);
 
     // An outline item's /Next is its next sibling, not an action chain.
     return [property(value, 'First'), property(value, 'Next')].filter((child): child is PdfValue => {
@@ -1436,6 +1442,48 @@ const addDestinationPage = (walk: Walk, action: PdfAction, value: PdfValue | und
   }
 };
 
+/**
+ * A row for a link's or outline item's `/Dest`, which goes to a destination without an action.
+ * The destination resolves the same way as a go-to action's `/D`.
+ */
+const addDirectDestination = (walk: Walk, holder: PdfValue, origin: Omit<Origin, 'entry'>, place: string) => {
+  const value = property(holder, 'Dest');
+
+  if (!value || !spend(walk)) {
+    return;
+  }
+
+  const key = `${place}|/Dest`;
+
+  if (walk.rows.has(key)) {
+    return;
+  }
+
+  walk.total++;
+  const row = blankAction({ ...origin, entry: '/Dest' }, key);
+
+  row.destination = true;
+  walk.rows.set(key, row);
+  if (property(holder, 'A')) {
+    row.notes.push("It also has an /A action, which the format doesn't allow alongside /Dest. Readers may follow either one.");
+  }
+
+  const resolved = resolve(value, walk.objects);
+
+  if (resolved.note || !resolved.value) {
+    walk.cut ||= Boolean(resolved.cut);
+
+    return void row.notes.push(resolved.note ?? 'The /Dest entry is empty.');
+  }
+
+  row.target = labelled('Destination', textOf(resolved.value));
+  if (!row.target) {
+    return void row.notes.push('The /Dest entry is an empty name or string, so it names no destination.');
+  }
+
+  addDestinationPage(walk, row, resolved.value);
+};
+
 /** The catalogue as a dictionary, or a note saying why catalogue, form and outline actions can't be read. */
 const readCatalog = (walk: Walk, document: PdfDocumentInfo) => {
   const catalog = document.catalogId ? walk.objects.get(document.catalogId) : undefined;
@@ -1679,7 +1727,10 @@ const pageNumbers = (pages: string[]) => {
   );
 };
 
-/** Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline. Nothing is run. */
+/**
+ * Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline,
+ * and the `/Dest` destinations of links and outline items. Nothing is run.
+ */
 export const documentActions = function documentActions(document: PdfDocumentInfo, objects: Objects): PdfActionReport {
   const walk: Walk = {
     cut: false,
