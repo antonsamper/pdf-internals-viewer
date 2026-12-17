@@ -68,7 +68,7 @@ export interface PdfDocumentInfo {
   indexes?: InspectionIndexes;
   trailer: PdfValue;
   warnings: string[];
-  xrefFormat: 'table' | 'stream' | 'hybrid' | 'unknown';
+  xrefFormat: 'table' | 'stream' | 'hybrid' | 'rebuilt' | 'unknown';
   startXref?: number;
   /** Object numbers whose in-use xref table entry and `/XRefStm` entry disagree in one section. The table entry is used. */
   xrefConflicts?: XRefConflicts;

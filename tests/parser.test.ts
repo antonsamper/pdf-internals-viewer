@@ -618,3 +618,30 @@ describe('read-only PDF inspection', () => {
     expect(object(document, '4 0').provenance).toEqual({ range: fixture.ranges.get(4), type: 'file' });
   });
 });
+
+/** The file with its startxref offset replaced, and optionally other bytes edited without moving any offset. */
+const withStartXref = (bytes: Uint8Array, offset: number, edit?: [string, string]) => {
+  const text = Buffer.from(bytes).toString('latin1');
+  const end = text.lastIndexOf('startxref');
+  const body = edit ? text.slice(0, end).replace(...edit) : text.slice(0, end);
+
+  return new Uint8Array(Buffer.from(`${body}startxref\n${offset}\n%%EOF\n`, 'latin1'));
+};
+
+describe('the cross-reference format in the summary', () => {
+  const classic = minimalPdf();
+  const compressed = compressedPdf();
+
+  it.each([
+    ['past the end of the file', withStartXref(classic.bytes, 999_999)],
+    ['at an object that is not a cross-reference stream', withStartXref(classic.bytes, classic.offsets.get(4))],
+    ['at the file header', withStartXref(classic.bytes, 0)],
+    ['at whitespace before a cross-reference stream', withStartXref(compressed.bytes, compressed.xref - 1)],
+    ['at a cross-reference stream the parser rejects', withStartXref(compressed.bytes, compressed.xref, ['/W [1 4 2]', '/W [9 4 2]'])],
+  ])('says the cross-references were rebuilt when startxref points %s', async (_case, bytes) => {
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.recovered).toBe(true);
+    expect(document.xrefFormat).toBe('rebuilt');
+  });
+});

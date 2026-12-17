@@ -17,25 +17,25 @@ Each run writes per-file results, including Node parse time and heap use, to `.c
 
 ## Corpus files
 
-Pages and objects are what the inspection engine reports. Cross-references give the format it detects.
+Pages and objects are what the inspection engine reports. Cross-references give the format it detects, or "rebuilt" when it had to rebuild them by scanning the file.
 
-| Upstream fixture | Pages | Objects | Cross-references |
-| --- | ---: | ---: | --- |
-| pdfjs-helloworld | 1 | 5 | table |
-| pdfjs-openoffice | 1 | 10 | table |
-| pdfjs-bug1937438_from_word | 1 | 43 | hybrid |
-| pdfjs-chrome-text-selection-markedContent | 1 | 515 | stream |
-| pdfjs-scan-bad | 1 | 11 | unknown |
-| pdfjs-images_1bit_grayscale | 1 | 12 | table |
-| pdfjs-tracemonkey | 14 | 996 | table |
-| pdfjs-cmykjpeg | 1 | 35 | table |
-| pdf-lib-normal | 2 | 108 | table |
-| pdf-lib-with_update_sections | 1 | 135 | table |
-| pdf-lib-linearized_with_object_streams | 206 | 85,334 | stream |
-| pdf-lib-missing_endobj_keyword | 1 | 7 | table |
-| pdf-lib-invalid_root_ref | 0 | 6 | hybrid |
-| pdf-lib-encrypted_new | Locked | 0 | stream |
-| pdf-lib-create_form | 1 | 88 | stream |
+| Upstream fixture                          |  Pages | Objects | Cross-references |
+| ----------------------------------------- | -----: | ------: | ---------------- |
+| pdfjs-helloworld                          |      1 |       5 | table            |
+| pdfjs-openoffice                          |      1 |      10 | table            |
+| pdfjs-bug1937438_from_word                |      1 |      43 | hybrid           |
+| pdfjs-chrome-text-selection-markedContent |      1 |     515 | stream           |
+| pdfjs-scan-bad                            |      1 |      11 | rebuilt          |
+| pdfjs-images_1bit_grayscale               |      1 |      12 | table            |
+| pdfjs-tracemonkey                         |     14 |     996 | table            |
+| pdfjs-cmykjpeg                            |      1 |      35 | table            |
+| pdf-lib-normal                            |      2 |     108 | table            |
+| pdf-lib-with_update_sections              |      1 |     135 | table            |
+| pdf-lib-linearized_with_object_streams    |    206 |  85,334 | stream           |
+| pdf-lib-missing_endobj_keyword            |      1 |       7 | table            |
+| pdf-lib-invalid_root_ref                  |      0 |       6 | hybrid           |
+| pdf-lib-encrypted_new                     | Locked |       0 | stream           |
+| pdf-lib-create_form                       |      1 |      88 | stream           |
 
 ## Known behaviours
 
