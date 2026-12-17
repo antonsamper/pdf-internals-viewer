@@ -58,25 +58,32 @@ const STRAY_JOINERS =
 /** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */
 const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;
 
-/** Cuts between code points, so it never leaves half a surrogate pair. */
-const cutFilename = (value: string) => {
+/** In UTF-16 units. Text after the last dot that is longer, or has a space, is cut like the rest of the name. */
+const MAX_EXTENSION_LENGTH = 16;
+
+/**
+ * Cuts between code points, so it never leaves half a surrogate pair. A joiner or a keycap's variation selector left at the end has lost the
+ * character it needed after it, so it goes too. Trims after the cut, so the result never ends in a dot or space.
+ */
+const cutFilename = (value: string, limit: number) => {
   let result = '';
 
   for (const char of value) {
-    if (result.length + char.length > MAX_FILENAME_LENGTH) {
+    if (result.length + char.length > limit) {
       break;
     }
 
     result += char;
   }
 
-  return result;
+  return trimDotsAndSpaces(result.replace(/[\u200c\u200d]$|(?<=[0-9#*])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]$/u, ''));
 };
 
 /**
  * PDF names are untrusted filenames, never paths.
  * Each step runs on the output of the one before, so a joiner or selector kept beside a replaced character is replaced too and a second pass changes nothing.
- * Space runs collapse so padding can't push a second extension out of view, and the cut runs before the last trim so it can't leave a trailing dot.
+ * Space runs collapse so padding can't push a second extension out of view. A long name keeps a short final extension and loses the end of its
+ * stem instead, so the saved file still opens with the right program.
  */
 export const downloadFilename = (value: string, fallback: string): string => {
   const leaf = value.split(/[\\/]/).pop() ?? '';
@@ -84,8 +91,18 @@ export const downloadFilename = (value: string, fallback: string): string => {
     leaf.replace(UNSAFE_FILENAME_CHARS, '_').replace(STRAY_VARIATION_SELECTORS, '_').replace(STRAY_JOINERS, '_').replace(/\s+/g, ' ')
   ).replace(WINDOWS_RESERVED_STEM, '$&_');
 
-  // The cut can end on a joiner that had a letter after it.
-  return trimDotsAndSpaces(cutFilename(clean).replace(/[\u200c\u200d]$/, '')) || fallback;
+  const dot = clean.lastIndexOf('.');
+  const extension = clean.slice(dot + 1);
+
+  if (clean.length > MAX_FILENAME_LENGTH && dot > 0 && extension.length <= MAX_EXTENSION_LENGTH && !/\s/.test(extension)) {
+    const stem = cutFilename(clean.slice(0, dot), MAX_FILENAME_LENGTH - extension.length - 1);
+
+    if (stem) {
+      return `${stem}.${extension}`;
+    }
+  }
+
+  return cutFilename(clean, MAX_FILENAME_LENGTH) || fallback;
 };
 
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
