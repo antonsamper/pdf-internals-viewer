@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { recoveredTrailerNote } from '../src/lib/pdf/recovered-catalog';
 
 const fixture = (algorithm: string, password: boolean) => {
   return new Uint8Array(readFileSync(`tests/fixtures/encryption/${algorithm}-${password ? 'password' : 'empty'}.pdf`));
@@ -302,6 +303,14 @@ describe('encrypted files with damaged cross-references', () => {
     expect(locked.locked).toBe(true);
     expect(locked.warnings.join('\n')).not.toContain('Recovered structure: the objects stored in');
     expect(document.recoveredCatalog).toEqual({ source: 'trailer', trailer: { kind: 'stream', offset: expect.any(Number) } });
+    expect(document.recoveredTrailer?.keys).toEqual(
+      ['Encrypt', 'ID'].map((key) => {
+        return { key, kind: 'stream', offset: document.recoveredCatalog?.trailer?.offset };
+      })
+    );
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      `/Encrypt and /ID come from the cross-reference stream at offset ${document.recoveredCatalog?.trailer?.offset}.`
+    );
     expect(document.locked).toBe(false);
     expect(values(document)).toEqual(values(intact));
     expect(message(document)).toBe('Compressed secret');
@@ -325,6 +334,9 @@ describe('encrypted files with damaged cross-references', () => {
       source: 'trailer',
       trailer: { kind: 'stream', offset: expect.any(Number) },
     });
+    expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+      `/Root is 8 0 obj, the object whose number the cross-reference stream at offset ${document.recoveredCatalog?.trailer?.offset} names.`
+    );
     expect(document.pages).toEqual(intact.pages);
     expect(values(document)).toEqual(values(intact));
     expect(message(document)).toBe('Compressed secret');
@@ -391,6 +403,9 @@ describe('encrypted files with damaged cross-references', () => {
 
       expect(document.locked).toBe(locked);
       expect(document.catalogId).toBe('8 0');
+      expect(recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)).toContain(
+        `/Root is 8 0 obj, the object whose number the cross-reference stream at offset ${document.recoveredCatalog?.trailer?.offset} names.`
+      );
       expect(document.pages).toHaveLength(locked ? 0 : 1);
       expect(document.warnings.join('\n')).not.toContain('are missing');
     }
@@ -423,5 +438,66 @@ describe('encrypted files with damaged cross-references', () => {
     expect(document.locked).toBe(true);
     expect(document.encryptionError).toContain('invalid or unsupported');
     expect(document.warnings).toContain('Encrypted PDF missing /ID in trailer');
+  });
+});
+
+const saslFixture = (name: string) => {
+  return new Uint8Array(readFileSync(`tests/fixtures/encryption/${name}.pdf`));
+};
+
+describe('AES-256 passwords that SASLprep changes', () => {
+  // The files are keyed on the prepared password "pass word" (owner "ownersecret"), as SASLprep makes it.
+  const typed = 'pass\u00a0word';
+  const typedOwner = 'owner\u00adsecret';
+
+  it.each(['AES-256-saslprep', 'AES-256-R5-saslprep'])('unlocks %s with the password as the writer was given it', async (name) => {
+    const bytes = saslFixture(name);
+    const original = bytes.slice();
+    const inspector = new PdfInspector();
+
+    for (const [password, unlocks, prepared] of [
+      [typed, true, true],
+      [typedOwner, true, true],
+      ['pass word', true, false],
+      ['pass\u00a0words', false, false],
+      [undefined, false, false],
+    ] as const) {
+      const document = await inspector.open(bytes, 'encrypted.pdf', password);
+
+      expect(document.locked).toBe(!unlocks);
+      expect(document.pages).toHaveLength(unlocks ? 1 : 0);
+      expect(document.preparedPassword).toBe(prepared ? true : undefined);
+      expect(title(document)).toBe(unlocks ? 'Encrypted fixture title' : undefined);
+    }
+
+    expect(bytes).toEqual(original);
+  });
+
+  it('unlocks a file whose writer skipped SASLprep with the password as typed', async () => {
+    const bytes = saslFixture('AES-256-unprepared');
+    const unlocked = await new PdfInspector().open(bytes, 'encrypted.pdf', typed);
+    const prepared = await new PdfInspector().open(bytes, 'encrypted.pdf', 'pass word');
+
+    expect(unlocked.locked).toBe(false);
+    expect(unlocked.preparedPassword).toBeUndefined();
+    expect(prepared.locked).toBe(true);
+  });
+
+  it('unlocks a damaged file with the password as the writer was given it', async () => {
+    const intact = await new PdfInspector().open(saslFixture('AES-256-saslprep'), 'encrypted.pdf', typed);
+    const document = await new PdfInspector().open(damaged(saslFixture('AES-256-saslprep')), 'encrypted.pdf', typed);
+
+    expect(document.recovered).toBe(true);
+    expect(document.locked).toBe(false);
+    expect(document.preparedPassword).toBe(true);
+    expect(values(document)).toEqual(values(intact));
+  });
+
+  it.each(['RC4-40', 'RC4-128', 'AES-128', 'AES-256'])('prepares the password of a %s file only for AES-256', async (algorithm) => {
+    // SASLprep removes the soft hyphen, leaving "secret".
+    const document = await new PdfInspector().open(fixture(algorithm, true), 'encrypted.pdf', 'sec\u00adret');
+
+    expect(document.locked).toBe(algorithm !== 'AES-256');
+    expect(document.preparedPassword).toBe(algorithm === 'AES-256' ? true : undefined);
   });
 });

@@ -6,6 +6,7 @@ import type { ExtractStream, PdfDocumentInfo } from '@/lib/pdf/types';
 import { PdfWorkerClient } from '@/lib/pdf/client';
 import { diagnosticIssue, documentIssues } from '@/lib/pdf/issues';
 import { MAX_INPUT_BYTES } from '@/lib/pdf/limits';
+import { saslPrep } from '@/lib/pdf/saslprep';
 import { ALL_SAMPLES } from '@/lib/site-content';
 import { replaceSampleParam } from '@/lib/site-route';
 
@@ -18,6 +19,11 @@ interface LoaderDeps {
   loadBookmarks: (original: Uint8Array<ArrayBuffer>, isCurrent: () => boolean) => Promise<boolean>;
   setNotice: (notice: string | null) => void;
 }
+
+// PDFium doesn't apply SASLprep, so the preview and page text search get the form of the password that unlocked the file.
+const unlockingPassword = (document: PdfDocumentInfo, password: string) => {
+  return document.preparedPassword ? (saslPrep(password) ?? password) : password;
+};
 
 /** Opening, unlocking and reading from one PDF through a parser worker. */
 export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }: LoaderDeps) => {
@@ -195,7 +201,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
       if (parsed.locked) {
         setUnlockError(parsed.encryptionError ?? 'That password did not unlock this PDF. Try again.');
       } else {
-        setPreviewPassword(password);
+        setPreviewPassword(unlockingPassword(parsed, password));
         setNotice('PDF unlocked. Structure inspection is available.');
       }
     } catch (reason) {

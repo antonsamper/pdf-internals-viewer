@@ -19,6 +19,11 @@ import {
   MAX_DANGLING_WARNINGS,
   MAX_DOCUMENT_DANGLING_WARNINGS,
   MAX_DOWNLOAD_ENTRIES,
+  MAX_MARKDOWN_LISTED,
+  MAX_MARKDOWN_TEXT,
+  MAX_MARKDOWN_VALUE,
+  MAX_MARKDOWN_WARNINGS,
+  MARKDOWN_HEX_BYTES,
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
   MAX_RENDER_PIXELS,
@@ -490,6 +495,10 @@ const Privacy = function Privacy() {
         Your PDF and its password are held in memory while the document is open. Closing or replacing it clears the active workspace and
         terminates its parser worker. The app does not upload your document to a processing service.
       </p>
+      <p>
+        Copy as Markdown puts part of the open PDF on your clipboard: an object’s values, source and stream data. The app doesn’t send it
+        anywhere. Whatever you paste it into, such as an AI chat, receives it, so check it for anything sensitive first.
+      </p>
       <h2>What persists in this browser</h2>
       <p>
         Your light or dark appearance choice is saved in this browser for future visits. Before you choose, the app follows your device’s
@@ -584,6 +593,13 @@ const Limitations = function Limitations() {
         </dd>
         <dt>Displayed source/stream preview</dt>
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>
+        <dt>Copy as Markdown</dt>
+        <dd>
+          {MAX_MARKDOWN_TEXT / 1024} KiB of source and {MAX_MARKDOWN_TEXT / 1024} KiB of stream data,{' '}
+          {MAX_MARKDOWN_VALUE.toLocaleString('en-US')} characters per property value, {MAX_MARKDOWN_LISTED} properties,{' '}
+          {MAX_MARKDOWN_LISTED} references in each direction and {MAX_MARKDOWN_WARNINGS} warnings. Each cut says where it was made. Stream
+          data that is mostly binary is copied as the hexadecimal of its first {MARKDOWN_HEX_BYTES} bytes.
+        </dd>
         <dt>Page preview size</dt>
         <dd>
           {MAX_RENDER_SIDE.toLocaleString('en-US')} pixels per side and {(MAX_RENDER_PIXELS / 1_000_000).toFixed(1)} megapixels. A page that
@@ -618,12 +634,15 @@ const Limitations = function Limitations() {
         Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains, under full or abbreviated names. Other filters
         retain raw inspection when available. Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>,{' '}
         <code>/Colors</code> and <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded
-        view reports an error. Preview uses an independent renderer with different capabilities.
+        view reports an error. A predictor row longer than the data is an error too. When the data ends partway through its last row, the
+        decoded view shows the whole rows and a note about the bytes left out. Preview uses an independent renderer with different
+        capabilities.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
-        decrypted representations. Unsupported encryption remains unavailable.
+        decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
+        tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
