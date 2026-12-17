@@ -1049,6 +1049,27 @@ for (const [label, name, bytes, message, chain] of [
   });
 }
 
+test('shows the whole predictor rows in Decoded with a note about a cut-off last row', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(predictorPdf('/Predictor 2 /Columns 3').bytes),
+    mimeType: 'application/pdf',
+    name: 'short-row.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
+  const note =
+    'The data ends partway through a TIFF predictor row: the last row has 2 of its 3 bytes. The decoded data leaves those 2 bytes out.';
+
+  await expect(decoded).toContainText(note);
+  await expect(decoded).toContainText('6 bytes');
+  await expect(decoded.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('tab', { exact: true, name: 'Raw stream' }).click();
+  await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).not.toContainText(note);
+});
+
 const openInheritedNames = async (page: Page) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(inheritedNamesPdf().bytes),

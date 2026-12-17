@@ -84,31 +84,18 @@ function inspectionDecodeAttemptCount() {
 const INSPECTION_MAX_FILTERS = 8;
 const INSPECTION_DECODE_FILTERS = ['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85'];
 /**
- * Each stream whose decoded data ends partway through a predictor row, with the message to report. Its data is kept, and only
- * the engine's cross-reference and object stream parsers receive it: they read whole rows and entries, so a few extra bytes
- * shouldn't cost a file its cross-references or the objects packed in a stream. Every other request for the stream throws.
+ * Each decoded stream whose data ended partway through a predictor row, with the message to show beside its decoded bytes.
+ * The decoded data keeps the whole rows, so the cross-reference and object stream parsers still read every complete entry.
  */
 let inspectionShortRows = new WeakMap();
-/** The message for the decode in progress, set by the predictor row check. */
+/** The message for the decode in progress. In a filter chain, the first filter with a short row sets it. */
 let inspectionShortRow;
-/** How many engine cross-reference or object stream parses are running. */
-let inspectionStructuralParses = 0;
-function inspectionStructuralParse(original) {
-  return function(...args) {
-    inspectionStructuralParses++;
-    try { return original.apply(this, args); } finally { inspectionStructuralParses--; }
-  };
-}
-XRefParser.prototype.parseStream = inspectionStructuralParse(XRefParser.prototype.parseStream);
-ObjectStreamParser.prototype.parse = inspectionStructuralParse(ObjectStreamParser.prototype.parse);
-function inspectionDeliverDecoded(stream, decoded) {
-  const shortRow = inspectionShortRows.get(stream);
-  if (shortRow && !inspectionStructuralParses) throw new Error(shortRow);
-  return decoded;
+function inspectionShortRowMessage(stream) {
+  return inspectionShortRows.get(stream);
 }
 PdfStream.prototype.getDecodedData = function() {
   const cached = inspectionDecodedCache.get(this);
-  if (cached) return inspectionDeliverDecoded(this, cached);
+  if (cached) return cached;
   const failure = inspectionDecodeFailures.get(this);
   if (failure && (failure.total === undefined || inspectionDecodedBytes >= failure.total)) throw failure.error;
   let total;
@@ -131,12 +118,13 @@ PdfStream.prototype.getDecodedData = function() {
     inspectionDecodedCache.set(this, decoded);
     inspectionDecodedBytes += decoded.length;
     if (inspectionShortRow) inspectionShortRows.set(this, inspectionShortRow);
+    else inspectionShortRows.delete(this);
+    return decoded;
   } catch (error) {
     // A RangeError can come from memory pressure or the stack, so the same stream may decode later.
     if (!(error instanceof RangeError)) inspectionDecodeFailures.set(this, { error, total });
     throw error;
   }
-  return inspectionDeliverDecoded(this, inspectionDecodedCache.get(this));
 };
 /**
  * The engine reads only a direct number from /DecodeParms and uses its default for anything else, so a reference or a name
@@ -163,14 +151,14 @@ FlateFilter.prototype.decode = function(data, params) {
 const INSPECTION_PREDICTOR_SETTINGS = ['Columns', 'Colors', 'BitsPerComponent'];
 /**
  * The decoded data must hold whole predictor rows. The engine leaves the bytes of a short TIFF row as zeros and drops a short
- * PNG row, so a row longer than the data decodes to zeros or to nothing without an error. A row longer than the data throws.
- * A short last row is recorded for the stream's decode, which reports it. Row sizes follow the engine's own defaults and
- * arithmetic. Other predictor values are left to the engine, which rejects them.
+ * PNG row, so a row longer than the data decoded to zeros or to nothing without an error. A row longer than the data throws.
+ * A short last row is left out and recorded for the stream's decode. Returns how many bytes of whole rows the data holds.
+ * Row sizes follow the engine's own defaults and arithmetic. Other predictor values are left to the engine, which rejects them.
  */
-function inspectionCheckPredictorRows(length, params) {
+function inspectionPredictorRowBytes(length, params) {
   const predictor = inspectionDecodeSetting(params, 'Predictor') ?? 1;
   const png = predictor >= 10 && predictor <= 15;
-  if ((predictor !== 2 && !png) || length === 0) return;
+  if ((predictor !== 2 && !png) || length === 0) return length;
   const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
   const colors = inspectionDecodeSetting(params, 'Colors') ?? 1;
   const bpc = inspectionDecodeSetting(params, 'BitsPerComponent') ?? 8;
@@ -182,8 +170,10 @@ function inspectionCheckPredictorRows(length, params) {
   }
   const remainder = length % rowSize;
   if (remainder) {
-    inspectionShortRow = 'The last ' + kind + ' predictor row has ' + remainder + ' of its ' + rowSize + ' bytes. The decoded data ends partway through a row.';
+    inspectionShortRow ??= 'The data ends partway through a ' + kind + ' predictor row: the last row has ' + remainder + ' of its ' + rowSize
+      + ' bytes. The decoded data leaves ' + (remainder === 1 ? 'that byte' : 'those ' + remainder + ' bytes') + ' out.';
   }
+  return length - remainder;
 }
 const inspectionApplyPredictorOriginal = applyPredictor;
 applyPredictor = function(data, params) {
@@ -193,8 +183,8 @@ applyPredictor = function(data, params) {
       throw new Error('Predictor /' + key + ' must be a positive integer, not ' + value + '.');
     }
   }
-  inspectionCheckPredictorRows(data.length, params);
-  return inspectionApplyPredictorOriginal(data, params);
+  const whole = inspectionPredictorRowBytes(data.length, params);
+  return inspectionApplyPredictorOriginal(whole === data.length ? data : data.subarray(0, whole), params);
 };
 /**
  * Each stream's /DecodeParms entries with references resolved, by filter position. The engine reads only a direct dictionary
@@ -232,6 +222,7 @@ function inspectionResolveDecodeParms(stream, resolve) {
   // Bytes decoded before the parameters were known are wrong. They stay counted, because the engine may still hold them.
   inspectionDecodedCache.delete(stream);
   inspectionDecodeFailures.delete(stream);
+  inspectionShortRows.delete(stream);
 }
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
@@ -813,7 +804,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -983,6 +974,7 @@ export class InspectionDocumentParser { constructor(scanner:InspectionScanner, o
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
 export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
+export function inspectionShortRowMessage(stream:PdfStream):string|undefined;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
 export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null }

@@ -138,6 +138,8 @@ export interface StreamResult {
   encoding?: 'jpeg';
   byteLength?: number;
   error?: string;
+  /** A problem found while decoding that left the decoded bytes usable, such as a cut-off last predictor row. */
+  warning?: string;
 }
 export type ParserRequest =
   | {

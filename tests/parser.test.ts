@@ -231,11 +231,7 @@ describe('read-only PDF inspection', () => {
       '/Predictor 12 /Columns 9007199254740991 /Colors 9007199254740991',
       /PNG predictor settings give rows longer than the 8 decoded bytes\./,
     ],
-    ['/Predictor 2 /Columns 3', /last TIFF predictor row has 2 of its 3 bytes\./],
-    ['/Predictor 2 /Columns 2 /Colors 3 /BitsPerComponent 4', /last TIFF predictor row has 2 of its 3 bytes\./],
-    ['/Predictor 12 /Columns 2', /last PNG predictor row has 2 of its 3 bytes\./],
-    ['/Predictor 15 /Columns 1 /BitsPerComponent 16', /last PNG predictor row has 2 of its 3 bytes\./],
-  ])('reports %s as predictor rows that do not fit the decoded data', async (entries, message) => {
+  ])('reports %s as predictor rows longer than the decoded data', async (entries, message) => {
     const inspector = new PdfInspector();
 
     await inspector.open(predictorPdf(entries).bytes);
@@ -244,6 +240,24 @@ describe('read-only PDF inspection', () => {
     expect(result.error).toMatch(message);
     expect(result.bytes.length).toBe(0);
     expect(inspector.readStream('4 0', 'raw').bytes.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['/Predictor 2 /Columns 3', 'TIFF', [0, 10, 30, 30, 32, 37]],
+    ['/Predictor 12 /Columns 2', 'PNG', [10, 20, 2, 5]],
+    ['/Predictor 15 /Columns 1 /BitsPerComponent 16', 'PNG', [10, 20, 2, 5]],
+  ])('decodes the whole rows and reports the cut-off last row for %s', async (entries, kind, bytes) => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(predictorPdf(entries).bytes);
+    const result = inspector.readStream('4 0', 'decoded');
+
+    expect(result.error).toBeUndefined();
+    expect(Array.from(result.bytes)).toEqual(bytes);
+    expect(result.warning).toBe(
+      `The data ends partway through a ${kind} predictor row: the last row has 2 of its 3 bytes. The decoded data leaves those 2 bytes out.`
+    );
+    expect(inspector.readStream('4 0', 'raw').warning).toBeUndefined();
   });
 
   it.each([
@@ -268,14 +282,15 @@ describe('read-only PDF inspection', () => {
   ])('reads the whole rows of a %s stream that ends partway through a predictor row', async (_, settings, id) => {
     const inspector = new PdfInspector();
     const document = await inspector.open(predictedStreamsPdf(settings).bytes);
-    const short = settings.xref ? 'last PNG predictor row has 3 of its 8 bytes' : 'last PNG predictor row has 4 of its 11 bytes';
+    const short = settings.xref ? 'the last row has 3 of its 8 bytes' : 'the last row has 4 of its 11 bytes';
+    const result = inspector.readStream(id, 'decoded');
 
     expect(document.warnings).toEqual([]);
     expect(document.pages).toEqual(['3 0']);
     expect(object(document, '1 0').provenance).toMatchObject({ containerId: '4 0', type: 'decoded' });
-    expect(inspector.readStream(id, 'decoded').error).toContain(short);
-    expect(inspector.readStream(id, 'decoded').bytes.length).toBe(0);
-    expect(inspector.readStream(id, 'decoded').error).toContain(short);
+    expect(result.error).toBeUndefined();
+    expect(result.warning).toContain(short);
+    expect(result.bytes.length).toBe(settings.xref ? 42 : 150);
   });
 
   it('decodes cross-reference and object streams whose predictor rows fit exactly', async () => {
@@ -285,7 +300,9 @@ describe('read-only PDF inspection', () => {
     expect(document.warnings).toEqual([]);
     expect(document.pages).toEqual(['3 0']);
     expect(inspector.readStream('4 0', 'decoded').error).toBeUndefined();
+    expect(inspector.readStream('4 0', 'decoded').warning).toBeUndefined();
     expect(inspector.readStream('5 0', 'decoded').error).toBeUndefined();
+    expect(inspector.readStream('5 0', 'decoded').warning).toBeUndefined();
     expect(inspector.readStream('5 0', 'decoded').bytes.length).toBe(42);
   });
 
