@@ -13,7 +13,16 @@ import {
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
-import type { ByteRange, PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, RecoveredCatalog, StreamResult, XRefConflicts } from './types';
+import type {
+  ByteRange,
+  PdfDocumentInfo,
+  PdfiumRebuild,
+  PdfObjectRecord,
+  RecoveredCatalog,
+  RecoveredTrailer,
+  StreamResult,
+  XRefConflicts,
+} from './types';
 
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_INPUT_BYTES, MAX_DISPLAY_BYTES, MAX_OBJECTS, MAX_DECODED_BYTES, MAX_FILTER_CHAIN } from './limits.ts';
@@ -41,6 +50,7 @@ interface OpenedDocument {
   pdfiumRebuild?: PdfiumRebuild;
   preparedPassword: boolean;
   recoveredCatalog?: RecoveredCatalog;
+  recoveredTrailer?: RecoveredTrailer;
   records: Map<string, PdfObjectRecord>;
   startXref: number | undefined;
   warnings: string[];
@@ -106,16 +116,18 @@ const findStartXref = (bytes: Uint8Array) => {
   }
 };
 
-const xrefFormat = (bytes: Uint8Array, startXref: number | undefined, trailer: PdfDict): PdfDocumentInfo['xrefFormat'] => {
-  if (startXref === undefined) {
-    return 'unknown';
+const xrefFormat = (parsed: ParsedDocument): PdfDocumentInfo['xrefFormat'] => {
+  // A recovered file's trailer and object index come from a scan, so whatever startxref points at was not what the parser read.
+  if (parsed.recoveredViaBruteForce) {
+    return 'rebuilt';
   }
 
-  if (byteText(bytes.subarray(startXref, startXref + 4)) !== 'xref') {
+  // Without recovery, the trailer is the section the parser read at startxref: a cross-reference stream or an xref table.
+  if (isStream(parsed.trailer)) {
     return 'stream';
   }
 
-  return trailer.has('XRefStm') ? 'hybrid' : 'table';
+  return parsed.trailer.has('XRefStm') ? 'hybrid' : 'table';
 };
 
 const encryptionError = (parsed: ParsedDocument, locked: boolean) => {
@@ -194,6 +206,10 @@ const pageIds = (parsed: ParsedDocument, locked: boolean, warnings: string[]) =>
   }
 };
 
+const recoveryFields = ({ recoveredCatalog, recoveredTrailer }: OpenedDocument) => {
+  return { ...(recoveredCatalog ? { recoveredCatalog } : {}), ...(recoveredTrailer ? { recoveredTrailer } : {}) };
+};
+
 const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   const { bytes, parsed } = opened;
   const root = parsed.trailer.getRef('Root');
@@ -217,7 +233,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     ...(opened.preparedPassword ? { preparedPassword: true as const } : {}),
     recovered: parsed.recoveredViaBruteForce,
     ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
-    ...(opened.recoveredCatalog ? { recoveredCatalog: opened.recoveredCatalog } : {}),
+    ...recoveryFields(opened),
     size: bytes.length,
     startXref: opened.startXref,
     trailer,
@@ -357,10 +373,11 @@ export class PdfInspector {
       preparedPassword,
       records,
       recoveredCatalog: recovered.summary,
+      recoveredTrailer: recovery ? { keys: recovery.trailerKeys } : undefined,
       startXref,
       warnings,
       xrefConflicts: conflicts.summary,
-      xrefFormat: xrefFormat(bytes, startXref, parsed.trailer),
+      xrefFormat: xrefFormat(parsed),
     });
   }
   readStream(objectId: string, mode: StreamMode, purpose: StreamPurpose = 'preview'): StreamResult {
