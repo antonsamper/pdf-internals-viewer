@@ -84,6 +84,7 @@ The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pd
 ## Components
 
 - Buttons: solid red for the main action; outline, secondary and ghost variants for everything else.
+- Object header: the Copy as Markdown action is a small outline button at the end of the title row, after the type badge. Its status text sits to its left. At 900px and below a successful copy shows only the check icon, so the row doesn't wrap; an error still shows its text.
 - Inspector tabs: a flat line list, with the active tab in violet and a red underline. An object's warnings sit above the tabs. Once expanded past the first five, they scroll on their own within 40% of the pane, with the Show more button below them, so the tabs and the tab content stay in view.
 - Badges label data and are never actions.
 - References are violet, underline on hover and keep a visible focus ring.

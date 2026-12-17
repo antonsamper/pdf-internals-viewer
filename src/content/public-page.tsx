@@ -19,6 +19,11 @@ import {
   MAX_DANGLING_WARNINGS,
   MAX_DOCUMENT_DANGLING_WARNINGS,
   MAX_DOWNLOAD_ENTRIES,
+  MAX_MARKDOWN_LISTED,
+  MAX_MARKDOWN_TEXT,
+  MAX_MARKDOWN_VALUE,
+  MAX_MARKDOWN_WARNINGS,
+  MARKDOWN_HEX_BYTES,
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
   MAX_RENDER_PIXELS,
@@ -490,6 +495,10 @@ const Privacy = function Privacy() {
         Your PDF and its password are held in memory while the document is open. Closing or replacing it clears the active workspace and
         terminates its parser worker. The app does not upload your document to a processing service.
       </p>
+      <p>
+        Copy as Markdown puts part of the open PDF on your clipboard: an object’s values, source and stream data. The app doesn’t send it
+        anywhere. Whatever you paste it into, such as an AI chat, receives it, so check it for anything sensitive first.
+      </p>
       <h2>What persists in this browser</h2>
       <p>
         Your light or dark appearance choice is saved in this browser for future visits. Before you choose, the app follows your device’s
@@ -584,6 +593,13 @@ const Limitations = function Limitations() {
         </dd>
         <dt>Displayed source/stream preview</dt>
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>
+        <dt>Copy as Markdown</dt>
+        <dd>
+          {MAX_MARKDOWN_TEXT / 1024} KiB of source and {MAX_MARKDOWN_TEXT / 1024} KiB of stream data,{' '}
+          {MAX_MARKDOWN_VALUE.toLocaleString('en-US')} characters per property value, {MAX_MARKDOWN_LISTED} properties,{' '}
+          {MAX_MARKDOWN_LISTED} references in each direction and {MAX_MARKDOWN_WARNINGS} warnings. Each cut says where it was made. Stream
+          data that is mostly binary is copied as the hexadecimal of its first {MARKDOWN_HEX_BYTES} bytes.
+        </dd>
         <dt>Page preview size</dt>
         <dd>
           {MAX_RENDER_SIDE.toLocaleString('en-US')} pixels per side and {(MAX_RENDER_PIXELS / 1_000_000).toFixed(1)} megapixels. A page that

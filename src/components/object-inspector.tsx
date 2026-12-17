@@ -10,6 +10,7 @@ import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { DownloadLimitText } from '@/components/attachment-gap-note';
 import { ContentStreamView } from '@/components/content-stream-view';
+import { CopyMarkdownButton } from '@/components/copy-markdown-button';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
 import { LoadingMessage } from '@/components/inspector/loading-message';
@@ -87,10 +88,18 @@ const Relationships = ({ children, count, empty, title }: { children: ReactNode;
   );
 };
 
-const ObjectHeader = ({ object, summary }: { object: PdfObjectRecord; summary: string }) => {
+const ObjectHeader = ({
+  copy,
+  object,
+  summary,
+}: {
+  copy: Omit<ComponentProps<typeof CopyMarkdownButton>, 'object' | 'summary'>;
+  object: PdfObjectRecord;
+  summary: string;
+}) => {
   return (
     <header className="px-5.5 pt-5.75 pb-3.75 max-w480:px-4.5 max-w480:pt-5 max-w480:pb-3">
-      <div className="flex items-center gap-2.75">
+      <div className="flex flex-wrap items-center gap-2.75">
         <Braces size={19} />
         <h1 className="font-mono text-heading font-medium">
           {object.id} <span className="text-muted-foreground">obj</span>
@@ -98,6 +107,7 @@ const ObjectHeader = ({ object, summary }: { object: PdfObjectRecord; summary: s
         <Badge variant="secondary" className="rounded-[4px] text-caption leading-[calc(4/3)]">
           {object.kind}
         </Badge>
+        <CopyMarkdownButton key={object.id} object={object} summary={summary} {...copy} />
       </div>
       <p className="mt-2 text-detail text-muted-foreground">{object.label}</p>
       <p className="mt-2.5 max-w-[65ch] text-small leading-[1.65] text-foreground" data-object-explanation>
@@ -674,7 +684,7 @@ export const ObjectInspector = function ObjectInspector({
 
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Object inspector">
-      <ObjectHeader object={object} summary={summary} />
+      <ObjectHeader copy={{ objects: known, pages, readStream, relationships }} object={object} summary={summary} />
       <ObjectDownloads
         attachmentGaps={attachmentGaps}
         downloadIndex={downloadIndex}
