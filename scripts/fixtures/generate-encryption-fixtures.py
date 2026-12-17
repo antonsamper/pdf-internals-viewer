@@ -28,33 +28,64 @@ for algorithm in ("RC4-40", "RC4-128", "AES-128", "AES-256"):
         owner = PdfReader(target)
         assert owner.decrypt("owner-secret")
 
-# Append an independently encrypted /ObjStm and an unencrypted incremental xref
-# stream. This exercises compressed-object decryption and provenance together.
-writer = PdfWriter(clone_from=PdfReader(root / "public/samples/minimal.pdf"))
-writer.encrypt("secret", "owner-secret", algorithm="AES-128")
-base = BytesIO()
-writer.write(base)
-data = base.getvalue()
-previous = int(re.search(rb"startxref\s+(\d+)\s+%%EOF", data).group(1))
-container = EncodedStreamObject()
-container.update({NameObject("/Type"): NameObject("/ObjStm"), NameObject("/Filter"): NameObject("/FlateDecode"), NameObject("/N"): NumberObject(1), NameObject("/First"): NumberObject(4)})
-# Find unused IDs rather than relying on writer internals for existing objects.
-first = len(writer._objects) + 1
-assert first == 7  # Minimal input has 5 objects plus the encryption dictionary.
-# Object-stream header refers to its compressed object's actual object number.
-container._data = zlib.compress(f"{first + 1} 0 << /Message (Compressed secret) >>".encode())
-out = BytesIO(data)
-out.seek(0, 2)
-container_offset = out.tell()
-out.write(f"{first} 0 obj\n".encode())
-writer._encryption.encrypt_object(container, first, 0).write_to_stream(out)
-out.write(b"\nendobj\n")
-xref_offset = out.tell()
-entries = b"".join(bytes([kind]) + value.to_bytes(4, "big") + index.to_bytes(2, "big") for kind, value, index in ((1, container_offset, 0), (2, first, 0), (1, xref_offset, 0)))
-ids = BytesIO()
-writer._ID.write_to_stream(ids)
-out.write(f"{first + 2} 0 obj\n<< /Type /XRef /Size {first + 3} /W [1 4 2] /Index [{first} 3] /Prev {previous} /Root 1 0 R /Encrypt {first - 1} 0 R /ID ".encode() + ids.getvalue() + f" /Length {len(entries)} >>\nstream\n".encode() + entries + f"\nendstream\nendobj\nstartxref\n{xref_offset}\n%%EOF\n".encode())
-(root / "tests/fixtures/encryption/AES-128-compressed.pdf").write_bytes(out.getvalue())
-reader = PdfReader(BytesIO(out.getvalue()))
+
+def append_object_stream(objects, root_number):
+    """An AES-128 copy of minimal.pdf with an encrypted Flate /ObjStm and an unencrypted incremental xref stream appended.
+
+    objects maps each packed object's number to its source. The packed numbers follow the object stream's, then the
+    xref stream takes the next number.
+    """
+    writer = PdfWriter(clone_from=PdfReader(root / "public/samples/minimal.pdf"))
+    writer.encrypt("secret", "owner-secret", algorithm="AES-128")
+    base = BytesIO()
+    writer.write(base)
+    data = base.getvalue()
+    previous = int(re.search(rb"startxref\s+(\d+)\s+%%EOF", data).group(1))
+    # Find unused IDs rather than relying on writer internals for existing objects.
+    first = len(writer._objects) + 1
+    assert first == 7  # Minimal input has 5 objects plus the encryption dictionary.
+    assert list(objects) == list(range(first + 1, first + 1 + len(objects)))
+    header = []
+    body = b""
+    for number, source in objects.items():
+        header.append(f"{number} {len(body)}")
+        body += source.encode() + b"\n"
+    index = (" ".join(header) + "\n").encode()
+    container = EncodedStreamObject()
+    container.update({NameObject("/Type"): NameObject("/ObjStm"), NameObject("/Filter"): NameObject("/FlateDecode"), NameObject("/N"): NumberObject(len(objects)), NameObject("/First"): NumberObject(len(index))})
+    container._data = zlib.compress(index + body)
+    out = BytesIO(data)
+    out.seek(0, 2)
+    container_offset = out.tell()
+    out.write(f"{first} 0 obj\n".encode())
+    writer._encryption.encrypt_object(container, first, 0).write_to_stream(out)
+    out.write(b"\nendobj\n")
+    xref_number = first + 1 + len(objects)
+    xref_offset = out.tell()
+    rows = [(1, container_offset, 0), *((2, first, i) for i in range(len(objects))), (1, xref_offset, 0)]
+    entries = b"".join(bytes([kind]) + value.to_bytes(4, "big") + index.to_bytes(2, "big") for kind, value, index in rows)
+    ids = BytesIO()
+    writer._ID.write_to_stream(ids)
+    out.write(f"{xref_number} 0 obj\n<< /Type /XRef /Size {xref_number + 1} /W [1 4 2] /Index [{first} {len(rows)}] /Prev {previous} /Root {root_number} 0 R /Encrypt {first - 1} 0 R /ID ".encode() + ids.getvalue() + f" /Length {len(entries)} >>\nstream\n".encode() + entries + f"\nendstream\nendobj\nstartxref\n{xref_offset}\n%%EOF\n".encode())
+    return out.getvalue()
+
+
+# This exercises compressed-object decryption and provenance together.
+data = append_object_stream({8: "<< /Message (Compressed secret) >>"}, 1)
+(root / "tests/fixtures/encryption/AES-128-compressed.pdf").write_bytes(data)
+reader = PdfReader(BytesIO(data))
 assert reader.decrypt("secret")
-assert reader.get_object(first + 1)["/Message"] == "Compressed secret"
+assert reader.get_object(8)["/Message"] == "Compressed secret"
+
+# The catalogue and page tree packed in the encrypted object stream, for recovery that has to decrypt it to find them.
+data = append_object_stream({
+    8: "<< /Type /Catalog /Pages 9 0 R >>",
+    9: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    10: "<< /Message (Compressed secret) >>",
+}, 8)
+(root / "tests/fixtures/encryption/AES-128-compressed-catalog.pdf").write_bytes(data)
+reader = PdfReader(BytesIO(data))
+assert reader.decrypt("secret")
+assert reader.trailer.raw_get("/Root").idnum == 8
+assert len(reader.pages) == 1
+assert reader.get_object(10)["/Message"] == "Compressed secret"

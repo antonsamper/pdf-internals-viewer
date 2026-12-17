@@ -290,6 +290,19 @@ describe('diagnostic classification', () => {
   it('names a recovered structure even when it mentions an unreadable object', () => {
     expect(diagnosticIssue('Recovered structure: Object 3 0 could not be resolved.').title).toBe('Damaged cross-references recovered');
   });
+
+  it('names object streams and a catalogue that recovery read by decrypting them', () => {
+    expect(
+      diagnosticIssue(
+        'Recovered structure: the objects stored in object stream 7 0 obj were read by decrypting it. PDFium rebuilds the cross-references before it decrypts the file, so it does not read them.'
+      ).title
+    ).toBe('Object streams decrypted during recovery');
+    expect(
+      diagnosticIssue(
+        'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 8 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
+      ).title
+    ).toBe('Catalogue in an encrypted object stream');
+  });
 });
 
 describe('document issue list', () => {
