@@ -22,7 +22,7 @@ if (digest !== expected) { throw new Error('Pinned parser bundle changed; review
 
 if (!source.includes('function applyPredictor(data, params) {')) { throw new Error('Missing pinned parser symbol: applyPredictor'); }
 
-for (const name of ['Scanner', 'DocumentParser', 'IndirectObjectParser', 'ObjectStreamParser', 'ObjectParser', 'TokenReader', 'XRefParser', 'FlateFilter']) {
+for (const name of ['Scanner', 'DocumentParser', 'IndirectObjectParser', 'ObjectStreamParser', 'ObjectParser', 'TokenReader', 'XRefParser', 'FlateFilter', 'FilterPipeline']) {
   if (!source.includes(`var ${name} = class`)) { throw new Error(`Missing pinned parser symbol: ${name}`); }
 }
 
@@ -128,6 +128,11 @@ PdfStream.prototype.getDecodedData = function() {
     throw error;
   }
 };
+// The engine registers filters only under their full names. The PDF format defines the abbreviations for inline images, and
+// PDFium accepts them on any stream, so they decode with the same filters.
+for (const [abbreviation, name] of [['Fl', 'FlateDecode'], ['AHx', 'ASCIIHexDecode'], ['A85', 'ASCII85Decode']]) {
+  FilterPipeline.filters.set(abbreviation, FilterPipeline.getFilter(name));
+}
 /**
  * The engine reads only a direct number from /DecodeParms and uses its default for anything else, so a reference or a name
  * would decode with the wrong settings. The inspector doesn't resolve references inside the parameters either: the engine
