@@ -93,7 +93,8 @@ it('sends whether the download list was cut', async () => {
   });
 
   expect(transferred({ ...document, objects: [...document.objects, ...copies] }).indexes?.downloadsTruncated).toBe(true);
-});
+  // Scans and transfers a full download index: about 3.5 seconds on a CI runner, close to the default limit.
+}, 30_000);
 
 it('builds the actions report in the sender and leaves it empty while the document is locked', async () => {
   const document = await new PdfInspector().open(actionsPdf().bytes);
