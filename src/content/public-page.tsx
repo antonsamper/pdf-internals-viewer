@@ -664,6 +664,12 @@ const Limitations = function Limitations() {
         can contain additional resources.
       </p>
       <p>
+        Resources reads each object's value once to find the pages a resource is available on. Pages that share one <code>/Resources</code>{' '}
+        value reuse what the first of them found. It reads up to 100,000 values and page-tree nodes, follows references and records page
+        links up to 1,000,000 times, and stops at values nested more than 32 levels deep in one object. Past any of these limits, it says
+        some page-resource links may be missing.
+      </p>
+      <p>
         If a view fails on part of a file, it shows the error in its place with a Try again button, and usually a way to another view. The
         rest of the workspace keeps working. The error is logged only to your browser’s console. If PDF Internals was updated after you
         opened the page, a view that loads on first use, such as the page preview, asks you to reload instead. A sample opens again after
