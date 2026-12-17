@@ -664,9 +664,13 @@ describe('read-only PDF inspection', () => {
 const withStartXref = (bytes: Uint8Array, offset: number, edit?: [string, string]) => {
   const text = Buffer.from(bytes).toString('latin1');
   const end = text.lastIndexOf('startxref');
-  const body = edit ? text.slice(0, end).replace(...edit) : text.slice(0, end);
+  const body = text.slice(0, end);
 
-  return new Uint8Array(Buffer.from(`${body}startxref\n${offset}\n%%EOF\n`, 'latin1'));
+  if (edit && (!body.includes(edit[0]) || edit[0].length !== edit[1].length)) {
+    throw new Error(`The edit must replace text in the file with text of the same length: ${edit[0]}`);
+  }
+
+  return new Uint8Array(Buffer.from(`${edit ? body.replace(...edit) : body}startxref\n${offset}\n%%EOF\n`, 'latin1'));
 };
 
 describe('the cross-reference format in the summary', () => {
