@@ -1,5 +1,6 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
+import type * as Limits from '../src/lib/pdf/limits';
 import type { PdfDocumentInfo, PdfValue } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
@@ -10,8 +11,28 @@ import { documentActions } from '../src/lib/pdf/document-actions';
 import { DocumentReceiver, DocumentTransfer, TRANSFER_BATCH_CHARACTERS } from '../src/lib/pdf/document-transfer';
 import { attachmentScan, embeddedDownloads } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { MAX_DOWNLOAD_ENTRIES } from '../src/lib/pdf/limits';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
+
+// Reaching the real download row limit takes 100,000 objects, seconds of work that can pass the test timeout on a busy machine.
+// A test sets a lower limit here; the scan reads it at each row, so the list is still cut by the real code.
+const downloadLimit = vi.hoisted(() => {
+  return { rows: undefined as number | undefined };
+});
+
+vi.mock('../src/lib/pdf/limits', async (importOriginal) => {
+  const limits = await importOriginal<typeof Limits>();
+
+  return {
+    ...limits,
+    get MAX_DOWNLOAD_ENTRIES() {
+      return downloadLimit.rows ?? limits.MAX_DOWNLOAD_ENTRIES;
+    },
+  };
+});
+
+afterEach(() => {
+  downloadLimit.rows = undefined;
+});
 
 const transferred = (document: PdfDocumentInfo) => {
   const sender = new DocumentTransfer(document);
@@ -70,12 +91,13 @@ it('sends the objects where attachments may be missing', async () => {
 });
 
 it('sends whether the download list was cut', async () => {
+  downloadLimit.rows = 8;
   const document = await new PdfInspector().open(attachmentScanPdf('named').bytes);
   const holder = document.objects.find((object) => {
     return object.id === '6 0';
   })!;
   // Objects that each name the fixture's stream 10 0 under another filename. Each adds two rows: under itself and under the stream.
-  const copies = Array.from({ length: MAX_DOWNLOAD_ENTRIES / 2 }, (_, index) => {
+  const copies = Array.from({ length: downloadLimit.rows / 2 }, (_, index) => {
     const filename = `copy-${index}.txt`;
     const value: PdfValue = {
       entries: [
@@ -92,7 +114,13 @@ it('sends whether the download list was cut', async () => {
     return { ...holder, id: `${100 + index} 0`, objectNumber: 100 + index, value };
   });
 
-  expect(transferred({ ...document, objects: [...document.objects, ...copies] }).indexes?.downloadsTruncated).toBe(true);
+  const indexes = transferred({ ...document, objects: [...document.objects, ...copies] }).indexes;
+  const rows = indexes?.downloads.reduce((total, [, list]) => {
+    return total + list.length;
+  }, 0);
+
+  expect(rows).toBe(downloadLimit.rows);
+  expect(indexes?.downloadsTruncated).toBe(true);
 });
 
 it('builds the actions report in the sender and leaves it empty while the document is locked', async () => {
