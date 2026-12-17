@@ -273,7 +273,7 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         PDFium reads under the same heading and Actions notes it.
       </p>
       <p>
-        PDFium rebuilds the cross-references outright when it can’t load the <code>/XRefStm</code> stream of any section but the oldest, for
+        PDFium also rebuilds the cross-references when it can’t load the <code>/XRefStm</code> stream of any section but the oldest, for
         example because its <code>/W</code> array has fewer than three widths or its <code>/Size</code> is negative. This happens whether or
         not the inspector could parse the stream. Issues names the stream and the fault and lists each object PDFium reads differently, and
         Actions notes that PDFium may run actions it doesn’t list.

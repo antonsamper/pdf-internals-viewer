@@ -58,7 +58,8 @@ export interface RebuildCheck {
   /**
    * The trailer's catalogue number, when PDFium reads another copy of it than the inspector and the last trailer names it
    * too: the cross-references give it no in-use entry, PDFium keeps a free entry for it or an in-use entry with a higher
-   * generation, or PDFium keeps an entry from an `/XRefStm` stream the inspector can't parse.
+   * generation, or PDFium keeps an entry from an `/XRefStm` stream the inspector can't parse. Also set when PDFium fails to
+   * load an `/XRefStm` stream and the rebuild reads another copy of the catalogue.
    */
   catalogue?: number;
   /** The generation of the free entry PDFium keeps for the catalogue, when it keeps one although the inspector has an in-use entry. */
