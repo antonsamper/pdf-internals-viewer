@@ -354,10 +354,13 @@ describe('catalogue choice in a file recovered by scanning', () => {
     ]);
   });
 
-  it('does not check an object the parser reads, even when another scanned object starts inside it', async () => {
-    const { document } = await inspect(
-      recoveredCatalogPdf({ trailers: [{ raw: '14 0 obj\n<< /Note (x 15 0 obj y) >>\nendobj\n' }, { root: 'scripted' }] }).bytes
-    );
+  it.each([
+    { case: 'the scan', trailers: [] },
+    { case: 'a trailer', trailers: [{ root: 'scripted' }] },
+  ])('does not cut an object short at object syntax inside its string, catalogue from $case', async ({ trailers }) => {
+    // Object 14 0 has a bad keyword, so it is checked, and the scan also finds an object 15 0 inside its string.
+    const inString = { raw: '14 0 obj\n<< /Note (x 15 0 obj y) /K foo >>\nendobj\n' };
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [inString, ...trailers] }).bytes);
 
     expect(
       document.warnings.filter((warning) => {

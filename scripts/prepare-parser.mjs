@@ -435,7 +435,7 @@ function inspectionRecoveryCandidateList(bytes) {
     ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
     ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
   ].sort((a, b) => a.offset - b.offset);
-  inspectionRecoveryCandidates = { candidates, parsed: new Map() };
+  inspectionRecoveryCandidates = { candidates, objects: structure.objects, parsed: new Map() };
   return inspectionRecoveryCandidates;
 }
 /** The dictionary of candidate i in the list, parsed once. */
@@ -525,8 +525,8 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
     if (stream?.getName("Type")?.value === "ObjStm") streams.push({ entry, stream });
   }
   const bytes = parser.data;
-  inspectionCorruptedWarnings(parser, entries, failed);
   inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, inspectionRecoveryCandidateList(bytes));
+  inspectionCorruptedWarnings(parser, failed, inspectionRecoveryCandidateList(bytes).objects);
   const { handler: security, encryptNumber } = (streams.length && inspectionRecoverySecurity(parser, xref, inspectionRecoveryTrailer)) || {};
   const unlocked = security?.isAuthenticated === true;
   inspectionRecoveryLocked = streams.length > 0 && inspectionRecoveryTrailer.has("Encrypt") && !unlocked;
@@ -633,6 +633,7 @@ function inspectionIntegerAt(bytes, start) {
 function inspectionFileStructure(bytes, ranges, visit) {
   const trailers = [];
   const streams = [];
+  const objects = [];
   let depth = 0;
   let at = 0;
   // Starts of the integer tokens just read, and of the object being read.
@@ -675,6 +676,7 @@ function inspectionFileStructure(bytes, ranges, visit) {
         continue;
       }
       if (inspectionWordIs(bytes, start, at, "obj")) {
+        if (integers[0] >= 0) objects.push(integers[0]);
         if (visit && integers[0] >= 0) visit.object(integers[0], inspectionIntegerAt(bytes, integers[0]), inspectionIntegerAt(bytes, integers[1]));
         object = depth === 0 && integers[0] >= 0 ? integers[0] : -1;
         depth = 0;
@@ -693,7 +695,7 @@ function inspectionFileStructure(bytes, ranges, visit) {
     }
     integers = [];
   }
-  return { trailers, streams };
+  return { trailers, streams, objects };
 }
 /** The object a bounded parser reads at start, after skipping tokens, read leniently. Throws when even that fails. */
 function inspectionLenientParse(bytes, start, end, skip, onWarning = () => {}) {
@@ -718,12 +720,11 @@ const INSPECTION_CORRUPTED = / appears corrupted or truncated$/;
  * Warns, in the engine's words, about each scanned object that even a lenient parse can't read, or whose array or
  * dictionary is still open where the next object starts. The engine warns only while it searches for a catalogue, so it
  * misses objects after the first one, and all of them when a trailer gives the catalogue. Only objects the strict parse
- * rejected (in failed) are checked, each up to the next object the scan found, so a malformed one can't make every check
- * read to the end of the file.
+ * rejected (in failed) are checked, each up to the next object header the tokenising pass found (offsets, in file
+ * order), so a malformed one can't make every check read to the end of the file. That pass skips strings, comments and
+ * stream data, so text such as "(5 0 obj)" doesn't cut a readable object short.
  */
-function inspectionCorruptedWarnings(parser, entries, failed) {
-  if (!failed.length) return;
-  const offsets = entries.map((entry) => entry.offset).sort((a, b) => a - b);
+function inspectionCorruptedWarnings(parser, failed, offsets) {
   for (const entry of failed) {
     let low = 0;
     let high = offsets.length;
