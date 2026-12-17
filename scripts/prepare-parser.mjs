@@ -71,6 +71,22 @@ function inspectionObjectLocation(objectNumber, generation) {
   return inspectionObjectLocations.get(objectNumber + ' ' + generation);
 }
 /**
+ * AES ciphertext bytes the last decryption dropped because they don't fill a 16-byte block, and the decrypted streams that
+ * lost bytes this way, with how many. The engine drops them and returns the rest as if the stream were whole.
+ */
+let inspectionAesDroppedBytes = 0;
+const inspectionTruncatedStreams = new WeakMap();
+function inspectionDecryptStream(securityHandler, obj, objNum, genNum) {
+  inspectionAesDroppedBytes = 0;
+  const stream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));
+  if (inspectionAesDroppedBytes) inspectionTruncatedStreams.set(stream, inspectionAesDroppedBytes);
+  return stream;
+}
+/** How many trailing bytes of a decrypted stream's AES ciphertext weren't decrypted, or 0. */
+function inspectionTruncatedCiphertext(stream) {
+  return inspectionTruncatedStreams.get(stream) ?? 0;
+}
+/**
  * Each failed decode, with its error, so a later request for the same stream throws that error again instead of decoding it.
  * A failure at the document total also keeps that total: the rebuild scan lowers the total when it finishes, and a stream
  * that failed above the lower total is decoded again.
@@ -181,6 +197,76 @@ function inspectionPredictorRowBytes(length, params) {
   }
   return length - remainder;
 }
+/** The top bit of every sample in a byte, by /BitsPerComponent. */
+const INSPECTION_SAMPLE_TOP_BITS = { 1: 0xff, 2: 0xaa, 4: 0x88 };
+/** Adds two bytes sample by sample, each sum modulo 2^bpc, so no carry crosses into the next sample. */
+function inspectionAddSamples(a, b, top) {
+  return (((a & ~top & 0xff) + (b & ~top & 0xff)) ^ ((a ^ b) & top)) & 0xff;
+}
+/**
+ * Decoded bytes for pixels under 8 bits, by the last pixel's worth of bits of the decoded byte before (zero at the start of a
+ * row) shifted left 8 and ORed with the predicted byte. Built sample by sample, once for each sample and pixel size.
+ */
+const inspectionTiffTables = new Map();
+function inspectionTiffTable(bpc, pixelBits) {
+  const key = bpc + ' ' + pixelBits;
+  let table = inspectionTiffTables.get(key);
+  if (table) return table;
+  table = new Uint8Array(256 << pixelBits);
+  const mask = (1 << bpc) - 1;
+  const sample = (word, bit) => (word >> (16 - bpc - bit)) & mask;
+  for (let index = 0; index < table.length; index++) {
+    let word = index;
+    for (let bit = 8; bit < 16; bit += bpc) {
+      const value = (sample(word, bit) + sample(word, bit - pixelBits)) & mask;
+      const shift = 16 - bpc - bit;
+      word = (word & ~(mask << shift)) | (value << shift);
+    }
+    table[index] = word & 0xff;
+  }
+  inspectionTiffTables.set(key, table);
+  return table;
+}
+/**
+ * Decodes TIFF predictor rows of 1, 2 or 4 bits per component. For samples under a byte the engine adds whole bytes, a
+ * pixel's worth of bytes back rounded up to at least one. Each sample, packed high bits first, has the sample of the same
+ * colour component one pixel before it in the row added modulo 2^bpc. Rows start on a byte boundary, and the padding bits at
+ * the end of a row are kept as they are.
+ *
+ * The work goes a byte at a time, as the engine's other predictors do, to keep a large stream at 1 bit per component fast.
+ * A pixel of 8 bits or more lies wholly before the byte that follows it, so its bits add to that byte sample by sample. A
+ * smaller pixel can depend on samples in its own byte, so a table gives the decoded byte instead. A row fits in the decoded
+ * data, which Flate keeps to 32 MiB, so bit offsets within it stay small enough for bitwise operators.
+ */
+function inspectionDecodeTiffSubByte(data, params) {
+  const columns = inspectionDecodeSetting(params, 'Columns') ?? 1;
+  const colors = inspectionDecodeSetting(params, 'Colors') ?? 1;
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
+  const pixelBits = colors * bpc;
+  const rowBits = columns * pixelBits;
+  const rowSize = Math.floor((rowBits + 7) / 8);
+  const kept = 0xff >> (rowBits - (rowSize - 1) * 8);
+  const top = INSPECTION_SAMPLE_TOP_BITS[bpc];
+  const table = pixelBits < 8 ? inspectionTiffTable(bpc, pixelBits) : undefined;
+  const output = new Uint8Array(data);
+  const before = (start, index) => (index < 0 ? 0 : output[start + index]);
+  for (let start = 0; start < output.length; start += rowSize) {
+    for (let index = 0; index < rowSize; index++) {
+      const predicted = output[start + index];
+      let decoded;
+      if (table) {
+        decoded = table[(index === 0 ? 0 : output[start + index - 1] & ((1 << pixelBits) - 1)) << 8 | predicted];
+      } else {
+        // The 8 decoded bits one pixel back, with zeros before the row.
+        const bit = index * 8 - pixelBits;
+        const word = (before(start, bit >> 3) << 8) | before(start, (bit >> 3) + 1);
+        decoded = inspectionAddSamples(predicted, (word >> (8 - (bit & 7))) & 0xff, top);
+      }
+      output[start + index] = index === rowSize - 1 ? (decoded & ~kept) | (predicted & kept) : decoded;
+    }
+  }
+  return output;
+}
 const inspectionApplyPredictorOriginal = applyPredictor;
 applyPredictor = function(data, params) {
   for (const key of INSPECTION_PREDICTOR_SETTINGS) {
@@ -190,7 +276,12 @@ applyPredictor = function(data, params) {
     }
   }
   const whole = inspectionPredictorRowBytes(data.length, params);
-  return inspectionApplyPredictorOriginal(whole === data.length ? data : data.subarray(0, whole), params);
+  const rows = whole === data.length ? data : data.subarray(0, whole);
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
+  if (inspectionDecodeSetting(params, 'Predictor') === 2 && (bpc === 1 || bpc === 2 || bpc === 4)) {
+    return inspectionDecodeTiffSubByte(rows, params);
+  }
+  return inspectionApplyPredictorOriginal(rows, params);
 };
 /**
  * Each stream's /DecodeParms entries with references resolved, by filter position. The engine reads only a direct dictionary
@@ -1015,7 +1106,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -1047,6 +1138,16 @@ const decryptFallback = 'console.warn(`Failed to decrypt object ${objNum} ${genN
 if (browserSource.split(decryptFallback).length !== 2) { throw new Error('Unexpected decryption fallback'); }
 
 browserSource = browserSource.replace(decryptFallback, 'throw new Error(`Failed to decrypt object ${objNum} ${genNum}: ${error instanceof Error ? error.message : "decryption failed"}`);');
+// Record the AES ciphertext bytes the engine drops for not filling a block, so the stream can say its data is truncated.
+for (const [shape, replacement] of [
+  ['\t\tconsole.warn(`AES ciphertext length (${ciphertext.length}) is not a multiple of 16, truncating ${remainder} trailing bytes`);\n', '\t\tinspectionAesDroppedBytes = remainder;\n'],
+  ['const newStream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));', 'const newStream = inspectionDecryptStream(securityHandler, obj, objNum, genNum);'],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected decryption shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
 // Spreading a list into call arguments overflows the stack past about 100,000 items in a browser worker.
 // In the array parser that drops the object; in recovery it stops the whole file from opening.
 for (const [spread, replacement] of [
@@ -1196,6 +1297,7 @@ export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
+export function inspectionTruncatedCiphertext(stream:PdfStream):number;
 export { PdfRef } from '@libpdf/core';
 `);
 console.log(`Prepared LibPDF 0.5.3 inspection adapter (sha256 ${digest})`);

@@ -318,6 +318,41 @@ describe('read-only PDF inspection', () => {
   });
 
   it.each([
+    ['/Columns 2 /BitsPerComponent 4', [0x12, 0x34], [0x13, 0x37]],
+    ['/Columns 8 /BitsPerComponent 1', [0b10110000, 0b01000001], [0b11011111, 0b01111110]],
+    ['/Columns 4 /BitsPerComponent 2', [0b01101101, 0b11111111], [0b01111011, 0b11100100]],
+    ['/Columns 2 /Colors 3 /BitsPerComponent 4', [0x12, 0x34, 0x56, 0x9a, 0xbc, 0xde], [0x12, 0x35, 0x79, 0x9a, 0xb5, 0x79]],
+    ['/Columns 3 /BitsPerComponent 4', [0x12, 0x3f, 0x45, 0x6a], [0x13, 0x6f, 0x49, 0xfa]],
+    ['/Columns 4 /Colors 2 /BitsPerComponent 1', [0b10011100, 0b11111111], [0b10110000, 0b11001100]],
+    ['/Columns 3 /Colors 3 /BitsPerComponent 2', [0x6f, 0xf9, 0x2a], [0x6c, 0x6a, 0xaa]],
+    ['/Columns 2 /Colors 9 /BitsPerComponent 1', [0xaa, 0xf1, 0xf3], [0xaa, 0xa4, 0xb3]],
+    ['/Columns 2 /Colors 5 /BitsPerComponent 2', [0x6c, 0x7f, 0xf9], [0x6c, 0x46, 0xc9]],
+    ['/Columns 2 /BitsPerComponent 16', [0, 0xff, 0, 0x01], [0, 0xff, 0x01, 0]],
+  ])('decodes TIFF predictor rows sample by sample (/Predictor 2 %s)', async (entries, input, bytes) => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(predictorPdf('/Predictor 2 ' + entries, input).bytes);
+    const result = inspector.readStream('4 0', 'decoded');
+
+    expect(result.error).toBeUndefined();
+    expect(result.warning).toBeUndefined();
+    expect(Array.from(result.bytes)).toEqual(bytes);
+  });
+
+  it('decodes the whole rows of a cut-off TIFF predictor stream under 8 bits per component', async () => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(predictorPdf('/Predictor 2 /Columns 3 /BitsPerComponent 4', [0x12, 0x3f, 0x45]).bytes);
+    const result = inspector.readStream('4 0', 'decoded');
+
+    expect(result.error).toBeUndefined();
+    expect(Array.from(result.bytes)).toEqual([0x13, 0x6f]);
+    expect(result.warning).toBe(
+      'The data ends partway through a TIFF predictor row: the last row has 1 of its 2 bytes. That byte is left out of the decoded data.'
+    );
+  });
+
+  it.each([
     ['cross-reference', { xref: { columns: 7, extra: 3 } }, '5 0'],
     ['object', { objStm: { columns: 10, extra: 4 } }, '4 0'],
   ])('reads the whole rows of a %s stream that ends partway through a predictor row', async (_, settings, id) => {
