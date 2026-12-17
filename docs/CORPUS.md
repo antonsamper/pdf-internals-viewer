@@ -17,7 +17,7 @@ Each run writes per-file results, including Node parse time and heap use, to `.c
 
 ## Corpus files
 
-Pages and objects are what the inspection engine reports. Cross-references give the format it detects.
+Pages and objects are what the inspection engine reports. Cross-references give the format it detects, or "rebuilt" when it had to rebuild them by scanning the file.
 
 | Upstream fixture                          |  Pages | Objects | Cross-references |
 | ----------------------------------------- | -----: | ------: | ---------------- |
@@ -25,7 +25,7 @@ Pages and objects are what the inspection engine reports. Cross-references give 
 | pdfjs-openoffice                          |      1 |      10 | table            |
 | pdfjs-bug1937438_from_word                |      1 |      43 | hybrid           |
 | pdfjs-chrome-text-selection-markedContent |      1 |     515 | stream           |
-| pdfjs-scan-bad                            |      1 |      11 | unknown          |
+| pdfjs-scan-bad                            |      1 |      11 | rebuilt          |
 | pdfjs-images_1bit_grayscale               |      1 |      12 | table            |
 | pdfjs-tracemonkey                         |     14 |     996 | table            |
 | pdfjs-cmykjpeg                            |      1 |      35 | table            |
