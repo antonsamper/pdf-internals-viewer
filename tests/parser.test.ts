@@ -100,6 +100,20 @@ describe('read-only PDF inspection', () => {
     }
   });
 
+  it('reads an object stream whose filter uses the abbreviated name', async () => {
+    const fixture = compressedPdf();
+    const full = await new PdfInspector().open(fixture.bytes);
+    // Padding keeps every byte offset in the cross-reference stream valid.
+    const text = Buffer.from(fixture.bytes).toString('latin1').replace('/Filter /FlateDecode', '/Filter /Fl'.padEnd(20));
+    const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')));
+
+    expect(text).toContain('/Filter /Fl ');
+    expect(document.xrefFormat).toBe('stream');
+    expect(document.objects).toHaveLength(7);
+    expect(object(document, '1 0').provenance).toEqual(object(full, '1 0').provenance);
+    expect(documentIssues(document)).toEqual(documentIssues(full));
+  });
+
   it('selects current incremental objects and respects free xref entries', async () => {
     const fixture = incrementalPdf();
     const document = await new PdfInspector().open(fixture.bytes);
