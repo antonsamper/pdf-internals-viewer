@@ -939,6 +939,48 @@ test('notes the catalogue PDFium reads when an older section frees the catalogue
   await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-generation-issues.png') });
 });
 
+test('notes the catalogue PDFium reads when an older section gives it in use with a higher generation', async ({ page }) => {
+  const fixture = freedCatalogPdf({
+    copies: [
+      ['scripted', 1],
+      ['plain', 0],
+    ],
+    sections: [
+      { catalogue: 'scripted', format: 'table' },
+      { catalogue: 'plain', format: 'table' },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'kept-generation-catalogue.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    'PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses and reads an unindexed copy of object 1 as the catalogue.'
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText(
+    `Object 1 0: PDFium reads a different catalogue. It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it, so it reads the copy the first entry gives, at offset ${fixture.catalogs.scripted}, generation 1.`
+  );
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-issues.png') });
+});
+
 test('notes the catalogue PDFium reads when an /XRefStm stream the inspector cannot parse frees it', async ({ page }) => {
   const fixture = freedCatalogPdf({
     sections: [
