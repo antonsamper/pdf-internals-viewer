@@ -43,8 +43,14 @@ With a page preview open, the largest paint can be the preview: the report then 
 | `Content-Security-Policy`                          | Limits what the pages can load and where they can connect. The directives are listed below. |
 | `X-Frame-Options: DENY`                            | Stops other sites from framing the pages in older browsers that ignore `frame-ancestors`.   |
 | `Cross-Origin-Opener-Policy: same-origin`          | A cross-origin page the site opens, or that opens the site, gets no handle to its window.   |
+| `Strict-Transport-Security`                        | Browsers use HTTPS for the site and its subdomains for a year. Listed below.                |
+| `Permissions-Policy`                               | Turns off browser features the site doesn't use. Listed below.                              |
 
-The policy also covers scripts and other assets, because a worker takes its policy from its own script's response.
+`Strict-Transport-Security: max-age=31536000; includeSubDomains` has no `preload`, so the domain isn't in the browsers' built-in HSTS list and can leave HTTPS-only by sending a shorter `max-age`. Browsers ignore the header on plain HTTP, including `wrangler pages dev` on `http://127.0.0.1:8787`. If HSTS is also turned on in the Cloudflare dashboard (SSL/TLS, Edge Certificates, HTTP Strict Transport Security), keep it off or set it to the same value, so the two don't disagree.
+
+`Permissions-Policy` sets these features to `()`, which blocks them for the site and for anything it might frame: `accelerometer`, `autoplay`, `bluetooth`, `camera`, `display-capture`, `encrypted-media`, `fullscreen`, `geolocation`, `gyroscope`, `hid`, `idle-detection`, `magnetometer`, `microphone`, `midi`, `payment`, `picture-in-picture`, `publickey-credentials-get`, `screen-wake-lock`, `serial`, `usb`, `xr-spatial-tracking` and `clipboard-read`. It keeps `clipboard-write=(self)`, because the hex view copies selected bytes with `navigator.clipboard.writeText`, and Chromium rejects that call when the policy blocks `clipboard-write`. Chromium logs a console warning for a feature name it doesn't recognise, so add only names it knows. Playwright's Chromium, for example, doesn't recognise `web-share`. Firefox ignores the header.
+
+The Content Security Policy also covers scripts and other assets, because a worker takes its policy from its own script's response.
 
 | Directive                                                                    | Why                                                                                                                                                                                                                                                     |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -77,6 +83,12 @@ PLAYWRIGHT_BASE_URL=https://pdfinternals.com pnpm exec playwright test -g policy
 The tests record page views in Web Analytics. Also check the browser console on https://pdfinternals.com for policy errors, and that the beacon's request to `cloudflareinsights.com/cdn-cgi/rum` returns 204.
 
 A purge doesn't reach visitors' browsers, which cache `/assets/*` with its headers for a year. A returning visitor gets a changed policy in a worker only once that worker's file, and so its hash, changes.
+
+## security.txt
+
+`public/.well-known/security.txt` follows RFC 9116 and is served at https://pdfinternals.com/.well-known/security.txt. Its `Contact` is the repository's GitHub private vulnerability reporting form, the same one `SECURITY.md` names, and it lists no email address. `scripts/check-pages-assets.mjs` rejects hidden files and folders in the upload except `.well-known` at the root of `dist/`.
+
+RFC 9116 requires an `Expires` field, and readers should treat the file as stale after that date. The current one is 2027-12-17. Before then, set it to a date no more than a year ahead. The browser test that checks the file starts failing 30 days before that date.
 
 ## Checking locally
 
