@@ -3960,7 +3960,10 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
     name: 'images.pdf',
   });
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
