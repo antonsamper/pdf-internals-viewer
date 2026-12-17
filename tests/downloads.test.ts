@@ -98,23 +98,94 @@ describe('embedded file extraction', () => {
     expect(downloadFilename('report\u202etxt.exe', 'fallback.bin')).toBe('report_txt.exe');
   });
 
-  it('trims dots and spaces from filenames as the old pattern did', () => {
-    // The function before the trim became a loop. Its trailing pattern backtracks quadratically, so it only sees short names.
-    const legacy = (value: string, fallback: string) => {
-      const clean = (value.split(/[\\/]/).pop() ?? '')
-        // oxlint-disable-next-line no-control-regex
-        .replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, '_')
-        .replace(/^[.\s]+|[.\s]+$/g, '')
-        .slice(0, 180);
+  it('replaces format, separator and bidi characters in filenames', () => {
+    expect(downloadFilename('invoice\u200f.pdf', 'fallback.bin')).toBe('invoice_.pdf');
+    expect(downloadFilename('in\u200bvoice\u00ad.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
+    expect(downloadFilename('\ufeffinvoice\u2028.pdf\u2029', 'fallback.bin')).toBe('_invoice_.pdf_');
+    expect(downloadFilename('invoice\u0085\u061c\u3164.pdf', 'fallback.bin')).toBe('invoice___.pdf');
+    expect(downloadFilename('in\u034fvoice\u17b4.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
+    expect(downloadFilename('in\u2065vo\ufff0ice\u{e0080}.pdf', 'fallback.bin')).toBe('in_vo_ice_.pdf');
+    expect(downloadFilename('invoice\ud800.pdf', 'fallback.bin')).toBe('invoice_.pdf');
+    expect(downloadFilename(`invoice.pdf${'\u2800'.repeat(60)}.exe`, 'fallback.bin')).toBe(`invoice.pdf${'_'.repeat(60)}.exe`);
+    expect(downloadFilename('in\ufe0f\ufe0fvoice.pdf', 'fallback.bin')).toBe('in__voice.pdf');
+    expect(downloadFilename('in\u200cvoice\u200d.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
+    expect(downloadFilename('caf\u00e9\u200d\u00e9 a\u0301\u200d\u0301b.pdf', 'fallback.bin')).toBe('caf\u00e9_\u00e9 a\u0301_\u0301b.pdf');
+    expect(downloadFilename('\u00e9\ufe0f 1\ufe0f $\ufe0f.pdf', 'fallback.bin')).toBe('\u00e9_ 1_ $_.pdf');
+    expect(downloadFilename('\u0645\u200cvoice\u0645\ufe0f.pdf', 'fallback.bin')).toBe('\u0645_voice\u0645\ufe0f.pdf');
+    expect(downloadFilename('.\ufe0fpdf a\u200c\u200cb \u200d.pdf', 'fallback.bin')).toBe('_pdf a__b _.pdf');
+  });
 
-      return clean || fallback;
-    };
+  it('keeps a single joiner or variation selector that a name needs', () => {
+    expect(downloadFilename('\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.pdf', 'fallback.bin')).toBe(
+      '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.pdf'
+    );
+    expect(downloadFilename('\u{1f468}\u200d\u{1f469}\u200d\u{1f467}.png', 'fallback.bin')).toBe(
+      '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}.png'
+    );
+    expect(downloadFilename('\u2764\ufe0f.pdf', 'fallback.bin')).toBe('\u2764\ufe0f.pdf');
+    expect(downloadFilename('1\ufe0f\u20e3 #\ufe0f\u20e3.png', 'fallback.bin')).toBe('1\ufe0f\u20e3 #\ufe0f\u20e3.png');
+    expect(downloadFilename('\u0915\u094d\u200d\u0937.pdf', 'fallback.bin')).toBe('\u0915\u094d\u200d\u0937.pdf');
+    expect(downloadFilename('\u{1f468}\u{1f3fd}\u200d\u{1f4bb}.png', 'fallback.bin')).toBe('\u{1f468}\u{1f3fd}\u200d\u{1f4bb}.png');
+  });
 
-    const alphabet = ['.', ' ', '\u00a0', '\u2028', '\ufeff', '\u0001', '/', 'a'];
+  it('replaces a joiner or variation selector beside a character it replaces', () => {
+    expect(downloadFilename('a\u200d\ufe0f.exe', 'fallback.bin')).toBe('a__.exe');
+    expect(downloadFilename('\u3164\u200d\u3164.pdf', 'fallback.bin')).toBe('___.pdf');
+    expect(downloadFilename('\u2800\ufe0f.pdf', 'fallback.bin')).toBe('__.pdf');
+  });
+
+  it('collapses runs of spaces so a second extension stays in view', () => {
+    expect(downloadFilename(`invoice.pdf${' '.repeat(60)}.exe`, 'fallback.bin')).toBe('invoice.pdf .exe');
+    expect(downloadFilename(`invoice.pdf${'\u00a0\u3000\u2007'.repeat(20)}.exe`, 'fallback.bin')).toBe('invoice.pdf .exe');
+  });
+
+  it('adds a suffix to reserved windows names', () => {
+    expect(downloadFilename('CON', 'fallback.bin')).toBe('CON_');
+    expect(downloadFilename('con.txt', 'fallback.bin')).toBe('con_.txt');
+    expect(downloadFilename('Com1.tar.gz', 'fallback.bin')).toBe('Com1_.tar.gz');
+    expect(downloadFilename('lpt\u00b9.pdf', 'fallback.bin')).toBe('lpt\u00b9_.pdf');
+    expect(downloadFilename('nul .pdf', 'fallback.bin')).toBe('nul_ .pdf');
+    expect(downloadFilename('CONSOLE.txt', 'fallback.bin')).toBe('CONSOLE.txt');
+    expect(downloadFilename('com10.txt', 'fallback.bin')).toBe('com10.txt');
+    expect(downloadFilename('my con.txt', 'fallback.bin')).toBe('my con.txt');
+    expect(downloadFilename('CONIN$.txt', 'fallback.bin')).toBe('CONIN$_.txt');
+  });
+
+  it('cuts filenames between code points at 180 utf-16 units and trims after the cut', () => {
+    const emoji = '\u{1f600}';
+
+    expect(downloadFilename(`${'a'.repeat(178)}${emoji}${emoji}`, 'fallback.bin')).toBe(`${'a'.repeat(178)}${emoji}`);
+    expect(downloadFilename(`${'a'.repeat(179)}${emoji}${emoji}`, 'fallback.bin')).toBe('a'.repeat(179));
+    expect(downloadFilename(emoji.repeat(200), 'fallback.bin')).toBe(emoji.repeat(90));
+    expect(downloadFilename(`${'a'.repeat(178)}. b`, 'fallback.bin')).toBe('a'.repeat(178));
+    expect(downloadFilename(`${'\u0645'.repeat(179)}\u200c\u0645`, 'fallback.bin')).toBe('\u0645'.repeat(179));
+    expect(downloadFilename(`CON.${'a'.repeat(200)}`, 'fallback.bin')).toBe(`CON_.${'a'.repeat(175)}`);
+  });
+
+  it('returns stable, visible, trimmed and bounded filenames', () => {
+    const alphabet = [
+      '.',
+      ' ',
+      '\u00a0',
+      '\u2028',
+      '\ufeff',
+      '\u200f',
+      '\u0001',
+      '/',
+      'a',
+      '\u00e9',
+      '\u200c',
+      '\u0645',
+      '\ud83d',
+      '\ude00',
+      '\u200d',
+      '\ufe0f',
+      '\u3164',
+    ];
     let level = [''];
     let names = [''];
 
-    for (let size = 1; size <= 6; size++) {
+    for (let size = 1; size <= 4; size++) {
       level = level.flatMap((prefix) => {
         return alphabet.map((char) => {
           return prefix + char;
@@ -126,12 +197,25 @@ describe('embedded file extraction', () => {
 
     const spaces = ' '.repeat(2000);
 
-    names.push(`${spaces}a${spaces}b${spaces}`, `.${'a'.repeat(300)}.`, `${spaces}${'a'.repeat(300)}`);
-    const differences = names.filter((name) => {
-      return downloadFilename(name, 'fallback.bin') !== legacy(name, 'fallback.bin');
+    names.push(
+      `${spaces}a${spaces}b${spaces}`,
+      `.${'a'.repeat(300)}.`,
+      `${spaces}${'a'.repeat(300)}`,
+      'CON',
+      `NUL.${'.'.repeat(300)}`,
+      `${'\u0645'.repeat(179)}\u200c\u0645`,
+      `${'\u0645'.repeat(179)}\u200d\u0645\u200c`
+    );
+    // A joiner or variation selector may stay only beside characters outside ASCII and the Latin script.
+    const unsafe =
+      /(?!(?:\u200c|\u200d|\ufe0f))[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}<>:"|?*\\/]|[\p{Script=Latin} -~](?:\u200c|\u200d|\ufe0f)|[\u200c\u200d][\p{Script=Latin} -~]|^(?:\u200c|\u200d|\ufe0f)|[\u200c\u200d]$|\s\s|^[.\s]|[.\s]$|^(?:con|prn|aux|nul|com\d|lpt\d) ?(?:\.|$)/iu;
+    const problems = names.filter((name) => {
+      const filename = downloadFilename(name, 'fallback.bin');
+
+      return unsafe.test(filename) || filename.length > 180 || downloadFilename(filename, 'fallback.bin') !== filename;
     });
 
-    expect(differences).toEqual([]);
+    expect(problems).toEqual([]);
   });
 
   it('cleans a filename with a long run of spaces in well under a second', () => {
@@ -140,7 +224,16 @@ describe('embedded file extraction', () => {
 
     // A backtracking trailing-trim pattern takes about 40 seconds here.
     expect(performance.now() - started).toBeLessThan(1000);
-    expect(filename).toBe(`a${' '.repeat(179)}`);
+    expect(filename).toBe('a b');
+  });
+
+  it('cleans a filename with a long run of dots and spaces in well under a second', () => {
+    const started = performance.now();
+    const filename = downloadFilename(`a${'. '.repeat(128 * 1024)}b`, 'fallback.bin');
+
+    // Dots aren't collapsed, so a backtracking trailing-trim pattern would still see the whole run.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(filename).toBe('a');
   });
 
   it('names font files by their font file key and subtype', () => {
