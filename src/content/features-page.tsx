@@ -35,10 +35,10 @@ export const FeaturesPage = function FeaturesPage() {
         </dd>
         <dt>Damaged files</dt>
         <dd>
-          When the parser has to recover a damaged cross-reference table, the status bar says Recovered structure and Issues reports it.
-          When a file can’t be parsed at all, its original bytes can still be inspected. If one view fails on part of a file, it says so in
-          place with Try again, and the other panels keep working. If PDF Internals was updated after you opened the page, it asks you to
-          reload instead.
+          When the parser has to recover a damaged cross-reference table, the status bar says Recovered structure and Issues reports it. A
+          damaged encrypted file is decrypted as an intact one is, object streams included. When a file can’t be parsed at all, its original
+          bytes can still be inspected. If one view fails on part of a file, it says so in place with Try again, and the other panels keep
+          working. If PDF Internals was updated after you opened the page, it asks you to reload instead.
         </dd>
         <dt>Document overview</dt>
         <dd>
@@ -228,8 +228,9 @@ export const FeaturesPage = function FeaturesPage() {
           would rebuild a hybrid file’s cross-references and read different objects, or read a catalogue that the cross-references mark free
           or leave out, or a different copy when PDFium keeps a free entry with a higher generation than the in-use one or an entry from an{' '}
           <code>/XRefStm</code> stream the inspector can’t parse. Others say when the file has more than one catalogue and which one Actions
-          reads, and when a rebuilt file's last trailer names no usable catalogue. A note says when a source was read only in part, however
-          many other notes the file causes.
+          reads, when a rebuilt file's last trailer names no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page
+          tree in an encrypted object stream, which PDFium can’t read. A note says when a source was read only in part, however many other
+          notes the file causes.
         </dd>
         <dt>Triage</dt>
         <dd>

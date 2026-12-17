@@ -270,6 +270,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         PDFium reads under the same heading and Actions notes it.
       </p>
       <p>
+        In an encrypted file whose cross-references were rebuilt, the catalogue or its page tree can be in an encrypted object stream. The
+        inspector decrypts the stream and Actions reads that catalogue, but PDFium rebuilds before it decrypts the file, so it can’t read
+        the stream. A note says whether PDFium reads another copy or doesn’t open the file.
+      </p>
+      <p>
         A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the
         others, which it does not read. In a file whose cross-references were rebuilt, a reader that picks another catalogue may run
         different actions, so inspect the others too.
