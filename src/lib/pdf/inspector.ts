@@ -1,5 +1,5 @@
 import type { PdfDict, PdfStream } from '@libpdf/core';
-import type { ParsedDocument, XRefEntry } from 'pdf-internals-viewer/inspection';
+import type { ParsedDocument, RecoveryRoot, XRefEntry } from 'pdf-internals-viewer/inspection';
 
 import {
   InspectionDocumentParser,
@@ -108,6 +108,22 @@ const documentWarnings = (parsed: ParsedDocument, locked: boolean, lockedReason:
   }
 
   return warnings;
+};
+
+const unreadStreamWarnings = (recovery: RecoveryRoot | null, encrypted: boolean) => {
+  if (!recovery?.unreadStreams) {
+    return [];
+  }
+
+  const { count, first } = recovery.unreadStreams;
+  const streams =
+    count === 1 ? `object stream ${first} obj` : `${count.toLocaleString('en-US')} object streams, starting with ${first} obj,`;
+  // Recovery reads object streams while it scans, before it has the trailer that holds the encryption details.
+  const reason = encrypted ? ' Recovery reads object streams before it decrypts the file.' : '';
+
+  return [
+    `Recovered structure: the objects stored in ${streams} are missing, because ${count === 1 ? 'it' : 'they'} could not be read while the cross-references were rebuilt.${reason}`,
+  ];
 };
 
 const inspectableEntries = (parsed: ParsedDocument) => {
@@ -252,10 +268,11 @@ export class PdfInspector {
     const conflicts = xrefConflictReport(parsed.recoveredViaBruteForce ? [] : inspectionXRefConflictList());
 
     // The recovery record is module state shared by every document this worker opens, so it is read only for a recovered one.
+    const recovery = parsed.recoveredViaBruteForce ? inspectionRecoveryReport() : null;
     const root = parsed.trailer.getRef('Root');
-    const recovered = recoveredCatalogReport(parsed.recoveredViaBruteForce ? inspectionRecoveryReport() : null, root && refId(root));
+    const recovered = recoveredCatalogReport(recovery, root && refId(root));
 
-    warnings.push(...conflicts.warnings, ...recovered.warnings);
+    warnings.push(...conflicts.warnings, ...recovered.warnings, ...unreadStreamWarnings(recovery, parsed.isEncrypted));
     const entries = inspectableEntries(parsed);
     // Object graphs and display records belong to this opening operation only.
     // After delivery the worker needs just streams for subsequent byte requests.
