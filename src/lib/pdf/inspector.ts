@@ -143,20 +143,30 @@ const documentWarnings = (parsed: ParsedDocument, locked: boolean, lockedReason:
   return warnings;
 };
 
-const unreadStreamWarnings = (recovery: RecoveryRoot | null, encrypted: boolean) => {
-  if (!recovery?.unreadStreams) {
-    return [];
+const streamList = ({ count, first }: { count: number; first: string }) => {
+  return count === 1 ? `object stream ${first} obj` : `${count.toLocaleString('en-US')} object streams, starting with ${first} obj,`;
+};
+
+/** What a recovery couldn't read or read only by decrypting. A locked file's object streams can't be read until it's unlocked. */
+const recoveredStreamWarnings = (recovery: RecoveryRoot | null, locked: boolean) => {
+  const warnings: string[] = [];
+
+  if (recovery?.unreadStreams && !locked) {
+    const they = recovery.unreadStreams.count === 1 ? 'it' : 'they';
+
+    warnings.push(
+      `Recovered structure: the objects stored in ${streamList(recovery.unreadStreams)} are missing, because ${they} could not be read while the cross-references were rebuilt.`
+    );
   }
 
-  const { count, first } = recovery.unreadStreams;
-  const streams =
-    count === 1 ? `object stream ${first} obj` : `${count.toLocaleString('en-US')} object streams, starting with ${first} obj,`;
-  // Recovery reads object streams while it scans, before it has the trailer that holds the encryption details.
-  const reason = encrypted ? ' Recovery reads object streams before it decrypts the file.' : '';
+  // PDFium's rebuild reads object streams before it decrypts the file, so it doesn't find the objects stored in them.
+  if (recovery?.decryptedStreams) {
+    warnings.push(
+      `Recovered structure: the objects stored in ${streamList(recovery.decryptedStreams)} were read by decrypting ${recovery.decryptedStreams.count === 1 ? 'it' : 'them'}. PDFium rebuilds the cross-references before it decrypts the file, so it does not read them.`
+    );
+  }
 
-  return [
-    `Recovered structure: the objects stored in ${streams} are missing, because ${count === 1 ? 'it' : 'they'} could not be read while the cross-references were rebuilt.${reason}`,
-  ];
+  return warnings;
 };
 
 const inspectableEntries = (parsed: ParsedDocument) => {
@@ -305,7 +315,7 @@ export class PdfInspector {
     const root = parsed.trailer.getRef('Root');
     const recovered = recoveredCatalogReport(recovery, root && refId(root));
 
-    warnings.push(...conflicts.warnings, ...recovered.warnings, ...unreadStreamWarnings(recovery, parsed.isEncrypted));
+    warnings.push(...conflicts.warnings, ...recovered.warnings, ...recoveredStreamWarnings(recovery, locked));
     const entries = inspectableEntries(parsed);
     // Object graphs and display records belong to this opening operation only.
     // After delivery the worker needs just streams for subsequent byte requests.
