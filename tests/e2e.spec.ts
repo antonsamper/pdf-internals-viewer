@@ -6490,6 +6490,68 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await expect(actionRows.nth(200).getByRole('button').first()).toBeFocused();
 });
 
+test('keeps keyboard focus in the page tree after its last Show more click', async ({ page }) => {
+  // 52 pages, and the last one has 52 annotations, so both the page list and that page's annotations end in a Show more button.
+  const ids = Array.from({ length: 52 }, (_, index) => {
+    return index + 3;
+  });
+  const annotations = Array.from({ length: 52 }, () => {
+    return '55 0 R';
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [
+      2,
+      `<< /Type /Pages /Kids [${ids
+        .map((id) => {
+          return `${id} 0 R`;
+        })
+        .join(' ')}] /Count 52 >>`,
+    ],
+    ...ids.map((id) => {
+      return [id, id === 54 ? `<< /Type /Page /Parent 2 0 R /Annots [${annotations}] >>` : '<< /Type /Page /Parent 2 0 R >>'];
+    }),
+    [55, '<< /Subtype /Text /Contents (A note) >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'tree-focus.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('55 objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+  const tree = page.getByRole('navigation', { name: 'Page relationships' });
+  const pages = tree.locator(':scope > ul > li');
+
+  // The last click removes the button, so focus moves to the first node it revealed, and Tab continues inside that node.
+  await tree.getByRole('button', { exact: true, name: 'Show 2 more pages' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(tree.getByRole('button', { name: /^Show \d+ more pages$/ })).toHaveCount(0);
+  await expect(pages).toHaveCount(52);
+  await expect(pages.nth(50)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(tree.getByRole('button', { exact: true, name: 'Page 51 53 0 obj' })).toBeFocused();
+
+  await tree.getByRole('button', { exact: true, name: 'Expand Page 52 54 0' }).click();
+  await tree.getByRole('button', { exact: true, name: 'Expand Annotations · /Annots' }).click();
+  const entries = pages.nth(51).locator(':scope > ul > li > ul > li');
+
+  await tree.getByRole('button', { exact: true, name: 'Show 2 more entries' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(tree.getByRole('button', { name: /^Show \d+ more entries$/ })).toHaveCount(0);
+  await expect(entries).toHaveCount(52);
+  await expect(entries.nth(50)).toBeFocused();
+  await entries.nth(50).scrollIntoViewIfNeeded();
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('page-tree-focus.png') });
+  await page.keyboard.press('Tab');
+  await expect(tree.getByRole('button', { exact: true, name: 'Expand [50] 55 0' })).toBeFocused();
+});
+
 test('pages long download lists in Resources and the object view and keeps keyboard focus in them', async ({ page }) => {
   // 150 file specifications share one /EF dictionary of 150 streams, so object 5 lists 22,500 downloads and each stream 150.
   const streams = Array.from({ length: 150 }, (_, index) => {
