@@ -582,10 +582,11 @@ const xrefStmRebuild = (
  * the oldest, whether or not the inspector could parse that stream. Otherwise it skips some `/XRefStm` entries the inspector
  * uses: the oldest section's, those in a cross-reference stream, and those whose number the same section's table marks free
  * with a non-zero generation. When that leaves it without the catalogue or a page, it rebuilds the cross-references by
- * scanning the file, and the last copy of each object wins. A catalogue the cross-references give no in-use entry has the same effect, and so does an in-use one
- * whose entry PDFium keeps free because of its generation rules or an `/XRefStm` stream the inspector can't parse. The same
- * rules can leave PDFium an in-use entry with a higher generation, and such a stream can give it another entry, for the
- * catalogue. Normal files, where PDFium finds the objects the entries give, report none.
+ * scanning the file, and the last copy of each object wins. A catalogue the cross-references give no in-use entry has the
+ * same effect, and so does an in-use one whose entry PDFium keeps free because of its generation rules or an `/XRefStm`
+ * stream the inspector can't parse. The same rules can leave PDFium an in-use entry with a higher generation, and such a
+ * stream can give it another entry, for the catalogue. Normal files, where PDFium finds the objects the entries give, report
+ * none.
  */
 export const pdfiumRebuild = function pdfiumRebuild(
   bytes: Uint8Array,
