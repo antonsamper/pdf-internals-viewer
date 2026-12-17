@@ -10,6 +10,7 @@ describe('executableExtension', () => {
     ['page.html', 'html'],
     ['SETUP.EXE', 'exe'],
     ['invoice.pdf.exe', 'exe'],
+    ['package.msix', 'msix'],
     ['install.command', 'command'],
     ['run.sh', 'sh'],
     ['launcher.desktop', 'desktop'],
@@ -19,10 +20,19 @@ describe('executableExtension', () => {
     expect(executableExtension(filename)).toBe(extension);
   });
 
-  it.each(['report.txt', 'exe.txt', 'invoice.pdf', 'exe', 'setup_exe', 'attachment-7-0.bin', 'photo.png', 'notes.md'])(
-    'leaves %s alone',
-    (filename) => {
-      expect(executableExtension(filename)).toBeUndefined();
-    }
-  );
+  it.each([
+    'report.txt',
+    'report.',
+    'certificate.cer',
+    'mailbox.pst',
+    'exe.txt',
+    'invoice.pdf',
+    'exe',
+    'setup_exe',
+    'attachment-7-0.bin',
+    'photo.png',
+    'notes.md',
+  ])('leaves %s alone', (filename) => {
+    expect(executableExtension(filename)).toBeUndefined();
+  });
 });
