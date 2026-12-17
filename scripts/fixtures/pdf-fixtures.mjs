@@ -266,8 +266,10 @@ const binaryStream = (bytes, dict) => {
     return Buffer.concat([ascii(`<< /Length ${encoded.length} /Filter /FlateDecode ${dict} >>\nstream\n`), encoded, ascii('\nendstream')]);
 };
 
-/** Synthetic binary payloads: extraction tests do not install or render this font. */
-/** `name` is the attachment's stored /UF name, written as a literal string without escapes. */
+/**
+ * Synthetic binary payloads: extraction tests do not install or render this font.
+ * `name` is the attachment's stored /UF name, written as a literal string without escapes.
+ */
 export const embeddedFilesPdf = ({ name = 'report.txt' } = {}) => {
     const attachment = Buffer.from(Array.from({ length: 300000 }, (_, i) => { return i % 256; }));
     const font = Buffer.from([0, 1, 0, 0, 255, 128, 0, 17]);

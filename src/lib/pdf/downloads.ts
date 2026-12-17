@@ -105,8 +105,8 @@ export const downloadFilename = (value: string, fallback: string): string => {
   return cutFilename(clean, MAX_FILENAME_LENGTH) || fallback;
 };
 
-/** In code points. A longer stored name is shown cut short. */
-export const MAX_STORED_NAME_LENGTH = 300;
+/** In UTF-16 units, as the filename limit is. A longer stored name is shown cut short. */
+export const MAX_STORED_NAME_LENGTH = 200;
 
 /**
  * Characters a stored name can't show as they are: everything `UNSAFE_FILENAME_CHARS` and the two patterns after it can replace, apart from the
@@ -117,28 +117,35 @@ const HIDDEN_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p
 
 /**
  * A stored filename made safe to read beside its cleaned copy: hidden characters become code points such as ⟨U+202E⟩, so the stored name
- * can't look like the cleaned one, and a long name is cut short. Runs of spaces stay, so show the result with whitespace preserved.
+ * can't look like the cleaned one, and a long name is cut between code points and ends in `…`. Runs of spaces stay, so show the result with
+ * whitespace preserved.
  */
 export const visibleStoredName = (value: string): string => {
-  const chars = Array.from(value);
-  const shown = chars.slice(0, MAX_STORED_NAME_LENGTH).map((char) => {
-    return HIDDEN_NAME_CHARS.test(char) ? `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩` : char;
-  });
-
-  return `${shown.join('')}${chars.length > MAX_STORED_NAME_LENGTH ? '…' : ''}`;
-};
-
-/** One code point more than the row shows, so the row can still tell that the name was cut. Each row carries it through the worker transfer. */
-const storedNameCopy = (value: string) => {
-  let result = '';
-  let count = 0;
+  let length = 0;
+  let shown = '';
 
   for (const char of value) {
-    if (count++ > MAX_STORED_NAME_LENGTH) {
-      break;
+    if (length + char.length > MAX_STORED_NAME_LENGTH) {
+      return `${shown}…`;
     }
 
+    length += char.length;
+    shown += HIDDEN_NAME_CHARS.test(char) ? `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩` : char;
+  }
+
+  return shown;
+};
+
+/** Ends one code point past `MAX_STORED_NAME_LENGTH`, so the row can still tell that the name was cut. Each row carries it to the main thread. */
+const storedNameCopy = (value: string) => {
+  let result = '';
+
+  for (const char of value) {
     result += char;
+
+    if (result.length > MAX_STORED_NAME_LENGTH) {
+      break;
+    }
   }
 
   return result;
@@ -168,9 +175,9 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     return resolved?.type === 'name' || resolved?.type === 'string' ? resolved.value : undefined;
   };
 
-  // Keys of each list's rows and the lists with an attachment row, so a duplicate check doesn't scan a list. A file can name one stream
+  // Keys of each list's rows, with each row's place in its list, and the lists with an attachment row, so a duplicate check doesn't scan a list. A file can name one stream
   // from tens of thousands of file specifications.
-  const listed = new Map<string, Set<string>>();
+  const listed = new Map<string, Map<string, number>>();
   const withAttachment = new Set<string>();
   let rows = 0;
   let truncated = false;
@@ -178,9 +185,16 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
   const add = (id: string, asset: EmbeddedDownload) => {
     // The filename goes last: a kind or object id can't contain a colon, so no two rows share a key.
     const key = `${asset.kind}:${asset.streamId}:${asset.filename}`;
-    const keys = listed.get(id) ?? new Set<string>();
+    const keys = listed.get(id) ?? new Map<string, number>();
+    const list = index.get(id) ?? [];
+    const kept = keys.get(key);
 
-    if (keys.has(key)) {
+    if (kept !== undefined) {
+      // A stored name that needed no cleaning doesn't hide one that did. The row is replaced, not changed, as another list can share it.
+      if (asset.storedName !== undefined && list[kept].storedName === undefined) {
+        list[kept] = { ...list[kept], storedName: asset.storedName };
+      }
+
       return;
     }
 
@@ -190,10 +204,8 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
       return;
     }
 
-    keys.add(key);
+    keys.set(key, list.length);
     listed.set(id, keys);
-    const list = index.get(id) ?? [];
-
     list.push(asset);
     index.set(id, list);
     rows++;
@@ -441,9 +453,9 @@ export interface EmbeddedDownload {
   streamId: string;
   filename: string;
   /**
-   * The attachment's `/UF` or `/F` name when `filename` is a cleaned copy that differs from it, cut to one code point past
-   * `MAX_STORED_NAME_LENGTH`. Show it through `visibleStoredName`. Rows are keyed by `filename`, so two stored names that clean to the same
-   * name share the first one's row.
+   * The attachment's `/UF` or `/F` name when `filename` is a cleaned copy that differs from it, cut one code point past
+   * `MAX_STORED_NAME_LENGTH`. Show it through `visibleStoredName`. Rows are keyed by `filename`, so stored names that clean to the same name
+   * share a row, which keeps the first stored name that cleaning changed.
    */
   storedName?: string;
   kind: 'attachment' | 'font';

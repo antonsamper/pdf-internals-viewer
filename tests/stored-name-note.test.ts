@@ -22,10 +22,12 @@ const text = (markup: string) => {
 
 describe('stored name note', () => {
   it('labels the name as cleaned and shows the stored name with hidden characters as code points', () => {
-    const markup = renderToStaticMarkup(createElement(StoredNameNote, { storedName: 'report‮txt  .exe' }));
+    const markup = renderToStaticMarkup(createElement(StoredNameNote, { storedName: 'report\u202etxt  .exe' }));
 
-    expect(text(markup)).toBe('Name cleaned for saving. Stored as “report⟨U+202E⟩txt  .exe”');
+    expect(text(markup)).toBe('Name cleaned for saving. Decoded stored name: “report⟨U+202E⟩txt  .exe”');
     // Runs of spaces would collapse without preserved whitespace and look like the cleaned name.
     expect(markup).toContain('whitespace-pre-wrap');
+    // Right-to-left letters in the name would otherwise reorder the quotes and punctuation around it.
+    expect(markup).toContain('<bdi');
   });
 });

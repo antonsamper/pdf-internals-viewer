@@ -3462,7 +3462,7 @@ test('marks a cleaned attachment name and shows the stored name', async ({ page 
   const downloads = resources.getByRole('region', { name: 'Embedded file downloads' });
 
   await expect(downloads).toContainText('CON_.txt');
-  await expect(downloads).toContainText('Name cleaned for saving. Stored as “CON.txt”');
+  await expect(downloads).toContainText('Name cleaned for saving. Decoded stored name: “CON.txt”');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     downloads.getByRole('button', { exact: true, name: 'Download attachment' }).click(),

@@ -549,10 +549,28 @@ describe('stored attachment names', () => {
   });
 
   it('keeps one code point past the shown length of a long stored name', () => {
-    const storedName = scanned(`${'\u{1f600}'.repeat(MAX_STORED_NAME_LENGTH + 50)}.txt`)?.[0].storedName;
+    const storedName = scanned(`${'\u{1f600}'.repeat(MAX_STORED_NAME_LENGTH)}.txt`)?.[0].storedName ?? '';
 
-    expect(Array.from(storedName ?? '')).toHaveLength(MAX_STORED_NAME_LENGTH + 1);
-    expect(visibleStoredName(storedName ?? '')).toBe(`${'\u{1f600}'.repeat(MAX_STORED_NAME_LENGTH)}…`);
+    // Each emoji is two UTF-16 units.
+    expect(storedName).toBe('\u{1f600}'.repeat(MAX_STORED_NAME_LENGTH / 2 + 1));
+    expect(visibleStoredName(storedName)).toBe(`${'\u{1f600}'.repeat(MAX_STORED_NAME_LENGTH / 2)}…`);
+    expect(visibleStoredName('a'.repeat(MAX_STORED_NAME_LENGTH))).toBe('a'.repeat(MAX_STORED_NAME_LENGTH));
+  });
+
+  it('shows a stored name that cleaning changed on a row that a clean stored name reached first', () => {
+    const objects = new Map([
+      ['2 0', record('2 0', [], true)],
+      ['10 0', fileSpecification('10 0', 'invoice.pdf')],
+      ['11 0', fileSpecification('11 0', 'invoice.pdf ')],
+    ]);
+    const scan = attachmentScan(objects);
+
+    expect(scan.downloads.get('2 0')).toEqual([
+      { filename: 'invoice.pdf', kind: 'attachment', storedName: 'invoice.pdf ', streamId: '2 0', subset: false },
+    ]);
+    // The first file specification's own row keeps its stored name, which needed no cleaning.
+    expect(scan.downloads.get('10 0')?.[0]).not.toHaveProperty('storedName');
+    expect(scan.downloads.get('11 0')?.[0].storedName).toBe('invoice.pdf ');
   });
 
   it('shows a stored name so it never looks like its cleaned copy', () => {
