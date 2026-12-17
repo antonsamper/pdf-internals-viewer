@@ -70,7 +70,7 @@ const PauseMotionButton = () => {
 export const ByteTicker = () => {
   return (
     <div className="relative border-b border-border bg-background">
-      <div className="overflow-hidden py-6" aria-hidden="true">
+      <div className="overflow-hidden py-6 short:py-4" aria-hidden="true">
         <TickerRow className="text-heading tracking-[0.14em] text-muted-foreground/70" motion="home-marquee" text={HEADER_BYTES} />
         <TickerRow className="mt-2 text-small tracking-[0.06em] text-brand-purple/80" motion="home-marquee-reverse" text={HEADER_TEXT} />
       </div>
