@@ -1,5 +1,5 @@
 import { Lead } from '@/components/prose';
-import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES } from '@/lib/pdf/limits';
+import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_DOWNLOAD_ENTRIES } from '@/lib/pdf/limits';
 export const AttachmentsGuide = function AttachmentsGuide() {
   return (
     <>
@@ -60,7 +60,8 @@ export const AttachmentsGuide = function AttachmentsGuide() {
       </p>
       <p>
         If part of an object is nested too deeply or holds too many values to read, Resources says attachments may be missing and links to
-        that object. Open its <strong>Source</strong> tab and look for <code>/EF</code> entries there.
+        that object. Open its <strong>Source</strong> tab and look for <code>/EF</code> entries there. The download list also stops at{' '}
+        {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, and Resources says so when a file reaches that limit.
       </p>
       <p>
         For files you do not trust, continue with <a href="/guides/investigate-suspicious-features">investigating suspicious features</a>{' '}

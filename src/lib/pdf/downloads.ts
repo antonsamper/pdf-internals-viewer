@@ -1,6 +1,6 @@
 import type { PdfObjectRecord, PdfValue } from './types';
 
-import { NESTING_LIMIT_TEXT } from './limits';
+import { MAX_DOWNLOAD_ENTRIES, NESTING_LIMIT_TEXT } from './limits';
 import { property } from './navigation';
 
 /**
@@ -112,39 +112,63 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     return resolved?.type === 'name' || resolved?.type === 'string' ? resolved.value : undefined;
   };
 
-  const add = (id: string, asset: EmbeddedDownload) => {
-    const list = index.get(id) ?? [];
+  // Keys of each list's rows and the lists with an attachment row, so a duplicate check doesn't scan a list. A file can name one stream
+  // from tens of thousands of file specifications.
+  const listed = new Map<string, Set<string>>();
+  const withAttachment = new Set<string>();
+  let rows = 0;
+  let truncated = false;
 
-    if (
-      !list.some((item) => {
-        return item.streamId === asset.streamId && item.filename === asset.filename && item.kind === asset.kind;
-      })
-    ) {
-      list.push(asset);
+  /** Whether the index is at its limit. Asked before building a row, so a row it would refuse costs no filename work. */
+  const full = () => {
+    truncated ||= rows >= MAX_DOWNLOAD_ENTRIES;
+
+    return truncated;
+  };
+
+  const add = (id: string, asset: EmbeddedDownload) => {
+    // The filename goes last: a kind or object id can't contain a colon, so no two rows share a key.
+    const key = `${asset.kind}:${asset.streamId}:${asset.filename}`;
+    const keys = listed.get(id) ?? new Set<string>();
+
+    if (keys.has(key) || full()) {
+      return;
     }
 
+    keys.add(key);
+    listed.set(id, keys);
+    const list = index.get(id) ?? [];
+
+    list.push(asset);
     index.set(id, list);
+    rows++;
+
+    if (asset.kind === 'attachment') {
+      withAttachment.add(id);
+    }
   };
 
   const hasAttachment = (id: string) => {
-    return Boolean(
-      index.get(id)?.some((item) => {
-        return item.kind === 'attachment';
-      })
-    );
+    return withAttachment.has(id);
   };
 
   /**
    * Without an owner, an attachment is listed under its stream only, and only if the stream has none yet.
    * So an object with any number of file specifications adds at most one row per stream it names.
+   * The row is built only when it can be added, so a file past the limit costs no filename work.
    */
-  const addAsset = (ownerId: string | undefined, asset: EmbeddedDownload) => {
+  const addAsset = (ownerId: string | undefined, streamId: string, build: () => EmbeddedDownload) => {
+    if ((!ownerId && hasAttachment(streamId)) || full()) {
+      return;
+    }
+
+    const asset = build();
+
     if (ownerId) {
       add(ownerId, asset);
-      add(asset.streamId, asset);
-    } else if (!hasAttachment(asset.streamId)) {
-      add(asset.streamId, asset);
     }
+
+    add(streamId, asset);
   };
 
   const addFileSpecification = (ownerId: string | undefined, value: PdfValue) => {
@@ -173,11 +197,14 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
       }
 
       seen.add(stream.id);
-      addAsset(ownerId, {
-        filename: downloadFilename(filename ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`),
-        kind: 'attachment',
-        streamId: stream.id,
-        subset: false,
+
+      addAsset(ownerId, stream.id, () => {
+        return {
+          filename: downloadFilename(filename ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`),
+          kind: 'attachment',
+          streamId: stream.id,
+          subset: false,
+        };
       });
     }
   };
@@ -235,13 +262,15 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
         continue;
       }
 
-      const extension = fontExtension(key, text(property(stream.value, 'Subtype')));
+      addAsset(ownerId, stream.id, () => {
+        const extension = fontExtension(key, text(property(stream.value, 'Subtype')));
 
-      addAsset(ownerId, {
-        filename: `${downloadFilename(name ?? '', `font-${stream.id.replace(/ /g, '-')}`)}.${extension}`,
-        kind: 'font',
-        streamId: stream.id,
-        subset: /^[A-Z]{6}\+/.test(name ?? ''),
+        return {
+          filename: `${downloadFilename(name ?? '', `font-${stream.id.replace(/ /g, '-')}`)}.${extension}`,
+          kind: 'font',
+          streamId: stream.id,
+          subset: /^[A-Z]{6}\+/.test(name ?? ''),
+        };
       });
     }
   };
@@ -330,7 +359,7 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     }
   }
 
-  return { downloads: index, gaps };
+  return { downloads: index, gaps, truncated };
 };
 
 export const embeddedDownloads = (objects: Map<string, PdfObjectRecord>) => {
@@ -363,4 +392,6 @@ export interface AttachmentScan {
   downloads: Map<string, EmbeddedDownload[]>;
   /** Objects with properties the parser left out, past a value or nesting limit. A file specification stored in them directly isn't listed. */
   gaps: string[];
+  /** The index reached `MAX_DOWNLOAD_ENTRIES` rows, counting an object's and a stream's lists apart, and left later downloads out. */
+  truncated: boolean;
 }

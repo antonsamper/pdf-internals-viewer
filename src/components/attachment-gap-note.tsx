@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 
 import { ReferenceButton } from '@/components/inspector/reference-button';
+import { MAX_DOWNLOAD_ENTRIES } from '@/lib/pdf/limits';
 import { cn } from '@/lib/utils';
 
 /** Objects named in the note before it counts the rest. */
@@ -35,6 +36,16 @@ export const AttachmentGapNote = ({ gaps, onNavigate }: { gaps: string[]; onNavi
       })}
       {more > 0 && ` and ${more.toLocaleString('en-US')} more`} {one ? 'is' : 'are'} past the inspection limit, and files stored there
       directly aren't listed.
+    </AttachmentNote>
+  );
+};
+
+/** Says the download index stopped at its row limit, so attachments and fonts found after it aren't listed. */
+export const DownloadLimitNote = ({ className }: { className?: string }) => {
+  return (
+    <AttachmentNote role="note" className={className}>
+      Downloads may be missing. The download list stops at {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, and attachments and fonts
+      found after that aren't listed.
     </AttachmentNote>
   );
 };

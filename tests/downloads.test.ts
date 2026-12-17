@@ -8,6 +8,7 @@ import { attachmentScanPdf } from '../scripts/fixtures/action-fixtures.mjs';
 import { embeddedFilesPdf, classicPdf, oversizedDecodedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { attachmentScan, downloadFilename, embeddedDownloads } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { MAX_DOWNLOAD_ENTRIES } from '../src/lib/pdf/limits';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
 
 describe('embedded file extraction', () => {
@@ -439,5 +440,116 @@ describe('attachment scan limits', () => {
 
     expect(index.get('4 0')).toEqual([{ filename: 'f0.txt', kind: 'attachment', streamId: '4 0', subset: false }]);
     expect(index.has('1 0')).toBe(false);
+  });
+});
+
+const record = (id: string, entries: [string, PdfValue][], stream = false): PdfObjectRecord => {
+  return {
+    generation: 0,
+    id,
+    kind: 'Dictionary',
+    label: id,
+    objectNumber: Number(id.split(' ')[0]),
+    provenance: { reason: 'test', type: 'unknown' },
+    referencedBy: [],
+    references: [],
+    source: '',
+    ...(stream ? { stream: { filters: [], length: 0 } } : {}),
+    value: {
+      entries: entries.map(([key, value]) => {
+        return { key, value };
+      }),
+      text: '<<>>',
+      type: stream ? 'stream' : 'dictionary',
+    },
+    warnings: [],
+  };
+};
+
+/** Stream 2 0 and `count` file specifications, from 10 0 up, that each name it under a different filename. */
+const sharedStream = (count: number) => {
+  const objects = new Map([['2 0', record('2 0', [], true)]]);
+
+  for (let index = 0; index < count; index++) {
+    const id = `${10 + index} 0`;
+    const filename = `copy-${index}.txt`;
+
+    objects.set(
+      id,
+      record(id, [
+        ['F', { text: `(${filename})`, type: 'string', value: filename }],
+        ['EF', { entries: [{ key: 'F', value: { ref: '2 0', text: '2 0 R', type: 'reference' } }], text: '<<>>', type: 'dictionary' }],
+      ])
+    );
+  }
+
+  return objects;
+};
+
+const rowCount = (downloads: Map<string, unknown[]>) => {
+  let rows = 0;
+
+  for (const list of downloads.values()) {
+    rows += list.length;
+  }
+
+  return rows;
+};
+
+describe('download index limits', () => {
+  it('lists one stream under thousands of filenames in well under a second', () => {
+    // Each file specification adds a row under itself and one under the stream, so this stays below the row limit.
+    const count = MAX_DOWNLOAD_ENTRIES / 2;
+    const objects = sharedStream(count);
+    const started = performance.now();
+    const scan = attachmentScan(objects);
+
+    // A duplicate check that scans the stream's list takes several seconds here.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(scan.downloads.get('2 0')).toHaveLength(count);
+    expect(scan.downloads.get(`${10 + count - 1} 0`)).toEqual([
+      { filename: `copy-${count - 1}.txt`, kind: 'attachment', streamId: '2 0', subset: false },
+    ]);
+    expect(rowCount(scan.downloads)).toBe(MAX_DOWNLOAD_ENTRIES);
+    expect(scan.truncated).toBe(false);
+  });
+
+  it('stops at the row limit and says the list was cut', () => {
+    const objects = sharedStream(MAX_DOWNLOAD_ENTRIES);
+    const font = '9000000 0';
+
+    // A font after the limit is left out too.
+    objects.set(font, record(font, [['FontFile2', { ref: '2 0', text: '2 0 R', type: 'reference' }]]));
+    const scan = attachmentScan(objects);
+
+    expect(rowCount(scan.downloads)).toBe(MAX_DOWNLOAD_ENTRIES);
+    expect(scan.downloads.has(font)).toBe(false);
+    expect(scan.truncated).toBe(true);
+  });
+
+  it('keeps one row per filename, however many times an object names it', () => {
+    const objects = sharedStream(1);
+    const spec = objects.get('10 0')!.value;
+
+    objects.set('3 0', record('3 0', [['AF', { items: Array(MAX_DOWNLOAD_ENTRIES).fill(spec), text: '[]', type: 'array' }]]));
+    const scan = attachmentScan(objects);
+
+    expect(scan.downloads.get('3 0')).toEqual([{ filename: 'copy-0.txt', kind: 'attachment', streamId: '2 0', subset: false }]);
+    expect(scan.downloads.get('2 0')).toHaveLength(1);
+    expect(scan.truncated).toBe(false);
+  });
+
+  it('lists a typed stream that no file specification names only while the index has room', () => {
+    const typed = record('3 0', [['Type', { text: '/EmbeddedFile', type: 'name', value: 'EmbeddedFile' }]], true);
+    const below = sharedStream(MAX_DOWNLOAD_ENTRIES / 2 - 1);
+    const at = sharedStream(MAX_DOWNLOAD_ENTRIES / 2);
+
+    below.set('3 0', typed);
+    at.set('3 0', typed);
+
+    expect(attachmentScan(below).downloads.get('3 0')).toHaveLength(1);
+    expect(attachmentScan(below).truncated).toBe(false);
+    expect(attachmentScan(at).downloads.has('3 0')).toBe(false);
+    expect(attachmentScan(at).truncated).toBe(true);
   });
 });

@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValueView } from '@/components/value-view';
 import { attachmentScan } from '@/lib/pdf/downloads';
-import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
+import { MAX_DOWNLOAD_ENTRIES, MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { objectName, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
@@ -468,16 +468,19 @@ const nonStreamTab = (tab: InspectorTab) => {
 const ObjectDownloads = ({
   attachmentGaps,
   downloadIndex,
+  downloadsTruncated,
   object,
   objects,
   extractImage,
   extractStream,
-}: Pick<ObjectInspectorProps, 'attachmentGaps' | 'downloadIndex' | 'object' | 'extractImage' | 'extractStream'> & {
+}: Pick<ObjectInspectorProps, 'attachmentGaps' | 'downloadIndex' | 'downloadsTruncated' | 'object' | 'extractImage' | 'extractStream'> & {
   objects: Map<string, PdfObjectRecord>;
 }) => {
   const scan = useMemo(() => {
-    return downloadIndex ? { downloads: downloadIndex, gaps: attachmentGaps ?? [] } : attachmentScan(objects);
-  }, [objects, downloadIndex, attachmentGaps]);
+    return downloadIndex
+      ? { downloads: downloadIndex, gaps: attachmentGaps ?? [], truncated: downloadsTruncated ?? false }
+      : attachmentScan(objects);
+  }, [objects, downloadIndex, attachmentGaps, downloadsTruncated]);
   const gaps = useMemo(() => {
     return new Set(scan.gaps);
   }, [scan]);
@@ -494,6 +497,12 @@ const ObjectDownloads = ({
       {gaps.has(object.id) && (
         <Note className="mx-5.5">
           Attachments may be missing. Part of this object is past the inspection limit, and files stored there directly aren't listed.
+        </Note>
+      )}
+      {scan.truncated && (
+        <Note className="mx-5.5">
+          Downloads may be missing. The download list stops at {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, and attachments and
+          fonts found after that aren't listed.
         </Note>
       )}
     </>
@@ -550,6 +559,8 @@ interface ObjectInspectorProps {
   downloadIndex?: Map<string, EmbeddedDownload[]>;
   /** Objects where attachments may be missing, from the same scan as `downloadIndex`. */
   attachmentGaps?: string[];
+  /** Whether `downloadIndex` stopped at its row limit. */
+  downloadsTruncated?: boolean;
   objects?: Map<string, PdfObjectRecord>;
   pages?: string[];
   contextPageId?: string;
@@ -636,6 +647,7 @@ export const ObjectInspector = function ObjectInspector({
   objects,
   downloadIndex,
   attachmentGaps,
+  downloadsTruncated,
   pages = [],
   contextPageId,
   textMatchRanges,
@@ -660,6 +672,7 @@ export const ObjectInspector = function ObjectInspector({
       <ObjectDownloads
         attachmentGaps={attachmentGaps}
         downloadIndex={downloadIndex}
+        downloadsTruncated={downloadsTruncated}
         object={object}
         objects={known}
         extractImage={extractImage}

@@ -2,20 +2,12 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { AttachmentGapNote } from '@/components/attachment-gap-note';
+import { AttachmentGapNote, DownloadLimitNote } from '@/components/attachment-gap-note';
 
-/** The note's text. React escapes `<` in text, so every `<` opens a tag. */
-const note = (gaps: string[]) => {
+/** The text of rendered markup. React escapes `<` in text, so every `<` opens a tag. */
+const text = (markup: string) => {
   let inTag = false;
   let visible = '';
-  const markup = renderToStaticMarkup(
-    createElement(AttachmentGapNote, {
-      gaps,
-      onNavigate: () => {
-        return undefined;
-      },
-    })
-  );
 
   for (const character of markup) {
     if (character === '<' || character === '>') {
@@ -26,6 +18,19 @@ const note = (gaps: string[]) => {
   }
 
   return visible;
+};
+
+const note = (gaps: string[]) => {
+  return text(
+    renderToStaticMarkup(
+      createElement(AttachmentGapNote, {
+        gaps,
+        onNavigate: () => {
+          return undefined;
+        },
+      })
+    )
+  );
 };
 
 describe('attachment gap note', () => {
@@ -40,6 +45,14 @@ describe('attachment gap note', () => {
     expect(note(['1 0', '2 0', '3 0'])).toContain('Parts of objects 1 0 obj, 2 0 obj and 3 0 obj are past');
     expect(note(['1 0', '2 0', '3 0', '4 0', '5 0', '6 0', '7 0'])).toContain(
       'Parts of objects 1 0 obj, 2 0 obj, 3 0 obj, 4 0 obj, 5 0 obj and 2 more are past'
+    );
+  });
+});
+
+describe('download limit note', () => {
+  it('gives the row limit', () => {
+    expect(text(renderToStaticMarkup(createElement(DownloadLimitNote)))).toBe(
+      'Downloads may be missing. The download list stops at 50,000 entries, and attachments and fonts found after that aren&#x27;t listed.'
     );
   });
 });

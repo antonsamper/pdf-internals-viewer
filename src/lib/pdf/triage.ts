@@ -117,7 +117,7 @@ const actionRows = (report: PdfActionReport): TriageRow[] => {
   });
 };
 
-const attachmentRow = (downloads: Map<string, EmbeddedDownload[]>, gaps: string[]): TriageRow => {
+const attachmentRow = (downloads: Map<string, EmbeddedDownload[]>, gaps: string[], truncated: boolean): TriageRow => {
   const streams = new Set<string>();
 
   for (const list of downloads.values()) {
@@ -133,7 +133,7 @@ const attachmentRow = (downloads: Map<string, EmbeddedDownload[]>, gaps: string[
     detail: 'Streams named by /EF or typed /EmbeddedFile',
     key: 'attachments',
     label: 'Embedded files',
-    ...(gaps.length ? { minimum: true as const } : {}),
+    ...(gaps.length || truncated ? { minimum: true as const } : {}),
     ...(streams.size ? { target: { type: 'attachments' as const } } : {}),
   };
 };
@@ -167,12 +167,14 @@ export const triageSummary = function triageSummary({
   attachmentGaps,
   document,
   downloads,
+  downloadsTruncated,
   objects,
 }: {
   actions: PdfActionReport;
   attachmentGaps: string[];
   document: PdfDocumentInfo;
   downloads: Map<string, EmbeddedDownload[]>;
+  downloadsTruncated: boolean;
   objects: Objects;
 }): TriageRow[] {
   const trailing = trailingRow(document.trailingData);
@@ -195,7 +197,7 @@ export const triageSummary = function triageSummary({
 
   return [
     ...actionRows(actions),
-    attachmentRow(downloads, attachmentGaps),
+    attachmentRow(downloads, attachmentGaps, downloadsTruncated),
     xfaRow(document, objects),
     objectRow('object-streams', 'Object streams', '/Type /ObjStm', objectStreams),
     trailing,

@@ -8,9 +8,17 @@ import { resourceCatalog } from '@/lib/pdf/resource-catalog';
 
 /** Embedded-file and resource indexes, preferring those the parser worker already built. */
 export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Map<string, PdfObjectRecord>) => {
-  const { downloads: downloadIndex, gaps: attachmentGaps } = useMemo(() => {
+  const {
+    downloads: downloadIndex,
+    gaps: attachmentGaps,
+    truncated: downloadsTruncated,
+  } = useMemo(() => {
     return document?.indexes
-      ? { downloads: new Map(document.indexes.downloads), gaps: document.indexes.attachmentGaps }
+      ? {
+          downloads: new Map(document.indexes.downloads),
+          gaps: document.indexes.attachmentGaps,
+          truncated: document.indexes.downloadsTruncated,
+        }
       : attachmentScan(objectMap);
   }, [document, objectMap]);
   const resourceEntries = useMemo<ResourceEntry[]>(() => {
@@ -28,5 +36,5 @@ export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Ma
     });
   }, [resourceEntries]);
 
-  return { attachmentGaps, downloadIndex, resourceEntries, resourceObjects };
+  return { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries, resourceObjects };
 };

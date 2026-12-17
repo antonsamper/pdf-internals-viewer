@@ -18,6 +18,7 @@ import {
   MAX_ARRAY_ITEMS,
   MAX_DANGLING_WARNINGS,
   MAX_DOCUMENT_DANGLING_WARNINGS,
+  MAX_DOWNLOAD_ENTRIES,
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
   MAX_RENDER_PIXELS,
@@ -573,6 +574,11 @@ const Limitations = function Limitations() {
         <dd>
           {MAX_DANGLING_WARNINGS.toLocaleString('en-US')} per object and {MAX_DOCUMENT_DANGLING_WARNINGS.toLocaleString('en-US')} per
           document. Past that, each object gets one warning that counts the rest.
+        </dd>
+        <dt>Attachment and font downloads</dt>
+        <dd>
+          {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, counting a file once under the object that holds it and once under its
+          stream. Past that, later files aren’t listed, and Resources and the object’s view say downloads may be missing.
         </dd>
         <dt>Displayed source/stream preview</dt>
         <dd>{MAX_DISPLAY_BYTES / 1024} KiB</dd>

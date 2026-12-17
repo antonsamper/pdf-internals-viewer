@@ -23,14 +23,14 @@ const documentItems = function* documentItems(document: PdfDocumentInfo): Genera
   }
 
   // Built after the objects are sent, so a slow scan runs under a later batch request's timeout, not the parse's.
-  const { downloads, gaps } = attachmentScan(objectMap);
+  const { downloads, gaps, truncated } = attachmentScan(objectMap);
   const resources = resourceCatalog(objectMap, downloads);
 
   for (const entry of downloads) {
     yield { entry, type: 'download' };
   }
 
-  yield { gaps, type: 'attachment-gaps' };
+  yield { gaps, truncated, type: 'attachment-gaps' };
 
   for (const { object, ...entry } of resources) {
     yield { entry: { ...entry, objectId: object.id }, type: 'resource' };
@@ -51,6 +51,8 @@ export interface InspectionIndexes {
   downloads: [string, EmbeddedDownload[]][];
   /** Objects where attachments may be missing. See `AttachmentScan`. */
   attachmentGaps: string[];
+  /** The download index stopped at its row limit. See `AttachmentScan`. */
+  downloadsTruncated: boolean;
   resources: (Omit<ResourceEntry, 'object'> & {
     objectId: string;
   })[];
@@ -72,6 +74,7 @@ export type DocumentTransferItem =
   | {
       type: 'attachment-gaps';
       gaps: string[];
+      truncated: boolean;
     }
   | {
       type: 'resource';
@@ -242,6 +245,7 @@ export class DocumentReceiver {
     actions: { actions: [], notes: [], total: 0 },
     attachmentGaps: [],
     downloads: [],
+    downloadsTruncated: false,
     resources: [],
   };
   accept(items: DocumentTransferItem[]): void {
@@ -260,6 +264,7 @@ export class DocumentReceiver {
           break;
         case 'attachment-gaps':
           this.indexes.attachmentGaps = item.gaps;
+          this.indexes.downloadsTruncated = item.truncated;
           break;
         case 'resource':
           this.indexes.resources.push(item.entry);
