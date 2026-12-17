@@ -48,7 +48,9 @@ export const resourceCatalog = function resourceCatalog(
         return false;
       }
 
-      const key = `${asset.streamId}:${asset.filename}`;
+      // The stored name goes last, as only it can contain a colon. A file specification whose name was cleaned keeps its own row, so its
+      // note isn't lost to a row whose stored name needed no cleaning.
+      const key = `${asset.streamId}:${asset.filename}:${asset.storedName ?? ''}`;
 
       if (seen.has(key)) {
         return false;
