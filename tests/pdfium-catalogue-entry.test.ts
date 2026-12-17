@@ -400,6 +400,232 @@ describe('an in-use catalogue entry that PDFium keeps free', () => {
   });
 });
 
+const GENERATION_NOTE =
+  "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
+
+const generationWarning = ({ read, inspector, kept = 1 }: { read: string; inspector: string; kept?: number }) => {
+  return `Object 1 0: PDFium reads a different catalogue. It keeps an in-use entry it reads first, with generation ${kept}, and doesn't let the in-use entry, generation 0, replace it, so it reads the copy the first entry gives, at ${read}. The inspector uses the cross-reference entry, ${inspector}.`;
+};
+
+const generationRebuildWarning = ({ read, inspector }: { read: string; inspector: number }) => {
+  return `Object 1 0: PDFium reads a different catalogue. It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it. That entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at ${read}. The inspector uses the cross-reference entry, offset ${inspector}.`;
+};
+
+/** The scripted catalogue with generation 1, then the plain one with generation 0. */
+const SCRIPTED_FIRST: [string, number][] = [
+  ['scripted', 1],
+  ['plain', 0],
+];
+
+/** A plain copy with generation 5 after the last section. A rebuild would read it, so a warning naming another copy shows PDFium kept an entry. */
+const PLAIN_TAIL = '1 5 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+
+/** An xref table row for object 1. */
+const row = (offset: number, generation: number) => {
+  return `1 1\n${String(offset).padStart(10, '0')} ${String(generation).padStart(5, '0')} n`;
+};
+
+/** Replaces the first match with a string of the same length, so the offsets stay valid. The first match is in the oldest section. */
+const patchFirst = (bytes: Uint8Array, from: string, to: string) => {
+  const text = Buffer.from(bytes).toString('latin1');
+
+  expect(to).toHaveLength(from.length);
+  expect(text).toContain(from);
+
+  return new Uint8Array(Buffer.from(text.replace(from, to), 'latin1'));
+};
+
+// Each case was opened with PDFium (@embedpdf/engine): where the warning names the scripted copy, PDFium reports its 300 by
+// 300 page and its JavaScript /OpenAction, even with a plain copy with generation 5 at the end, which a rebuild would read.
+// Where the file stays quiet, it reports the plain catalogue's 612 by 792 page.
+describe('an in-use catalogue entry that PDFium keeps over a lower-generation one', () => {
+  it.each<[string, Section[]]>([
+    ['an older table gives it generation 1 and a newer table generation 0', [table('scripted'), table('plain')]],
+    ['an older stream gives it generation 1 and a newer table generation 0', [stream('scripted'), table('plain')]],
+    ['an older table gives it generation 1 and a newer stream generation 0', [table('scripted'), stream('plain')]],
+    ['an older stream gives it generation 1 and a newer stream generation 0', [stream('scripted'), stream('plain')]],
+    ['a middle table gives it generation 1 between two with generation 0', [table('plain'), table('scripted'), table('plain')]],
+    ['an older table gives it generation 1 and a newer /XRefStm stream generation 0', [table('scripted'), hybrid('omit', 'plain')]],
+  ])('warns and notes the copy PDFium reads when %s', async (_, sections) => {
+    const fixture = freedCatalogPdf({ copies: SCRIPTED_FIRST, sections, tail: PLAIN_TAIL });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.catalogId).toBe('1 0');
+    expect(document.pages).toEqual(['3 0']);
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root' });
+    expect(document.warnings).toEqual([
+      generationWarning({ inspector: `offset ${fixture.catalogs.plain}`, read: `offset ${fixture.catalogs.scripted}, generation 1` }),
+    ]);
+    expect(actions.actions).toEqual([]);
+    expect(actions.notes[0]).toBe(GENERATION_NOTE);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.title === 'PDFium reads a different catalogue';
+      })
+    ).toMatchObject({ severity: 'warning' });
+  });
+
+  it('warns when the /XRefStm stream of the same section gives it generation 1 and the table generation 0', async () => {
+    const fixture = freedCatalogPdf({ copies: SCRIPTED_FIRST, sections: [table('omit'), hybrid('plain', 'scripted')], tail: PLAIN_TAIL });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild?.reason).toBe('generation-root');
+    expect(document.warnings.at(-1)).toBe(
+      generationWarning({ inspector: `offset ${fixture.catalogs.plain}`, read: `offset ${fixture.catalogs.scripted}, generation 1` })
+    );
+  });
+
+  it('warns when the in-use entry PDFium does not apply packs the catalogue in an object stream', async () => {
+    const fixture = freedCatalogPdf({
+      copies: [
+        ['scripted', 1],
+        ['packed', 0],
+      ],
+      sections: [table('scripted'), stream('packed')],
+      tail: PLAIN_TAIL,
+    });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(document.warnings).toEqual([
+      generationWarning({ inspector: 'index 0 of object stream 5', read: `offset ${fixture.catalogs.scripted}, generation 1` }),
+    ]);
+  });
+
+  it('names the copy the kept entry gives although its header has another generation, as PDFium reads it', async () => {
+    const fixture = freedCatalogPdf({
+      copies: [
+        ['scripted', 0],
+        ['plain', 0],
+      ],
+      sections: [table('scripted'), table('plain')],
+      tail: PLAIN_TAIL,
+    });
+    const bytes = patchFirst(fixture.bytes, row(fixture.catalogs.scripted, 0), row(fixture.catalogs.scripted, 1));
+    const { document } = await inspect(bytes);
+
+    expect(document.warnings).toEqual([
+      generationWarning({ inspector: `offset ${fixture.catalogs.plain}`, read: `offset ${fixture.catalogs.scripted}, generation 1` }),
+    ]);
+  });
+
+  it('says the check is incomplete when a section PDFium reads does not parse', async () => {
+    const fixture = freedCatalogPdf({
+      copies: SCRIPTED_FIRST,
+      sections: [table('scripted'), { ...hybrid('plain', 'omit'), unreadable: true }],
+    });
+    const { actions, document } = await inspect(fixture.bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'generation-root' });
+    expect(document.warnings.slice(-2)).toEqual([
+      generationWarning({ inspector: `offset ${fixture.catalogs.plain}`, read: `offset ${fixture.catalogs.scripted}, generation 1` }),
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may change the entry PDFium keeps for the catalogue.',
+    ]);
+    expect(actions.notes[0]).toContain('The check stopped early, so other objects may differ too.');
+  });
+
+  it.each<[string, number]>([
+    ['holds no object', 3],
+    ['holds another object', -1],
+    ['lies past the end of the file', 999_999],
+  ])('rebuilds and names the copy PDFium reads when the kept entry %s', async (_, offset) => {
+    const fixture = freedCatalogPdf({ copies: SCRIPTED_FIRST, sections: [table('scripted'), table('plain')] });
+    const pages = Buffer.from(fixture.bytes).toString('latin1').indexOf('2 0 obj');
+    const bytes = patchFirst(fixture.bytes, row(fixture.catalogs.scripted, 1), row(offset < 0 ? pages : offset, 1));
+    const { actions, document } = await inspect(bytes);
+
+    // Without the kept entry, the rebuild prefers the scripted copy for its generation.
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-rebuild' });
+    expect(document.warnings).toEqual([
+      generationRebuildWarning({ inspector: fixture.catalogs.plain, read: `offset ${fixture.catalogs.scripted}, generation 1` }),
+    ]);
+    expect(actions.notes[0]).toBe(
+      "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+    );
+  });
+
+  it('names a later copy with a higher generation when the kept entry holds no object', async () => {
+    const fixture = freedCatalogPdf({ copies: SCRIPTED_FIRST, sections: [table('scripted'), table('plain')], tail: PLAIN_TAIL });
+    const bytes = patchFirst(fixture.bytes, row(fixture.catalogs.scripted, 1), row(3, 1));
+    const { document } = await inspect(bytes);
+
+    expect(document.warnings).toEqual([
+      generationRebuildWarning({ inspector: fixture.catalogs.plain, read: `offset ${bytes.length - PLAIN_TAIL.length}, generation 5` }),
+    ]);
+  });
+
+  it.each<[string, () => Uint8Array]>([
+    [
+      'both entries have generation 0',
+      () => {
+        return freedCatalogPdf({
+          copies: [
+            ['scripted', 0],
+            ['plain', 0],
+          ],
+          sections: [table('scripted'), table('plain')],
+          tail: PLAIN_TAIL,
+        }).bytes;
+      },
+    ],
+    [
+      'the newer entry has a higher generation',
+      () => {
+        return freedCatalogPdf({
+          copies: [
+            ['scripted', 1],
+            ['plain', 2],
+          ],
+          root: '1 2 R',
+          sections: [table('scripted'), table('plain')],
+        }).bytes;
+      },
+    ],
+    [
+      'the entry with generation 1 is in the oldest /XRefStm stream, which PDFium skips',
+      () => {
+        return freedCatalogPdf({ copies: SCRIPTED_FIRST, sections: [hybrid('omit', 'scripted'), table('plain')], tail: PLAIN_TAIL }).bytes;
+      },
+    ],
+    [
+      'the entry with generation 1 gives the same copy',
+      () => {
+        const fixture = freedCatalogPdf({ sections: [table('plain'), table('plain')], tail: PLAIN_TAIL });
+
+        return patchFirst(fixture.bytes, row(fixture.catalogs.plain, 0), row(fixture.catalogs.plain, 1));
+      },
+    ],
+    [
+      'the rebuild reads the copy the inspector reads',
+      () => {
+        const fixture = freedCatalogPdf({ copies: [['plain', 0]], sections: [table('plain'), table('plain')] });
+
+        return patchFirst(fixture.bytes, row(fixture.catalogs.plain, 0), row(3, 1));
+      },
+    ],
+  ])('stays quiet when %s', async (_, bytes) => {
+    const { actions, document } = await inspect(bytes());
+
+    expect(document.pages).toEqual(['3 0']);
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(document.warnings).toEqual([]);
+    expect(actions.notes).toEqual([]);
+  });
+
+  it("leaves a hybrid table entry that can't hold an object to the conflict warning", async () => {
+    const fixture = freedCatalogPdf({
+      copies: [
+        ['plain', 0],
+        ['scripted', 0],
+      ],
+      sections: [table('omit'), hybrid('plain', 'scripted')],
+    });
+    const { document } = await inspect(patchFirst(fixture.bytes, row(fixture.catalogs.plain, 0), row(0, 0)));
+
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(document.warnings).toEqual([expect.stringMatching(/^Object 1 0: the xref table and the \/XRefStm cross-reference stream/)]);
+  });
+});
+
 const unsized = (catalogue: string, xrefStm: string): Section => {
   return { ...hybrid(catalogue, xrefStm), unsized: true };
 };
