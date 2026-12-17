@@ -22,3 +22,8 @@
 
 /* 361px to 900px: the mobile layout above the smallest phones. */
 @custom-variant w360-w900 (@media (width >= theme(--breakpoint-w360)) and (width < theme(--breakpoint-w900)));
+
+/* Wider than 900px and shorter than 1100px, as on most laptops. The home page tightens its first screen
+   here so the section below the byte ticker starts above the fold. Heights have no tokens, because
+   nothing else in the app depends on the viewport height. */
+@custom-variant short (@media (width >= theme(--breakpoint-w900)) and (height < 1100px));

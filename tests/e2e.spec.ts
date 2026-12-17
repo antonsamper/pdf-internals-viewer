@@ -222,6 +222,25 @@ test('animates the home page only while motion is allowed', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Pause animations' })).toBeHidden();
 });
 
+for (const height of [860, 900, 1100]) {
+  test(`starts the section below the byte ticker above the fold at 1512×${height}`, async ({ page }) => {
+    const heading = page.getByRole('heading', { level: 2, name: 'Follow a word from the page to its bytes.' });
+
+    for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize({ height, width: 1512 });
+      await page.reload();
+      await expect(page.getByText('% one word, four layers down')).toBeInViewport();
+      await expect(heading.locator('..')).toHaveCSS('opacity', '1');
+
+      // At 860 only the marker clears the fold; the heading follows it.
+      if (height > 860) {
+        await expect(heading).toBeInViewport();
+      }
+    }
+  });
+}
+
 test('stops each home page loop within five seconds or pauses it from the page', async ({ page }) => {
   const home = page.locator('[data-welcome]');
   const pause = home.getByRole('button', { name: 'Pause animations' });
