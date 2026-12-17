@@ -17,11 +17,13 @@ import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/
 import { Warning } from '@/components/inspector/warning';
 import { IssueSummary } from '@/components/issues-panel';
 import { TriageSummary } from '@/components/triage-summary';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ValueView } from '@/components/value-view';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { pageRotationSummary } from '@/lib/pdf/page-rotation';
+import { recoveredTrailerNote } from '@/lib/pdf/recovered-catalog';
 import { triageSummary } from '@/lib/pdf/triage';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { cn } from '@/lib/utils';
@@ -190,7 +192,11 @@ const StructureSection = ({ byteCount, document, onFollowReference, onSelectRang
       ) : (
         <OverviewText>No reliable startxref location available.</OverviewText>
       )}
-      <SectionHeading>Trailer dictionary</SectionHeading>
+      <SectionHeading className="flex items-center gap-2">
+        Trailer dictionary
+        {document.recovered && <Badge variant="outline">Rebuilt</Badge>}
+      </SectionHeading>
+      {document.recovered && <Note>{recoveredTrailerNote(document.recoveredCatalog, document.recoveredTrailer, document.catalogId)}</Note>}
       <ValueView value={document.trailer} onNavigate={onFollowReference} />
     </>
   );
