@@ -105,6 +105,19 @@ describe('embedded file extraction', () => {
     expect(downloadFilename('invoice\u0085\u061c\u3164.pdf', 'fallback.bin')).toBe('invoice___.pdf');
     expect(downloadFilename('in\u034fvoice\u17b4.pdf', 'fallback.bin')).toBe('in_voice_.pdf');
     expect(downloadFilename('invoice\ud800.pdf', 'fallback.bin')).toBe('invoice_.pdf');
+    expect(downloadFilename(`invoice.pdf${'\u2800'.repeat(60)}.exe`, 'fallback.bin')).toBe(`invoice.pdf${'_'.repeat(60)}.exe`);
+    expect(downloadFilename('in\ufe0f\ufe0fvoice.pdf', 'fallback.bin')).toBe('in\ufe0f_voice.pdf');
+    expect(downloadFilename('.\ufe0fpdf a\u200c\u200cb \u200d.pdf', 'fallback.bin')).toBe('_pdf a__b _.pdf');
+  });
+
+  it('keeps a single joiner or variation selector that a name needs', () => {
+    expect(downloadFilename('\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.pdf', 'fallback.bin')).toBe(
+      '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.pdf'
+    );
+    expect(downloadFilename('\u{1f468}\u200d\u{1f469}\u200d\u{1f467}.png', 'fallback.bin')).toBe(
+      '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}.png'
+    );
+    expect(downloadFilename('\u2764\ufe0f.pdf', 'fallback.bin')).toBe('\u2764\ufe0f.pdf');
   });
 
   it('collapses runs of spaces so a second extension stays in view', () => {
@@ -121,19 +134,21 @@ describe('embedded file extraction', () => {
     expect(downloadFilename('CONSOLE.txt', 'fallback.bin')).toBe('CONSOLE.txt');
     expect(downloadFilename('com10.txt', 'fallback.bin')).toBe('com10.txt');
     expect(downloadFilename('my con.txt', 'fallback.bin')).toBe('my con.txt');
+    expect(downloadFilename('CONIN$.txt', 'fallback.bin')).toBe('CONIN$_.txt');
   });
 
-  it('cuts filenames by code point and trims after the cut', () => {
+  it('cuts filenames between code points at 180 utf-16 units and trims after the cut', () => {
     const emoji = '\u{1f600}';
 
-    expect(downloadFilename(`${'a'.repeat(179)}${emoji}${emoji}`, 'fallback.bin')).toBe(`${'a'.repeat(179)}${emoji}`);
-    expect(downloadFilename(emoji.repeat(200), 'fallback.bin')).toBe(emoji.repeat(180));
+    expect(downloadFilename(`${'a'.repeat(178)}${emoji}${emoji}`, 'fallback.bin')).toBe(`${'a'.repeat(178)}${emoji}`);
+    expect(downloadFilename(`${'a'.repeat(179)}${emoji}${emoji}`, 'fallback.bin')).toBe('a'.repeat(179));
+    expect(downloadFilename(emoji.repeat(200), 'fallback.bin')).toBe(emoji.repeat(90));
     expect(downloadFilename(`${'a'.repeat(178)}. b`, 'fallback.bin')).toBe('a'.repeat(178));
     expect(downloadFilename(`CON.${'a'.repeat(200)}`, 'fallback.bin')).toBe(`CON_.${'a'.repeat(175)}`);
   });
 
   it('returns stable, visible, trimmed and bounded filenames', () => {
-    const alphabet = ['.', ' ', '\u00a0', '\u2028', '\ufeff', '\u200f', '\u0001', '/', 'a', '\ud83d', '\ude00'];
+    const alphabet = ['.', ' ', '\u00a0', '\u2028', '\ufeff', '\u200f', '\u0001', '/', 'a', '\ud83d', '\ude00', '\u200d'];
     let level = [''];
     let names = [''];
 
@@ -150,11 +165,13 @@ describe('embedded file extraction', () => {
     const spaces = ' '.repeat(2000);
 
     names.push(`${spaces}a${spaces}b${spaces}`, `.${'a'.repeat(300)}.`, `${spaces}${'a'.repeat(300)}`, 'CON', `NUL.${'.'.repeat(300)}`);
-    const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}<>:"|?*\\/]|\s\s|^[.\s]|[.\s]$|^(?:con|prn|aux|nul|com\d|lpt\d) ?(?:\.|$)/iu;
+    // A joiner may stay only between two letters, marks or emoji.
+    const unsafe =
+      /(?!\u200d)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}<>:"|?*\\/]|(?<![\p{L}\p{M}\p{Extended_Pictographic}])\u200d|\u200d(?![\p{L}\p{M}\p{Extended_Pictographic}])|\s\s|^[.\s]|[.\s]$|^(?:con|prn|aux|nul|com\d|lpt\d) ?(?:\.|$)/iu;
     const problems = names.filter((name) => {
       const filename = downloadFilename(name, 'fallback.bin');
 
-      return unsafe.test(filename) || [...filename].length > 180 || downloadFilename(filename, 'fallback.bin') !== filename;
+      return unsafe.test(filename) || filename.length > 180 || downloadFilename(filename, 'fallback.bin') !== filename;
     });
 
     expect(problems).toEqual([]);

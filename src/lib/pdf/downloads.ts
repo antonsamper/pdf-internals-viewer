@@ -30,23 +30,35 @@ const trimDotsAndSpaces = (value: string) => {
   return value.slice(start, end);
 };
 
-const MAX_FILENAME_CODE_POINTS = 180;
+/** In UTF-16 units, as NTFS counts them, so a name of astral characters can't pass the 255-unit limit. */
+const MAX_FILENAME_LENGTH = 180;
+
+const JOINABLE = String.raw`[\p{L}\p{M}\p{Extended_Pictographic}]`;
+const VARIATION_SELECTOR = String.raw`[᠋-᠍᠏︀-️\u{e0100}-\u{e01ef}]`;
 
 /**
  * Characters a name can't show: controls, format characters (bidi marks, zero-width, U+FEFF), line and paragraph separators, lone surrogates,
- * letters that render as nothing, and characters Windows rejects in filenames.
+ * characters that render as nothing, and characters Windows rejects in filenames.
+ * A single joiner between letters or emoji, and a single variation selector after one, stay: Persian, Indic and emoji names need them.
  */
-const UNSAFE_FILENAME_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\u115f\u1160\u3164\uffa0<>:"|?*]|\u034f|\u17b4|\u17b5/gu;
+const UNSAFE_FILENAME_CHARS = new RegExp(
+  [
+    String.raw`(?!(?<=${JOINABLE})[‌‍](?=${JOINABLE}))`,
+    String.raw`(?!(?<=[\p{L}\p{N}\p{S}\p{Extended_Pictographic}])${VARIATION_SELECTOR})`,
+    String.raw`(?:[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}ᅟᅠ⠀ㅤﾠ<>:"|?*]|͏|឴|឵|${VARIATION_SELECTOR})`,
+  ].join(''),
+  'gu'
+);
 
 /** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */
-const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;
+const WINDOWS_RESERVED_STEM = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?= ?(?:\.|$))/i;
 
-const firstCodePoints = (value: string, limit: number) => {
+/** Cuts between code points, so it never leaves half a surrogate pair. */
+const cutFilename = (value: string) => {
   let result = '';
-  let count = 0;
 
   for (const char of value) {
-    if (count++ >= limit) {
+    if (result.length + char.length > MAX_FILENAME_LENGTH) {
       break;
     }
 
@@ -64,7 +76,7 @@ export const downloadFilename = (value: string, fallback: string): string => {
   const leaf = value.split(/[\\/]/).pop() ?? '';
   const clean = trimDotsAndSpaces(leaf.replace(UNSAFE_FILENAME_CHARS, '_').replace(/\s+/g, ' ')).replace(WINDOWS_RESERVED_STEM, '$&_');
 
-  return trimDotsAndSpaces(firstCodePoints(clean, MAX_FILENAME_CODE_POINTS)) || fallback;
+  return trimDotsAndSpaces(cutFilename(clean)) || fallback;
 };
 
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
