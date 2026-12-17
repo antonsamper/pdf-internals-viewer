@@ -11,7 +11,7 @@ import { Warning } from '@/components/inspector/warning';
 import { Button } from '@/components/ui/button';
 import { saveFile } from '@/lib/save-file';
 import { useListExpansion } from '@/lib/use-list-expansion';
-import { useListFocus } from '@/lib/use-list-focus';
+import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 
 /**
@@ -88,16 +88,11 @@ export const EmbeddedDownloads = ({
   const { store, update } = useListExpansion(expansion);
   const limit = store.downloads.get(object.id) ?? DOWNLOADS_SHOWN;
   const hidden = Math.max(0, assets.length - limit);
-  const focus = useListFocus<HTMLDivElement>(hidden === 0);
-  const [revealed, setRevealed] = useState<number>();
+  const focus = useRevealedItemFocus<HTMLDivElement>(limit, assets.length);
   const showMore = () => {
     const next = limit + DOWNLOADS_STEP;
 
-    // The click that shows the last rows removes the button, so focus moves to the first row it revealed.
-    if (next >= assets.length) {
-      setRevealed(limit);
-      focus.expectFocus();
-    }
+    focus.showMore(next);
 
     update((target) => {
       target.downloads.set(object.id, next);
@@ -113,8 +108,7 @@ export const EmbeddedDownloads = ({
       {assets.slice(0, limit).map((asset, index) => {
         return (
           <div
-            ref={index === revealed ? focus.ref : undefined}
-            tabIndex={index === revealed ? -1 : undefined}
+            {...focus.itemProps(index)}
             className={cn(
               'flex flex-wrap items-center justify-between gap-2.5 not-first:mt-3',
               'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
