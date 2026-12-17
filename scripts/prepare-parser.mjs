@@ -65,9 +65,9 @@ function inspectionLatin1Password(password) {
   }
   return ascii ? null : bytes;
 }
-// Revisions 2 to 4 key a file on the password in PDFDocEncoding, which writers fill with Latin-1 bytes for accented
-// letters, but the engine only tries UTF-8. The UTF-8 bytes go first, so files keyed on them still unlock, then the
-// Latin-1 bytes, as PDFium tries them. AES-256 (revisions 5 and 6) uses UTF-8 only.
+// Revisions 2 to 4 key a file on the password in PDFDocEncoding, which matches Latin-1 for accented letters, but the
+// engine tries only UTF-8. The UTF-8 bytes go first, so files keyed on them still unlock, then the Latin-1 bytes, which
+// PDFium also tries. AES-256 (revisions 5 and 6) uses UTF-8 only.
 const inspectionAuthenticateWithString = StandardSecurityHandler.prototype.authenticateWithString;
 StandardSecurityHandler.prototype.authenticateWithString = function(password) {
   const result = inspectionAuthenticateWithString.call(this, password);
