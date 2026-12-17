@@ -3764,6 +3764,55 @@ test('reports an image that cannot be decoded and disables its download', async 
   expect(await saves()).toBe(0);
 });
 
+test('keeps Download image enabled after a one-off canvas failure', async ({ page }) => {
+  await page.evaluate(() => {
+    const target = window as typeof window & { failCanvas: boolean };
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+
+    target.failCanvas = true;
+    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, callback, ...rest) {
+      if (target.failCanvas) {
+        callback(null);
+
+        return;
+      }
+
+      toBlob.call(this, callback, ...rest);
+    };
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(imageExportPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'images.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Resources' }).click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('button', { name: /^Images 1$/ }).click();
+  await expect(resources).toContainText('Preview unavailable: The browser could not encode a PNG.');
+  await expect(resources.locator('[data-image-file-size]')).toContainText('Download size unavailable');
+  await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
+  await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
+  const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
+
+  await expect(alert).toBeVisible();
+  await expect(page.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
+
+  await page.evaluate(() => {
+    (window as typeof window & { failCanvas: boolean }).failCanvas = false;
+  });
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { exact: true, name: 'Download image' }).click(),
+  ]);
+
+  expect(download.suggestedFilename()).toBe('image-6-0.png');
+  await expect(alert).toHaveCount(0);
+});
+
 test('lists and downloads inline attachment file specifications', async ({ page }) => {
   const fixture = classicPdf([
     [
