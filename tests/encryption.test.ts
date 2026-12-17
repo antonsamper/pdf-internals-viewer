@@ -151,7 +151,7 @@ describe.each(['AES-128', 'AES-256'])('%s ciphertext that is not block-aligned',
       {
         id: content.id,
         warning:
-          "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 1 byte was not decrypted. The decoded data may be incomplete.",
+          "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 1 byte was left out and not decrypted. The blocks before them decrypt with valid padding, so the left-out bytes are probably extra data after the encrypted stream, such as an end-of-line that /Length counts.",
       },
     ]);
     expect(
@@ -163,6 +163,33 @@ describe.each(['AES-128', 'AES-256'])('%s ciphertext that is not block-aligned',
     expect(inspector.readStream(content.id, 'raw').bytes).toHaveLength(81);
     expect(truncatedWarning(intact)).toEqual([]);
     expect(Uint8Array.from(bytes)).toEqual(original);
+  });
+
+  it('says the decrypted stream is empty when the ciphertext has no whole block', async () => {
+    const bytes = Buffer.from(fixture(algorithm, false));
+    const offset = bytes.indexOf(Buffer.from('/Length 80'));
+
+    expect(offset).toBeGreaterThan(0);
+    bytes.set(Buffer.from('/Length 20'), offset);
+    // End the stream after a 16-byte IV and 4 bytes of ciphertext. A comment covers the rest of the old data, so no
+    // offset moves.
+    const data = bytes.indexOf(Buffer.from('stream\n'), offset) + 7;
+
+    bytes.set(Buffer.from('\nendstream\nendobj\n%'.padEnd(60, ' ')), data + 20);
+    const inspector = new PdfInspector();
+    const document = await inspector.open(bytes);
+    const content = document.objects.find((object) => {
+      return object.stream;
+    })!;
+
+    expect(truncatedWarning(document)).toEqual([
+      {
+        id: content.id,
+        warning:
+          "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 4 bytes were left out and not decrypted. The decrypted stream is empty.",
+      },
+    ]);
+    expect(inspector.readStream(content.id, 'decoded').byteLength).toBe(0);
   });
 
   it('gives no warning for a stream whose ciphertext fills its blocks', async () => {

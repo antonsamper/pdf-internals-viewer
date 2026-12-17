@@ -133,7 +133,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "The stream's encrypted data ends partway through a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them, so the decoded data may be missing its end. The evidence gives how many bytes were left out.",
+      "The stream's encrypted data doesn't end on a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them. Those bytes are usually extra data after the encrypted stream, such as an end-of-line that /Length counts. The evidence gives how many bytes were left out.",
     matches: matching(/^Encrypted stream data truncated:/),
     severity: 'warning',
     title: 'Encrypted stream data truncated',
