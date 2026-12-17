@@ -207,6 +207,79 @@ export const predictorPdf = (entries) => {
     return classicPdf(objects);
 };
 
+/** Prefixes each `columns`-byte row with PNG filter type 0, pads the last row with spaces, then appends `extra` bytes of a partial row. */
+const pngRows = (data, columns, extra) => {
+    const rows = [];
+
+    for (let start = 0; start < data.length; start += columns) {
+        rows.push(Buffer.from([0]), Buffer.concat([data.subarray(start, start + columns), Buffer.alloc(Math.max(0, start + columns - data.length), 32)]));
+    }
+
+    return Buffer.concat([...rows, Buffer.alloc(extra, 32)]);
+};
+
+/** Flate-encodes `data` with PNG predictor rows of `settings.columns` bytes, or with the given /DecodeParms entries instead. */
+const encodePredicted = (data, settings, parms) => {
+    const params = parms ?? (settings ? `/Predictor 12 /Columns ${settings.columns}` : '');
+
+    return {
+        data: deflateSync(settings ? pngRows(data, settings.columns, settings.extra ?? 0) : data),
+        dict: `/Filter /FlateDecode${params ? ` /DecodeParms << ${params} >>` : ''}`,
+    };
+};
+
+/**
+ * A page whose catalogue, page tree and page sit in an object stream (object 4), found through a cross-reference stream
+ * (object 5). `objStm` and `xref` each take PNG predictor `/Columns` and an `extra` count of bytes left after the last
+ * whole row. `xrefParms` replaces the cross-reference stream's /DecodeParms entries.
+ */
+export const predictedStreamsPdf = ({ objStm, xref, xrefParms } = {}) => {
+    const compressed = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ];
+    let index = '';
+    let body = '';
+
+    for (const [id, value] of compressed) {
+        index += `${id} ${body.length} `;
+        body += `${value}\n`;
+    }
+
+    const objStmData = encodePredicted(ascii(index + body), objStm);
+    let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
+    const objStmOffset = result.length;
+
+    result = Buffer.concat([
+        result,
+        ascii(`4 0 obj\n<< /Type /ObjStm /N 3 /First ${index.length} /Length ${objStmData.data.length} ${objStmData.dict} >>\nstream\n`),
+        objStmData.data,
+        ascii('\nendstream\nendobj\n'),
+    ]);
+
+    const xrefOffset = result.length;
+    const entries = [[0, 0, 65535], [2, 4, 0], [2, 4, 1], [2, 4, 2], [1, objStmOffset, 0], [1, xrefOffset, 0]];
+    const table = Buffer.alloc(entries.length * 7);
+
+    entries.forEach(([type, field, generation], i) => {
+        table[i * 7] = type;
+        table.writeUInt32BE(field, i * 7 + 1);
+        table.writeUInt16BE(generation, i * 7 + 5);
+    });
+
+    const xrefData = encodePredicted(table, xref ?? (xrefParms ? { columns: 7 } : undefined), xrefParms);
+
+    result = Buffer.concat([
+        result,
+        ascii(`5 0 obj\n<< /Type /XRef /Size 6 /Root 1 0 R /W [1 4 2] /Length ${xrefData.data.length} ${xrefData.dict} >>\nstream\n`),
+        xrefData.data,
+        ascii(`\nendstream\nendobj\nstartxref\n${xrefOffset}\n%%EOF\n`),
+    ]);
+
+    return { bytes: new Uint8Array(result) };
+};
+
 /** A page content stream compressed `count` times over, with one /FlateDecode in its /Filter array for each pass. */
 export const flateChainPdf = (count) => {
     const content = 'BT /F1 12 Tf (Decoded filter chain) Tj ET';

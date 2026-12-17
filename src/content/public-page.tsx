@@ -616,7 +616,9 @@ const Limitations = function Limitations() {
       <p>
         Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains. Other filters retain raw inspection when available.
         Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>, <code>/Colors</code> and{' '}
-        <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded view reports an error.
+        <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded view reports an error. The
+        decoded view also reports an error when the data doesn't hold whole predictor rows, for example when a row is longer than the data
+        or the last row is cut short. Cross-reference and object streams whose last row is cut short are still read from their whole rows.
         Preview uses an independent renderer with different capabilities.
       </p>
       <p>
