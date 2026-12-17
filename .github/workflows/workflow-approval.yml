@@ -61,7 +61,13 @@ jobs:
           if [ "$listed" != "$expected" ]; then
             echo "Listed $listed of $expected changed files, so treating the pull request as changing workflows."
           else
-            printf 'Changes protected files:\n%s\n' "$touched"
+            # File names come from the pull request, so stop workflow commands
+            # while printing them.
+            token=$(openssl rand -hex 16)
+            echo "Changes protected files:"
+            echo "::stop-commands::$token"
+            printf '%s\n' "$touched"
+            echo "::$token::"
           fi
 
           if [ "$AUTHOR" = "$MAINTAINER" ]; then
