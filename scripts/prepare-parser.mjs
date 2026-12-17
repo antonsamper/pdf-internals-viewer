@@ -22,6 +22,8 @@ if (digest !== expected) { throw new Error('Pinned parser bundle changed; review
 
 if (!source.includes('function applyPredictor(data, params) {')) { throw new Error('Missing pinned parser symbol: applyPredictor'); }
 
+if (!source.includes('authenticateWithString(password) {\n\t\treturn this.authenticate(new TextEncoder().encode(password));')) { throw new Error('Missing pinned parser symbol: authenticateWithString'); }
+
 for (const name of ['Scanner', 'DocumentParser', 'IndirectObjectParser', 'ObjectStreamParser', 'ObjectParser', 'TokenReader', 'XRefParser', 'FlateFilter', 'FilterPipeline']) {
   if (!source.includes(`var ${name} = class`)) { throw new Error(`Missing pinned parser symbol: ${name}`); }
 }
@@ -50,6 +52,28 @@ FlateFilter.prototype.inflate = function(data) {
   let cursor = 0;
   for (const chunk of chunks) { output.set(chunk, cursor); cursor += chunk.length; }
   return output;
+};
+/** A password's Latin-1 bytes, or null when it's all ASCII, which Latin-1 and UTF-8 encode alike, or has a character above U+00FF. */
+function inspectionLatin1Password(password) {
+  const bytes = new Uint8Array(password.length);
+  let ascii = true;
+  for (let i = 0; i < password.length; i++) {
+    const code = password.charCodeAt(i);
+    if (code > 0xff) return null;
+    if (code > 0x7f) ascii = false;
+    bytes[i] = code;
+  }
+  return ascii ? null : bytes;
+}
+// Revisions 2 to 4 key a file on the password in PDFDocEncoding, which writers fill with Latin-1 bytes for accented
+// letters, but the engine only tries UTF-8. The UTF-8 bytes go first, so files keyed on them still unlock, then the
+// Latin-1 bytes, as PDFium tries them. AES-256 (revisions 5 and 6) uses UTF-8 only.
+const inspectionAuthenticateWithString = StandardSecurityHandler.prototype.authenticateWithString;
+StandardSecurityHandler.prototype.authenticateWithString = function(password) {
+  const result = inspectionAuthenticateWithString.call(this, password);
+  if (result.authenticated || this.encryptDict.revision >= 5) return result;
+  const latin1 = inspectionLatin1Password(password);
+  return latin1 ? this.authenticate(latin1) : result;
 };
 // Bound all decoded engine streams, including structural xref/object streams.
 const inspectionDecodeOriginal = PdfStream.prototype.getDecodedData;

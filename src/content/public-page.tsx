@@ -642,9 +642,10 @@ const Limitations = function Limitations() {
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
         decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
-        tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches. When
-        an AES-encrypted stream doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after them and
-        warns that the stream’s encrypted data is truncated.
+        tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches. For
+        RC4 and AES-128 files, a password with accented letters is tried both as UTF-8 and as Latin-1, since writers encode it either way.
+        When an AES-encrypted stream doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
+        them and warns that the stream’s encrypted data is truncated.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>

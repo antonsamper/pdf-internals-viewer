@@ -525,7 +525,7 @@ describe('encrypted files with damaged cross-references', () => {
   });
 });
 
-const saslFixture = (name: string) => {
+const namedFixture = (name: string) => {
   return new Uint8Array(readFileSync(`tests/fixtures/encryption/${name}.pdf`));
 };
 
@@ -535,7 +535,7 @@ describe('AES-256 passwords that SASLprep changes', () => {
   const typedOwner = 'owner\u00adsecret';
 
   it.each(['AES-256-saslprep', 'AES-256-R5-saslprep'])('unlocks %s with the password as the writer was given it', async (name) => {
-    const bytes = saslFixture(name);
+    const bytes = namedFixture(name);
     const original = bytes.slice();
     const inspector = new PdfInspector();
 
@@ -558,7 +558,7 @@ describe('AES-256 passwords that SASLprep changes', () => {
   });
 
   it('unlocks a file whose writer skipped SASLprep with the password as typed', async () => {
-    const bytes = saslFixture('AES-256-unprepared');
+    const bytes = namedFixture('AES-256-unprepared');
     const unlocked = await new PdfInspector().open(bytes, 'encrypted.pdf', typed);
     const prepared = await new PdfInspector().open(bytes, 'encrypted.pdf', 'pass word');
 
@@ -568,8 +568,8 @@ describe('AES-256 passwords that SASLprep changes', () => {
   });
 
   it('unlocks a damaged file with the password as the writer was given it', async () => {
-    const intact = await new PdfInspector().open(saslFixture('AES-256-saslprep'), 'encrypted.pdf', typed);
-    const document = await new PdfInspector().open(damaged(saslFixture('AES-256-saslprep')), 'encrypted.pdf', typed);
+    const intact = await new PdfInspector().open(namedFixture('AES-256-saslprep'), 'encrypted.pdf', typed);
+    const document = await new PdfInspector().open(damaged(namedFixture('AES-256-saslprep')), 'encrypted.pdf', typed);
 
     expect(document.recovered).toBe(true);
     expect(document.locked).toBe(false);
@@ -583,5 +583,49 @@ describe('AES-256 passwords that SASLprep changes', () => {
 
     expect(document.locked).toBe(algorithm !== 'AES-256');
     expect(document.preparedPassword).toBe(algorithm === 'AES-256' ? true : undefined);
+  });
+});
+
+describe('accented passwords for revisions 2 to 4', () => {
+  // The Latin-1 files are keyed on the Latin-1 bytes of "café" (owner "propriétaire"), the UTF-8 file on their UTF-8 bytes.
+  const typed = 'café';
+  const typedOwner = 'propriétaire';
+
+  it.each(['RC4-40-latin1', 'RC4-128-latin1', 'AES-128-latin1', 'AES-128-utf8'])('unlocks %s with the password as typed', async (name) => {
+    const bytes = namedFixture(name);
+    const original = bytes.slice();
+    const inspector = new PdfInspector();
+
+    for (const [password, unlocks] of [
+      [typed, true],
+      [typedOwner, true],
+      ['cafe', false],
+      ['cafés', false],
+      [undefined, false],
+    ] as const) {
+      const document = await inspector.open(bytes, 'encrypted.pdf', password);
+
+      expect(document.locked).toBe(!unlocks);
+      expect(document.pages).toHaveLength(unlocks ? 1 : 0);
+      expect(document.preparedPassword).toBeUndefined();
+      expect(title(document)).toBe(unlocks ? 'Encrypted fixture title' : undefined);
+    }
+
+    expect(bytes).toEqual(original);
+  });
+
+  it('unlocks a damaged file keyed on the Latin-1 bytes', async () => {
+    const intact = await new PdfInspector().open(namedFixture('AES-128-latin1'), 'encrypted.pdf', typed);
+    const document = await new PdfInspector().open(damaged(namedFixture('AES-128-latin1')), 'encrypted.pdf', typed);
+
+    expect(document.recovered).toBe(true);
+    expect(document.locked).toBe(false);
+    expect(values(document)).toEqual(values(intact));
+  });
+
+  it.each(['пароль', 'café€', 'café😀'])('keeps a file locked for %s, which has characters Latin-1 lacks', async (password) => {
+    const document = await new PdfInspector().open(namedFixture('AES-128-latin1'), 'encrypted.pdf', password);
+
+    expect(document.locked).toBe(true);
   });
 });
