@@ -253,3 +253,100 @@ it('posts one size request per stream, one at a time, and never posts one cancel
   expect(worker.requests).toHaveLength(1);
   client.dispose();
 });
+
+const requestIds = (worker: ControlledWorker) => {
+  return worker.requests.map(({ requestId }) => {
+    return requestId;
+  });
+};
+
+const streamResult = (objectId: string) => {
+  return { byteLength: 1, bytes: new Uint8Array(), mode: 'decoded' as const, objectId, text: '', truncated: false };
+};
+
+it('posts a read queued behind a slow one only when the worker is free, and gives it its own time limit', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const worker = ControlledWorker.instance;
+  const download = client.readStream('5 0', 'decoded', 'download');
+  const size = client.streamSize('6 0');
+
+  expect(requestIds(worker)).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(12_000);
+  worker.respond({ requestId: 1, result: streamResult('5 0'), type: 'stream' });
+  await expect(download).resolves.toEqual(streamResult('5 0'));
+  expect(worker.requests).toEqual([
+    { mode: 'decoded', objectId: '5 0', purpose: 'download', requestId: 1, type: 'stream' },
+    { mode: 'decoded', objectId: '6 0', purpose: 'size', requestId: 2, type: 'stream' },
+  ]);
+
+  await vi.advanceTimersByTimeAsync(OPERATION_TIMEOUT_MS - 1);
+  expect(worker.terminated).toBe(false);
+  worker.respond({ requestId: 2, result: streamResult('6 0'), type: 'stream' });
+  await expect(size).resolves.toEqual(streamResult('6 0'));
+  client.dispose();
+});
+
+it('posts the next read after an error response', async () => {
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const worker = ControlledWorker.instance;
+  const failed = client.readStream('5 0', 'decoded');
+  const next = client.readStream('6 0', 'raw');
+
+  worker.respond({ error: 'Bad stream', requestId: 1, type: 'error' });
+  await expect(failed).rejects.toThrow('Bad stream');
+  expect(requestIds(worker)).toEqual([1, 2]);
+  worker.respond({ requestId: 2, result: streamResult('6 0'), type: 'stream' });
+  await expect(next).resolves.toEqual(streamResult('6 0'));
+  client.dispose();
+});
+
+it('still stops a read that runs past its own time limit and fails the reads waiting behind it', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const worker = ControlledWorker.instance;
+  const stalled = expect(client.readStream('5 0', 'decoded', 'download')).rejects.toThrow('exceeded 15 seconds');
+  const waiting = expect(client.readStream('6 0', 'decoded')).rejects.toThrow('exceeded 15 seconds');
+
+  await vi.advanceTimersByTimeAsync(OPERATION_TIMEOUT_MS - 1);
+  expect(worker.terminated).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await Promise.all([stalled, waiting]);
+  expect(worker.terminated).toBe(true);
+  expect(worker.requests).toHaveLength(1);
+});
+
+it('rejects reads that were never posted when the document closes', async () => {
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const worker = ControlledWorker.instance;
+  const posted = expect(client.readStream('5 0', 'decoded')).rejects.toThrow('cancelled');
+  const waiting = expect(client.readStream('6 0', 'decoded')).rejects.toThrow('cancelled');
+
+  client.dispose();
+  await Promise.all([posted, waiting]);
+  expect(worker.requests).toHaveLength(1);
+  worker.respond({ requestId: 1, result: streamResult('5 0'), type: 'stream' });
+  expect(worker.requests).toHaveLength(1);
+});
+
+it('rejects a request the worker cannot receive and posts the next one', async () => {
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const worker = ControlledWorker.instance;
+  const post = vi.spyOn(worker, 'postMessage').mockImplementationOnce(() => {
+    throw new DOMException('could not be cloned', 'DataCloneError');
+  });
+
+  await expect(client.readStream('5 0', 'decoded')).rejects.toThrow('could not be cloned');
+  const next = client.readStream('6 0', 'decoded');
+
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(requestIds(worker)).toEqual([2]);
+  worker.respond({ requestId: 2, result: streamResult('6 0'), type: 'stream' });
+  await expect(next).resolves.toEqual(streamResult('6 0'));
+  client.dispose();
+});
