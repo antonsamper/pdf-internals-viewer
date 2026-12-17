@@ -8,7 +8,7 @@ import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import { Warning } from '@/components/inspector/warning';
 import { Button } from '@/components/ui/button';
 import { fileSize } from '@/lib/file-size';
-import { buildImageFile, imageThumbnail, queueImageWork } from '@/lib/image-export';
+import { buildImageFile, ImageCanvasError, imageThumbnail, queueImageWork } from '@/lib/image-export';
 import { imageDownloadPlan } from '@/lib/pdf/image-download';
 import { saveFile } from '@/lib/save-file';
 import { useVisible } from '@/lib/use-visible';
@@ -129,6 +129,11 @@ export const ImageDownload = ({
 
     setPending(true);
     setError(null);
+
+    setState((current) => {
+      return current.retryable ? { ...current, exportError: undefined, retryable: undefined } : current;
+    });
+
     try {
       await queueImageWork(async () => {
         if (request.current !== token) {
@@ -141,7 +146,7 @@ export const ImageDownload = ({
           saveFile(file.blob, file.filename);
 
           setState((current) => {
-            return { ...current, size: file.blob.size };
+            return { ...current, exportError: undefined, retryable: undefined, size: file.blob.size };
           });
         }
       });
@@ -164,6 +169,8 @@ export const ImageDownload = ({
     image?: string;
     previewError?: string;
     exportError?: string;
+    // The export failed in the browser's canvas or PNG encoder, so another attempt can succeed.
+    retryable?: boolean;
   }>({});
   const request = useRef(0);
 
@@ -219,6 +226,7 @@ export const ImageDownload = ({
           setState({
             exportError: message(reason),
             previewError: message(reason),
+            retryable: reason instanceof ImageCanvasError,
           });
         }
       }
@@ -250,9 +258,9 @@ export const ImageDownload = ({
       {showPreview && <ImagePreview error={previewError} image={state.image} objectId={object.id} />}
       <DownloadSize failed={Boolean(unavailable || state.exportError)} object={object} size={state.size} />
       <DownloadButton
-        // The background export gives the same answer for the same bytes, so a click after it fails could only repeat the error.
-        // A failed click stays retryable: it can fail for a one-off reason such as the browser running short of canvas memory.
-        disabled={pending || !plan || Boolean(state.exportError)}
+        // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
+        // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.
+        disabled={pending || !plan || Boolean(state.exportError && !state.retryable)}
         pending={pending}
         onClick={() => {
           return void download();
