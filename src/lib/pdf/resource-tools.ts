@@ -17,6 +17,9 @@ export const resourceKind = (object: PdfObjectRecord): 'Font' | 'Image' | 'Form'
   }
 };
 
+/** Links are kept for every page that shares resources found earlier, so their number has its own cap besides the step budget. */
+const MAX_PAGE_LINKS = 1_000_000;
+
 /** A dictionary's values, without `/Parent`, which points out of resource scope and could traverse the whole page tree. */
 const scopedValues = function* scopedValues(entries: { key: string; value: PdfValue }[]) {
   for (const entry of entries) {
@@ -32,8 +35,8 @@ const scopedValues = function* scopedValues(entries: { key: string; value: PdfVa
  * The references in each object are read once per pass and kept, so a font or image that every page lists is walked
  * once. Each page follows those lists, entering each object once, and the resources found from a `/Resources` value
  * that several pages share are kept too, so the pages after the first only record their links. Every value read, every
- * reference followed, every link recorded and every page-tree node the inheritance walk reads costs a step. The depth
- * limit applies within one object's value, so the result doesn't depend on which page reaches an object first.
+ * reference followed and every page-tree node the inheritance walk reads costs a step. The depth limit applies within
+ * one object's value, so the result doesn't depend on which page reaches an object first.
  */
 export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<string, PdfObjectRecord>) => {
   const pages = new Map<string, number[]>();
@@ -56,7 +59,9 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
   // A long shared /Parent chain is read once and counted.
   const scopeOf = resourceScopes(objects, step);
   const found = new Map<PdfValue, string[]>();
-  const resolved = new Map<PdfValue, string[]>();
+  // Keyed by object for an indirect /Resources, since each `N 0 R` is its own value.
+  const resolved = new Map<PdfValue | string, string[]>();
+  let links = 0;
 
   const collect = (value: PdfValue, depth: number, refs: Set<string>) => {
     if (!step() || depth > 32) {
@@ -100,6 +105,13 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
   };
 
   const record = (ref: string, page: number) => {
+    if (links >= MAX_PAGE_LINKS) {
+      incomplete = true;
+
+      return;
+    }
+
+    links++;
     const list = pages.get(ref);
 
     if (list) {
@@ -146,26 +158,36 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
     return resources;
   };
 
-  document.pages.forEach((id, index) => {
-    const page = objects.get(id);
-    const root = !exhausted && page && scopeOf(page);
-    const known = root && resolved.get(root.value);
+  const readPage = (id: string, page: number) => {
+    const pageObject = objects.get(id);
+    const root = pageObject && scopeOf(pageObject);
+
+    if (!pageObject) {
+      incomplete = true;
+    }
+
+    if (!root) {
+      return;
+    }
+
+    const key = root.value.type === 'reference' ? root.value.ref : root.value;
+    const known = resolved.get(key);
 
     if (known) {
       for (const ref of known) {
-        if (!step()) {
-          break;
-        }
-
-        record(ref, index + 1);
+        record(ref, page);
       }
-    } else if (root) {
-      const resources = visitPage(root.value, index + 1);
+    } else if (!exhausted) {
+      const resources = visitPage(root.value, page);
 
       if (!exhausted) {
-        resolved.set(root.value, resources);
+        resolved.set(key, resources);
       }
     }
+  };
+
+  document.pages.forEach((id, index) => {
+    readPage(id, index + 1);
   });
 
   return { incomplete, pages };

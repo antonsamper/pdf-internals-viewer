@@ -283,6 +283,59 @@ describe('resource page context', () => {
     expect(result.incomplete).toBe(false);
   });
 
+  it('records the links of a shared indirect /Resources object without following its references again', () => {
+    const fonts = Array.from({ length: 100 }, (_, index) => {
+      return object(`font ${index}`, { Type: name('Font') });
+    });
+    const resources = object('resources', {
+      Font: dictionary(
+        Object.fromEntries(
+          fonts.map((record, index) => {
+            return [`F${index}`, ref(record.id)];
+          })
+        )
+      ),
+    });
+    const pageRecords = Array.from({ length: 1200 }, (_, index) => {
+      return object(`page ${index}`, { Resources: ref('resources') });
+    });
+    const result = resourcePageAccess(...pdf([...fonts, resources, ...pageRecords], pageRecords));
+
+    expect(result.pages.get('font 99')).toHaveLength(1200);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('stops recording links at one million and says the result is incomplete', () => {
+    const fonts = Array.from({ length: 1001 }, (_, index) => {
+      return object(`font ${index}`, { Type: name('Font') });
+    });
+    const resources = object('resources', {
+      Font: dictionary(
+        Object.fromEntries(
+          fonts.map((record, index) => {
+            return [`F${index}`, ref(record.id)];
+          })
+        )
+      ),
+    });
+    const pageRecords = Array.from({ length: 1000 }, (_, index) => {
+      return object(`page ${index}`, { Resources: ref('resources') });
+    });
+    const result = resourcePageAccess(...pdf([...fonts, resources, ...pageRecords], pageRecords));
+    const total = [...result.pages.values()].reduce((sum, list) => {
+      return sum + list.length;
+    }, 0);
+
+    expect(total).toBe(1_000_000);
+    expect(result.incomplete).toBe(true);
+  });
+
+  it('says the result is incomplete when a page has no object', () => {
+    const result = resourcePageAccess({ objects: [], pages: ['1 0'] } as unknown as PdfDocumentInfo, new Map());
+
+    expect(result.incomplete).toBe(true);
+  });
+
   it('enters each object once per page, however many paths lead to it', () => {
     // Ten levels of four forms, each listing all four forms on the next level: about a million paths from the top.
     const forms = Array.from({ length: 40 }, (_, index) => {
