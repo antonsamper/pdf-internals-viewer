@@ -42,8 +42,9 @@ export const FeaturesPage = function FeaturesPage() {
         </dd>
         <dt>Document overview</dt>
         <dd>
-          PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference format and the encryption
-          status, with shortcuts to the catalogue, the first page and the page preview. The triage counts sit below them.
+          PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference format (or “rebuilt” when the
+          cross-references had to be rebuilt by scanning the file) and the encryption status, with shortcuts to the catalogue, the first
+          page and the page preview. The triage counts sit below them.
         </dd>
       </dl>
       <p>
@@ -65,7 +66,11 @@ export const FeaturesPage = function FeaturesPage() {
           inherited, and shared references are marked.
         </dd>
         <dt>File structure</dt>
-        <dd>The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes.</dd>
+        <dd>
+          The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes. In a file whose
+          cross-references were rebuilt by scanning, the trailer is labelled as rebuilt, with a note on where each of its values comes from:
+          computed, from the catalogue recovery chose, or copied from a named trailer.
+        </dd>
         <dt>Exploration trail</dt>
         <dd>
           A clickable breadcrumb of the route you took, such as a page, its <code>/Resources</code>, its <code>/Font</code> and the font
