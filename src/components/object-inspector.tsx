@@ -4,7 +4,7 @@ import { ArrowUpRight, Braces, FileCode2, LoaderCircle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
-import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
+import type { ByteRange, ExtractStream, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
@@ -571,7 +571,7 @@ interface ObjectInspectorProps {
   onNavigate: (id: string, path?: string[]) => void;
   onInspect: (id: string) => void;
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
-  extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
+  extractStream: ExtractStream;
   extractImage: (id: string) => Promise<StreamResult>;
 }
 

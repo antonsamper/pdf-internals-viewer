@@ -6,6 +6,7 @@ import type { PdfObjectRecord } from '../src/lib/pdf/types';
 // @ts-expect-error shared plain JS fixture generator
 import { classicPdf, digitToUnicodePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { PAGE_TEXT_MAPPING_MS } from '../src/lib/pdf/limits';
 import { pageTextSearchState, pageTextSourceList, stringBytes, unicodeMap, pageContentIds } from '../src/lib/pdf/page-text';
 const fixture = (content: string, compressed = false, font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', cmap?: string) => {
   const data = compressed ? deflateSync(Buffer.from(content, 'latin1')) : Buffer.from(content, 'latin1');
@@ -483,7 +484,7 @@ const digitToUnicodePage = async () => {
 describe('ToUnicode maps during one search', () => {
   it('parses a map that several fonts and pages share once per search', async () => {
     const { objects, page, parses, readStream } = await digitToUnicodePage();
-    const search = (state = pageTextSearchState()) => {
+    const search = (state = pageTextSearchState(objects)) => {
       return pageTextSourceList(
         page,
         objects,
@@ -497,7 +498,7 @@ describe('ToUnicode maps during one search', () => {
       );
     };
 
-    const state = pageTextSearchState();
+    const state = pageTextSearchState(objects);
     const first = await search(state);
 
     await search(state);
@@ -534,17 +535,53 @@ describe('ToUnicode maps during one search', () => {
         return cancelled;
       },
       {
+        ...pageTextSearchState(objects),
         // The Cancel click lands during the pause before the third font, F3.
         pause: async () => {
           pauses++;
           cancelled = pauses === 3;
         },
-        unicodeMaps: new Map(),
       }
     );
 
     expect(list.sources).toEqual([]);
+    expect(list.mappingStopped).toBe(false);
     expect(pauses).toBe(3);
+    expect(reads).toEqual(['6 0']);
+  });
+
+  it('stops before the next font and marks the page once the mapping time runs out', async () => {
+    const { objects, page, readStream, reads } = await digitToUnicodePage();
+    let clock = 0;
+    const state = pageTextSearchState(objects, () => {
+      return clock;
+    });
+    const pause = state.pause;
+    let pauses = 0;
+    const list = await pageTextSourceList(
+      page,
+      objects,
+      'Hello',
+      readStream,
+      false,
+      () => {
+        return false;
+      },
+      {
+        ...state,
+        // The budget runs out during the pause before the third font, F3.
+        pause: async () => {
+          pauses++;
+          if (pauses === 3) {
+            clock = PAGE_TEXT_MAPPING_MS;
+          }
+
+          await pause();
+        },
+      }
+    );
+
+    expect(list).toEqual({ contentsLimited: false, limited: false, mappingStopped: true, sources: [] });
     expect(reads).toEqual(['6 0']);
   });
 });

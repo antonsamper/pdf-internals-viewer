@@ -3,6 +3,7 @@ import type { ParserRequest, ParserResponse, PdfDocumentInfo, StreamResult } fro
 import { DocumentReceiver } from './document-transfer';
 import { workerFailure } from './failure';
 import { OPERATION_TIMEOUT_MS } from './limits';
+import { sizeQueue } from './size-queue';
 
 /** One client per document. dispose() cancels parsing by terminating its worker. */
 export class PdfWorkerClient {
@@ -17,6 +18,9 @@ export class PdfWorkerClient {
       timeout: ReturnType<typeof setTimeout>;
     }
   >();
+  private sizes = sizeQueue((id) => {
+    return this.readStream(id, 'decoded', 'size');
+  });
   constructor() {
     try {
       this.worker = new Worker(new URL('../../workers/pdf.worker.ts', import.meta.url), { type: 'module' });
@@ -104,6 +108,10 @@ export class PdfWorkerClient {
     }
 
     return response.result;
+  }
+  /** A stream's decoded size, read once per stream. `signal` cancels the read while it waits behind other size reads. */
+  streamSize(objectId: string, signal?: AbortSignal): Promise<StreamResult> {
+    return this.sizes(objectId, signal);
   }
   dispose(reason = new Error('PDF inspection was cancelled.')) {
     if (this.disposed) {

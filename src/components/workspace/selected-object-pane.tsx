@@ -4,7 +4,7 @@ import type { InspectorTab } from '@/components/object-inspector';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { TextSource } from '@/lib/pdf/page-text';
-import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
+import type { ExtractStream, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
@@ -44,7 +44,7 @@ export const SelectedObjectPane = ({
   textSource: TextSource | null;
   trail: ExplorationStep[] | undefined;
   extractImage: (id: string) => Promise<StreamResult>;
-  extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
+  extractStream: ExtractStream;
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
   onFollowLink: (event: MouseEvent<HTMLElement>) => boolean;
   onFollowReference: (id: string, path?: string[]) => void;

@@ -214,6 +214,55 @@ describe('number tokens', () => {
   });
 });
 
+describe('resource name lookups', () => {
+  it('looks up 1,500 names in a 100,000-entry font dictionary in well under a second', () => {
+    const font = record('8 0', dict({ BaseFont: name('Helvetica') }));
+    const fonts: PdfValue = {
+      entries: Array.from({ length: 100_000 }, (_, index) => {
+        return { key: `/F${index}`, value: ref(font.id) };
+      }),
+      text: '<<>>',
+      type: 'dictionary',
+    };
+    const map = new Map([
+      [font.id, font],
+      ['4 0', record('4 0', fonts)],
+    ]);
+    const context = { id: '3 0', label: 'Page 1', path: ['/Resources'], resources: dict({ Font: ref('4 0') }) };
+    const started = performance.now();
+    const found = Array.from({ length: 1500 }, (_, index) => {
+      return namedResource(context, 'Font', `/F${99_999 - index}`, map)?.id;
+    });
+
+    // Scanning the dictionary for each name took about 8 seconds.
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(new Set(found)).toEqual(new Set([font.id]));
+    expect(namedResource(context, 'Font', '/F100000', map)).toBeUndefined();
+  });
+
+  it('uses the first entry when a resource dictionary repeats a name', () => {
+    const first = record('8 0', dict({}));
+    const second = record('9 0', dict({}));
+    const fonts: PdfValue = {
+      entries: [
+        { key: '/F1', value: ref(first.id) },
+        { key: 'F1', value: ref(second.id) },
+      ],
+      text: '<<>>',
+      type: 'dictionary',
+    };
+    const context = { id: '3 0', label: 'Page 1', path: ['/Resources'], resources: dict({ Font: fonts }) };
+    const map = new Map(
+      [first, second].map((object) => {
+        return [object.id, object];
+      })
+    );
+
+    expect(namedResource(context, 'Font', '/F1', map)?.id).toBe(first.id);
+    expect(property(fonts, 'F1')).toEqual(ref(first.id));
+  });
+});
+
 describe('resource names that plain objects inherit', () => {
   it('resolves a resource named __proto__ like any other name, and finds no inherited ones', () => {
     const font = record('8 0', dict({ BaseFont: name('Helvetica') }));

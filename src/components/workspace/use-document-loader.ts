@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PdfIssue } from '@/lib/pdf/issues';
-import type { PdfDocumentInfo } from '@/lib/pdf/types';
+import type { ExtractStream, PdfDocumentInfo } from '@/lib/pdf/types';
 
 import { PdfWorkerClient } from '@/lib/pdf/client';
 import { diagnosticIssue, documentIssues } from '@/lib/pdf/issues';
@@ -96,12 +96,12 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
 
     return result;
   }, []);
-  const extractStream = useCallback((id: string, purpose: 'download' | 'size' = 'download') => {
+  const extractStream = useCallback<ExtractStream>((id, purpose = 'download', signal) => {
     if (!client.current) {
       return Promise.reject(new Error('Open a PDF before downloading a file.'));
     }
 
-    return client.current.readStream(id, 'decoded', purpose);
+    return purpose === 'size' ? client.current.streamSize(id, signal) : client.current.readStream(id, 'decoded', purpose);
   }, []);
   const extractImage = useCallback((id: string) => {
     if (!client.current) {

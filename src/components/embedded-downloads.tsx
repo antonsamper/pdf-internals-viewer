@@ -2,7 +2,7 @@ import { Download, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
-import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
+import type { ExtractStream, PdfObjectRecord } from '@/lib/pdf/types';
 
 import { DownloadSize } from '@/components/download-size';
 import { Note } from '@/components/inspector/notes';
@@ -19,7 +19,7 @@ export const EmbeddedDownloads = ({
   className?: string;
   object: PdfObjectRecord;
   assets: EmbeddedDownload[];
-  extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
+  extractStream: ExtractStream;
 }) => {
   const download = async (asset: EmbeddedDownload) => {
     const token = ++request.current;

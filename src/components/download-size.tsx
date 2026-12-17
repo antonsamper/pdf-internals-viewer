@@ -1,16 +1,10 @@
 import { useEffect, useState } from 'react';
 
-import type { StreamResult } from '@/lib/pdf/types';
+import type { ExtractStream } from '@/lib/pdf/types';
 
 import { fileSize } from '@/lib/file-size';
 import { useVisible } from '@/lib/use-visible';
-export const DownloadSize = function DownloadSize({
-  id,
-  extractStream,
-}: {
-  id: string;
-  extractStream: (id: string, purpose?: 'download' | 'size') => Promise<StreamResult>;
-}) {
+export const DownloadSize = function DownloadSize({ id, extractStream }: { id: string; extractStream: ExtractStream }) {
   const { ref, visible } = useVisible();
   const [size, setSize] = useState<number>();
   const [error, setError] = useState<string>();
@@ -20,11 +14,11 @@ export const DownloadSize = function DownloadSize({
       return;
     }
 
-    let active = true;
+    const request = new AbortController();
 
-    extractStream(id, 'size')
+    extractStream(id, 'size', request.signal)
       .then((result) => {
-        if (!active) {
+        if (request.signal.aborted) {
           return;
         }
 
@@ -35,13 +29,13 @@ export const DownloadSize = function DownloadSize({
         }
       })
       .catch((reason) => {
-        if (active) {
+        if (!request.signal.aborted) {
           setError(reason instanceof Error ? reason.message : 'Could not determine the size.');
         }
       });
 
     return () => {
-      active = false;
+      request.abort();
     };
   }, [id, extractStream, visible]);
 

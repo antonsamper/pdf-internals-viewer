@@ -4,7 +4,7 @@ import type { SearchSnippet } from '@/lib/pdf/search-snippet';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from '@/lib/pdf/engine-load';
-import { ENGINE_LOAD_TIMEOUT_MS } from '@/lib/pdf/limits';
+import { ENGINE_LOAD_TIMEOUT_MS, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
 import { pageTextSearchState, pageTextSourceList } from '@/lib/pdf/page-text';
 import { byteSearchSnippet } from '@/lib/pdf/search-snippet';
 
@@ -42,7 +42,7 @@ const pageTextResult = (
   hit: PageTextHit,
   pageId: string,
   pageNumber: number,
-  { contentsLimited, limited, sources }: PageTextSourceList
+  { contentsLimited, limited, mappingStopped, sources }: PageTextSourceList
 ): SearchResult => {
   return {
     detail: `${hit.count} text match${hit.count === 1 ? '' : 'es'}`,
@@ -50,6 +50,7 @@ const pageTextResult = (
     pageText: {
       contentsLimited,
       count: hit.count,
+      mappingStopped,
       matches: hit.matches,
       pageId,
       pageNumber,
@@ -75,9 +76,33 @@ const capResults = (found: SearchResult[]) => {
   return { found: found.slice(0, MAX_RESULTS), notice: limited ? `Showing the first ${MAX_RESULTS} matches. Narrow your search.` : '' };
 };
 
+/** The page-text note when no limit was reached. The results panel shows other notes open. */
+export const PAGE_TEXT_COVERAGE =
+  'Results are grouped by page. Source locations cover supported fonts and direct page streams; candidate streams are labelled. Scans without a text layer need OCR.';
+
 /** Page-text results are pages, and the search stops at MAX_RESULTS text matches rather than pages. */
-const pageTextNote = (limited: boolean, pages: number) => {
-  return `${limited ? `Showing ${pages} page${pages === 1 ? '' : 's'} for the first ${MAX_RESULTS} text matches. ` : ''}Results are grouped by page. Source locations cover supported fonts and direct page streams; candidate streams are labelled. Scans without a text layer need OCR.`;
+const pageTextNote = (limited: boolean, pages: number, mappingStopped: boolean) => {
+  return [
+    limited && `Showing ${pages} page${pages === 1 ? '' : 's'} for the first ${MAX_RESULTS} text matches.`,
+    mappingStopped &&
+      `Source mapping stopped at its ${PAGE_TEXT_MAPPING_MS / 1000}-second limit, so results may be partial: some pages list incomplete or no source locations.`,
+    PAGE_TEXT_COVERAGE,
+  ]
+    .filter(Boolean)
+    .join(' ');
+};
+
+/** Pages by object number, the first record of each, as PDFium identifies the pages it found text on. */
+const pagesByNumber = (objects: PdfObjectRecord[]) => {
+  const pages = new Map<number, PdfObjectRecord>();
+
+  for (const object of objects) {
+    if (object.kind === 'Page' && !pages.has(object.objectNumber)) {
+      pages.set(object.objectNumber, object);
+    }
+  }
+
+  return pages;
 };
 
 /** The page-text search code is fetched on first use, so loading it counts towards the engine loading limit. */
@@ -136,18 +161,17 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     return streamCache.get(id)!;
   };
 
-  const state = pageTextSearchState();
-
+  const state = pageTextSearchState(objectMap);
+  const pages = pagesByNumber(objects);
   const found: SearchResult[] = [];
+  let mappingStopped = false;
 
   for (const hit of pageSearch.hits) {
     if (!isCurrent()) {
       return null;
     }
 
-    const page = objects.find((object) => {
-      return object.objectNumber === hit.objectNumber && object.kind === 'Page';
-    });
+    const page = pages.get(hit.objectNumber);
 
     if (!page) {
       continue;
@@ -166,6 +190,8 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
       state
     );
 
+    mappingStopped ||= list.mappingStopped;
+
     list.sources.sort((a, b) => {
       return Number(Boolean(b.ranges.length)) - Number(Boolean(a.ranges.length));
     });
@@ -179,7 +205,7 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
 
   return {
     found,
-    message: pageTextNote(pageSearch.limited, found.length),
+    message: pageTextNote(pageSearch.limited, found.length, mappingStopped),
   };
 };
 
