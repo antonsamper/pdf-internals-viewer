@@ -71,6 +71,22 @@ function inspectionObjectLocation(objectNumber, generation) {
   return inspectionObjectLocations.get(objectNumber + ' ' + generation);
 }
 /**
+ * AES ciphertext bytes the last decryption dropped because they don't fill a 16-byte block, and the decrypted streams that
+ * lost bytes this way, with how many. The engine drops them and returns the rest as if the stream were whole.
+ */
+let inspectionAesDroppedBytes = 0;
+const inspectionTruncatedStreams = new WeakMap();
+function inspectionDecryptStream(securityHandler, obj, objNum, genNum) {
+  inspectionAesDroppedBytes = 0;
+  const stream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));
+  if (inspectionAesDroppedBytes) inspectionTruncatedStreams.set(stream, inspectionAesDroppedBytes);
+  return stream;
+}
+/** How many trailing bytes of a decrypted stream's AES ciphertext weren't decrypted, or 0. */
+function inspectionTruncatedCiphertext(stream) {
+  return inspectionTruncatedStreams.get(stream) ?? 0;
+}
+/**
  * Each failed decode, with its error, so a later request for the same stream throws that error again instead of decoding it.
  * A failure at the document total also keeps that total: the rebuild scan lowers the total when it finishes, and a stream
  * that failed above the lower total is decoded again.
@@ -1100,7 +1116,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -1132,6 +1148,16 @@ const decryptFallback = 'console.warn(`Failed to decrypt object ${objNum} ${genN
 if (browserSource.split(decryptFallback).length !== 2) { throw new Error('Unexpected decryption fallback'); }
 
 browserSource = browserSource.replace(decryptFallback, 'throw new Error(`Failed to decrypt object ${objNum} ${genNum}: ${error instanceof Error ? error.message : "decryption failed"}`);');
+// Record the AES ciphertext bytes the engine drops for not filling a block, so the stream can say its data is truncated.
+for (const [shape, replacement] of [
+  ['\t\tconsole.warn(`AES ciphertext length (${ciphertext.length}) is not a multiple of 16, truncating ${remainder} trailing bytes`);\n', '\t\tinspectionAesDroppedBytes = remainder;\n'],
+  ['const newStream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));', 'const newStream = inspectionDecryptStream(securityHandler, obj, objNum, genNum);'],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected decryption shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
 // Spreading a list into call arguments overflows the stack past about 100,000 items in a browser worker.
 // In the array parser that drops the object; in recovery it stops the whole file from opening.
 for (const [spread, replacement] of [
@@ -1284,6 +1310,7 @@ export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
+export function inspectionTruncatedCiphertext(stream:PdfStream):number;
 export { PdfRef } from '@libpdf/core';
 `);
 console.log(`Prepared LibPDF 0.5.3 inspection adapter (sha256 ${digest})`);

@@ -28,8 +28,14 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         <code>/UF</code> or <code>/F</code> entry.
       </p>
       <p>
-        Each attachment is listed once per stream and filename, except in very large objects, where a stream is listed once. The list
-        includes file specifications in the name tree, annotations, <code>/AF</code> arrays and actions, and streams marked{' '}
+        When cleaning changed the name, the row says <strong>Name cleaned for saving</strong> and shows the decoded stored name below the
+        cleaned one. Hidden characters and any whitespace other than a space appear as code points such as <code>⟨U+202E⟩</code>, runs of
+        spaces are kept, and a name longer than 200 UTF-16 code units is cut short. Where stored names that clean to the same name share a
+        row, it shows the first stored name that cleaning changed.
+      </p>
+      <p>
+        Each attachment is listed once per stream, filename and stored name, except in very large objects, where a stream is listed once.
+        The list includes file specifications in the name tree, annotations, <code>/AF</code> arrays and actions, and streams marked{' '}
         <code>/Type /EmbeddedFile</code> that no file specification names. The size shown is the complete decoded file size where available.
         Resource filters persist when you inspect an object and return, and reset when you open another PDF.
       </p>
