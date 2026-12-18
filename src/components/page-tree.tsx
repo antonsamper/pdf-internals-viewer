@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
@@ -7,6 +7,7 @@ import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '@/lib/pdf/types
 
 import { connectionLabel } from '@/lib/pdf/name-labels';
 import { effectiveResources, property } from '@/lib/pdf/navigation';
+import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 const TreeIntro = ({ children }: { children: ReactNode }) => {
   return <p className="mx-1.5 mt-1.5 mb-3 text-detail leading-[1.6] text-muted-foreground">{children}</p>;
@@ -74,6 +75,12 @@ interface TreeNodeProps {
   ancestors: string[];
   depth: number;
   pageRoot?: boolean;
+}
+
+/** The focus props `useRevealedItemFocus` gives the first node a Show more click revealed. */
+interface NodeFocusProps {
+  ref?: Ref<HTMLLIElement>;
+  tabIndex?: number;
 }
 
 interface TreeContext {
@@ -273,18 +280,30 @@ const NodeChildren = ({
   depth: number;
 }) => {
   const limit = tree.state.limits[nodeKey] ?? 50;
+  const focus = useRevealedItemFocus<HTMLLIElement>(limit, branches.length);
 
   return (
     <ul className="ml-2.5 border-l pl-1.75">
       {branches.slice(0, limit).map((child, index) => {
         const props = childNode(child, index, { ...parent, key: nodeKey });
 
-        return <PageTreeNode key={props.nodeKey} {...props} ancestors={node.ancestors} depth={node.depth + 1} tree={tree} />;
+        return (
+          <PageTreeNode
+            key={props.nodeKey}
+            {...props}
+            {...focus.itemProps(index)}
+            ancestors={node.ancestors}
+            depth={node.depth + 1}
+            tree={tree}
+          />
+        );
       })}
       {branches.length > limit && (
         <li>
           <ShowMoreButton
             onClick={() => {
+              focus.showMore(limit + 50);
+
               return tree.onShowMore(nodeKey, limit + 50);
             }}
           >
@@ -327,11 +346,15 @@ const nodeModel = (node: TreeNodeProps, tree: TreeContext) => {
   };
 };
 
-const PageTreeNode = ({ tree, ...node }: TreeNodeProps & { tree: TreeContext }) => {
+const PageTreeNode = ({ ref, tabIndex, tree, ...node }: TreeNodeProps & NodeFocusProps & { tree: TreeContext }) => {
   const { branches, branchTrail, details, emptyPage, expandable, open, resolved } = nodeModel(node, tree);
 
   return (
-    <li>
+    <li
+      ref={ref}
+      tabIndex={tabIndex}
+      className={cn('focus-visible:rounded-[4px]', 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring')}
+    >
       <NodeRow
         expanded={tree.state.expanded.has(node.nodeKey)}
         label={node.label}
@@ -415,6 +438,7 @@ export const PageTree = ({
   };
   // Root pagination is cheap and does not affect expanded branches.
   const rootLimit = state.limits.root ?? 50;
+  const focus = useRevealedItemFocus<HTMLLIElement>(rootLimit, document.pages.length);
 
   return (
     <nav className="min-h-60 flex-1 overflow-auto px-2 pb-3" aria-label="Page relationships">
@@ -423,12 +447,14 @@ export const PageTree = ({
         {document.pages.slice(0, rootLimit).map((id, index) => {
           const root = pageNode(id, index);
 
-          return <PageTreeNode key={root.nodeKey} {...root} tree={tree} />;
+          return <PageTreeNode key={root.nodeKey} {...root} {...focus.itemProps(index)} tree={tree} />;
         })}
       </ul>
       {document.pages.length > rootLimit && (
         <ShowMoreButton
           onClick={() => {
+            focus.showMore(rootLimit + 50);
+
             return tree.onShowMore('root', rootLimit + 50);
           }}
         >
