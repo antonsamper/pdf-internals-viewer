@@ -17,6 +17,10 @@ export const AttachmentsGuide = function AttachmentsGuide() {
           Click <strong>Download attachment</strong> in the list or inspector to save its decoded contents. Inspecting a reference does not
           open the attached file.
         </li>
+        <li>
+          If the file's type can run code when opened, such as <code>.exe</code>, <code>.lnk</code>, <code>.sh</code> or <code>.html</code>,
+          a warning appears first. Choose <strong>Save anyway</strong> to save it unchanged, or <strong>Cancel</strong>.
+        </li>
       </ol>
       <p>
         The name shown and saved is a cleaned copy of the stored one, so it can't hide its real file type. Folders are dropped. Control,
@@ -260,7 +264,8 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
       <p>
         Another note appears when PDFium would rebuild a hybrid-reference file’s cross-references because the <code>/XRefStm</code> entries
         it skips hold the catalogue or the pages. PDFium then reads the last copy of each object, which may hold actions that Actions and
-        Keys search do not show. Issues gives the offset of each copy PDFium reads; go to that offset in the Hex view to read it.
+        Keys search do not show. In an encrypted file it rebuilds before it decrypts the file, so it skips the copies in object streams.
+        Issues gives the offset of each copy PDFium reads; go to that offset in the Hex view to read it.
       </p>
       <p>
         A note also appears when the cross-references give the catalogue no in-use entry, for example because the xref table marks it free.

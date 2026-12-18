@@ -16,6 +16,10 @@ Then regenerate from the repository root with `python3 scripts/fixtures/generate
   pypdf applies SASLprep, so the files are keyed on `pass word` and `ownersecret`.
 - `AES-256-unprepared.pdf`: the same passwords, but the opening password is keyed on its plain
   UTF-8 bytes, as a writer that skips SASLprep would key it.
+- `RC4-40-latin1.pdf` (revision 2), `RC4-128-latin1.pdf` (revision 3) and `AES-128-latin1.pdf` (revision 4):
+  opening password `café`, owner password `propriétaire`, keyed on their Latin-1 bytes, as pypdf encodes them
+  for these revisions.
+- `AES-128-utf8.pdf`: the same passwords keyed on their UTF-8 bytes.
 
 The fixtures cover RC4 revisions 2/3, AES revision 4, and AES revisions 5 and 6.
 AES-256 fixtures use an unsigned `/P`, exercising the R6 `/Perms` comparison patch
