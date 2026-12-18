@@ -7,6 +7,7 @@
   --breakpoint-w600: 601px;
   --breakpoint-w760: 761px;
   --breakpoint-w900: 901px;
+  --breakpoint-w1200: 1201px;
 }
 
 /* Named ranges for the mobile layout. Custom variants sort after every built-in

@@ -83,7 +83,7 @@ const LogoSticker = () => {
   return (
     <a
       className={cn(
-        'absolute -bottom-12 -left-20 block w-[clamp(170px,19vw,270px)] home-stick short:-bottom-4',
+        'absolute -bottom-12 -left-20 block w-[clamp(170px,19vw,270px)] home-stick max-w1200:-left-12 short:-bottom-4',
         '-rotate-8 drop-shadow-sticker',
         'transition-[scale,rotate] duration-300 hover:scale-105 hover:-rotate-5'
       )}
@@ -98,9 +98,7 @@ const LogoSticker = () => {
 /** The sample invoice as a rendered page, with an x-ray band that shows the instruction behind each line as it passes. */
 const XRayPage = () => {
   return (
-    // The callouts stick out 3rem past the page and the sticker further, so the page leaves 3rem free on each side of its column.
-    // Otherwise, from 901px to about 1100px wide, the callouts run past the window and the sticker covers the sample cards.
-    <div className="relative mx-auto w-[calc(100%-6rem)] max-w-110 home-fade [--home-delay:300ms] narrow:hidden">
+    <div className="relative mx-auto w-full max-w-110 home-fade [--home-delay:300ms] narrow:hidden">
       {/* The rendered page stays white with the sample's own text colour (0.12 0.16 0.24) in both themes. */}
       <div className="relative aspect-[612/792] overflow-hidden rounded-[3px] bg-white text-[rgb(31_41_61)] shadow-page">
         {PAGE_LINES.map((line) => {
@@ -130,8 +128,12 @@ const XRayPage = () => {
         </div>
       </div>
       <Callout className="top-[3%] -left-12 [--home-delay:900ms]" label="3 0 obj" detail="/Type /Page" />
-      <Callout className="top-[52%] -right-12 flex-row-reverse [--home-delay:1200ms]" label="4 0 R" detail="/Contents" />
-      <Callout className="-right-12 bottom-[30%] flex-row-reverse [--home-delay:1500ms]" label="5 0 R" detail="/Font /F1" />
+      <Callout className="top-[52%] -right-12 flex-row-reverse [--home-delay:1200ms] max-w1200:-right-4" label="4 0 R" detail="/Contents" />
+      <Callout
+        className="-right-12 bottom-[30%] flex-row-reverse [--home-delay:1500ms] max-w1200:-right-4"
+        label="5 0 R"
+        detail="/Font /F1"
+      />
       <LogoSticker />
     </div>
   );
