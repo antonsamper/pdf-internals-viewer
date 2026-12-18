@@ -3,6 +3,7 @@ import type { ParsedDocument, RebuildEntry, RebuildLimit, XRefEntry, XRefStmFaul
 
 import {
   PdfRef,
+  inspectionEncryptedObjectStreams,
   inspectionReadIndirect,
   inspectionReaderEntry,
   inspectionReaderSkippedNumbers,
@@ -68,6 +69,8 @@ export interface RebuildCheck {
   outranked?: number;
   /** The `/XRefStm` stream PDFium fails to load, which makes it rebuild the cross-references: its offset and why. */
   xrefStm?: { offset: number; fault: XRefStmFault };
+  /** Set when the rebuild passes over object streams, because they're encrypted and PDFium rebuilds before it decrypts the file. */
+  encrypted?: true;
   limited: CheckLimit[];
   error?: string;
 }
@@ -372,7 +375,9 @@ const rebuildCheck = (
       tracked.add(catalogue);
     }
 
-    const scan = inspectionRebuildScan(bytes, streamRanges(list), tracked, objectStreamAt(bytes, parsed), {
+    // PDFium rebuilds before it decrypts the file, so it can't read encrypted object streams.
+    const objectStream = inspectionEncryptedObjectStreams(parsed.securityHandler) ? null : objectStreamAt(bytes, parsed);
+    const scan = inspectionRebuildScan(bytes, streamRanges(list), tracked, objectStream, {
       decodedBytes: MAX_DECODED_BYTES,
       headers: MAX_REBUILD_HEADERS,
       objectStreams: MAX_REBUILD_OBJECT_STREAMS,
@@ -388,6 +393,7 @@ const rebuildCheck = (
       differences: found,
       limited: tooMany ? [...scan.limited, 'comparisons'] : scan.limited,
       reason,
+      ...(scan.skippedStreams ? { encrypted: true as const } : {}),
       ...(pdfiumRoot ? { root: pdfiumRoot } : {}),
     };
   } catch (error) {
@@ -670,6 +676,16 @@ const rebuildCause = (reason: RebuildReason) => {
     : 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file';
 };
 
+/** The copy a rebuild reads: in an encrypted file it reads no object streams. */
+const lastCopy = (check: RebuildCheck) => {
+  return check.encrypted ? 'the last copy outside an object stream' : 'the last copy';
+};
+
+/** Why a rebuild in an encrypted file reads no object streams, as a sentence after the one naming the copy, or nothing. */
+const encryptedScan = (check: RebuildCheck) => {
+  return check.encrypted ? ' PDFium scans the file before it decrypts it, so it reads no objects from the encrypted object streams.' : '';
+};
+
 /** Why PDFium rebuilds when it keeps the catalogue entry of an `/XRefStm` stream the inspector can't parse. */
 const UNPARSED_REBUILD =
   "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue";
@@ -689,11 +705,11 @@ const keptCause = (check: RebuildCheck, used: UsedEntry, pdfium: RebuildEntry) =
   }
 
   if (check.reason === 'xrefstm-rebuild') {
-    return "It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation";
+    return `It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads ${lastCopy(check)} with the highest generation`;
   }
 
   if (check.reason === 'generation-rebuild') {
-    return `It keeps an in-use entry it reads first, with generation ${check.outranked}, and doesn't let the in-use entry, generation ${generationOf(used)}, replace it. That entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation`;
+    return `It keeps an in-use entry it reads first, with generation ${check.outranked}, and doesn't let the in-use entry, generation ${generationOf(used)}, replace it. That entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads ${lastCopy(check)} with the highest generation`;
   }
 
   const kept =
@@ -702,15 +718,15 @@ const keptCause = (check: RebuildCheck, used: UsedEntry, pdfium: RebuildEntry) =
       : `marks the catalogue free with generation ${check.freed}`;
 
   return check.reason === 'unparsed-rebuild'
-    ? `An /XRefStm stream the inspector couldn't parse ${kept}, and PDFium keeps that entry, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation`
-    : `It keeps an entry that marks the catalogue free with generation ${check.freed} and doesn't let the in-use entry, generation ${generationOf(used)}, replace it, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation`;
+    ? `An /XRefStm stream the inspector couldn't parse ${kept}, and PDFium keeps that entry, so it rebuilds the cross-references by scanning the file and reads ${lastCopy(check)} with the highest generation`
+    : `It keeps an entry that marks the catalogue free with generation ${check.freed} and doesn't let the in-use entry, generation ${generationOf(used)}, replace it, so it rebuilds the cross-references by scanning the file and reads ${lastCopy(check)} with the highest generation`;
 };
 
 /** The warning for a catalogue the inspector has an in-use entry for, when PDFium reads another copy, which the inspector doesn't index. */
 const keptWarning = (check: RebuildCheck, difference: Difference & { used: UsedEntry }) => {
   return (
-    `Object ${differenceId(difference)}: PDFium reads a different catalogue. ${keptCause(check, difference.used, difference.pdfium)}, at ${entryText(difference.pdfium)}. ` +
-    `The inspector uses the cross-reference entry, ${entryText(difference.used)}.`
+    `Object ${differenceId(difference)}: PDFium reads a different catalogue. ${keptCause(check, difference.used, difference.pdfium)}, at ${entryText(difference.pdfium)}.` +
+    `${encryptedScan(check)} The inspector uses the cross-reference entry, ${entryText(difference.used)}.`
   );
 };
 
@@ -721,22 +737,35 @@ const CATALOGUE_READ: Partial<Record<RebuildReason, string>> = {
 };
 
 /** The warning for the catalogue itself, when the cross-references give it no in-use entry. */
-const catalogueWarning = (reason: RebuildReason, difference: Difference) => {
-  const read = CATALOGUE_READ[reason] ?? 'PDFium rebuilds the cross-references by scanning the file and reads the last copy';
+const catalogueWarning = (check: RebuildCheck, difference: Difference) => {
+  const read = CATALOGUE_READ[check.reason] ?? `PDFium rebuilds the cross-references by scanning the file and reads ${lastCopy(check)}`;
 
-  return `Object ${differenceId(difference)}: the cross-references give the catalogue no in-use entry, so the inspector reads none. ${read}, at ${entryText(difference.pdfium)}.`;
+  return `Object ${differenceId(difference)}: the cross-references give the catalogue no in-use entry, so the inspector reads none. ${read}, at ${entryText(difference.pdfium)}.${encryptedScan(check)}`;
 };
 
 const differenceId = ({ objectNumber, pdfium, used }: Difference) => {
   return `${objectNumber} ${generationOf(used ?? pdfium)}`;
 };
 
-const differenceWarning = (reason: RebuildReason, difference: Difference) => {
-  const { pdfium, used } = difference;
+/** What PDFium reads after the rebuild, as the end of a sentence that starts with why it rebuilds. */
+const rebuiltCopy = (check: RebuildCheck, { pdfium, used }: Difference) => {
+  // The scan adds no packed entries from encrypted object streams, so a packed entry here is one PDFium read before the rebuild.
+  if (check.encrypted && pdfium.type === 'compressed') {
+    return `and keeps the entry it read before, ${entryText(pdfium)}, which now leads to a different copy of that object stream.`;
+  }
+
+  return (
+    `and takes ${lastCopy(check)}, at ${entryText(pdfium)}${pdfium.type === 'compressed' && used?.type === 'compressed' ? ' in a different copy of that object stream' : ''}.` +
+    encryptedScan(check)
+  );
+};
+
+const differenceWarning = (check: RebuildCheck, difference: Difference) => {
+  const { used } = difference;
 
   return (
     `Object ${differenceId(difference)}: PDFium reads ${used ? 'a different object for this number' : 'an object for this number, and the inspector has none'}. ` +
-    `${rebuildCause(reason)} and takes the last copy, at ${entryText(pdfium)}${pdfium.type === 'compressed' && used?.type === 'compressed' ? ' in a different copy of that object stream' : ''}.` +
+    `${rebuildCause(check.reason)} ${rebuiltCopy(check, difference)}` +
     (used ? ` The inspector uses the cross-reference entry, ${entryText(used)}.` : '')
   );
 };
@@ -779,14 +808,14 @@ export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCh
   const warnings = [
     ...(check.xrefStm
       ? [
-          `PDFium rebuild: PDFium can't load the /XRefStm stream at offset ${check.xrefStm.offset}, because ${XREFSTM_FAULT_TEXT[check.xrefStm.fault]}, so it rebuilds the cross-references by scanning the file and reads the last copy of each object.`,
+          `PDFium rebuild: PDFium can't load the /XRefStm stream at offset ${check.xrefStm.offset}, because ${XREFSTM_FAULT_TEXT[check.xrefStm.fault]}, so it rebuilds the cross-references by scanning the file and reads the last copy of each object${check.encrypted ? ' outside an object stream' : ''}.`,
         ]
       : []),
     ...(catalogue
-      ? [catalogue.used ? keptWarning(check, { ...catalogue, used: catalogue.used }) : catalogueWarning(check.reason, catalogue)]
+      ? [catalogue.used ? keptWarning(check, { ...catalogue, used: catalogue.used }) : catalogueWarning(check, catalogue)]
       : []),
     ...listed.map((difference) => {
-      return differenceWarning(check.reason, difference);
+      return differenceWarning(check, difference);
     }),
     ...summaryWarnings(check, others.length - listed.length),
   ];
