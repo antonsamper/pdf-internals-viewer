@@ -112,7 +112,7 @@ export const EmbeddedDownloads = ({
             {...focus.itemProps(index)}
             className={cn(
               'flex flex-wrap items-center justify-between gap-2.5 not-first:mt-3',
-              'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+              'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
             )}
             key={`${asset.kind}-${asset.streamId}-${asset.filename}`}
           >

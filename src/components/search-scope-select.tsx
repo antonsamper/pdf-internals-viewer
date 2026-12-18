@@ -26,7 +26,7 @@ export const SearchScopeSelect = function SearchScopeSelect({
           'h-7 w-33 gap-2 pr-2 pl-0',
           'text-detail whitespace-nowrap text-foreground',
           'bg-background outline-none',
-          'focus-visible:shadow-[inset_0_0_0_2px_var(--ring)] data-[popup-open]:bg-muted',
+          'focus-visible:rounded-[4px] focus-visible:shadow-[inset_0_0_0_2px_var(--ring)] data-[popup-open]:bg-muted',
           'narrow:relative narrow:h-9 narrow:rounded-sm narrow:bg-muted narrow:before:absolute narrow:before:-inset-x-0.5 narrow:before:-inset-y-1 narrow:data-[popup-open]:bg-accent',
           'max-w360:w-full max-w360:px-2.5 max-w360:text-body',
           'w360-w900:w-auto w360-w900:max-w-26 w360-w900:gap-1 w360-w900:px-2 w360-w900:text-small'
