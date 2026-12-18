@@ -1,5 +1,5 @@
 # A pull request runs the workflows from its own branch, so it can change the
-# checks that gate it. A ruleset on main requires the code owner's approval for
-# pull requests that change these files.
+# checks that gate it. This asks the maintainer to review pull requests that
+# change these files; no ruleset requires it. See docs/BROWSERS.md.
 /.github/workflows/ @antonsamper
 /.github/CODEOWNERS @antonsamper
