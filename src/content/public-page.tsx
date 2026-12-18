@@ -26,9 +26,11 @@ import {
   MARKDOWN_HEX_BYTES,
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
+  MAX_PAGE_TREE_ENTRIES,
   MAX_RENDER_PIXELS,
   MAX_RENDER_SIDE,
   PAGE_TEXT_MAPPING_MS,
+  PDFIUM_MAX_PAGE_DEPTH,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
@@ -680,6 +682,13 @@ const Limitations = function Limitations() {
         takes its encryption details from the last trailer with a <code>/Root</code> and decrypts as an intact one does, object streams
         included. PDFium rebuilds before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its
         page tree is in one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
+      </p>
+      <p>
+        The page list follows <code>/Kids</code> however deep the page tree goes, reading up to{' '}
+        {MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} <code>/Kids</code> entries. Past that, Issues says the list may be incomplete.
+        PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
+        {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on. Issues names the
+        first such page and counts the rest. The page preview and page text search use PDFium, and they fail on such a file.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is

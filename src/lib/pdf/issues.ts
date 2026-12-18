@@ -1,6 +1,7 @@
 import type { PdfDocumentInfo } from './types';
 
 import { WORKER_FAILED } from './failure';
+import { PDFIUM_MAX_PAGE_DEPTH } from './limits.ts';
 
 // Diagnostics quote names from the PDF, often without their slash ("Missing value for key Limit"), so a lone word
 // such as "limit" or "unsupported" may come from the file. Only the viewer's and the parser's own wording counts.
@@ -122,6 +123,12 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/Dangling or unresolved reference:/),
     severity: 'warning',
     title: 'Unresolved object reference',
+  },
+  {
+    explanation: `PDFium reads the page tree in page order and stops when it reaches a /Pages node with /Kids ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root. It doesn't load the pages from that point on, even ones higher in the tree. The inspector lists every page, but readers built on PDFium may show fewer pages or none. The page preview and page text search use PDFium too.`,
+    matches: matching(/^Object \d+ \d+: PDFium stops reading the page tree at a \/Pages node /),
+    severity: 'warning',
+    title: 'Pages PDFium does not load',
   },
   {
     explanation: 'The page list may be incomplete. Inspect the page-tree objects to investigate.',
