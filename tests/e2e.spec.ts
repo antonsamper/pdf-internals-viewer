@@ -242,6 +242,33 @@ for (const height of [860, 900, 1100]) {
   });
 }
 
+for (const width of [901, 1024, 1100]) {
+  test(`keeps the hero callouts in the window and the sticker off the sample cards at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ height: 768, width });
+    await page.reload();
+    const windowWidth = await page.evaluate(() => {
+      return document.documentElement.clientWidth;
+    });
+
+    for (const detail of ['/Type /Page', '/Contents', '/Font /F1']) {
+      const box = await page.getByText(detail, { exact: true }).locator('..').boundingBox();
+
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(windowWidth);
+    }
+
+    const sticker = await page.getByRole('link', { name: 'About PDF Internals' }).locator('img').boundingBox();
+    const cards = page.getByRole('group', { name: '% samples' }).getByRole('button');
+
+    for (const card of await cards.all()) {
+      const box = await card.boundingBox();
+
+      expect(sticker!.x >= box!.x + box!.width || sticker!.y >= box!.y + box!.height).toBe(true);
+    }
+  });
+}
+
 test('stops each home page loop within five seconds or pauses it from the page', async ({ page }) => {
   const home = page.locator('[data-welcome]');
   const pause = home.getByRole('button', { name: 'Pause animations' });
