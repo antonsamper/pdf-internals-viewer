@@ -17,6 +17,7 @@ import {
 import {
   classicPdf,
   digitToUnicodePdf,
+  deepKidsPdf,
   encryptedPdf,
   embeddedFilesPdf,
   flateChainPdf,
@@ -237,6 +238,33 @@ for (const height of [860, 900, 1100]) {
       if (height > 860) {
         await expect(heading).toBeInViewport();
       }
+    }
+  });
+}
+
+for (const width of [901, 1024, 1100]) {
+  test(`keeps the hero callouts in the window and the sticker off the sample cards at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ height: 768, width });
+    await page.reload();
+    const windowWidth = await page.evaluate(() => {
+      return document.documentElement.clientWidth;
+    });
+
+    for (const detail of ['/Type /Page', '/Contents', '/Font /F1']) {
+      const box = await page.getByText(detail, { exact: true }).locator('..').boundingBox();
+
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(windowWidth);
+    }
+
+    const sticker = await page.getByRole('link', { name: 'About PDF Internals' }).locator('img').boundingBox();
+    const cards = page.getByRole('group', { name: '% samples' }).getByRole('button');
+
+    for (const card of await cards.all()) {
+      const box = await card.boundingBox();
+
+      expect(sticker!.x >= box!.x + box!.width || sticker!.y >= box!.y + box!.height).toBe(true);
     }
   });
 }
@@ -1312,6 +1340,30 @@ test('lists the instructions of a content stream that 6,000 pages under one long
   // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
   await expect(rows).toHaveCount(5, { timeout: 3000 });
   await expect(rows.nth(1)).toContainText('Select font /F1 at size 24.');
+});
+
+test('lists the page under a /Kids chain 6,000 levels deep and says PDFium does not load it', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(deepKidsPdf(6000).bytes),
+    mimeType: 'application/pdf',
+    name: 'deep-kids.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('6002 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('6002 0 obj');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(issues.getByRole('heading', { name: 'Pages PDFium does not load' })).toBeVisible();
+  await expect(issues).toContainText('Object 6002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root');
+  await expect(issues.getByRole('heading', { name: 'Page tree could not be read' })).toHaveCount(0);
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('deep-kids-issues.png') });
+  await issues.getByRole('button', { name: 'Inspect 6002 0 obj' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('6002 0 obj');
 });
 
 test('keeps the rest of the workspace working when one panel fails', async ({ page }) => {
@@ -3411,6 +3463,19 @@ test('unlocks and previews an AES-256 PDF whose password SASLprep changes', asyn
   await expect(page.getByRole('img', { name: /AES-256-saslprep.pdf, page 1/ })).toBeVisible();
 });
 
+test('unlocks and previews an AES-128 PDF keyed on an accented password in Latin-1', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-latin1.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on the Latin-1 bytes of "café", not the UTF-8 bytes the browser gives the typed text.
+  await password.fill('caf\u00e9');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-128-latin1.pdf, page 1/ })).toBeVisible();
+});
+
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-empty.pdf'));
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
@@ -3620,6 +3685,89 @@ test('downloads complete attachments and embedded subset fonts', async ({ page }
     fullPage: true,
     path: screenshotPath('font-download.png'),
   });
+});
+
+test('warns before saving an attachment that can run code', async ({ page }) => {
+  const fixture = embeddedFilesPdf({ name: 'report.exe' });
+  const downloads: string[] = [];
+
+  page.on('download', (download) => {
+    downloads.push(download.suggestedFilename());
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'executable.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const list = page
+    .getByRole('region', { name: 'Visual resource browser' })
+    .getByRole('region', { name: 'Embedded file downloads' })
+    .filter({ hasText: 'report.exe' });
+  const button = list.getByRole('button', { exact: true, name: 'Download attachment' });
+  const warning = list.getByRole('alert');
+
+  await button.click();
+  await expect(warning).toHaveText('report.exe is a .exe file, a type that can run code when opened. Save it only if you trust this PDF.');
+  await expect(list.getByRole('button', { exact: true, name: 'Cancel' })).toBeFocused();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('executable-attachment-warning.png') });
+
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  await button.click();
+  await expect(warning).toHaveCount(1);
+  await button.click();
+  await expect(warning).toHaveCount(0);
+
+  // The second click of a double-click that lands on Save anyway, after the warning scrolled under the pointer, saves nothing.
+  await button.click();
+  const saveAnyway = list.getByRole('button', { exact: true, name: 'Save anyway' });
+  const box = (await saveAnyway.boundingBox())!;
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(warning).toHaveCount(1);
+  await list.getByRole('button', { exact: true, name: 'Cancel' }).click();
+
+  await button.click();
+  await page.keyboard.press('Escape');
+  await expect(warning).toHaveCount(0);
+  expect(downloads).toEqual([]);
+
+  await button.click();
+  const [attachment] = await Promise.all([
+    page.waitForEvent('download'),
+    list.getByRole('button', { exact: true, name: 'Save anyway' }).click(),
+  ]);
+
+  expect(attachment.suggestedFilename()).toBe('report.exe');
+  await expect(warning).toHaveCount(0);
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of (await attachment.createReadStream())!) {
+    chunks.push(Buffer.from(chunk));
+  }
+
+  expect(Buffer.concat(chunks)).toEqual(fixture.attachment);
+
+  const [font] = await Promise.all([
+    page.waitForEvent('download'),
+    page
+      .getByRole('region', { name: 'Visual resource browser' })
+      .getByRole('button', { exact: true, name: 'Download font' })
+      .first()
+      .click(),
+  ]);
+
+  expect(font.suggestedFilename()).toBe('ABCDEF+Example.ttf');
 });
 
 test('marks a cleaned attachment name and shows the stored name', async ({ page }) => {
@@ -6392,6 +6540,68 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await page.screenshot({ animations: 'disabled', path: screenshotPath('panel-list-focus.png') });
   await page.keyboard.press('Tab');
   await expect(actionRows.nth(200).getByRole('button').first()).toBeFocused();
+});
+
+test('keeps keyboard focus in the page tree after its last Show more click', async ({ page }) => {
+  // 52 pages, and the last one has 52 annotations, so both the page list and that page's annotations end in a Show more button.
+  const ids = Array.from({ length: 52 }, (_, index) => {
+    return index + 3;
+  });
+  const annotations = Array.from({ length: 52 }, () => {
+    return '55 0 R';
+  }).join(' ');
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [
+      2,
+      `<< /Type /Pages /Kids [${ids
+        .map((id) => {
+          return `${id} 0 R`;
+        })
+        .join(' ')}] /Count 52 >>`,
+    ],
+    ...ids.map((id) => {
+      return [id, id === 54 ? `<< /Type /Page /Parent 2 0 R /Annots [${annotations}] >>` : '<< /Type /Page /Parent 2 0 R >>'];
+    }),
+    [55, '<< /Subtype /Text /Contents (A note) >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'tree-focus.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('55 objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+  const tree = page.getByRole('navigation', { name: 'Page relationships' });
+  const pages = tree.locator(':scope > ul > li');
+
+  // The last click removes the button, so focus moves to the first node it revealed, and Tab continues inside that node.
+  await tree.getByRole('button', { exact: true, name: 'Show 2 more pages' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(tree.getByRole('button', { name: /^Show \d+ more pages$/ })).toHaveCount(0);
+  await expect(pages).toHaveCount(52);
+  await expect(pages.nth(50)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(tree.getByRole('button', { exact: true, name: 'Page 51 53 0 obj' })).toBeFocused();
+
+  await tree.getByRole('button', { exact: true, name: 'Expand Page 52 54 0' }).click();
+  await tree.getByRole('button', { exact: true, name: 'Expand Annotations · /Annots' }).click();
+  const entries = pages.nth(51).locator(':scope > ul > li > ul > li');
+
+  await tree.getByRole('button', { exact: true, name: 'Show 2 more entries' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(tree.getByRole('button', { name: /^Show \d+ more entries$/ })).toHaveCount(0);
+  await expect(entries).toHaveCount(52);
+  await expect(entries.nth(50)).toBeFocused();
+  await entries.nth(50).scrollIntoViewIfNeeded();
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('page-tree-focus.png') });
+  await page.keyboard.press('Tab');
+  await expect(tree.getByRole('button', { exact: true, name: 'Expand [50] 55 0' })).toBeFocused();
 });
 
 test('pages long download lists in Resources and the object view and keeps keyboard focus in them', async ({ page }) => {

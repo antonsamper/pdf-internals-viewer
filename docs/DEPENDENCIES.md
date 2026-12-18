@@ -9,11 +9,12 @@
 | PDF inspection | `@libpdf/core` 0.5.3, pinned exactly                                                                            |
 | Page preview   | `@embedpdf/engine` 3.6.0 (PDFium compiled to WebAssembly), pinned exactly                                       |
 | Tests          | Vitest, Playwright, StrykerJS for [mutation testing](MUTATION.md)                                               |
+| Sample PDFs    | `pako` 2.2.0 for the Flate streams in the sample PDFs, pinned exactly                                           |
 | Code quality   | Oxlint, Oxfmt, React Doctor, Husky for the pre-commit and commit-msg hooks, lint-staged for the pre-commit hook |
 | Lint plugins   | `@stylistic/eslint-plugin` 6.0.1, loaded through Oxlint's `jsPlugins`, pinned exactly                           |
 | Hosting        | Wrangler 4.160.1 for Cloudflare Pages, pinned exactly                                                           |
 
-These four packages are pinned exactly. The notice check pins the EmbedPDF WebAssembly binary by hash, so upgrading `@embedpdf/engine` needs a [notice review](NOTICES.md#upgrading-embedpdf). The parser preparation script checks the `@libpdf/core` bundle by hash, so upgrading it needs the [instrumentation review](PARSER.md#instrumentation-and-reproducibility). Oxlint's JS plugin support is alpha and not covered by semver, so upgrade `@stylistic/eslint-plugin` on its own and check that `pnpm lint` still passes.
+These five packages are pinned exactly. The notice check pins the EmbedPDF WebAssembly binary by hash, so upgrading `@embedpdf/engine` needs a [notice review](NOTICES.md#upgrading-embedpdf). The parser preparation script checks the `@libpdf/core` bundle by hash, so upgrading it needs the [instrumentation review](PARSER.md#instrumentation-and-reproducibility). Oxlint's JS plugin support is alpha and not covered by semver, so upgrade `@stylistic/eslint-plugin` on its own and check that `pnpm lint` still passes. Tests compare the thirteen samples in `public/samples/` byte for byte with their builders in `scripts/fixtures/`, so the `stream()` helpers in those builders compress with `pako` rather than Node's zlib, whose output depends on how Node was built. A Flate stream in a sample must go through one of them. Upgrading `pako` can change those bytes: regenerate the samples and check the diff.
 
 ## Package manager
 

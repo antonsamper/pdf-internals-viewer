@@ -22,6 +22,8 @@ if (digest !== expected) { throw new Error('Pinned parser bundle changed; review
 
 if (!source.includes('function applyPredictor(data, params) {')) { throw new Error('Missing pinned parser symbol: applyPredictor'); }
 
+if (!source.includes('authenticateWithString(password) {\n\t\treturn this.authenticate(new TextEncoder().encode(password));')) { throw new Error('Missing pinned parser symbol: authenticateWithString'); }
+
 for (const name of ['Scanner', 'DocumentParser', 'IndirectObjectParser', 'ObjectStreamParser', 'ObjectParser', 'TokenReader', 'XRefParser', 'FlateFilter', 'FilterPipeline']) {
   if (!source.includes(`var ${name} = class`)) { throw new Error(`Missing pinned parser symbol: ${name}`); }
 }
@@ -50,6 +52,28 @@ FlateFilter.prototype.inflate = function(data) {
   let cursor = 0;
   for (const chunk of chunks) { output.set(chunk, cursor); cursor += chunk.length; }
   return output;
+};
+/** A password's Latin-1 bytes, or null when it's all ASCII, which Latin-1 and UTF-8 encode alike, or has a character above U+00FF. */
+function inspectionLatin1Password(password) {
+  const bytes = new Uint8Array(password.length);
+  let ascii = true;
+  for (let i = 0; i < password.length; i++) {
+    const code = password.charCodeAt(i);
+    if (code > 0xff) return null;
+    if (code > 0x7f) ascii = false;
+    bytes[i] = code;
+  }
+  return ascii ? null : bytes;
+}
+// Revisions 2 to 4 key a file on the password in PDFDocEncoding, which matches Latin-1 for accented letters, but the
+// engine tries only UTF-8. The UTF-8 bytes go first, so files keyed on them still unlock, then the Latin-1 bytes, which
+// PDFium also tries. AES-256 (revisions 5 and 6) uses UTF-8 only.
+const inspectionAuthenticateWithString = StandardSecurityHandler.prototype.authenticateWithString;
+StandardSecurityHandler.prototype.authenticateWithString = function(password) {
+  const result = inspectionAuthenticateWithString.call(this, password);
+  if (result.authenticated || this.encryptDict.revision >= 5) return result;
+  const latin1 = inspectionLatin1Password(password);
+  return latin1 ? this.authenticate(latin1) : result;
 };
 // Bound all decoded engine streams, including structural xref/object streams.
 const inspectionDecodeOriginal = PdfStream.prototype.getDecodedData;
@@ -92,6 +116,18 @@ function inspectionTruncatedCiphertext(stream) {
  * that failed above the lower total is decoded again.
  */
 let inspectionDecodeFailures = new WeakMap();
+/** /Kids entries one page tree walk reads. Each object is normally listed once, so only a crafted file reaches this. */
+const INSPECTION_MAX_PAGE_TREE_ENTRIES = 1000000;
+/** PDFium's kMaxPageLevel: it stops reading the page tree at a /Pages node with /Kids this many levels below the root. */
+const INSPECTION_PDFIUM_MAX_PAGE_LEVEL = 1024;
+/**
+ * The last page tree walk: how many of its pages come before the point where PDFium stops reading the tree (null if it
+ * doesn't), and whether the walk stopped at the entry limit.
+ */
+let inspectionPageWalkReport = { pdfiumPages: null, stopped: false };
+function inspectionPageWalk() {
+  return inspectionPageWalkReport;
+}
 /** Decodes started, for tests that check a failure isn't decoded again. */
 let inspectionDecodeAttempts = 0;
 function inspectionDecodeAttemptCount() {
@@ -994,8 +1030,10 @@ const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
  * order, each "N G obj" replaces the entry for N unless that has a higher generation, and an object stream then adds its
  * contents as compressed entries, which replace neither an entry with a non-zero generation nor one for an object stream.
  * The last trailer or cross-reference stream dictionary with a /Root names the root. objectStream(number, offset) gives the
- * parsed object stream that starts at offset, or null. The scan reads the file once; past a limit it stops adding entries
- * and says which limit it reached, and after an object stream it can't read it decodes no more. Object streams it decodes
+ * parsed object stream that starts at offset, or null. objectStream is null when the file's object streams are encrypted:
+ * PDFium rebuilds the cross-references before it decrypts the file, so it finds no objects in them, and the result says
+ * whether the scan passed any over. The scan reads the file once; past a limit it stops adding entries and says which
+ * limit it reached, and after an object stream it can't read it decodes no more. Object streams it decodes
  * count towards the document's decoded-data total only while it runs.
  */
 function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
@@ -1006,6 +1044,7 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
   let headers = 0;
   let streamsRead = 0;
   let decoding = true;
+  let skippedStreams = false;
   let current = null;
   const reachLimit = (limit) => { if (!limited.includes(limit)) limited.push(limit); };
   const readObjectStream = (number, offset) => {
@@ -1047,6 +1086,10 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
       const container = current.number;
       const dict = inspectionDictAt(bytes, offset, keywordStart, 3);
       if (dict?.getName('Type')?.value !== 'ObjStm') return;
+      if (!objectStream) {
+        skippedStreams = true;
+        return;
+      }
       const numbers = readObjectStream(container, offset);
       if (!numbers) return;
       objectStreams.add(container);
@@ -1079,7 +1122,15 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
   }
   const result = new Map();
   for (const [number, { generation, ...entry }] of entries) result.set(number, entry.type === 'uncompressed' ? { ...entry, generation } : entry);
-  return { entries: result, root: root && { objectNumber: root.objectNumber, generation: root.generation }, limited };
+  return { entries: result, root: root && { objectNumber: root.objectNumber, generation: root.generation }, limited, skippedStreams };
+}
+/**
+ * Whether an unlocked file's object streams are encrypted. An identity crypt filter leaves them as they are, and a reader
+ * reads them as unencrypted streams. Like the document parser, this goes by the file's stream filter and doesn't check a
+ * stream's own /Crypt filter.
+ */
+function inspectionEncryptedObjectStreams(security) {
+  return security?.isAuthenticated === true && security.shouldEncryptStream("ObjStm") && security.streamHandler?.algorithm !== "NONE";
 }
 const inspectionObjectStreamCache = new WeakMap();
 /** Parse a verified xref target using the engine, capturing original endobj. */
@@ -1106,8 +1157,9 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan, inspectionTruncatedCiphertext,
-  INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
+  INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
+  INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel };
 `;
 const fromEngine = createRequire(sourceFile);
 const lruEntry = fromEngine.resolve('lru-cache');
@@ -1261,6 +1313,103 @@ for (const [shape, replacement] of [
   browserSource = browserSource.replace(shape, replacement);
 }
 
+// Upstream walks the page tree by recursion, which overflows the call stack on a /Kids chain a few thousand levels deep.
+// This walk keeps a stack of /Kids arrays, one per level, and visits pages in the same order. It reads at most
+// INSPECTION_MAX_PAGE_TREE_ENTRIES /Kids entries, as /Pages nodes that share one indirect /Kids array make the walk
+// quadratic, and warns once about each repeated reference or direct node. It also records where PDFium stops reading
+// the tree.
+const pageWalk = [
+  '\t\t\tconst walkNode = (nodeOrRef, currentRef) => {',
+  '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
+  '\t\t\t\t\tconst key = `${nodeOrRef.objectNumber} ${nodeOrRef.generation}`;',
+  '\t\t\t\t\tif (visited.has(key)) {',
+  '\t\t\t\t\t\tthis.warnings.push(`Circular reference in page tree: ${key}`);',
+  '\t\t\t\t\t\treturn;',
+  '\t\t\t\t\t}',
+  '\t\t\t\t\tvisited.add(key);',
+  '\t\t\t\t\twalkNode(getObject(nodeOrRef), nodeOrRef);',
+  '\t\t\t\t\treturn;',
+  '\t\t\t\t}',
+  '\t\t\t\tif (!(nodeOrRef instanceof PdfDict)) return;',
+  '\t\t\t\tconst type = nodeOrRef.getName("Type");',
+  '\t\t\t\tif (type?.value === "Page") {',
+  '\t\t\t\t\tif (currentRef) pages.push(currentRef);',
+  '\t\t\t\t} else if (type?.value === "Pages") {',
+  '\t\t\t\t\tconst kids = nodeOrRef.getArray("Kids", getObject);',
+  '\t\t\t\t\tif (kids) for (let i = 0; i < kids.length; i++) {',
+  '\t\t\t\t\t\tconst kid = kids.at(i);',
+  '\t\t\t\t\t\tif (kid instanceof PdfRef) walkNode(kid);',
+  '\t\t\t\t\t\telse if (kid instanceof PdfDict) walkNode(kid);',
+  '\t\t\t\t\t}',
+  '\t\t\t\t}',
+  '\t\t\t};',
+  '\t\t\tconst catalog = getCatalog();',
+  '\t\t\tif (!catalog) return pages;',
+  '\t\t\tconst pagesRef = catalog.getRef("Pages");',
+  '\t\t\tif (pagesRef) walkNode(pagesRef);',
+  '\t\t\treturn pages;',
+].join('\n');
+const pageWalkReplacement = [
+  '\t\t\tconst report = { pdfiumPages: null, stopped: false };',
+  '\t\t\tinspectionPageWalkReport = report;',
+  '\t\t\tconst stack = [];',
+  '\t\t\tconst repeated = new Set();',
+  '\t\t\tconst visitedDirect = new Set();',
+  '\t\t\tconst walkNode = (nodeOrRef, currentRef, depth) => {',
+  '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
+  '\t\t\t\t\tconst key = `${nodeOrRef.objectNumber} ${nodeOrRef.generation}`;',
+  '\t\t\t\t\tif (visited.has(key)) {',
+  '\t\t\t\t\t\tif (!repeated.has(key)) this.warnings.push(`Circular reference in page tree: ${key}`);',
+  '\t\t\t\t\t\trepeated.add(key);',
+  '\t\t\t\t\t\treturn;',
+  '\t\t\t\t\t}',
+  '\t\t\t\t\tvisited.add(key);',
+  '\t\t\t\t\twalkNode(getObject(nodeOrRef), nodeOrRef, depth);',
+  '\t\t\t\t\treturn;',
+  '\t\t\t\t}',
+  '\t\t\t\tif (!(nodeOrRef instanceof PdfDict)) return;',
+  '\t\t\t\tconst type = nodeOrRef.getName("Type");',
+  '\t\t\t\tif (type?.value === "Page") {',
+  '\t\t\t\t\tif (currentRef) pages.push(currentRef);',
+  '\t\t\t\t} else if (type?.value === "Pages") {',
+  // A direct node can list itself through an indirect /Kids array, which returns the same dictionary each time.
+  '\t\t\t\t\tif (!currentRef && visitedDirect.has(nodeOrRef)) {',
+  '\t\t\t\t\t\tif (!repeated.has(nodeOrRef)) this.warnings.push("Circular reference in page tree: a direct /Pages dictionary");',
+  '\t\t\t\t\t\trepeated.add(nodeOrRef);',
+  '\t\t\t\t\t\treturn;',
+  '\t\t\t\t\t}',
+  '\t\t\t\t\tif (!currentRef) visitedDirect.add(nodeOrRef);',
+  '\t\t\t\t\tconst kids = nodeOrRef.getArray("Kids", getObject);',
+  '\t\t\t\t\tif (!kids) return;',
+  '\t\t\t\t\tif (depth >= INSPECTION_PDFIUM_MAX_PAGE_LEVEL && report.pdfiumPages === null) report.pdfiumPages = pages.length;',
+  '\t\t\t\t\tstack.push({ kids, next: 0, depth: depth + 1 });',
+  '\t\t\t\t}',
+  '\t\t\t};',
+  '\t\t\tconst catalog = getCatalog();',
+  '\t\t\tif (!catalog) return pages;',
+  '\t\t\tconst pagesRef = catalog.getRef("Pages");',
+  '\t\t\tif (pagesRef) walkNode(pagesRef, void 0, 0);',
+  '\t\t\tlet entries = 0;',
+  '\t\t\twhile (stack.length > 0) {',
+  '\t\t\t\tconst level = stack[stack.length - 1];',
+  '\t\t\t\tif (level.next >= level.kids.length) {',
+  '\t\t\t\t\tstack.pop();',
+  '\t\t\t\t\tcontinue;',
+  '\t\t\t\t}',
+  '\t\t\t\tif (++entries > INSPECTION_MAX_PAGE_TREE_ENTRIES) {',
+  '\t\t\t\t\treport.stopped = true;',
+  '\t\t\t\t\tbreak;',
+  '\t\t\t\t}',
+  '\t\t\t\tconst kid = level.kids.at(level.next++);',
+  '\t\t\t\tif (kid instanceof PdfRef || kid instanceof PdfDict) walkNode(kid, void 0, level.depth);',
+  '\t\t\t}',
+  '\t\t\treturn pages;',
+].join('\n');
+
+if (browserSource.split(pageWalk).length !== 2) { throw new Error('Unexpected page tree walk shape'); }
+
+browserSource = browserSource.replace(pageWalk, () => { return pageWalkReplacement; });
+
 // Relocating the bundle must preserve every dependency's engine-local resolution.
 // The complete upstream source is hash-pinned above; only static bare imports move.
 const relocated = browserSource.replace(/^(import .+? from )"([^".][^"]*)";/gm, (_, prefix, specifier) => {
@@ -1289,10 +1438,14 @@ export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
 export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
-export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:(objectNumber:number, offset:number)=>PdfStream|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[] };
+export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[]; skippedStreams:boolean };
 export const inspectionMaxRecoveryTrailers:number;
 export const inspectionMaxFilters:number;
+export function inspectionEncryptedObjectStreams(securityHandler:object|null):boolean;
 export function inspectionDecodeAttemptCount():number;
+export function inspectionPageWalk():{ pdfiumPages:number|null; stopped:boolean };
+export const inspectionMaxPageTreeEntries:number;
+export const inspectionPdfiumMaxPageLevel:number;
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};
