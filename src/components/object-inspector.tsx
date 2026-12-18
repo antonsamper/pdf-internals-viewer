@@ -625,7 +625,7 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
         className={cn(
           'flex flex-col',
           expanded && 'max-h-[40%] min-h-16 overflow-y-auto',
-          'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+          'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
         )}
       >
         {warnings.slice(0, limit).map((warning, i) => {

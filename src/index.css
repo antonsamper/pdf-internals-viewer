@@ -231,9 +231,16 @@
     font-family: var(--font-mono);
     font-size: var(--text-small);
   }
+  /*
+   * An outline follows the border radius, so square links and buttons get rounded corners while focused. A `rounded-*` utility wins.
+   * The scroll margin stops focus scrolling from leaving a control flush with a scroll edge, where its outline would be cut off.
+   */
   button:focus-visible,
   a:focus-visible,
-  select:focus-visible {
+  select:focus-visible,
+  summary:focus-visible {
+    scroll-margin: 8px;
+    border-radius: 4px;
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }

@@ -350,7 +350,11 @@ const PageTreeNode = ({ ref, tabIndex, tree, ...node }: TreeNodeProps & NodeFocu
   const { branches, branchTrail, details, emptyPage, expandable, open, resolved } = nodeModel(node, tree);
 
   return (
-    <li ref={ref} tabIndex={tabIndex} className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+    <li
+      ref={ref}
+      tabIndex={tabIndex}
+      className={cn('focus-visible:rounded-[4px]', 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring')}
+    >
       <NodeRow
         expanded={tree.state.expanded.has(node.nodeKey)}
         label={node.label}
