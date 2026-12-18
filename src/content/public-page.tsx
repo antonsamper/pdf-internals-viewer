@@ -680,6 +680,12 @@ const Limitations = function Limitations() {
         page tree is in one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
       <p>
+        Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
+        can’t load one page, neither feature works for the file, and both name the first page that failed. PDFium can fail this way when the
+        page tree’s <code>/Count</code> is higher than the number of pages it holds, or when a <code>/Kids</code> entry is missing, leads
+        back up the tree or sits 1,024 levels deep. The rest of the inspector still reads the file.
+      </p>
+      <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
         not page text search. Font or image availability does not prove page usage. Resource lists cover indexed objects; unparsed objects
         can contain additional resources.

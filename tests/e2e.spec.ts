@@ -30,6 +30,7 @@ import {
   pageSizesPdf,
   pageTextSearchPdf,
   predictorPdf,
+  unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
   await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
@@ -1445,6 +1446,39 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await expect(details).toBeHidden();
   await failure.getByText('Technical details', { exact: true }).click();
   await expect(details).toContainText('engine failed to boot');
+});
+
+test('says in plain terms when PDFium cannot load a page, in the preview and in page text search', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(unloadablePagePdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'unloadable-page.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+
+  await expect(failure).toContainText('PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page', {
+    timeout: 60000,
+  });
+  await expect(failure).toContainText('/Count is higher than the number of pages it holds');
+  const details = failure.locator('pre');
+
+  await expect(details).toBeHidden();
+  await failure.getByText('Technical details', { exact: true }).click();
+  await expect(details).toContainText('page at index 2 is a direct (non-indirect) PDF object');
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  await expect(results).toContainText('PDFium can’t load page 3 of this PDF. Page text search runs only when PDFium loads every page');
+  await expect(results).toContainText('Other search modes still work.');
+  await expect(results).not.toContainText('non-indirect');
 });
 
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {
