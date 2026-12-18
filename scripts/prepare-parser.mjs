@@ -408,37 +408,39 @@ function inspectionReaderSkippedNumbers() {
   return inspectionStreamEntriesUsed.filter(used => used.section === 'stream' || used.sectionIndex === oldest || used.tableFree > 0).map(used => used.objectNumber);
 }
 /**
- * The entry PDFium ends up with for a number after loading the latest cross-reference chain, none when no section gives it
- * one, whether it came from an /XRefStm stream the parser rejected but PDFium reads, and whether every section could be read,
- * as PDFium may read a section the inspector can't. PDFium reads the sections oldest
- * first into one table. Before that, while it follows /Prev from the newest section, it reads each cross-reference stream
- * section, so a stream's entries are read twice and an older one's first after a newer one's. Then it reads the oldest table and, for each newer section, its /XRefStm stream and then its table,
- * or its cross-reference stream. A free entry replaces the entry before it, except a table's free entry with generation 0,
- * which PDFium ignores. An in-use entry doesn't replace one with a higher generation, and a packed one doesn't replace one
- * with a non-zero generation.
+ * The entries PDFium ends up with after loading the latest cross-reference chain, by number, each with whether it came from
+ * an /XRefStm stream the parser rejected but PDFium reads. Pass a number to work out that number's entry only. PDFium reads
+ * the sections oldest first into one table. Before that, while it follows /Prev from the newest section, it reads each
+ * cross-reference stream section, so a stream's entries are read twice and an older one's first after a newer one's. Then it
+ * reads the oldest table and, for each newer section, its /XRefStm stream and then its table, or its cross-reference stream.
+ * A free entry replaces the entry before it, except a table's free entry with generation 0, which PDFium ignores. An in-use
+ * entry doesn't replace one with a higher generation, and a packed one doesn't replace one with a non-zero generation.
  */
-function inspectionReaderEntry(objectNumber) {
+function inspectionReaderWalk(objectNumber) {
   const sections = inspectionSectionEntries.slice().reverse();
   const last = sections.length - 1;
-  let current;
-  let unparsed = false;
+  const kept = new Map();
   const generation = (entry) => entry.type === 'compressed' ? 0 : entry.generation;
-  const keep = (entry, fromUnparsed) => {
-    current = entry;
-    unparsed = fromUnparsed === true;
+  const apply = (number, entry, table, fromUnparsed) => {
+    const current = kept.get(number)?.entry;
+    if (entry.type === 'free') {
+      if (table && entry.generation === 0) return;
+    } else {
+      const floor = current ? generation(current) : 0;
+      if (entry.type === 'uncompressed' ? floor > entry.generation : floor !== 0) return;
+    }
+    kept.set(number, fromUnparsed === true ? { entry, unparsed: true } : { entry });
   };
   const read = (entries, table, fromUnparsed) => {
-    const entry = entries?.get(objectNumber);
-    if (!entry) return;
-    if (entry.type === 'free') {
-      if (!table || entry.generation > 0) keep(entry, fromUnparsed);
+    if (!entries) return;
+    if (objectNumber !== undefined) {
+      const entry = entries.get(objectNumber);
+      if (entry) apply(objectNumber, entry, table, fromUnparsed);
       return;
     }
-    const floor = current ? generation(current) : 0;
-    if (entry.type === 'uncompressed' ? floor <= entry.generation : floor === 0) keep(entry, fromUnparsed);
+    for (const [number, entry] of entries) apply(number, entry, table, fromUnparsed);
   };
-  const complete = !inspectionSectionFailed;
-  if (last < 0) return { complete };
+  if (last < 0) return kept;
   if (sections[last].kind === 'stream') read(sections[last].entries, false);
   for (let i = last - 1; i >= 0; i--) if (sections[i].kind === 'stream') read(sections[i].entries, false);
   if (sections[0].kind === 'table') read(sections[0].entries, true);
@@ -451,8 +453,23 @@ function inspectionReaderEntry(objectNumber) {
       read(section.entries, true);
     }
   }
-  if (!current) return { complete };
-  return unparsed ? { entry: { ...current }, complete, unparsed } : { entry: { ...current }, complete };
+  return kept;
+}
+/**
+ * The entry PDFium ends up with for a number, none when no section gives it one, whether it came from an /XRefStm stream the
+ * parser rejected but PDFium reads, and whether every section could be read, as PDFium may read a section the inspector can't.
+ */
+function inspectionReaderEntry(objectNumber) {
+  const complete = !inspectionSectionFailed;
+  const kept = inspectionReaderWalk(objectNumber).get(objectNumber);
+  if (!kept) return { complete };
+  return kept.unparsed ? { entry: { ...kept.entry }, complete, unparsed: true } : { entry: { ...kept.entry }, complete };
+}
+/** Every number's entry PDFium ends up with, as inspectionReaderEntry gives it, and whether every section could be read. */
+function inspectionReaderEntries() {
+  const entries = new Map();
+  for (const [number, kept] of inspectionReaderWalk()) entries.set(number, kept.unparsed ? { entry: { ...kept.entry }, unparsed: true } : { entry: { ...kept.entry } });
+  return { complete: !inspectionSectionFailed, entries };
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
@@ -1106,7 +1123,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end) };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionRebuildScan, inspectionTruncatedCiphertext,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionRebuildScan, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount };
 `;
 const fromEngine = createRequire(sourceFile);
@@ -1287,6 +1304,7 @@ export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
+export function inspectionReaderEntries():{ entries:Map<number, { entry:XRefEntry; unparsed?:true }>; complete:boolean };
 export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'unreadable'|'trailers';
 export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], tracked:Set<number>, objectStream:(objectNumber:number, offset:number)=>PdfStream|null, limits:{headers:number;objectStreams:number;decodedBytes:number}):{ entries:Map<number,RebuildEntry>; root?:{objectNumber:number;generation:number}; limited:RebuildLimit[] };

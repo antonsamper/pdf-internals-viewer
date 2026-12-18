@@ -690,3 +690,79 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail 
 
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };
+
+/** Bodies for `keptObjectPdf`: open actions for object 4, and page trees for object 2 that lead to page 3 or page 5. */
+export const KEPT_OBJECT_BODIES = {
+    letterTree: '<< /Type /Pages /Kids [5 0 R] /Count 1 >>',
+    script: '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>',
+    smallTree: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    uri: '<< /Type /Action /S /URI /URI (https://example.com/) >>',
+};
+
+/**
+ * An in-use row for `keptObjectPdf`: an object's key, a packed `key.number`, `[key, generation]` for an object's offset with
+ * another generation, or `stray`, generation 1 at an offset inside the header, which holds no object.
+ */
+const keptObjectRow = (target, at, packed) => {
+    if (Array.isArray(target)) {
+        return [1, at.get(target[0]).offset, target[1]];
+    }
+
+    return target === 'stray' ? [1, 3, 1] : layoutRow(target, at, packed);
+};
+
+/** The objects `keptObjectPdf` writes before its first section, and that section's entries for them. */
+const KEPT_OBJECT_BASE = {
+    entries: { 1: 'catalogue', 3: 'small', 5: 'letter' },
+    objects: [['catalogue', 1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>'], ['small', 3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>'], ['letter', 5, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>']],
+};
+
+/** An xref table section of `keptObjectPdf`, with the /XRefStm stream for a `hybrid` one. Returns the table's offset. */
+const keptObjectTable = (writer, { format, id, rows, stmRows, trailer }) => {
+    const stm = format === 'hybrid' ? addRowsStream(writer, id, stmRows, ' /Size 30') : undefined;
+    const listed = stm === undefined ? rows : [...rows, [id, [1, stm, 0]]];
+    const start = writer.bytes.length;
+    const lines = listed.map(([number, [type, offset, generation]]) => { return `${number} 1\n${pad(offset)} ${String(generation).padStart(5, '0')} ${type === 0 ? 'f' : 'n'} \n`; });
+
+    writer.append(`xref\n${lines.join('')}trailer\n<<${trailer}${stm === undefined ? '' : ` /XRefStm ${stm}`} >>\n`);
+
+    return start;
+};
+
+/**
+ * A file for the entries PDFium keeps for objects other than the catalogue. Catalogue 1 leads to page tree 2 and has the
+ * /OpenAction 4; page 3 is 300 by 300 and page 5 is 612 by 792, and both name 2 as /Parent. `sections`, oldest first, give
+ * each section's `format`, `table`, `stream` or `hybrid`, the `objects` written before it as `[key, number, body,
+ * generation]`, with a body array making an object stream as in `hybridLayoutPdf`, and `entries`, mapping object numbers to
+ * an object's key, a packed `key.number` (stream rows only), `[key, generation]` or `stray`. A hybrid section's table takes `entries` and its
+ * /XRefStm stream takes `xrefStm`. The first section also writes and lists the catalogue and the pages. Section `i` uses
+ * object `20 + i` for a stream. `tail` is appended after the last section.
+ */
+export const keptObjectPdf = ({ sections, tail = '' }) => {
+    const writer = fileWriter();
+    const at = new Map();
+    const packed = new Map();
+    const rowsOf = (entries = {}) => { return Object.entries(entries).map(([id, target]) => { return [Number(id), keptObjectRow(target, at, packed)]; }); };
+
+    let previous;
+
+    sections.forEach(({ entries, format, objects = [], xrefStm }, index) => {
+        const id = 20 + index;
+        const base = index === 0 ? KEPT_OBJECT_BASE : { entries: {}, objects: [] };
+
+        layoutObjects(writer, [...base.objects, ...objects], at, packed);
+
+        const rows = [...(index === 0 ? [[0, [0, 0, 65535]]] : []), ...rowsOf({ ...base.entries, ...entries })];
+        const trailer = ` /Size 30 /Root 1 0 R${previous === undefined ? '' : ` /Prev ${previous}`}`;
+        const start = format === 'stream'
+            ? addRowsStream(writer, id, rows, trailer)
+            : keptObjectTable(writer, { format, id, rows, stmRows: rowsOf(xrefStm), trailer });
+
+        writer.append(`startxref\n${start}\n%%EOF\n`);
+        previous = start;
+    });
+
+    writer.append(tail);
+
+    return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
+};

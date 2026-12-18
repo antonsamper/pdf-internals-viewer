@@ -78,7 +78,7 @@ export interface PdfDocumentInfo {
   recoveredCatalog?: RecoveredCatalog;
   /** Which trailers in the file the values of the trailer recovery builds come from, for a file recovered by scanning it. */
   recoveredTrailer?: RecoveredTrailer;
-  /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps another entry for the catalogue. */
+  /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps other entries than the inspector. */
   pdfiumRebuild?: PdfiumRebuild;
   trailingData?: TrailingData;
 }
@@ -92,6 +92,8 @@ export interface PdfiumRebuild {
    * `unparsed-rebuild`: it keeps such an entry, which marks the catalogue free or doesn't lead to it, so it rebuilds them.
    * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps one with a higher generation, which
    * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
+   * `generation-objects`: PDFium keeps such entries for other objects only, and reads other copies of them or none.
+   * `generation-pages`: it finds no page through such entries, so it rebuilds them.
    */
   reason:
     | 'root'
@@ -102,7 +104,9 @@ export interface PdfiumRebuild {
     | 'unparsed-root'
     | 'unparsed-rebuild'
     | 'generation-root'
-    | 'generation-rebuild';
+    | 'generation-rebuild'
+    | 'generation-objects'
+    | 'generation-pages';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */

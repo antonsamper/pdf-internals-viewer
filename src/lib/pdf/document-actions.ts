@@ -1625,6 +1625,14 @@ const rebuildCause = (reason: PdfiumRebuild['reason']) => {
     return "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file";
   }
 
+  if (reason === 'generation-objects') {
+    return 'PDFium keeps in-use entries with a higher generation than the ones the inspector uses';
+  }
+
+  if (reason === 'generation-pages') {
+    return 'PDFium keeps in-use entries with a higher generation than the ones the inspector uses and finds no page through them, so it rebuilds the cross-references by scanning the file';
+  }
+
   return reason === 'unlisted-root'
     ? 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file'
     : `Without the /XRefStm entries it skips, PDFium can't find ${REBUILD_REASON[reason]}, so it rebuilds the cross-references by scanning the file`;
