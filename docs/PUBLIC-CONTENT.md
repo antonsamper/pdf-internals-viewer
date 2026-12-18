@@ -16,6 +16,8 @@ Besides the inspector, the site has an About page, a features page, overview pag
 | `src/components/about-page.tsx`                 | The About page                                                                                                                                          |
 | `src/components/reading-page.tsx`, `prose.tsx`  | The page layout, section navigation and article typography shared by every page above                                                                   |
 
+The 404 page is `src/content/not-found-page.tsx`. It isn't in `SITE_PAGES`, so it has no canonical URL and stays out of `sitemap.xml`, and it is marked `noindex`. Cloudflare Pages serves it for a missing path at any depth, so its links and assets must start with `/`.
+
 ## Adding a page
 
 1. Add the route to `SITE_PAGES`.
@@ -23,7 +25,7 @@ Besides the inspector, the site has an About page, a features page, overview pag
 3. Render it from `public-page.tsx`. Write the body as plain HTML; use `Lead` for the opening paragraph, `ExamplePreview` for a preview image and `ComparisonTable` for a table.
 4. Update the sitemap URL count asserted in `scripts/check-public-pages.mjs`.
 
-`pnpm run build` prerenders every route (`scripts/build-prerender.mjs`) and generates `sitemap.xml`. `/` and `/about` are hydrated by the app, so their first render must not use browser APIs; read browser state in effects. Every other route is static HTML with no app JavaScript. After each build, `check:public-pages` checks the metadata, structured data, navigation and links of every page.
+`pnpm run build` prerenders every route (`scripts/build-prerender.mjs`) and generates `404.html` and `sitemap.xml`. `/` and `/about` are hydrated by the app, so their first render must not use browser APIs; read browser state in effects. Every other route is static HTML with no app JavaScript. After each build, `check:public-pages` checks the metadata, structured data, navigation and links of every page, and the 404 page.
 
 Guides and examples show a "Reviewed" date and a `dateModified` value. Change them only after checking the content against the current app.
 
