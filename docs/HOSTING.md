@@ -86,7 +86,7 @@ A purge doesn't reach visitors' browsers, which cache `/assets/*` with its heade
 
 ## security.txt
 
-`public/.well-known/security.txt` follows RFC 9116 and is served at https://pdfinternals.com/.well-known/security.txt. Its `Contact` is the repository's GitHub private vulnerability reporting form, the same one `SECURITY.md` names, and it lists no email address. `scripts/check-pages-assets.mjs` rejects hidden files and folders in the upload except `.well-known` at the root of `dist/`.
+`public/.well-known/security.txt` follows RFC 9116 and is served at https://pdfinternals.com/.well-known/security.txt. Its `Contact` is the repository's GitHub private vulnerability reporting form, the same one `SECURITY.md` names, and it lists no email address. `scripts/check-pages-assets.mjs` rejects hidden files and folders in the upload except `.well-known` at the root of `dist/`. CI uploads the build artifact with `include-hidden-files`, because `actions/upload-artifact` leaves out `.well-known/` otherwise and the deploy job then fails.
 
 RFC 9116 requires an `Expires` field, and readers should treat the file as stale after that date. The current one is 2027-12-17. Before then, set it to a date no more than a year ahead. The browser test that checks the file starts failing 30 days before that date.
 

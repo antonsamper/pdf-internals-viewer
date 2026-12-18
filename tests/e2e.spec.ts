@@ -17,6 +17,7 @@ import {
 import {
   classicPdf,
   digitToUnicodePdf,
+  deepKidsPdf,
   encryptedPdf,
   embeddedFilesPdf,
   flateChainPdf,
@@ -237,6 +238,33 @@ for (const height of [860, 900, 1100]) {
       if (height > 860) {
         await expect(heading).toBeInViewport();
       }
+    }
+  });
+}
+
+for (const width of [901, 1024, 1100]) {
+  test(`keeps the hero callouts in the window and the sticker off the sample cards at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ height: 768, width });
+    await page.reload();
+    const windowWidth = await page.evaluate(() => {
+      return document.documentElement.clientWidth;
+    });
+
+    for (const detail of ['/Type /Page', '/Contents', '/Font /F1']) {
+      const box = await page.getByText(detail, { exact: true }).locator('..').boundingBox();
+
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(windowWidth);
+    }
+
+    const sticker = await page.getByRole('link', { name: 'About PDF Internals' }).locator('img').boundingBox();
+    const cards = page.getByRole('group', { name: '% samples' }).getByRole('button');
+
+    for (const card of await cards.all()) {
+      const box = await card.boundingBox();
+
+      expect(sticker!.x >= box!.x + box!.width || sticker!.y >= box!.y + box!.height).toBe(true);
     }
   });
 }
@@ -1312,6 +1340,30 @@ test('lists the instructions of a content stream that 6,000 pages under one long
   // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
   await expect(rows).toHaveCount(5, { timeout: 3000 });
   await expect(rows.nth(1)).toContainText('Select font /F1 at size 24.');
+});
+
+test('lists the page under a /Kids chain 6,000 levels deep and says PDFium does not load it', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(deepKidsPdf(6000).bytes),
+    mimeType: 'application/pdf',
+    name: 'deep-kids.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('6002 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('6002 0 obj');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(issues.getByRole('heading', { name: 'Pages PDFium does not load' })).toBeVisible();
+  await expect(issues).toContainText('Object 6002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root');
+  await expect(issues.getByRole('heading', { name: 'Page tree could not be read' })).toHaveCount(0);
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('deep-kids-issues.png') });
+  await issues.getByRole('button', { name: 'Inspect 6002 0 obj' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('6002 0 obj');
 });
 
 test('keeps the rest of the workspace working when one panel fails', async ({ page }) => {
