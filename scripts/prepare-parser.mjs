@@ -1145,7 +1145,8 @@ function inspectionReadIndirect(bytes, offset, lengthResolver, progress) {
   const parser = new IndirectObjectParser(scanner, lengthResolver);
   if (!progress) return parser.parseObjectAt(offset);
   parser.isEndstreamAt = (position) => {
-    progress.scanned += inspectionObjectStart(bytes, position) - position;
+    // A long enough /Length is Infinity, and nothing is read past the end.
+    if (position < bytes.length) progress.scanned += inspectionObjectStart(bytes, position) - position;
     return IndirectObjectParser.prototype.isEndstreamAt.call(parser, position);
   };
   parser.findEndStream = (start) => {

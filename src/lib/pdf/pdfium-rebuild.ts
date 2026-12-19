@@ -736,7 +736,7 @@ const keptObject = ({ bytes, parsed }: RebuildFile, { kept, objectNumber, pdfium
 };
 
 /**
- * Whether PDFium rebuilds because it finds no page through the entries it keeps, and the numbers of the objects it reads to find out. It keeps those
+ * Whether PDFium finds a page through the entries it keeps, whether the catalogue it reads isn't a dictionary, and the numbers of the objects it reads to find out. It keeps those
  * objects when it then rebuilds the cross-references. An object packed in a stream PDFium reads another copy of counts as the
  * inspector's, as does a catalogue PDFium reads from an object stream.
  */
@@ -770,15 +770,14 @@ const keptPages = (file: RebuildFile, root: EngineRef, kept: Map<number, Differe
 
   const catalogue = resolve(root);
   const pages = isDict(catalogue) ? resolve(catalogue.get('Pages')) : undefined;
-  // PDFium fails to open a file whose catalogue isn't a dictionary, without rebuilding the cross-references.
-  const rebuilds = isDict(catalogue) && !(isDict(pages) && hasPage(pages, resolve));
+  const found = isDict(pages) && hasPage(pages, resolve);
   const loaded = new Set(
     [...objects.keys()].filter((objectNumber) => {
       return objects.get(objectNumber) !== undefined;
     })
   );
 
-  return { loaded, rebuilds };
+  return { found, loaded, unusable: catalogue !== undefined && !isDict(catalogue) };
 };
 
 /** What PDFium reads when it keeps the entries in `kept`: their objects, or the result of a rebuild when it finds no page. */
@@ -788,10 +787,10 @@ const keptCheck = (
   kept: Map<number, Difference>,
   { reason, skips }: { reason: RebuildReason; skips: (objectNumber: number) => boolean }
 ): RebuildCheck => {
-  const { loaded, rebuilds } = keptPages(file, root, kept, skips);
-  const check: RebuildCheck = rebuilds
-    ? rebuildCheck(file, 'generation-pages', skips, { before: { kept, loaded } })
-    : { differences: [...kept.values()], limited: [], reason };
+  const { found, loaded, unusable } = keptPages(file, root, kept, skips);
+  const rebuilt = found ? undefined : rebuildCheck(file, 'generation-pages', skips, { before: { kept, loaded } });
+  // PDFium still has a catalogue that isn't a dictionary after the rebuild, and can't open the file unless the last trailer names another.
+  const check: RebuildCheck = rebuilt && (!unusable || rebuilt.root) ? rebuilt : { differences: [...kept.values()], limited: [], reason };
   const differs = check.differences.some(({ objectNumber }) => {
     return objectNumber === root.objectNumber;
   });

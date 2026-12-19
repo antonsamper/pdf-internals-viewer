@@ -498,8 +498,8 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     expect(actions.notes[0]).toContain('no object for object numbers 200, 201, 202, 203 and 204');
   });
 
-  it('does not say PDFium rebuilds when the catalogue it keeps is not a dictionary', async () => {
-    const { document } = await inspect([
+  it('names the catalogue the last trailer gives when the one PDFium keeps is not a dictionary', async () => {
+    const sections: Section[] = [
       {
         entries: { 1: 'number', 2: 'tree', 4: 'scripted' },
         format: 'table',
@@ -510,10 +510,38 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
         ],
       },
       { entries: { 1: 'catalogue', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
-    ]);
+    ];
+    const other = await inspect(sections, '9 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n<< /Root 9 0 R >>\n');
+
+    expect(other.document.pdfiumRebuild).toMatchObject({ reason: 'generation-pages', root: '9 0' });
+
+    // Without one, PDFium can't open the file, so nothing it would read after a rebuild is named.
+    const { document } = await inspect(sections);
 
     expect(document.pdfiumRebuild?.reason).toBe('generation-root');
     expect(document.warnings.join(' ')).not.toContain('rebuilds');
+  });
+
+  it('follows the rebuild when the catalogue is packed in an object stream that PDFium cannot read', async () => {
+    const catalogue = '<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>';
+    const sections: Section[] = [
+      {
+        entries: { 2: 'tree', 4: 'uri', 6: 'stray' },
+        format: 'stream',
+        objects: [
+          ['tree', 2, letterTree],
+          ['uri', 4, uri],
+        ],
+      },
+      { entries: { 1: 'packed.1', 6: 'packed' }, format: 'stream', objects: [['packed', 6, [[1, catalogue]]]] },
+    ];
+    const tail = `1 5 obj\n${catalogue.replace('/OpenAction 4 0 R', `/OpenAction ${script}`)}\nendobj\n`;
+    const { bytes, document } = await inspect(sections, tail);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-pages' });
+    expect(document.warnings.at(-1)).toContain(
+      `with the highest generation, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5.`
+    );
   });
 
   it('stays quiet when PDFium rebuilds because of the catalogue and then reads the same objects as the inspector', async () => {

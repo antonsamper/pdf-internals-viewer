@@ -42,6 +42,16 @@ describe('the numbered object reader limit', () => {
     expect(exhausted()).toBe(true);
   });
 
+  it('keeps counting after a stream whose /Length is too long for a number', () => {
+    const stream = `7 0 obj\n<< /Length ${'9'.repeat(400)} >>\nstream\nendstream\nendobj\n`;
+    const { exhausted, read, start } = reader(stream + ' '.repeat(2000), 1000);
+
+    read(0, 7);
+    expect(exhausted()).toBe(false);
+    start(stream.length);
+    expect(exhausted()).toBe(true);
+  });
+
   it('counts the whitespace it passes to compare two offsets', () => {
     const { exhausted, start } = reader(`${'\0'.repeat(2000)}7 0 obj`, 500);
 
