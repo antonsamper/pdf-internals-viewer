@@ -46,10 +46,8 @@ describe('a rebuild scan that does not give every object', () => {
     expect(document.warnings.at(-1)).toBe('PDFium rebuild: the check for objects that PDFium reads differently stopped: boom');
   });
 
-  it('says PDFium reads no object packed in a stream it cannot read when the scan does not find the stream', async () => {
-    scan.mockReturnValue({ entries: new Map(), limited: ['headers'], skippedStreams: false });
-
-    const document = await open([
+  describe('that does not find the stream an object is packed in', () => {
+    const sections = [
       { entries: { 2: 'stray', 6: 'stray' }, format: 'stream' },
       {
         entries: { 2: 'tree', 4: 'packed.4', 6: 'packed' },
@@ -59,14 +57,19 @@ describe('a rebuild scan that does not give every object', () => {
           ['packed', 6, [[4, uri]]],
         ],
       },
-    ]);
+    ];
 
-    expect(document.pdfiumRebuild).toEqual({
-      count: 0,
-      ids: [],
-      limited: true,
-      reason: 'generation-pages',
-      unread: { count: 3, ids: ['2 0', '4 0', '6 0'] },
+    it.each<[string, string[], string]>([
+      ['the scan read the whole file', [], "PDFium's scan accepts object headers the inspector's does not"],
+      ['the scan stopped early', ['headers'], 'object headers'],
+    ])('only says the check is incomplete when %s, as PDFium may find a copy', async (_, limited, reason) => {
+      scan.mockReturnValue({ entries: new Map(), limited, skippedStreams: false });
+
+      const document = await open(sections);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-pages' });
+      expect(document.warnings).toEqual([expect.stringMatching(/the check for objects that PDFium reads differently is incomplete/)]);
+      expect(document.warnings[0]).toContain(reason);
     });
   });
 });

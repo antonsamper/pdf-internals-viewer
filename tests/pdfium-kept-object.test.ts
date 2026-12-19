@@ -61,8 +61,15 @@ const copyWarning = ({ read, used, kept = 1, id = '4 0' }: { read: number; used:
   return `Object ${id}: PDFium reads a different object for this number. It keeps an in-use entry it reads first, with generation ${kept}, and doesn't let the in-use entry, generation ${generation}, replace it, so it reads the copy the first entry gives, at offset ${read}, generation ${kept}. The inspector uses the cross-reference entry, ${used}.`;
 };
 
+const isAboutPdfium = (warning: string) => {
+  return warning.includes('PDFium');
+};
+
 const PAGES_CAUSE =
   "PDFium keeps in-use entries with a higher generation than the inspector's, and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file and takes the last copy";
+
+/** PDFium's scan accepts headers the inspector's doesn't, so a number without an object after a rebuild is never called unread. */
+const REBUILT_LIMIT = 'the inspector finds no object for a number PDFium reads after it rebuilds';
 
 const OBJECTS_NOTE =
   "PDFium keeps in-use entries with a higher generation than the ones the inspector uses and reads a different object for object number 4. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
@@ -305,13 +312,15 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     expect(document.warnings.at(-1)).toContain('so it cannot tell whether PDFium finds a page');
     expect(actions.notes[0]).toContain('an unindexed copy of object 1 as the catalogue');
 
-    // With a page tree entry that leads nowhere as well, PDFium rebuilds.
+    // A page tree entry that leads nowhere as well.
     const stray = { ...sections[0], entries: { ...sections[0].entries, 2: 'stray' } };
     const tree: Section = { entries: { 2: 'newTree' }, format: 'stream', objects: [['newTree', 2, letterTree]] };
     const rebuilt = await inspect([stray, sections[1], tree]);
 
-    expect(rebuilt.document.pdfiumRebuild).toMatchObject({ catalogue: '1 0', reason: 'generation-pages' });
-    expect(rebuilt.document.warnings.join(' ')).not.toContain('undefined');
+    // PDFium may read another catalogue from that stream, so whether it rebuilds isn't known.
+    expect(rebuilt.document.pdfiumRebuild).toMatchObject({ catalogue: '1 0', limited: true, reason: 'generation-objects' });
+    expect(rebuilt.document.pdfiumRebuild?.unread).toBeUndefined();
+    expect(rebuilt.document.warnings.join(' ')).not.toMatch(/undefined|rebuilds/);
   });
 
   it('reports the rebuild and the last copy when no section gives a page', async () => {
@@ -337,7 +346,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     );
   });
 
-  it('keeps naming an entry that leads nowhere after a rebuild that cannot read the encrypted object stream', async () => {
+  it('says the check is incomplete for an entry that leads nowhere after a rebuild that cannot read the encrypted object stream', async () => {
     const fixture = hybridLayoutPdf({
       encrypt: true,
       objects: [
@@ -358,8 +367,8 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     }) as { bytes: Uint8Array };
     const document = await new PdfInspector().open(fixture.bytes, 'encrypted.pdf');
 
-    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-pages', unread: { count: 1, ids: ['4 0'] } });
-    expect(document.warnings.at(-1)).toContain('Object 4 0: PDFium reads no object for this number.');
+    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-pages' });
+    expect(document.warnings.at(-1)).toContain(REBUILT_LIMIT);
   });
 
   it('opens a file promptly when many older entries point at one large object', async () => {
@@ -393,7 +402,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
         ),
         format: 'table',
         objects: numbers.map((number) => {
-          return [`new${number}`, number, 'null'];
+          return [`new${number}`, number, 'true'];
         }),
       },
     ]);
@@ -420,7 +429,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
           50: 'kids',
           ...Object.fromEntries(
             numbers.map((number) => {
-              return [number, ['root', 0]];
+              return [number, `node${number}`];
             })
           ),
         },
@@ -429,6 +438,9 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
           ['root', 2, node],
           ['old', 4, script, 1],
           ['kids', 50, `[${kids.join(' ')}]`],
+          ...numbers.map((number): [string, number, string] => {
+            return [`node${number}`, number, node];
+          }),
         ],
       },
       uriUpdate('table'),
@@ -683,6 +695,684 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     });
   });
 
+  // PDFium looks at the first token after "N G obj". When no object starts with it, the entry leads to none.
+  describe.each([
+    ['is empty', ''],
+    ['is a comment', '% note'],
+    ['is an unknown keyword', 'foo'],
+    ['starts with an unknown keyword', `foo ${script}`],
+    ['is a keyword that only starts like null', 'nullx'],
+    ['closes a dictionary it never opened', '>>'],
+    ['closes an array it never opened', ']'],
+  ])('when the body at the entry it keeps %s', (_, body) => {
+    it('follows the rebuild for the catalogue, and names the copy PDFium then reads', async () => {
+      const tail = `1 5 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction ${script} >>\nendobj\n`;
+      const { bytes, document, offsets } = await inspect(
+        [
+          {
+            entries: { 1: 'kept', 2: 'tree', 4: 'uri' },
+            format: 'table',
+            objects: [
+              ['kept', 1, body, 1],
+              ['tree', 2, letterTree],
+              ['uri', 4, uri],
+            ],
+          },
+          { entries: { 1: 'catalogue' }, format: 'table' },
+        ],
+        tail
+      );
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-rebuild' });
+      expect(document.warnings).toEqual([
+        `Object 1 0: PDFium reads a different catalogue. It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it. That entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5. The inspector uses the cross-reference entry, offset ${offsets.catalogue}.`,
+      ]);
+    });
+
+    it('says PDFium reads no object for an action', async () => {
+      const { document, offsets } = await inspect([
+        {
+          entries: { 2: 'tree', 4: 'old' },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['old', 4, body, 1],
+          ],
+        },
+        uriUpdate('table'),
+      ]);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
+      expect(document.warnings).toEqual([
+        `Object 4 0: PDFium reads no object for this number. It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it, and the first entry, at offset ${offsets.old}, generation 1, doesn't lead to the object. The inspector uses the cross-reference entry, offset ${offsets.uri}.`,
+      ]);
+    });
+  });
+
+  it.each(['42', 'null', 'true', '[ ]', '(text)', '/Name', '<41>'])(
+    'names the copy PDFium reads for an action when its body is %s, which is an object',
+    async (body) => {
+      const { document, offsets } = await inspect([
+        {
+          entries: { 2: 'tree', 4: 'old' },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['old', 4, body, 1],
+          ],
+        },
+        uriUpdate('table'),
+      ]);
+
+      expect(document.warnings).toEqual([copyWarning({ read: offsets.old, used: `offset ${offsets.uri}` })]);
+    }
+  );
+
+  it('gives the offset of the catalogue PDFium keeps when the newer one is packed in a stream PDFium reads another copy of', async () => {
+    const data = '6 0 << >>\n';
+    const { actions, document, offsets } = await inspect([
+      {
+        entries: { 1: ['catalogue', 1], 2: 'tree', 4: 'scripted', 10: 'kept' },
+        format: 'stream',
+        objects: [
+          ['tree', 2, letterTree],
+          ['scripted', 4, script],
+          ['kept', 10, `<< /Type /ObjStm /N 1 /First 4 /Length ${data.length} >>\nstream\n${data}\nendstream`, 1],
+        ],
+      },
+      {
+        entries: { 1: 'packed.1', 10: 'packed' },
+        format: 'stream',
+        objects: [['packed', 10, [[1, '<< /Type /Catalog /Pages 2 0 R >>']]]],
+      },
+    ]);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['10 0'], reason: 'generation-root' });
+    expect(document.warnings.slice(0, 1)).toEqual([
+      `Object 1 0: PDFium reads a different catalogue. It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it, so it reads the copy the first entry gives, at offset ${offsets.catalogue}, generation 1. The inspector uses the cross-reference entry, index 0 of object stream 10.`,
+    ]);
+    expect(document.warnings.join(' ')).not.toContain('incomplete');
+    expect(actions.notes[0]).toContain('an unindexed copy of object 1 as the catalogue');
+  });
+
+  describe('when the newest entry for the catalogue is a free one that PDFium ignores', () => {
+    const olderCatalogue = (offset: number) => {
+      return `Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium doesn't apply the entry that marks it free and reads an older entry, at offset ${offset}.`;
+    };
+
+    it('names the other objects PDFium reads through older entries too', async () => {
+      const { actions, document, offsets } = await inspect([
+        scriptedFirst('table'),
+        { entries: { 1: 'free', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+      ]);
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['4 0'], reason: 'older-root' });
+      expect(document.warnings.filter(isAboutPdfium)).toEqual([
+        olderCatalogue(offsets.catalogue),
+        copyWarning({ read: offsets.scripted, used: `offset ${offsets.uri}` }),
+      ]);
+      expect(actions.notes[0]).toContain('an older copy of object 1 as the catalogue and a different object for object number 4');
+    });
+
+    it('still names that catalogue when the page tree entry leads nowhere and PDFium rebuilds', async () => {
+      const tail = `2 5 obj\n${smallTree}\nendobj\n`;
+      const { bytes, document, offsets } = await inspect(
+        [
+          { entries: { 2: 'stray', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+          { entries: { 1: 'free', 2: 'tree' }, format: 'table', objects: [['tree', 2, letterTree]] },
+        ],
+        tail
+      );
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['2 0'], reason: 'generation-pages' });
+      expect(document.warnings.filter(isAboutPdfium)).toEqual([
+        olderCatalogue(offsets.catalogue),
+        `Object 2 0: PDFium reads a different object for this number. ${PAGES_CAUSE}, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5. The inspector uses the cross-reference entry, offset ${offsets.tree}.`,
+      ]);
+    });
+
+    it('names the catalogue the last trailer gives when the older one has no page', async () => {
+      const { document, offsets } = await inspect(
+        [
+          {
+            entries: { 1: 'number', 2: 'tree', 4: 'scripted' },
+            format: 'table',
+            objects: [
+              ['number', 1, '42'],
+              ['tree', 2, letterTree],
+              ['scripted', 4, script, 1],
+            ],
+          },
+          { entries: { 1: 'free', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+        ],
+        '9 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n<< /Root 9 0 R >>\n'
+      );
+
+      expect(document.pdfiumRebuild).toMatchObject({ reason: 'generation-pages', root: '9 0' });
+      expect(document.warnings.filter(isAboutPdfium)[0]).toBe(
+        `Object 1 0: PDFium reads an object for this number, and the inspector has none. PDFium doesn't apply the entry that marks it free and reads an older entry, at offset ${offsets.number}.`
+      );
+    });
+
+    it('lists the other objects without claiming a rebuild when that catalogue is packed in an object stream', async () => {
+      const { document } = await inspect([
+        {
+          entries: { 1: 'packed.1', 2: 'tree', 4: 'scripted', 6: 'packed' },
+          format: 'stream',
+          objects: [
+            ['tree', 2, letterTree],
+            ['scripted', 4, script, 1],
+            ['packed', 6, [[1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>']]],
+          ],
+        },
+        { entries: { 1: 'free', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+      ]);
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['4 0'], limited: true, reason: 'older-root' });
+      expect(document.warnings.join(' ')).not.toContain('rebuilds');
+    });
+  });
+
+  // PDFium only drops its entries and rebuilds when it finds no page, or reads no object, through them.
+  describe('when it depends on a page tree node whether PDFium rebuilds', () => {
+    const NODE_LIMIT =
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not read the catalogue or a page tree node the way PDFium does, so it cannot tell whether PDFium finds a page.';
+
+    /** A page tree in the oldest section, and the entry for object 4 that PDFium keeps: the scripted action or a stray one. */
+    const treeFirst = (body: string, action: 'old' | 'stray' = 'old', generation = 0): Section => {
+      return {
+        entries: { 2: 'kept', 4: action },
+        format: 'table',
+        objects: [
+          ['kept', 2, body, generation],
+          ['old', 4, script, 1],
+        ],
+      };
+    };
+
+    const tail = `2 5 obj\n${smallTree}\nendobj\n4 5 obj\n${script}\nendobj\n`;
+
+    it.each<[string, Section['entries'], string]>([
+      ['the catalogue is freed too', { 1: 'free', 2: 'free' }, 'older-root'],
+      ['the catalogue stays listed', { 2: 'free' }, 'generation-objects'],
+    ])('follows the page tree through a free entry that PDFium ignores when %s', async (_, freed, reason) => {
+      const { document, offsets } = await inspect([
+        treeFirst(letterTree),
+        { entries: { ...freed, 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+      ]);
+
+      expect(document.pdfiumRebuild).toMatchObject({ count: 1, ids: ['4 0'], reason });
+      expect(document.pdfiumRebuild?.limited).toBeUndefined();
+      expect(document.warnings).toContain(copyWarning({ read: offsets.old, used: `offset ${offsets.uri}` }));
+      expect(document.warnings.join(' ')).not.toContain('rebuilds');
+    });
+
+    it.each([
+      ['has an array that never closes', '<< /Type /Pages /A [ >> /Kids [5 0 R] /Count 1 >>'],
+      ['has an array that never closes after its kids', '<< /Type /Pages /Kids [5 0 R] /Count 1 /A [ >>'],
+      ['has a string that never closes', '<< /Type /Pages /Kids [5 0 R] /Count 1 /A (text >>'],
+      ['is a reference to another object', '7 0 R'],
+      ['has a kid reference without a space before its R', '<< /Type /Pages /Kids [5 0R] /Count 0 >>'],
+      ['has a count with two signs', '<< /Type /Pages /Kids [] /Count --1 >>'],
+      ['has a count that is out of range', '<< /Type /Pages /Kids [] /Count 99999999999 >>'],
+      ['names its kids after a byte that PDFium takes as whitespace', '<< /Type /Pages /Kids\u0080[] /Count 0 >>'],
+    ])('says it cannot tell when the page tree %s', async (_, body) => {
+      const { document } = await inspect([treeFirst(body, 'stray'), uriUpdate('table')], tail);
+
+      expect(document.warnings.filter(isAboutPdfium)).toEqual([NODE_LIMIT]);
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-objects' });
+    });
+
+    /** The page tree packed in object stream 6, after the objects in `first`, and a stray entry for object 4. */
+    const packedTree = (first: [number, string][] = []): Section[] => {
+      return [
+        {
+          entries: { 2: 'packed.2', 4: 'stray', 6: 'packed' },
+          format: 'stream',
+          objects: [['packed', 6, [...first, [2, letterTree]]]],
+        },
+        uriUpdate('table'),
+      ];
+    };
+
+    it('says PDFium reads no object when it finds a page through a packed page tree', async () => {
+      const { document } = await inspect(packedTree([[9, 'null']]), tail);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
+    });
+
+    // PDFium leaves object number 0 out of an object stream's index, checks the stream's own number, and drops numbers from /Size up.
+    it.each<[string, [number, string][], [string, string]]>([
+      ['follows an object with number 0', [[0, 'null']], ['', '']],
+      ['is in a stream whose header gives another number', [], ['6 0 obj', '8 0 obj']],
+      ['is in a stream whose number is not below /Size', [], ['trailer\n<< /Size 30', 'trailer\n<< /Size 6 ']],
+    ])('says it cannot tell when the packed page tree %s', async (_, first, [from, to]) => {
+      const { bytes } = await inspect(packedTree(first), tail);
+      const text = Buffer.from(bytes).toString('latin1').replace(from, to);
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'packed.pdf');
+
+      expect(document.warnings.filter(isAboutPdfium)).toEqual([NODE_LIMIT]);
+    });
+
+    const LAYOUT_LIMIT = 'so the inspector cannot tell which entries PDFium keeps';
+
+    it('says it cannot tell when the file has a byte before its header, as PDFium counts offsets from the header', async () => {
+      const { bytes } = await inspect([treeFirst(letterTree, 'stray'), uriUpdate('table')], tail);
+      // The offsets count from the start of the file, so each grows by one. The stray one still holds no object.
+      const text = Buffer.from(bytes)
+        .toString('latin1')
+        .replace(/\d{10}(?= \d{5} n)/g, (offset) => {
+          return String(Number(offset) + 1).padStart(10, '0');
+        })
+        .replace(/(?<=startxref\n|\/Prev )\d+/g, (offset) => {
+          return String(Number(offset) + 1);
+        });
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(`\n${text}`, 'latin1')), 'shifted.pdf');
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-objects' });
+      expect(document.warnings.at(-1)).toContain(LAYOUT_LIMIT);
+    });
+
+    it('says it cannot tell when the first entry of the oldest table is for a packed object', async () => {
+      const { document } = await inspect(
+        [
+          { entries: { 1: 'free', 2: 'tree', 4: 'stray' }, format: 'table', objects: [['tree', 2, letterTree]] },
+          {
+            entries: { 1: 'packed.1', 4: 'uri', 8: 'packed' },
+            format: 'stream',
+            objects: [
+              ['uri', 4, uri],
+              ['packed', 8, [[1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>']]],
+            ],
+          },
+        ],
+        tail
+      );
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-objects' });
+      expect(document.warnings.at(-1)).toContain(LAYOUT_LIMIT);
+    });
+
+    it('says it cannot tell when the oldest table starts at 1 with the head of the free list, which the parser renumbers', async () => {
+      const { bytes } = await inspect([treeFirst(letterTree, 'stray'), uriUpdate('table')], tail);
+      const text = Buffer.from(bytes)
+        .toString('latin1')
+        .replace(/xref\n0 1\n([^t]+)trailer/, (table, rows: string) => {
+          const joined = rows.replace(/^\d 1\n/gm, '');
+
+          return `xref\n1 ${joined.length / 20}\n${joined}trailer`.padEnd(table.length);
+        });
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'renumbered.pdf');
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-objects' });
+      expect(document.warnings.at(-1)).toContain(LAYOUT_LIMIT);
+    });
+
+    it('still names an older catalogue when a table starts at 1 with the head of the free list', async () => {
+      const { bytes, offsets } = await inspect([
+        {
+          entries: { 2: 'tree', 4: 'uri' },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['uri', 4, uri],
+          ],
+        },
+        { entries: { 9: 'free' }, format: 'table' },
+        { entries: { 1: 'free' }, format: 'table' },
+      ]);
+      const text = Buffer.from(bytes).toString('latin1').replace('xref\n9 1\n0000000000 00000 f', 'xref\n1 1\n0000000000 65535 f');
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'renumbered.pdf');
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'older-root' });
+      expect(document.warnings.filter(isAboutPdfium)[0]).toContain(`reads an older entry, at offset ${offsets.catalogue}.`);
+    });
+
+    it('takes a /Count just below 1 as one page, as PDFium keeps it as a 32-bit float', async () => {
+      const { document } = await inspect([treeFirst('<< /Type /Pages /Kids [] /Count 0.999999999 >>', 'stray'), uriUpdate('table')], tail);
+
+      expect(document.warnings.join(' ')).not.toContain('rebuilds');
+    });
+
+    it('stops and says so when many packed kids lead through one long run of whitespace', async () => {
+      const numbers = Array.from({ length: 100 }, (_, index) => {
+        return 100 + index;
+      });
+      const kids = numbers.map((number) => {
+        return `${number} 0 R`;
+      });
+      const { document } = await inspect([
+        {
+          entries: {
+            2: 'tree',
+            4: 'stray',
+            6: 'packed',
+            ...Object.fromEntries(
+              numbers.map((number) => {
+                return [number, `packed.${number}`];
+              })
+            ),
+          },
+          format: 'stream',
+          objects: [
+            ['tree', 2, `<< /Type /Pages /Kids [${kids.join(' ')}] /Count 0 >>`],
+            [
+              'packed',
+              6,
+              numbers.map((number): [number, string] => {
+                // Every other body is empty, so each kid reads through the run to the last one's object.
+                return [number, number < 199 ? '' : `${' '.repeat(500_000)}<< /Type /Pages /Kids [] /Count 0 >>`];
+              }),
+            ],
+          ],
+        },
+        uriUpdate('table'),
+      ]);
+
+      expect(document.pdfiumRebuild?.limited).toBe(true);
+      expect(document.warnings.join(' ')).toContain('32 MiB of the objects they lead to');
+    });
+
+    it('takes /Count true as one page, as PDFium does', async () => {
+      const { document } = await inspect([treeFirst('<< /Type /Pages /Kids [] /Count true >>', 'stray'), uriUpdate('table')], tail);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
+    });
+
+    it('says it cannot tell when the entry for a packed page tree gives the index of another object', async () => {
+      const { document } = await inspect(
+        [
+          {
+            entries: { 2: 'packed.9', 4: 'stray', 6: 'packed' },
+            format: 'stream',
+            objects: [
+              [
+                'packed',
+                6,
+                [
+                  [9, 'null'],
+                  [2, letterTree],
+                ],
+              ],
+            ],
+          },
+          uriUpdate('stream'),
+        ],
+        tail
+      );
+
+      expect(document.warnings.filter(isAboutPdfium)).toEqual([NODE_LIMIT]);
+    });
+
+    it('names no copy of the page tree when the one the rebuild takes is empty', async () => {
+      const { actions, document, offsets } = await inspect([
+        {
+          entries: { 2: 'kept', 4: 'old' },
+          format: 'table',
+          objects: [
+            ['kept', 2, '', 1],
+            ['old', 4, script, 1],
+          ],
+        },
+        {
+          entries: { 2: 'tree', 4: 'uri' },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['uri', 4, uri],
+          ],
+        },
+      ]);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], limited: true, reason: 'generation-pages' });
+      expect(document.warnings.join(' ')).not.toMatch(new RegExp(`Object 2 0|offset ${offsets.kept},`));
+      expect(document.warnings.at(-1)).toContain(REBUILT_LIMIT);
+      expect(actions.notes[0]).toContain('a different object for object number 4');
+    });
+
+    it('reports the rebuild when the first entry of the oldest table leads to another object', async () => {
+      const { actions, bytes, document, offsets } = await inspect(
+        [
+          {
+            entries: { 1: ['tree', 0], 2: 'tree', 4: 'old' },
+            format: 'table',
+            objects: [
+              ['tree', 2, letterTree],
+              ['old', 4, '42', 1],
+            ],
+          },
+          { entries: { 1: 'catalogue', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+        ],
+        `4 5 obj\n${script}\nendobj\n`
+      );
+
+      expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], reason: 'first-entry' });
+      expect(document.warnings).toEqual([
+        `Object 4 0: PDFium reads a different object for this number. The first in-use entry of the oldest xref table doesn't lead to its object, so PDFium rebuilds the cross-references by scanning the file and takes the last copy, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf('4 5 obj')}, generation 5. The inspector uses the cross-reference entry, offset ${offsets.uri}.`,
+      ]);
+      expect(actions.notes[0]).toMatch(/^The first in-use entry of the oldest xref table doesn't lead to its object/);
+    });
+
+    const FIRST_ENTRY =
+      "The first in-use entry of the oldest xref table doesn't lead to its object, so PDFium rebuilds the cross-references by scanning the file";
+
+    // The scan skips stream data, so it doesn't find the copies of object 7 in there. PDFium reads the older one, or none.
+    it.each([
+      ['keeps the entry it read before', true],
+      ['may have no entry', false],
+    ])('%s for a number the rebuild does not find, as PDFium reads no newer table', async (_, listed) => {
+      const hidden = (text: string) => {
+        const data = `7 0 obj\n(${text})\nendobj`;
+
+        return `<< /Length ${data.length} >>\nstream\n${data}\nendstream`;
+      };
+
+      const sections: Section[] = [
+        {
+          entries: { 1: ['tree', 0], 2: 'tree', 4: 'old', ...(listed ? { 7: ['first', 0] as [string, number] } : {}) },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['old', 4, script, 1],
+            ['first', 8, hidden('first')],
+          ],
+        },
+        {
+          entries: { 1: 'catalogue', 4: 'uri', 7: ['second', 0] },
+          format: 'table',
+          objects: [
+            ['uri', 4, uri],
+            ['second', 9, hidden('second')],
+          ],
+        },
+      ];
+      const { bytes, offsets } = await inspect(sections);
+      const original = Buffer.from(bytes).toString('latin1');
+      const inner = (key: string) => {
+        return original.indexOf('7 0 obj', offsets[key]);
+      };
+
+      const row = (offset: number) => {
+        return `7 1\n${String(offset).padStart(10, '0')}`;
+      };
+
+      const text = original.replace(row(offsets.first), row(inner('first'))).replace(row(offsets.second), row(inner('second')));
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'hidden.pdf');
+      const used = `The inspector uses the cross-reference entry, offset ${inner('second')}.`;
+
+      expect(document.warnings).toEqual(
+        expect.arrayContaining([
+          listed
+            ? `Object 7 0: PDFium reads a different object for this number. ${FIRST_ENTRY} and, as the scan finds no copy of the object, keeps the entry it read before, at offset ${inner('first')}. ${used}`
+            : expect.stringContaining(REBUILT_LIMIT),
+        ])
+      );
+    });
+
+    it('does not blame the first entry when the oldest section could not be parsed', async () => {
+      const sections: Section[] = [
+        { entries: { 2: 'tree' }, format: 'table', objects: [['tree', 2, letterTree]] },
+        { entries: { 1: ['tree', 0], 2: 'tree', 3: 'small', 4: 'old', 5: 'letter' }, format: 'table', objects: [['old', 4, script, 1]] },
+        { entries: { 1: 'catalogue', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+      ];
+      const { bytes } = await inspect(sections);
+      const text = Buffer.from(bytes).toString('latin1').replace('xref\n0 1', 'xxxx\n0 1');
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'unparsed.pdf');
+
+      expect(document.pdfiumRebuild).toMatchObject({ count: 1, ids: ['4 0'], limited: true, reason: 'generation-objects' });
+      expect(document.warnings.join(' ')).not.toContain('rebuilds');
+    });
+
+    // The tree is empty, so PDFium rebuilds and takes the packed copy of object 4 and the empty copy of stream 6.
+    it('names no copy of an object packed in an object stream whose last copy is empty', async () => {
+      const { document } = await inspect(
+        [
+          {
+            entries: { 2: ['tree', 1], 4: 'uri' },
+            format: 'table',
+            objects: [
+              ['tree', 2, ''],
+              ['uri', 4, uri],
+            ],
+          },
+          {
+            entries: { 2: 'newTree', 6: 'packed' },
+            format: 'table',
+            objects: [
+              ['newTree', 2, letterTree],
+              ['packed', 6, [[4, script]]],
+            ],
+          },
+        ],
+        `2 5 obj\n${smallTree}\nendobj\n6 5 obj\nendobj\n`
+      );
+
+      expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['2 0'], limited: true, reason: 'generation-pages' });
+      expect(document.warnings.at(-1)).toContain(REBUILT_LIMIT);
+    });
+
+    it.each([
+      ['a sign before its number', '+4 5 obj'],
+      ['0xFF in it', '4\u00ff5 obj'],
+      ['0xFF before it', '\u00ff4 5 obj'],
+      ['a padded number', '00000000004 5 obj'],
+    ])('says the check is incomplete when the last copy has a header with %s, which the scan misses', async (_, header) => {
+      const { document } = await inspect(
+        [
+          { entries: { 2: 'stray', 4: 'empty' }, format: 'table', objects: [['empty', 4, '', 1]] },
+          {
+            entries: { 2: 'tree', 4: 'uri' },
+            format: 'table',
+            objects: [
+              ['tree', 2, letterTree],
+              ['uri', 4, uri],
+            ],
+          },
+        ],
+        `2 5 obj\n${smallTree}\nendobj\n${header}\n${script}\nendobj\n`
+      );
+
+      expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['2 0'], limited: true, reason: 'generation-pages' });
+      expect(document.warnings.join(' ')).not.toContain('reads no object');
+      expect(document.warnings.at(-1)).toContain(REBUILT_LIMIT);
+    });
+
+    it.each([
+      ['UTF-16 text', '(\u00fe\u00ff\u0000a)'],
+      ['braces and escaped brackets in a string', '({a} \\( (b) {)'],
+    ])('still says PDFium reads no object when the page tree holds %s', async (_, text) => {
+      const { document } = await inspect([treeFirst(letterTree.replace('>>', `/Title ${text} >>`), 'stray'), uriUpdate('table')]);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
+    });
+
+    it('still lists the objects PDFium does not read when there are too many entries to check', async () => {
+      const numbers = Array.from({ length: 10_001 }, (_, index) => {
+        return 100 + index;
+      });
+      const entries = (target: (number: number) => string) => {
+        return Object.fromEntries(
+          numbers.map((number) => {
+            return [number, target(number)];
+          })
+        );
+      };
+
+      const key = (number: number) => {
+        return `new${number}`;
+      };
+
+      const { document } = await inspect([
+        {
+          entries: {
+            2: 'tree',
+            4: 'uri',
+            ...entries(() => {
+              return 'stray';
+            }),
+          },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['uri', 4, uri],
+          ],
+        },
+        {
+          entries: entries(key),
+          format: 'table',
+          objects: numbers.map((number) => {
+            return [key(number), number, 'true'];
+          }),
+        },
+      ]);
+
+      expect(document.pdfiumRebuild).toMatchObject({ limited: true, reason: 'generation-objects', unread: { count: 10_000 } });
+    });
+  });
+
+  // Each header takes the place of "4 1 obj" and the line break after it, in as many bytes.
+  it.each([
+    ['0xFF before the object', '4 1 obj\u00ff', true],
+    ['0x80 before the object', '4 1 obj\u0080', true],
+    ['0x80 and 0xFF in the header', '4\u00801\u00ffobj\n', true],
+    ['a sign before the number', '+4 1 obj', true],
+    ['no space before the keyword', '4  1obj ', false],
+    ['a letter before the keyword', '4 1 xobj', false],
+    ['0xA0 before the object', '4 1 obj\u00a0', false],
+    ['another object number', '3 1 obj\n', false],
+  ])('reads the header as PDFium does when it has %s', async (_, header, read) => {
+    const sections = [scriptedFirst('table'), uriUpdate('table')];
+    const { bytes, offsets } = await inspect(sections);
+    const text = Buffer.from(bytes).toString('latin1').replace('4 1 obj\n', header);
+    const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'header.pdf');
+    const used = `offset ${offsets.uri}`;
+
+    expect(document.pdfiumRebuild?.unread?.ids ?? []).toEqual(read ? [] : ['4 0']);
+    expect(document.warnings.includes(copyWarning({ read: offsets.scripted, used }))).toBe(read);
+  });
+
+  it('reads an object number padded with zeros', async () => {
+    const padding = 40;
+    const { bytes, offsets } = await inspect([
+      {
+        entries: { 2: 'tree', 4: 'scripted' },
+        format: 'table',
+        objects: [
+          ['tree', 2, letterTree],
+          ['scripted', 4, `${' '.repeat(padding)}${script}`, 1],
+        ],
+      },
+      uriUpdate('table'),
+    ]);
+    const header = '4 1 obj\n';
+    const text = Buffer.from(bytes)
+      .toString('latin1')
+      .replace(`${header}${' '.repeat(padding)}`, `${'0'.repeat(padding)}${header}`);
+    const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'padded.pdf');
+
+    expect(document.warnings).toEqual([copyWarning({ read: offsets.scripted, used: `offset ${offsets.uri}` })]);
+  });
+
   it('stays quiet when identical copies have no endobj', async () => {
     const { bytes } = await inspect([
       {
@@ -809,15 +1499,26 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
         { entries: { 7: 'broken' }, format: 'table', objects: [['broken', 7, '<< /A [ >>']] },
       ],
     ],
+    [
+      'neither body holds an object',
+      [
+        {
+          entries: { 2: 'tree', 4: 'uri', 7: 'empty' },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['uri', 4, uri],
+            ['empty', 7, '', 1],
+          ],
+        },
+        { entries: { 7: 'keyword' }, format: 'table', objects: [['keyword', 7, 'foo']] },
+      ],
+    ],
   ])('stays quiet when %s', async (_, sections) => {
     const { document } = await inspect(sections);
 
     expect(document.pdfiumRebuild).toBeUndefined();
     // The shared copy's header disagrees with one entry's generation, which the parser notes on its own.
-    expect(
-      document.warnings.filter((warning) => {
-        return warning.includes('PDFium');
-      })
-    ).toEqual([]);
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([]);
   });
 });

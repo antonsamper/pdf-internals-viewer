@@ -709,7 +709,8 @@ export const KEPT_OBJECT_BODIES = {
 
 /**
  * An in-use row for `keptObjectPdf`: an object's key, a packed `key.number`, `[key, generation]` for an object's offset with
- * another generation, or `stray`, generation 1 at an offset inside the header, which holds no object.
+ * another generation, or `stray`, generation 1 at an offset inside the header, which holds no object. `free` gives a free row
+ * with generation 0.
  */
 const keptObjectRow = (target, at, packed) => {
     if (Array.isArray(target)) {
@@ -742,7 +743,7 @@ const keptObjectTable = (writer, { format, id, rows, stmRows, trailer }) => {
  * /OpenAction 4; page 3 is 300 by 300 and page 5 is 612 by 792, and both name 2 as /Parent. `sections`, oldest first, give
  * each section's `format`, `table`, `stream` or `hybrid`, the `objects` written before it as `[key, number, body,
  * generation]`, with a body array making an object stream as in `hybridLayoutPdf`, and `entries`, mapping object numbers to
- * an object's key, a packed `key.number` (stream rows only), `[key, generation]` or `stray`. A hybrid section's table takes `entries` and its
+ * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free` or `stray`. A hybrid section's table takes `entries` and its
  * /XRefStm stream takes `xrefStm`. The first section also writes and lists the catalogue and the pages. Section `i` uses
  * object `20 + i` for a stream. `tail` is appended after the last section.
  */
