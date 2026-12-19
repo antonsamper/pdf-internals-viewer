@@ -63,14 +63,14 @@
     "@vitejs/plugin-react": "^6",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
-    "oxfmt": "^0.81.0",
+    "oxfmt": "^0.82.0",
     "oxlint": "^1.96.0",
     "pako": "3.0.3",
     "react-doctor": "^0.9.23",
     "typescript": "~7.0.2",
     "vite": "^8",
     "vitest": "^5.1.2",
-    "wrangler": "4.171.0"
+    "wrangler": "4.173.1"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": [
