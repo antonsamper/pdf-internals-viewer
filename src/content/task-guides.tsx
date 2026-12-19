@@ -280,6 +280,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         catalogue.
       </p>
       <p>
+        Any other object can be swapped the same way, such as the action the catalogue’s <code>/OpenAction</code> names or the page tree.
+        Actions lists the object the newer entry gives, but PDFium reads the older copy with the higher generation and may run a different
+        action. Issues gives that copy’s offset under PDFium reads a different object.
+      </p>
+      <p>
         An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same. Issues lists the
         parse error, but PDFium still reads the stream, and if it frees the catalogue or points it at another copy, Issues names the copy
         PDFium reads under the same heading and Actions notes it.

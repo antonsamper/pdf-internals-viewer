@@ -1594,44 +1594,26 @@ const conflictNote = (conflicts: XRefConflicts) => {
   return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(conflicts, sources)}`;
 };
 
-const REBUILD_REASON: Record<'pages' | 'root', string> = {
-  pages: 'any page',
-  root: 'the catalogue',
-};
-
 /** Why PDFium reads other objects, as the start of a sentence that ends with what it reads. */
-const rebuildCause = (reason: PdfiumRebuild['reason']) => {
-  if (reason === 'older-root') {
-    return "The cross-references give the catalogue no in-use entry, but PDFium doesn't apply the entry that marks it free";
-  }
-
-  if (reason === 'freed-root') {
-    return "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file";
-  }
-
-  if (reason === 'unparsed-root') {
-    return "PDFium takes the catalogue entry from an /XRefStm stream the inspector couldn't parse";
-  }
-
-  if (reason === 'unparsed-rebuild') {
-    return "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file";
-  }
-
-  if (reason === 'generation-root') {
-    return 'PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses';
-  }
-
-  if (reason === 'generation-rebuild') {
-    return "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file";
-  }
-
-  if (reason === 'xrefstm-rebuild') {
-    return "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file";
-  }
-
-  return reason === 'unlisted-root'
-    ? 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file'
-    : `Without the /XRefStm entries it skips, PDFium can't find ${REBUILD_REASON[reason]}, so it rebuilds the cross-references by scanning the file`;
+const REBUILD_CAUSE: Record<PdfiumRebuild['reason'], string> = {
+  'first-entry':
+    "The first in-use entry of the oldest xref table doesn't lead to its object, so PDFium rebuilds the cross-references by scanning the file",
+  'freed-root':
+    "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file",
+  'generation-objects': 'PDFium keeps in-use entries with a higher generation than the ones the inspector uses',
+  'generation-pages':
+    'PDFium keeps in-use entries with a higher generation than the ones the inspector uses and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file',
+  'generation-rebuild':
+    "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file",
+  'generation-root': 'PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses',
+  'older-root': "The cross-references give the catalogue no in-use entry, but PDFium doesn't apply the entry that marks it free",
+  pages: "Without the /XRefStm entries it skips, PDFium can't find any page, so it rebuilds the cross-references by scanning the file",
+  root: "Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file",
+  'unlisted-root': 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file',
+  'unparsed-rebuild':
+    "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file",
+  'unparsed-root': "PDFium takes the catalogue entry from an /XRefStm stream the inspector couldn't parse",
+  'xrefstm-rebuild': "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file",
 };
 
 /** The catalogue PDFium reads when it isn't the one the cross-reference entries give. */
@@ -1645,24 +1627,32 @@ const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   ];
 };
 
+/** Object numbers for a note, such as "object number 4" or "object numbers 4 and 6". */
+const objectNumbers = ({ count, ids }: { count: number; ids: string[] }) => {
+  return `${count === 1 ? 'object number' : 'object numbers'} ${numberList(ids, count)}`;
+};
+
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
 const rebuildNote = (rebuild: PdfiumRebuild) => {
   if (rebuild.withoutCatalogue === 'certain') {
-    return `${rebuildCause(rebuild.reason)}. It then finds no catalogue and can't open the file. Actions are read from the cross-reference entries.`;
+    return `${REBUILD_CAUSE[rebuild.reason]}. It then finds no catalogue and can't open the file. Actions are read from the cross-reference entries.`;
   }
 
   const read = [
     ...rebuildCatalogue(rebuild),
-    ...(rebuild.count
-      ? [`a different object for ${rebuild.count === 1 ? 'object number' : 'object numbers'} ${numberList(rebuild.ids, rebuild.count)}`]
-      : []),
+    ...(rebuild.count ? [`a different object for ${objectNumbers(rebuild)}`] : []),
     ...(rebuild.root ? [`object ${rebuild.root.split(' ')[0]} as the catalogue`] : []),
+    ...(rebuild.unread ? [`no object for ${objectNumbers(rebuild.unread)}`] : []),
   ];
   const found = read.length ? ` and reads ${NUMBER_LIST.format(read)}` : '';
   const limited = rebuild.limited ? ' The check stopped early, so other objects may differ too.' : '';
 
+  if (rebuild.unread && read.length === 1) {
+    return `${REBUILD_CAUSE[rebuild.reason]}${found}. Actions are read from the cross-reference entries, so PDFium may not run every action listed.${limited} Issues gives the entries PDFium uses.`;
+  }
+
   return (
-    `${rebuildCause(rebuild.reason)}${found}. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
+    `${REBUILD_CAUSE[rebuild.reason]}${found}. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
     "The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
   );
 };

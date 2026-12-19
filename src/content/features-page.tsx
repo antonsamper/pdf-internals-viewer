@@ -316,9 +316,11 @@ const ActionsSection = function ActionsSection() {
           would rebuild a hybrid file’s cross-references and read different objects, including when it can’t load an <code>/XRefStm</code>{' '}
           stream, or read a catalogue that the cross-references mark free or leave out, or a different copy when PDFium keeps an entry, free
           or in use, with a higher generation than the in-use one or an entry from an <code>/XRefStm</code> stream the inspector can’t
-          parse. Others say when the file has more than one catalogue and which one Actions reads, when a rebuilt file's last trailer names
-          no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page tree in an encrypted object stream, which
-          PDFium can’t read. A note says when a source was read only in part, however many other notes the file causes.
+          parse. A note also says when PDFium keeps an older in-use entry with a higher generation for any other object, such as an action
+          or the page tree, and reads another copy of it or none. Others say when the file has more than one catalogue and which one Actions
+          reads, when a rebuilt file's last trailer names no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page
+          tree in an encrypted object stream, which PDFium can’t read. A note says when a source was read only in part, however many other
+          notes the file causes.
         </dd>
         <dt>Triage</dt>
         <dd>
