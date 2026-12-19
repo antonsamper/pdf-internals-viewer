@@ -11,6 +11,7 @@ export const BytePane = ({
   activeResult,
   bytes,
   range,
+  rangeObject,
   revealKey,
   scrollPositionRef,
   textSource,
@@ -19,6 +20,8 @@ export const BytePane = ({
   activeResult: number | null;
   bytes: Uint8Array;
   range: ByteRange | undefined;
+  /** The object `range` covers, or undefined when the range isn't an object. */
+  rangeObject: string | undefined;
   revealKey: number | undefined;
   scrollPositionRef: ScrollPosition;
   textSource: TextSource | null;
@@ -36,11 +39,19 @@ export const BytePane = ({
           revealKey={revealKey}
           bytes={bytes}
           originalRange={range}
+          rangeObject={rangeObject}
           scrollPositionRef={scrollPositionRef}
           onByteSelect={onByteSelect}
         />
       ) : (
-        <HexView bytes={bytes} revealKey={revealKey} scrollPositionRef={scrollPositionRef} range={range} onByteSelect={onByteSelect} />
+        <HexView
+          bytes={bytes}
+          revealKey={revealKey}
+          scrollPositionRef={scrollPositionRef}
+          range={range}
+          rangeObject={rangeObject}
+          onByteSelect={onByteSelect}
+        />
       )}
     </PanelBoundary>
   );

@@ -1,21 +1,58 @@
-import type { ComponentProps, CSSProperties, FormEvent, KeyboardEvent, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, FormEvent, KeyboardEvent, Ref, RefObject } from 'react';
 
 import { ArrowDownToLine, Check, Copy, FileCode2 } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import type { ByteRange } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
+import { HexStatus } from '@/components/hex-status';
 import { Button } from '@/components/ui/button';
+import { byteGlyph, groupGap, hexByte, isPrintable, joinRanges, rangePath, selectedColumns, splitOffset } from '@/lib/hex-selection';
 import { cn } from '@/lib/utils';
 
-/** The offset, bytes and ASCII columns, shared by the column heading and every row. Below 401px the columns tighten. */
+// The range outline is drawn in pixels, so the column widths live here and reach the classes as CSS variables.
+const WIDE = { byte: 23, offset: 67, text: 8 };
+const COMPACT = { byte: 22, offset: 59, text: 7 };
+/** How far the range outline reaches past the first and last cell of a row. */
+const BYTE_OUTSET = 2;
+const TEXT_OUTSET = 4;
+// Same range as `max-w400:`, which tightens the column gaps.
+const COMPACT_QUERY = '(width < 401px)';
+
+const subscribeToCompact = (onChange: () => void) => {
+  const query = window.matchMedia(COMPACT_QUERY);
+
+  query.addEventListener('change', onChange);
+
+  return () => {
+    return query.removeEventListener('change', onChange);
+  };
+};
+
+const useColumnWidths = () => {
+  const compact = useSyncExternalStore(
+    subscribeToCompact,
+    () => {
+      return window.matchMedia(COMPACT_QUERY).matches;
+    },
+    () => {
+      return false;
+    }
+  );
+
+  return compact ? COMPACT : WIDE;
+};
+
+/** The offset, bytes and text columns, shared by the column heading, the range outline and every row. Below 401px the columns tighten. */
 const HexGrid = ({ className, ...props }: ComponentProps<'div'>) => {
   return (
     <div
       className={cn(
-        'grid grid-cols-[67px_calc(var(--hex-columns)*23px)_calc(var(--hex-columns)*8px)] items-center gap-x-3.25',
+        'grid items-center gap-x-3.25',
+        'grid-cols-[var(--hex-offset)_calc(var(--hex-columns)*var(--hex-byte)+var(--hex-gap))_calc(var(--hex-columns)*var(--hex-text))]',
         'px-3.5 whitespace-nowrap',
-        'max-w400:grid-cols-[59px_calc(var(--hex-columns)*22px)_calc(var(--hex-columns)*7px)] max-w400:gap-1.75 max-w400:px-2.25',
+        'max-w400:gap-x-1.75 max-w400:px-2.25',
         className
       )}
       {...props}
@@ -23,32 +60,51 @@ const HexGrid = ({ className, ...props }: ComponentProps<'div'>) => {
   );
 };
 
-const ByteColumns = ({ children }: { children: ReactNode }) => {
-  return (
-    <span className={cn('grid grid-cols-[repeat(var(--hex-columns),23px)]', 'max-w400:grid-cols-[repeat(var(--hex-columns),22px)]')}>
-      {children}
-    </span>
-  );
+// A row renders a button and a text cell per byte, so these class lists stay module constants: they are merged once, not once per cell.
+const HEX_BYTE = cn(
+  'h-[22px] w-(--hex-byte) shrink-0 text-center nth-9:ml-(--hex-gap)',
+  'rounded-[4px] border-0 bg-transparent text-foreground',
+  // Inside the cell, so the ring never covers a neighbouring byte.
+  'focus-visible:-outline-offset-2'
+);
+const HEX_BYTE_HOVER = 'hover:bg-accent hover:text-accent-foreground hover:shadow-[inset_0_0_0_1px_var(--border)]';
+const BYTE_CLASS = {
+  cursor: cn(HEX_BYTE, 'bg-byte-cursor text-byte-cursor-foreground focus-visible:outline-byte-cursor-foreground'),
+  muted: cn(HEX_BYTE, HEX_BYTE_HOVER, 'text-muted-foreground'),
+  plain: cn(HEX_BYTE, HEX_BYTE_HOVER),
+  range: cn(HEX_BYTE, HEX_BYTE_HOVER, 'text-byte-range-foreground'),
+};
+const TEXT_CELL = 'flex h-[22px] w-(--hex-text) shrink-0 items-center justify-center rounded-[3px]';
+const TEXT_CLASS = {
+  cursor: cn(TEXT_CELL, 'bg-byte-cursor text-byte-cursor-foreground'),
+  muted: cn(TEXT_CELL, 'text-muted-foreground'),
+  plain: TEXT_CELL,
+  range: cn(TEXT_CELL, 'text-byte-range-foreground'),
+  rangeMuted: cn(TEXT_CELL, 'text-byte-range-muted'),
 };
 
-// A row renders a button and an ASCII cell per byte, so these two class lists stay module constants: they are merged once, not once per cell.
-const HEX_BYTE = cn(
-  'rounded-xs border-0 bg-transparent py-0.75 text-center text-foreground',
-  'hover:bg-accent hover:text-accent-foreground hover:shadow-[inset_0_0_0_1px_var(--border)]',
-  'data-[cursor]:outline-1 data-[cursor]:-outline-offset-1 data-[cursor]:outline-ring',
-  'data-[cursor]:focus-visible:outline-2 data-[cursor]:focus-visible:outline-offset-2',
-  'data-[zero]:text-muted-foreground',
-  // A selected 00 byte keeps the selection colour, as it sorts after the zero rule.
-  'data-[selected]:bg-byte-selection data-[selected]:text-byte-selection-foreground',
-  'data-[selected]:data-[zero]:text-byte-selection-foreground'
-);
-const HEX_ASCII_CELL = cn(
-  'inline-block w-2 py-0.75 text-center',
-  'max-w400:w-[7px]',
-  'data-[selected]:bg-byte-selection data-[selected]:text-byte-selection-foreground'
-);
-const printable = (byte: number) => {
-  return byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : '.';
+const byteClass = (byte: number, isCursor: boolean, selected: boolean) => {
+  if (isCursor) {
+    return BYTE_CLASS.cursor;
+  }
+
+  if (selected) {
+    return BYTE_CLASS.range;
+  }
+
+  return byte === 0 ? BYTE_CLASS.muted : BYTE_CLASS.plain;
+};
+
+const textClass = (byte: number, isCursor: boolean, selected: boolean) => {
+  if (isCursor) {
+    return TEXT_CLASS.cursor;
+  }
+
+  if (isPrintable(byte)) {
+    return selected ? TEXT_CLASS.range : TEXT_CLASS.plain;
+  }
+
+  return selected ? TEXT_CLASS.rangeMuted : TEXT_CLASS.muted;
 };
 
 const rowStart = (current: number, columns: number) => {
@@ -110,20 +166,28 @@ const cursorMove = (event: KeyboardEvent<HTMLDivElement>, current: number, colum
   return CURSOR_MOVES.get(event.key)?.(current, columns, length, event.ctrlKey || event.metaKey) ?? null;
 };
 
+/** Another file can be shorter than the last cursor position, which is cleared only after the first paint. */
+const cursorWithin = (cursor: number | null, length: number) => {
+  return cursor !== null && cursor < length ? cursor : null;
+};
+
 /** The selected span: the given range, or the byte under the cursor. */
-const selectionBounds = (length: number, range: HexViewProps['range'], cursor: number | null) => {
+const selectionBounds = (length: number, range: ByteRange | undefined, cursor: number | null) => {
   const start = Math.max(0, Math.min(length, range?.start ?? cursor ?? 0));
   const end = Math.max(start, Math.min(length, range?.end ?? (cursor === null ? 0 : cursor + 1)));
 
   return { end, start };
 };
 
-const isInSelection = (position: number, ranges: HexViewProps['ranges'], start: number, end: number) => {
-  return ranges
-    ? ranges.some((part) => {
-        return position >= part.start && position < part.end;
-      })
-    : position >= start && position < end;
+/** What is selected. `parts` are the ranges to outline, and stay empty when only the byte under the cursor is selected. */
+const currentSelection = (length: number, { range, ranges }: Pick<HexViewProps, 'range' | 'ranges'>, cursor: number | null) => {
+  const bounds = selectionBounds(length, range, cursor);
+  const parts = ranges ?? (range ? [bounds] : []);
+  const selectedLength = (ranges ?? [bounds]).reduce((sum, part) => {
+    return sum + part.end - part.start;
+  }, 0);
+
+  return { ...bounds, parts, selectedLength };
 };
 
 /** Whether a byte click selected the object around it, so the view keeps its place instead of jumping to the object's start. */
@@ -270,131 +334,166 @@ const HexJumpForm = ({
   );
 };
 
-const HexRow = ({
+const OffsetCell = ({ decimal, offset, selected }: { decimal: boolean; offset: number; selected: boolean }) => {
+  const [zeros, digits] = splitOffset((decimal ? offset.toString() : offset.toString(16).toUpperCase()).padStart(8, '0'));
+
+  return (
+    <span className="text-caption leading-[normal] text-muted-foreground select-text">
+      <span className="opacity-70">{zeros}</span>
+      <span className={selected ? 'font-bold text-byte-cursor' : undefined}>{digits}</span>
+    </span>
+  );
+};
+
+// Scrolling renders the view on every frame. A row whose props haven't changed is skipped, so only the rows that come into view render.
+const HexRow = memo(function HexRow({
   bytes,
   columns,
-  cursor,
-  isSelected,
-  offsetText,
+  cursorColumn,
+  decimal,
   row,
+  selected,
   onSelect,
 }: {
   bytes: Uint8Array;
   columns: number;
-  cursor: number | null;
-  isSelected: (position: number) => boolean;
-  offsetText: (offset: number) => string;
+  /** The selected byte's column, or -1 when it is in another row. */
+  cursorColumn: number;
+  decimal: boolean;
   row: number;
+  /** One bit per column, from `selectedColumns`. */
+  selected: number;
   onSelect: (position: number) => void;
-}) => {
+}) {
   const offset = row * columns;
+  const rowBytes = Array.from(bytes.subarray(offset, offset + columns));
 
   return (
     <HexGrid
-      className="absolute left-0 font-mono text-detail leading-[normal] tabular-nums hover:bg-muted"
+      className={cn(
+        'absolute left-0 font-mono text-detail leading-[normal] tabular-nums',
+        // The hover tint sits below the range shape, which is drawn behind the rows.
+        'before:absolute before:inset-0 before:-z-10 hover:before:bg-muted'
+      )}
       style={{ height: ROW_HEIGHT, top: row * ROW_HEIGHT }}
     >
-      <span className="text-caption leading-[normal] text-muted-foreground select-text">{offsetText(offset)}</span>
-      <ByteColumns>
-        {Array.from({ length: columns }, (_, column) => {
+      <OffsetCell decimal={decimal} offset={offset} selected={cursorColumn >= 0} />
+      <span className="flex">
+        {rowBytes.map((byte, column) => {
           const position = offset + column;
-          const byte = bytes[position];
-
-          if (position >= bytes.length) {
-            return <span key={position} />;
-          }
-
-          const selected = isSelected(position);
+          const isCursor = column === cursorColumn;
+          const isSelected = (selected & (1 << column)) !== 0;
 
           return (
             <button
               key={position}
               tabIndex={-1}
               type="button"
-              className={HEX_BYTE}
-              data-cursor={position === cursor ? '' : undefined}
+              className={byteClass(byte, isCursor, isSelected)}
+              data-cursor={isCursor ? '' : undefined}
               data-hex-byte=""
-              data-selected={selected ? '' : undefined}
-              data-zero={byte === 0 ? '' : undefined}
+              data-selected={isSelected ? '' : undefined}
               onClick={() => {
                 return onSelect(position);
               }}
-              aria-label={`Offset ${position}, byte ${byte.toString(16).toUpperCase().padStart(2, '0')}`}
+              aria-current={isCursor ? 'true' : undefined}
+              aria-label={`Offset ${position}, byte ${hexByte(byte)}`}
               title={`${position} / 0x${position.toString(16).toUpperCase()}`}
             >
-              {byte.toString(16).toUpperCase().padStart(2, '0')}
+              {hexByte(byte)}
             </button>
           );
         })}
-      </ByteColumns>
-      <span className="flex text-muted-foreground" aria-hidden="true">
-        {Array.from(bytes.subarray(offset, offset + columns), (byte, column) => {
+      </span>
+      <span className="flex" aria-hidden="true">
+        {rowBytes.map((byte, column) => {
+          const isCursor = column === cursorColumn;
+
           return (
-            <span key={offset + column} className={HEX_ASCII_CELL} data-selected={isSelected(offset + column) ? '' : undefined}>
-              {printable(byte)}
+            <span
+              key={offset + column}
+              className={textClass(byte, isCursor, (selected & (1 << column)) !== 0)}
+              data-cursor={isCursor ? '' : undefined}
+              data-hex-text=""
+            >
+              {byteGlyph(byte)}
             </span>
           );
         })}
       </span>
     </HexGrid>
   );
-};
+});
 
-const HexColumnHead = ({ columns }: { columns: number }) => {
+const HexColumnHead = ({ columns, cursor, ref }: { columns: number; cursor: number | null; ref: Ref<HTMLDivElement> }) => {
   return (
-    <HexGrid
-      className={cn(
-        'shrink-0 overflow-hidden bg-muted py-2.25 font-mono text-micro tracking-[0.025em] text-muted-foreground',
-        'leading-[normal]'
-      )}
-      style={{ '--hex-columns': columns } as CSSProperties}
-      aria-hidden="true"
-    >
-      <span>OFFSET</span>
-      <ByteColumns>
-        {Array.from({ length: columns }, (_, i) => {
-          return (
-            <span className="text-center" key={i}>
-              {i.toString(16).toUpperCase().padStart(2, '0')}
-            </span>
-          );
-        })}
-      </ByteColumns>
-      <span>ASCII</span>
-    </HexGrid>
+    // Scrolled sideways together with the rows, so the extra right padding covers their scrollbar.
+    <div ref={ref} className="shrink-0 overflow-hidden border-b" data-hex-head="" aria-hidden="true">
+      <HexGrid className="min-w-max py-2.25 pr-8 text-micro leading-[normal] text-muted-foreground">
+        <span>Offset</span>
+        <span className="flex font-mono">
+          {Array.from({ length: columns }, (_, column) => {
+            const selected = cursor !== null && cursor % columns === column;
+
+            return (
+              <span
+                className={cn('w-(--hex-byte) shrink-0 text-center nth-9:ml-(--hex-gap)', selected && 'font-bold text-byte-cursor')}
+                key={column}
+              >
+                {column.toString(16).toUpperCase()}
+              </span>
+            );
+          })}
+        </span>
+        <span>Text</span>
+      </HexGrid>
+    </div>
   );
 };
 
-const HexStatus = ({
-  decimal,
-  message,
+/** The outlines of the selected ranges, drawn once behind the rows so no seams show between cells. */
+const RangeShapes = ({
+  columns,
+  firstRow,
+  lastRow,
   ranges,
-  selectedLength,
-  selectionEnd,
-  selectionStart,
-  totalBytes,
+  widths,
 }: {
-  decimal: boolean;
-  message: string;
-  ranges: HexViewProps['ranges'];
-  selectedLength: number;
-  selectionEnd: number;
-  selectionStart: number;
-  totalBytes: number;
+  columns: number;
+  firstRow: number;
+  lastRow: number;
+  ranges: ByteRange[];
+  widths: typeof WIDE;
 }) => {
+  const height = (lastRow - firstRow) * ROW_HEIGHT;
+  const shape = (cell: number, gap: number, outset: number) => {
+    const grid = { cell, columns, firstRow, gap, lastRow, outset, rowHeight: ROW_HEIGHT };
+
+    return (
+      <svg style={{ marginInline: -outset }} width={columns * cell + gap + outset * 2} height={height}>
+        <path
+          className="fill-byte-range stroke-byte-range-outline"
+          d={ranges
+            .map((range) => {
+              return rangePath(range, grid);
+            })
+            .join('')}
+        />
+      </svg>
+    );
+  };
+
   return (
-    <div
-      className={cn('min-h-8.5 px-3.5 py-2.25', 'text-caption [overflow-wrap:anywhere] text-muted-foreground', 'border-t', 'leading-[1.5]')}
-      data-hex-status=""
-      aria-live="polite"
+    <HexGrid
+      className="pointer-events-none absolute left-0 -z-5"
+      style={{ height, top: firstRow * ROW_HEIGHT }}
+      data-hex-range=""
+      aria-hidden="true"
     >
-      {message ||
-        (ranges && ranges.length > 1
-          ? `${selectedLength.toLocaleString()} bytes selected in ${ranges.length} ranges`
-          : selectedLength
-            ? `${selectedLength.toLocaleString()} byte${selectedLength === 1 ? '' : 's'} selected · ${decimal ? selectionStart : `0x${selectionStart.toString(16).toUpperCase()}`}–${decimal ? selectionEnd - 1 : `0x${(selectionEnd - 1).toString(16).toUpperCase()}`}`
-            : `${totalBytes.toLocaleString()} bytes · offsets are zero-based`)}
-    </div>
+      <span />
+      {shape(widths.byte, groupGap(columns), BYTE_OUTSET)}
+      {shape(widths.text, 0, TEXT_OUTSET)}
+    </HexGrid>
   );
 };
 
@@ -408,7 +507,7 @@ const hexText = (bytes: Uint8Array, ranges: HexViewProps['ranges'], start: numbe
         )
       : bytes.subarray(start, end),
     (byte) => {
-      return byte.toString(16).padStart(2, '0').toUpperCase();
+      return hexByte(byte);
     }
   ).join(' ');
 };
@@ -417,13 +516,15 @@ const HexRows = ({
   bytes,
   columns,
   cursor,
+  decimal,
   firstRow,
   lastRow,
+  ranges,
   totalRows,
-  isSelected,
-  offsetText,
+  widths,
   onSelect,
-}: Omit<ComponentProps<typeof HexRow>, 'row'> & { firstRow: number; lastRow: number; totalRows: number }) => {
+}: Pick<ComponentProps<typeof HexRow>, 'bytes' | 'columns' | 'decimal' | 'onSelect'> &
+  ComponentProps<typeof RangeShapes> & { cursor: number | null; totalRows: number }) => {
   if (!bytes.length) {
     return (
       <div
@@ -438,27 +539,26 @@ const HexRows = ({
     );
   }
 
+  const visible = ranges.filter((range) => {
+    return range.end > (firstRow - 1) * columns && range.start < (lastRow + 1) * columns;
+  });
+
   return (
-    <div
-      className="relative min-w-max"
-      data-hex-spacer=""
-      style={
-        {
-          '--hex-columns': columns,
-          height: totalRows * ROW_HEIGHT,
-        } as CSSProperties
-      }
-    >
+    <div className="relative isolate min-w-max" data-hex-spacer="" style={{ height: totalRows * ROW_HEIGHT }}>
+      {visible.length > 0 && <RangeShapes columns={columns} firstRow={firstRow} lastRow={lastRow} ranges={visible} widths={widths} />}
       {Array.from({ length: Math.max(0, lastRow - firstRow) }, (_row, index) => {
+        const row = firstRow + index;
+        const offset = row * columns;
+
         return (
           <HexRow
-            key={(firstRow + index) * columns}
+            key={offset}
             bytes={bytes}
             columns={columns}
-            cursor={cursor}
-            isSelected={isSelected}
-            offsetText={offsetText}
-            row={firstRow + index}
+            cursorColumn={cursor !== null && Math.floor(cursor / columns) === row ? cursor - offset : -1}
+            decimal={decimal}
+            row={row}
+            selected={selectedColumns(visible, offset, columns)}
             onSelect={onSelect}
           />
         );
@@ -467,51 +567,9 @@ const HexRows = ({
   );
 };
 
-export const HexView = ({
-  bytes,
-  className,
-  range,
-  ranges,
-  revealKey,
-  label = 'Original file bytes',
-  title = 'Original file',
-  onByteSelect,
-  scrollPositionRef,
-}: HexViewProps) => {
-  const inputId = useId();
-  const viewportRef = useRef<HTMLDivElement>(null);
+/** The size and scroll position of the scrolling element, which decide the columns and the rendered rows. */
+const useViewport = (viewportRef: RefObject<HTMLDivElement | null>) => {
   const [viewport, setViewport] = useState({ height: 500, top: 0, width: 600 });
-  const [decimal, setDecimal] = useState(false);
-  const [jump, setJump] = useState('');
-  const [message, setMessage] = useState('');
-  const [copying, setCopying] = useState(false);
-  const [cursor, setCursor] = useState<number | null>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const localSelection = useRef<{
-    bytes: Uint8Array;
-    offset: number;
-  } | null>(null);
-  const localSelectionFrame = useRef<number | undefined>(undefined);
-  const lastReveal = useRef<number | undefined>(undefined);
-  const rangeStart = range?.start;
-  const rangeEnd = range?.end;
-  const columns = viewport.width >= 650 ? 16 : 8;
-  const totalRows = Math.ceil(bytes.length / columns);
-  const firstRow = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN);
-  const lastRow = Math.min(totalRows, firstRow + Math.ceil(viewport.height / ROW_HEIGHT) + OVERSCAN * 2);
-  const { end: selectionEnd, start: selectionStart } = selectionBounds(bytes.length, range, cursor);
-  const selectedLength = ranges
-    ? ranges.reduce((sum, part) => {
-        return sum + part.end - part.start;
-      }, 0)
-    : selectionEnd - selectionStart;
-  const isSelected = (position: number) => {
-    return isInSelection(position, ranges, selectionStart, selectionEnd);
-  };
-
-  const offsetText = (offset: number) => {
-    return decimal ? offset.toString().padStart(8, '0') : offset.toString(16).toUpperCase().padStart(8, '0');
-  };
 
   useEffect(() => {
     const viewportElement = viewportRef.current;
@@ -539,7 +597,58 @@ export const HexView = ({
     return () => {
       return observer.disconnect();
     };
-  }, []);
+  }, [viewportRef]);
+
+  return [viewport, setViewport] as const;
+};
+
+const scrollRowIntoView = (element: HTMLElement, row: number) => {
+  const top = row * ROW_HEIGHT;
+
+  if (top < element.scrollTop) {
+    element.scrollTop = top;
+  } else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) {
+    element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
+  }
+};
+
+export const HexView = ({
+  bytes,
+  className,
+  range,
+  ranges,
+  rangeObject,
+  revealKey,
+  label = 'Original file bytes',
+  title = 'Original file',
+  onByteSelect,
+  scrollPositionRef,
+}: HexViewProps) => {
+  const inputId = useId();
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const widths = useColumnWidths();
+  const [viewport, setViewport] = useViewport(viewportRef);
+  const [decimal, setDecimal] = useState(false);
+  const [jump, setJump] = useState('');
+  const [message, setMessage] = useState('');
+  const [copying, setCopying] = useState(false);
+  const [cursorOffset, setCursor] = useState<number | null>(null);
+  const cursor = cursorWithin(cursorOffset, bytes.length);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const localSelection = useRef<{
+    bytes: Uint8Array;
+    offset: number;
+  } | null>(null);
+  const localSelectionFrame = useRef<number | undefined>(undefined);
+  const lastReveal = useRef<number | undefined>(undefined);
+  const rangeStart = range?.start;
+  const rangeEnd = range?.end;
+  const columns = viewport.width >= 650 ? 16 : 8;
+  const totalRows = Math.ceil(bytes.length / columns);
+  const firstRow = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN);
+  const lastRow = Math.min(totalRows, firstRow + Math.ceil(viewport.height / ROW_HEIGHT) + OVERSCAN * 2);
+  const { end: selectionEnd, parts, selectedLength, start: selectionStart } = currentSelection(bytes.length, { range, ranges }, cursor);
 
   useLayoutEffect(() => {
     const viewportElement = viewportRef.current;
@@ -587,7 +696,7 @@ export const HexView = ({
     return () => {
       return cancelAnimationFrame(frame);
     };
-  }, [rangeStart, rangeEnd, columns, bytes, scrollPositionRef, revealKey]);
+  }, [rangeStart, rangeEnd, columns, bytes, scrollPositionRef, revealKey, setViewport]);
 
   useEffect(() => {
     return () => {
@@ -624,22 +733,26 @@ export const HexView = ({
     }
   };
 
-  const selectByte = (offset: number) => {
-    localSelection.current = { bytes, offset };
-    if (localSelectionFrame.current !== undefined) {
-      cancelAnimationFrame(localSelectionFrame.current);
-    }
+  const selectByte = useCallback(
+    (offset: number) => {
+      localSelection.current = { bytes, offset };
+      if (localSelectionFrame.current !== undefined) {
+        cancelAnimationFrame(localSelectionFrame.current);
+      }
 
-    // Clear even when the same object's range stays unchanged. Otherwise a
-    // later external navigation could incorrectly suppress its own reveal.
-    localSelectionFrame.current = requestAnimationFrame(() => {
-      localSelection.current = null;
-      localSelectionFrame.current = undefined;
-    });
+      // Clear even when the same object's range stays unchanged. Otherwise a
+      // later external navigation could incorrectly suppress its own reveal.
+      localSelectionFrame.current = requestAnimationFrame(() => {
+        localSelection.current = null;
+        localSelectionFrame.current = undefined;
+      });
 
-    setCursor(offset);
-    onByteSelect?.(offset);
-  };
+      setCursor(offset);
+      setMessage('');
+      onByteSelect?.(offset);
+    },
+    [bytes, onByteSelect]
+  );
 
   const moveCursor = (event: KeyboardEvent<HTMLDivElement>) => {
     const current = Math.max(0, Math.min(bytes.length - 1, cursor ?? range?.start ?? 0));
@@ -665,19 +778,17 @@ export const HexView = ({
     event.preventDefault();
     next = Math.max(0, Math.min(bytes.length - 1, next));
     setCursor(next);
+    setMessage('');
     const element = viewportRef.current;
 
     if (!element) {
       return;
     }
 
-    const top = Math.floor(next / columns) * ROW_HEIGHT;
+    // After a click the focus is on that byte's button, which is removed once its row scrolls away.
+    element.focus({ preventScroll: true });
 
-    if (top < element.scrollTop) {
-      element.scrollTop = top;
-    } else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) {
-      element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
-    }
+    scrollRowIntoView(element, Math.floor(next / columns));
   };
 
   const copySelection = async () => {
@@ -706,7 +817,19 @@ export const HexView = ({
   };
 
   return (
-    <section className={cn('flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground', className)} aria-label={label}>
+    <section
+      className={cn('flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground', className)}
+      style={
+        {
+          '--hex-byte': `${widths.byte}px`,
+          '--hex-columns': columns,
+          '--hex-gap': `${groupGap(columns)}px`,
+          '--hex-offset': `${widths.offset}px`,
+          '--hex-text': `${widths.text}px`,
+        } as CSSProperties
+      }
+      aria-label={label}
+    >
       <HexToolbar
         title={title}
         decimal={decimal}
@@ -718,7 +841,7 @@ export const HexView = ({
         onCopy={copySelection}
       />
       <HexJumpForm id={inputId} value={jump} disabled={!bytes.length} onChange={setJump} onSubmit={jumpToOffset} />
-      <HexColumnHead columns={columns} />
+      <HexColumnHead ref={headRef} columns={columns} cursor={cursor} />
       <div
         ref={viewportRef}
         className={cn(
@@ -734,6 +857,9 @@ export const HexView = ({
           const top = event.currentTarget.scrollTop;
 
           storeScroll(scrollPositionRef, columns, event.currentTarget);
+          if (headRef.current) {
+            headRef.current.scrollLeft = event.currentTarget.scrollLeft;
+          }
 
           setViewport((current) => {
             return { ...current, top };
@@ -745,22 +871,23 @@ export const HexView = ({
           bytes={bytes}
           columns={columns}
           cursor={cursor}
+          decimal={decimal}
           firstRow={firstRow}
           lastRow={lastRow}
+          ranges={joinRanges(parts)}
           totalRows={totalRows}
-          isSelected={isSelected}
-          offsetText={offsetText}
+          widths={widths}
           onSelect={selectByte}
         />
       </div>
       <HexStatus
-        message={message}
-        ranges={ranges}
-        selectedLength={selectedLength}
-        selectionStart={selectionStart}
-        selectionEnd={selectionEnd}
+        bytes={bytes}
+        cursor={cursor}
         decimal={decimal}
-        totalBytes={bytes.length}
+        message={message}
+        ranges={parts}
+        rangeObject={rangeObject}
+        selectedLength={selectedLength}
       />
     </section>
   );
@@ -770,14 +897,10 @@ interface HexViewProps {
   className?: string;
   bytes: Uint8Array;
   scrollPositionRef: ScrollPosition;
-  range?: {
-    start: number;
-    end: number;
-  };
-  ranges?: {
-    start: number;
-    end: number;
-  }[];
+  range?: ByteRange;
+  ranges?: ByteRange[];
+  /** The object `range` covers, named in the status bar. Leave it out when the range isn't an object. */
+  rangeObject?: string;
   revealKey?: number;
   label?: string;
   title?: string;

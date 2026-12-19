@@ -109,7 +109,9 @@ const Guide = function Guide() {
       <p>
         Open a local PDF with the file picker, or drop it anywhere in the app. Use <strong>Properties</strong> for parsed values,{' '}
         <strong>Source</strong> for the object representation, and <strong>Raw stream</strong> or <strong>Decoded</strong> for stream data.
-        Original bytes shows the file as stored, with the selected object's range highlighted when its location is known.
+        Original bytes shows the file as stored, with the selected object's range outlined when its location is known. In its text column,{' '}
+        <code>↵</code> is a line feed, <code>␍</code> a carriage return, <code>→</code> a tab and <code>·</code> any other byte without a
+        printable character.
       </p>
       <p>
         Use <strong>Back</strong> and <strong>Forward</strong> to retrace objects, inspector tabs, sections, and selected byte ranges. Each
@@ -144,7 +146,7 @@ const Guide = function Guide() {
         </dt>
         <dd>Focus the workspace search field.</dd>
         <dt>Arrow keys, with the Original bytes grid focused</dt>
-        <dd>Move the byte cursor: left/right by one byte, or up/down by one row.</dd>
+        <dd>Move the selected byte: left/right by one byte, or up/down by one row.</dd>
         <dt>
           <kbd>Home</kbd> / <kbd>End</kbd>, with the byte grid focused
         </dt>
@@ -154,7 +156,7 @@ const Guide = function Guide() {
         <dt>
           <kbd>Enter</kbd> or <kbd>Space</kbd>, with the byte grid focused
         </dt>
-        <dd>Select the current byte and inspect its containing object, if known.</dd>
+        <dd>Inspect the object that contains the selected byte, if known.</dd>
         <dt>
           <kbd>Enter</kbd>, in Go to offset
         </dt>
