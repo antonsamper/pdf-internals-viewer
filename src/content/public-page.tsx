@@ -672,7 +672,10 @@ const Limitations = function Limitations() {
         PDFium reads the copy that entry gives, or rebuilds when that entry holds no object. The inspector reads the in-use entry, and
         Issues and Actions say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without <code>/Size</code>,
         or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that stream frees the
-        catalogue or points it at another copy, Issues and Actions say which copy PDFium reads.
+        catalogue or points it at another copy, Issues and Actions say which copy PDFium reads. When PDFium can’t load the{' '}
+        <code>/XRefStm</code> stream of a section other than the oldest, for example one whose <code>/W</code> array has fewer than three
+        widths, it rebuilds the cross-references whether or not the inspector could parse that stream, and Issues and Actions list the
+        objects it reads differently.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}

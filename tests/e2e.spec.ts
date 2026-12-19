@@ -1112,6 +1112,45 @@ test('notes the catalogue PDFium reads when an /XRefStm stream the inspector can
   await page.screenshot({ animations: 'disabled', path: screenshotPath('unparsed-xrefstm-issues.png') });
 });
 
+test("notes the catalogue PDFium reads when it can't load an /XRefStm stream", async ({ page }) => {
+  const fixture = freedCatalogPdf({
+    sections: [
+      { catalogue: 'plain', format: 'table' },
+      { catalogue: 'omit', format: 'hybrid', widths: '1 4', xrefStm: 'omit' },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'unloadable-xrefstm.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue."
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('unloadable-xrefstm-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText("because its /W isn't an array of at least three widths, so it rebuilds the cross-references");
+  await expect(issues).toContainText(
+    `Object 1 0: PDFium reads a different catalogue. It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at offset ${fixture.catalogs.scripted}.`
+  );
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('unloadable-xrefstm-issues.png') });
+});
+
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
