@@ -1283,7 +1283,7 @@ const hiddenBy = (file: RebuildFile, entries: ReaderEntries, missed: boolean) =>
     return 'sections';
   }
 
-  if (missed || entries.shared) {
+  if (missed) {
     return 'xrefStm';
   }
 

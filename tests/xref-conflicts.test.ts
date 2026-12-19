@@ -319,20 +319,21 @@ interface SectionOptions {
   table?: Record<number, string>;
   stream?: { id: number; keys: string; rows?: Record<number, string> };
   prev?: number;
+  xrefStm?: number;
 }
 
-const sectionsPdf = (sections: SectionOptions[], prev?: number) => {
-  const oldest: SectionOptions = {
-    objects: [
-      ['catalogue', 1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>'],
-      ['tree', 2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
-      ['page', 3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
-    ],
-    table: { 1: 'catalogue', 2: 'tree', 3: 'page' },
-    ...(prev === undefined ? {} : { prev }),
-  };
+const oldest: SectionOptions = {
+  objects: [
+    ['catalogue', 1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>'],
+    ['tree', 2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    ['page', 3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+  ],
+  table: { 1: 'catalogue', 2: 'tree', 3: 'page' },
+};
 
-  return (xrefSectionsPdf({ sections: [oldest, ...sections] }) as { bytes: Uint8Array }).bytes;
+const sectionsPdf = (sections: SectionOptions[], prev?: number) => {
+  return (xrefSectionsPdf({ sections: [{ ...oldest, ...(prev === undefined ? {} : { prev }) }, ...sections] }) as { bytes: Uint8Array })
+    .bytes;
 };
 
 /** A section whose table and /XRefStm stream give the open action different objects, with the same generation. */
@@ -625,12 +626,32 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     );
   });
 
-  it('is not named when an older section shares the /XRefStm stream, which PDFium reads there', async () => {
-    const { document } = await inspect(streamSectionConflictPdf({ generation: 1, shared: true }).bytes);
+  it('is the stream entry when an older xref table section names the same /XRefStm stream, as PDFium reads it there', async () => {
+    const fixture = streamSectionConflictPdf({ generation: 1, shared: true });
+    const { document } = await inspect(fixture.bytes);
 
-    expect(conflictWarnings(document.warnings)[0]).toContain(
-      'is incomplete, because the inspector cannot tell which entries PDFium reads from a cross-reference stream.'
+    expect(document.warnings).toEqual([
+      expect.stringContaining(
+        'PDFium uses the /XRefStm stream entry, because it has a higher generation, and may show a different object.'
+      ),
+      expect.stringContaining(`so it reads the copy the first entry gives, at offset ${fixture.catalogs.plain}, generation 1.`),
+    ]);
+  });
+
+  it('is the stream entry when two xref table sections name the same /XRefStm stream', async () => {
+    const section: SectionOptions = {
+      objects: [['scripted', 4, script, 1]],
+      stream: { id: 11, keys: '/Size 60 /W [1 4 2]', rows: { 4: 'scripted' } },
+    };
+    const { offsets } = xrefSectionsPdf({ sections: [oldest, section] }) as { offsets: Record<string, number> };
+    const { document } = await inspect(
+      sectionsPdf([section, { objects: [['uri', 4, uri]], table: { 4: 'uri' }, xrefStm: offsets['stream 11'] }])
     );
+
+    expect(document.warnings).toEqual([
+      expect.stringContaining('PDFium uses the stream entry, because it has a higher generation, and may show a different object.'),
+      expect.stringContaining(`so it reads the copy the first entry gives, at offset ${offsets.scripted}, generation 1.`),
+    ]);
   });
 
   it('gives no reason for the stream entry when the table generation is above 65535, which PDFium counts as a lower one', async () => {

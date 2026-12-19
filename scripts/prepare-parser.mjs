@@ -525,6 +525,7 @@ function inspectionReadAsPdfium(xrefParser, offset, section, message) {
   inspectionPdfiumXRefStm = true;
   try {
     inspectionSectionEntries[section].xrefStm = xrefParser.parseAt(offset).entries;
+    inspectionSectionEntries[section].xrefStmAt = offset;
     inspectionSectionEntries[section].unparsed = true;
     return true;
   } catch {
@@ -710,6 +711,15 @@ function inspectionReferenceReader(sections, bytes, { objectStream, decodedBytes
   };
 }
 /**
+ * The latest chain's sections, oldest first, each with the entries of its /XRefStm stream. The engine parses each offset once,
+ * so when sections share a stream only the newest of them has its entries, while PDFium reads it for each one.
+ */
+function inspectionReaderSections() {
+  const shared = new Map();
+  for (const { xrefStm, xrefStmAt, unparsed } of inspectionSectionEntries) if (xrefStm) shared.set(xrefStmAt, { xrefStm, unparsed });
+  return inspectionSectionEntries.map((section) => section.xrefStm || !(section.stmOffset > 0) ? section : { ...section, ...shared.get(section.stmOffset) }).reverse();
+}
+/**
  * The first /XRefStm stream PDFium fails to load, in the order it loads them: that of each xref table section except the
  * oldest, oldest first. When the chain stopped at a section the parser couldn't read, the last one parsed isn't the oldest,
  * so its stream is checked too; if PDFium can't read that section either, it rebuilds before it gets to the stream. The
@@ -719,10 +729,7 @@ function inspectionReferenceReader(sections, bytes, { objectStream, decodedBytes
  * every stream and the inspector read the same entries. See inspectionReferenceReader for objectStream.
  */
 function inspectionReaderXRefStmFailure(bytes, objectStream, { decodedBytes }) {
-  // The engine parses each offset once, so when sections share a stream only the newest of them has its entries.
-  const shared = new Map();
-  for (const { stmOffset, xrefStm, unparsed } of inspectionSectionEntries) if (stmOffset > 0 && xrefStm) shared.set(stmOffset, { xrefStm, unparsed });
-  const sections = inspectionSectionEntries.map((section) => section.xrefStm || !(section.stmOffset > 0) ? section : { ...section, ...shared.get(section.stmOffset) }).reverse();
+  const sections = inspectionReaderSections();
   let work = INSPECTION_MAX_XREFSTM_WORK + bytes.length;
   const spend = (cost) => {
     work -= cost;
@@ -821,7 +828,7 @@ function inspectionEntryReplay(objectNumber, sections) {
  */
 function inspectionReaderEntry(objectNumber) {
   const complete = !inspectionSectionFailed;
-  const kept = inspectionEntryReplay(objectNumber, inspectionSectionEntries.slice().reverse()).advance(Infinity).get(objectNumber);
+  const kept = inspectionEntryReplay(objectNumber, inspectionReaderSections()).advance(Infinity).get(objectNumber);
   if (!kept) return { complete };
   return kept.unparsed ? { entry: { ...kept.entry }, complete, unparsed: true } : { entry: { ...kept.entry }, complete };
 }
@@ -831,15 +838,13 @@ function inspectionReaderEntry(objectNumber) {
  * leaving out entries with offset 0. PDFium checks that its entry leads to that number, and otherwise reads no newer table and
  * scans the file. renumbered says whether the engine numbers some rows otherwise than PDFium, and looped whether the /Prev
  * chain leads back to a section already read. For a number in conflict, from says which of the two entries PDFium's is. It is
- * left out when PDFium's comes from another section, even one that gives the same offset and generation. shared says whether
- * PDFium reads an /XRefStm stream for a section that has no entries from it here, because a newer section names the same one.
+ * left out when PDFium's comes from another section, even one that gives the same offset and generation.
  */
 function inspectionReaderEntries() {
-  const sections = inspectionSectionEntries.slice().reverse();
+  const sections = inspectionReaderSections();
   const replay = inspectionEntryReplay(undefined, sections);
   const entries = new Map();
   const oldest = new Map();
-  const shared = sections.some((section, index) => index > 0 && section.stmOffset > 0 && !section.xrefStm);
   let first;
   if (sections[0]?.kind === 'table') {
     for (const [objectNumber, { entry }] of replay.advance(1)) {
@@ -850,12 +855,12 @@ function inspectionReaderEntries() {
   }
   const kept = replay.advance(Infinity);
   for (const [number, { entry, unparsed }] of kept) entries.set(number, unparsed ? { entry: { ...entry }, unparsed: true } : { entry: { ...entry } });
-  // The conflicts hold the entries the replay read, and no two sections share one, so the same object means the same entry.
+  // The conflicts hold the entries the replay read, and only sections that name the same stream share one.
   for (const { objectNumber, table, stream } of inspectionXRefConflicts) {
     const entry = kept.get(objectNumber)?.entry;
     if (entry && (entry === table || entry === stream)) entries.get(objectNumber).from = entry === table ? 'table' : 'stream';
   }
-  return { complete: !inspectionSectionFailed, entries, first, oldest, renumbered: inspectionRowsRenumbered, looped: inspectionChainLooped, shared };
+  return { complete: !inspectionSectionFailed, entries, first, oldest, renumbered: inspectionRowsRenumbered, looped: inspectionChainLooped };
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
@@ -1645,7 +1650,7 @@ for (const [shape, replacement] of [
   ['\t\t\t\tconst xrefData = xrefParser.parseAt(offset);', '\t\t\t\tconst xrefData = xrefParser.parseAt(offset);\n\t\t\t\tconst inspectionSection = inspectionXRefSections++;\n\t\t\t\tinspectionSectionEntries.push({ kind: xrefData.trailer.type === "stream" ? "stream" : "table", entries: xrefData.entries, stmOffset: inspectionStmOffset(xrefData.trailer), trailer: xrefData.trailer });'],
   [
     '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
-    '\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStm = stmData.entries;\n\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
+    '\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStm = stmData.entries;\n\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStmAt = xrefStmOffset;\n\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
   ],
   [
     '\t\t\t\t\t\tthis.warnings.push(`Error parsing /XRefStm at ${xrefStmOffset}: ${message}`);',
@@ -1831,7 +1836,7 @@ export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
-export interface ReaderEntries { entries:Map<number, { entry:XRefEntry; unparsed?:true; from?:'table'|'stream' }>; complete:boolean; first?:{ objectNumber:number; entry:XRefEntry }; oldest:Map<number, XRefEntry>; renumbered:boolean; looped:boolean; shared:boolean }
+export interface ReaderEntries { entries:Map<number, { entry:XRefEntry; unparsed?:true; from?:'table'|'stream' }>; complete:boolean; first?:{ objectNumber:number; entry:XRefEntry }; oldest:Map<number, XRefEntry>; renumbered:boolean; looped:boolean }
 export function inspectionReaderEntries():ReaderEntries;
 export type XRefStmFault = 'missing'|'stream'|'object-number'|'prev'|'size'|'widths'|'width-sum';
 export function inspectionReaderXRefStmFailure(bytes:Uint8Array, objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{decodedBytes:number}):{ offset:number; fault:XRefStmFault; entry:(objectNumber:number)=>{ entry?:XRefEntry; complete:boolean } }|{ unknown:true }|undefined;
