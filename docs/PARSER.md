@@ -1,6 +1,6 @@
 # Inspection parser
 
-The inspector reads PDFs with @libpdf/core 0.5.3, a TypeScript library. It is separate from EmbedPDF's PDFium engine, which only renders the page preview. LibPDF was chosen because it resolves the current object set from the cross-reference data, including object streams, hybrid files and incremental updates, and gives access to exact byte positions. It is beta software, and the low-level classes the viewer needs are not public exports; see [Instrumentation](#instrumentation-and-reproducibility).
+The inspector reads PDFs with @libpdf/core 0.5.4, a TypeScript library. It is separate from EmbedPDF's PDFium engine, which only renders the page preview. LibPDF was chosen because it resolves the current object set from the cross-reference data, including object streams, hybrid files and incremental updates, and gives access to exact byte positions. It is beta software, and the low-level classes the viewer needs are not public exports; see [Instrumentation](#instrumentation-and-reproducibility).
 
 Full PDF compatibility is not claimed. `tests/parser.test.ts` covers the supported structures, and an opt-in [corpus](CORPUS.md) checks the engine against independent files.
 
@@ -22,7 +22,7 @@ A dedicated worker parses the document and indexes every object, reference, reso
 
 `scripts/prepare-parser.mjs` exposes LibPDF's internal document parser, scanner and xref parser in a generated module, `src/generated/libpdf-inspection.mjs`. It is not committed; `prepare:deps` regenerates it before development, tests and builds. The script:
 
-- requires LibPDF 0.5.3 exactly and checks the SHA-256 of its bundle;
+- requires LibPDF 0.5.4 exactly and checks the SHA-256 of its bundle;
 - never modifies `node_modules` or the input PDF;
 - finds object boundaries from the engine's parsed tokens, not by searching for `obj`/`endobj` text. The engine's document parser records each uncompressed object's end, identity and raw stream bytes while it loads the object, so an object is parsed once. A record is kept only when the object parsed without a recovery warning, because a recovery parse can read into the next object. Any other object, and one the parser didn't load such as the encryption dictionary, is parsed again strictly for its range, and a parse error leaves it without one;
 - gives an in-use xref table entry precedence over the `/XRefStm` entry for the same object number in a hybrid-reference section, as PDFium does. The engine let the stream win. The stream still supplies numbers the table omits or marks free, the normal hybrid layout, and a table entry whose offset can't hold an object, while a newer section still overrides an older one. When both entries are in use and point at different objects, the adapter records the conflict and which entry it used; the inspector lists the first 100 as warnings, counts the rest in one more, and adds a note to the Actions report;
