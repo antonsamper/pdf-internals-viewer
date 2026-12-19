@@ -9,7 +9,7 @@
 | PDF inspection | `@libpdf/core` 0.5.3, pinned exactly                                                                            |
 | Page preview   | `@embedpdf/engine` 3.6.0 (PDFium compiled to WebAssembly), pinned exactly                                       |
 | Tests          | Vitest, Playwright, StrykerJS for [mutation testing](MUTATION.md)                                               |
-| Sample PDFs    | `pako` 2.2.0 for the Flate streams in the sample PDFs, pinned exactly                                           |
+| Sample PDFs    | `pako` 3.0.3 for the Flate streams in the sample PDFs, pinned exactly                                           |
 | Code quality   | Oxlint, Oxfmt, React Doctor, Husky for the pre-commit and commit-msg hooks, lint-staged for the pre-commit hook |
 | Lint plugins   | `@stylistic/eslint-plugin` 6.0.1, loaded through Oxlint's `jsPlugins`, pinned exactly                           |
 | Hosting        | Wrangler 4.160.1 for Cloudflare Pages, pinned exactly                                                           |
