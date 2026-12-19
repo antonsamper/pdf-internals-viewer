@@ -654,6 +654,29 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     ]);
   });
 
+  it('is checked promptly when many sections name one large /XRefStm stream, which passes the work limit', async () => {
+    const rows = Object.fromEntries(
+      Array.from({ length: 30_000 }, (_, index) => {
+        return [index + 100, 'scripted'];
+      })
+    );
+    const section: SectionOptions = {
+      objects: [['scripted', 4, script, 1]],
+      stream: { id: 99, keys: '/Size 70000 /W [1 4 2]', rows: { 4: 'scripted', ...rows } },
+    };
+    const { offsets } = xrefSectionsPdf({ sections: [oldest, section] }) as { offsets: Record<string, number> };
+    const repeats = Array.from({ length: 2000 }, (): SectionOptions => {
+      return { xrefStm: offsets['stream 99'] };
+    });
+    const bytes = sectionsPdf([section, ...repeats, { objects: [['uri', 4, uri]], table: { 4: 'uri' }, xrefStm: offsets['stream 99'] }]);
+    const started = performance.now();
+    const { document } = await inspect(bytes);
+
+    expect(conflictWarnings(document.warnings)[0]).toContain('The check for the entry PDFium uses is incomplete');
+    // Reading the stream for every section takes 60 million steps.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
   it('gives no reason for the stream entry when the table generation is above 65535, which PDFium counts as a lower one', async () => {
     const { warning } = await conflictOf([older(), hybrid({ 4: ['newer', 65536] }, { 4: 'scripted' })]);
 

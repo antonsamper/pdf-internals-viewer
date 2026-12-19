@@ -720,6 +720,23 @@ function inspectionReaderSections() {
   return inspectionSectionEntries.map((section) => section.xrefStm || !(section.stmOffset > 0) ? section : { ...section, ...shared.get(section.stmOffset) }).reverse();
 }
 /**
+ * The latest chain's sections for inspectionEntryReplay, oldest first. When sections share a stream, the newest xref table
+ * section among them has its entries. Reading the stream there gives the same entries in the end as reading it for each
+ * section, and replays it once however many sections name it.
+ */
+function inspectionReplaySections() {
+  const unread = new Map();
+  return inspectionSectionEntries.map((section) => {
+    const { kind, stmOffset, unparsed, xrefStm, xrefStmAt } = section;
+    // PDFium doesn't read the /XRefStm of a cross-reference stream, so the next table section that names the stream takes it.
+    if (kind === 'stream' && xrefStm) unread.set(xrefStmAt, { xrefStm, unparsed });
+    if (xrefStm || !unread.has(stmOffset)) return section;
+    const shared = unread.get(stmOffset);
+    unread.delete(stmOffset);
+    return { ...section, ...shared };
+  }).reverse();
+}
+/**
  * The first /XRefStm stream PDFium fails to load, in the order it loads them: that of each xref table section except the
  * oldest, oldest first. When the chain stopped at a section the parser couldn't read, the last one parsed isn't the oldest,
  * so its stream is checked too; if PDFium can't read that section either, it rebuilds before it gets to the stream. The
@@ -828,7 +845,7 @@ function inspectionEntryReplay(objectNumber, sections) {
  */
 function inspectionReaderEntry(objectNumber) {
   const complete = !inspectionSectionFailed;
-  const kept = inspectionEntryReplay(objectNumber, inspectionReaderSections()).advance(Infinity).get(objectNumber);
+  const kept = inspectionEntryReplay(objectNumber, inspectionReplaySections()).advance(Infinity).get(objectNumber);
   if (!kept) return { complete };
   return kept.unparsed ? { entry: { ...kept.entry }, complete, unparsed: true } : { entry: { ...kept.entry }, complete };
 }
@@ -841,7 +858,7 @@ function inspectionReaderEntry(objectNumber) {
  * left out when PDFium's comes from another section, even one that gives the same offset and generation.
  */
 function inspectionReaderEntries() {
-  const sections = inspectionReaderSections();
+  const sections = inspectionReplaySections();
   const replay = inspectionEntryReplay(undefined, sections);
   const entries = new Map();
   const oldest = new Map();
