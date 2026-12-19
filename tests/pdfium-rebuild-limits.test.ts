@@ -115,7 +115,7 @@ describe('the PDFium rebuild check limit', () => {
 
     expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['2 0'], limited: true, reason: 'generation-objects' });
     expect(document.warnings.at(-1)).toBe(
-      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 byte comparisons, so other objects that PDFium reads through an older entry with a higher generation may not be listed.'
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 older entries with a higher generation, or 32 MiB of the objects they lead to, so other objects that PDFium reads through such entries may not be listed.'
     );
   });
 });

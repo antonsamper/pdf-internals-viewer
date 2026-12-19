@@ -11,17 +11,20 @@ import {
   inspectionRebuildScan,
 } from 'pdf-internals-viewer/inspection';
 
+import type { NumberedObject } from './numbered-object.ts';
 import type { ByteRange, PdfiumRebuild, PdfObjectRecord } from './types';
 
 import { errorMessage, isStream, refId } from './engine-objects.ts';
 import {
   MAX_DECODED_BYTES,
+  MAX_KEPT_OBJECT_BYTES,
   MAX_REBUILD_COMPARISONS,
   MAX_REBUILD_HEADERS,
   MAX_REBUILD_OBJECT_STREAMS,
   MAX_RECOVERY_TRAILERS,
   MAX_XREF_CONFLICT_WARNINGS,
 } from './limits.ts';
+import { numberedObjectReader } from './numbered-object.ts';
 import { entryText } from './xref-conflicts.ts';
 
 /** Why PDFium reads objects the inspector doesn't. */
@@ -55,6 +58,8 @@ interface Difference {
    * the entry leads to another copy of the object, and `none` when it doesn't lead to the object, so PDFium reads none.
    */
   kept?: 'copy' | 'none';
+  /** For a copy of the catalogue PDFium reads without a rebuild, why it reads that copy. */
+  copyReason?: KeptCopyReason;
   /** For an object packed in an object stream that has such an entry, how PDFium reads that stream. */
   stream?: Difference;
 }
@@ -75,8 +80,6 @@ export interface RebuildCheck {
   freed?: number;
   /** The generation of the in-use entry PDFium keeps for the catalogue over the inspector's, when that entry doesn't lead to it. */
   outranked?: number;
-  /** How PDFium came to read its copy of the catalogue, when it did so before a rebuild that other objects cause. */
-  catalogueReason?: KeptCopyReason;
   /** Set when the rebuild passes over object streams, because they're encrypted and PDFium rebuilds before it decrypts the file. */
   encrypted?: true;
   limited: CheckLimit[];
@@ -238,11 +241,7 @@ const objectBytes = (bytes: Uint8Array, offset: number, parsed: ParsedDocument) 
   }
 };
 
-/** Two copies at different offsets are the same object when their bytes match exactly, header included. */
-const sameBytes = (bytes: Uint8Array, first: number, second: number, parsed: ParsedDocument) => {
-  const a = objectBytes(bytes, first, parsed);
-  const b = objectBytes(bytes, second, parsed);
-
+const matchingBytes = (a: Uint8Array | undefined, b: Uint8Array | undefined) => {
   return (
     a !== undefined &&
     b?.length === a.length &&
@@ -252,12 +251,17 @@ const sameBytes = (bytes: Uint8Array, first: number, second: number, parsed: Par
   );
 };
 
-/** Whether two in-use entries lead to the same object: one location, or copies whose bytes match exactly. */
-const sameCopy = (bytes: Uint8Array, parsed: ParsedDocument, used: UsedEntry, kept: UsedEntry) => {
-  return (
-    sameLocation(bytes, used, kept) ||
-    (used.type === 'uncompressed' && kept.type === 'uncompressed' && sameBytes(bytes, used.offset, kept.offset, parsed))
-  );
+/** Two copies at different offsets are the same object when their bytes match exactly, header included. */
+const sameBytes = (bytes: Uint8Array, first: number, second: number, parsed: ParsedDocument) => {
+  return matchingBytes(objectBytes(bytes, first, parsed), objectBytes(bytes, second, parsed));
+};
+
+/**
+ * Whether two copies of an object hold the same content. Their headers may give different generations, which only matters in an
+ * encrypted file, as the generation is part of the key there.
+ */
+const sameContent = (parsed: ParsedDocument, a: NumberedObject | undefined, b: NumberedObject | undefined) => {
+  return matchingBytes(a?.body, b?.body) && (!parsed.securityHandler || matchingBytes(a?.header, b?.header));
 };
 
 /** The stream objects the inspector parsed, so the scan skips their data by its real length. */
@@ -311,7 +315,16 @@ const objectStreamAt = (bytes: Uint8Array, parsed: ParsedDocument) => {
   };
 };
 
+/** What PDFium had before it rebuilt the cross-references, when it kept entries the inspector doesn't use. */
+interface BeforeRebuild {
+  /** The objects those entries make differ, by number. */
+  kept: Map<number, Difference>;
+  /** The numbers of the objects PDFium had read, which the rebuild doesn't replace. */
+  loaded: Set<number>;
+}
+
 interface Compare {
+  before?: BeforeRebuild;
   bytes: Uint8Array;
   parsed: ParsedDocument;
   skips: (objectNumber: number) => boolean;
@@ -342,9 +355,40 @@ const inChangedStreams = (found: Difference[], packed: Difference[]) => {
   });
 };
 
+/**
+ * Whether PDFium still reads a number as it did before the rebuild: it had read the object, or it kept an entry for it that the
+ * scan doesn't replace. A packed object with the inspector's entry depends on the object stream the scan finds instead.
+ */
+const survivesRebuild = ({ before, rebuilt }: Compare, objectNumber: number) => {
+  const kept = before?.kept.get(objectNumber);
+
+  return before?.loaded.has(objectNumber) === true || (kept !== undefined && !kept.stream && !rebuilt.has(objectNumber));
+};
+
+/** Takes the numbers a rebuild leaves as they were out of `tracked`, and returns the differences among them. */
+const takeSurvivors = (compare: Compare, tracked: Set<number>) => {
+  const found: Difference[] = [];
+
+  for (const objectNumber of tracked) {
+    if (!survivesRebuild(compare, objectNumber)) {
+      continue;
+    }
+
+    const difference = compare.before?.kept.get(objectNumber);
+
+    tracked.delete(objectNumber);
+
+    if (difference) {
+      found.push(difference);
+    }
+  }
+
+  return found;
+};
+
 /** The objects PDFium reads differently, and whether there were too many copies to compare byte by byte. */
 const differences = (compare: Compare, tracked: Set<number>) => {
-  const found: Difference[] = [];
+  const found = takeSurvivors(compare, tracked);
   const packed: Difference[] = [];
   let compared = 0;
   const budget = () => {
@@ -380,7 +424,7 @@ const rebuildCheck = (
   { bytes, parsed, records }: RebuildFile,
   reason: RebuildReason,
   skips: (objectNumber: number) => boolean,
-  catalogue?: number
+  { before, catalogue }: { before?: BeforeRebuild; catalogue?: number } = {}
 ): RebuildCheck => {
   try {
     const list = [...records];
@@ -403,7 +447,7 @@ const rebuildCheck = (
       scan.root && scan.root.objectNumber !== root.objectNumber
         ? refId(PdfRef.of(scan.root.objectNumber, scan.root.generation))
         : undefined;
-    const { found, tooMany } = differences({ bytes, parsed, rebuilt: scan.entries, skips, used }, tracked);
+    const { found, tooMany } = differences({ before, bytes, parsed, rebuilt: scan.entries, skips, used }, tracked);
 
     return {
       differences: found,
@@ -457,7 +501,7 @@ const catalogueWithoutEntry = (
     };
   }
 
-  const check = rebuildCheck(file, 'unlisted-root', skips, catalogue);
+  const check = rebuildCheck(file, 'unlisted-root', skips, { catalogue });
   const limited: CheckLimit[] = complete ? check.limited : [...check.limited, 'sections'];
   const found = check.differences.some(({ objectNumber }) => {
     return objectNumber === catalogue;
@@ -478,8 +522,8 @@ const isQuiet = (check: RebuildCheck | undefined): check is undefined => {
 
 /**
  * The copy PDFium reads through the catalogue entry it keeps instead of the inspector's: one from an `/XRefStm` stream the
- * inspector can't parse, or an in-use one with a higher generation. A copy at the inspector's entry, or one whose bytes match
- * it exactly, is the same catalogue.
+ * inspector can't parse, or an in-use one with a higher generation. A copy at the inspector's entry, or one with the same
+ * content, is the same catalogue.
  */
 const keptCopy = (
   file: RebuildFile,
@@ -489,9 +533,16 @@ const keptCopy = (
 ): RebuildCheck | undefined => {
   const used = file.parsed.xref.get(catalogue) as UsedEntry;
 
-  return sameCopy(file.bytes, file.parsed, used, kept)
+  const { read } = numberedObjectReader(file.bytes, file.parsed);
+  const same =
+    sameLocation(file.bytes, used, kept) ||
+    (used.type === 'uncompressed' &&
+      kept.type === 'uncompressed' &&
+      sameContent(file.parsed, read(used.offset, catalogue), read(kept.offset, catalogue)));
+
+  return same
     ? undefined
-    : { catalogue, differences: [{ objectNumber: catalogue, pdfium: kept, used }], limited, reason };
+    : { catalogue, differences: [{ copyReason: reason, objectNumber: catalogue, pdfium: kept, used }], limited, reason };
 };
 
 /** What PDFium reads after it rebuilds the cross-references because the entry it keeps doesn't lead to the catalogue. */
@@ -501,7 +552,7 @@ const keptRebuild = (
   skips: (objectNumber: number) => boolean,
   { kept, reason, limited }: { kept?: XRefEntry; reason: RebuildReason; limited: CheckLimit[] }
 ): RebuildCheck => {
-  const check = rebuildCheck(file, reason, skips, catalogue);
+  const check = rebuildCheck(file, reason, skips, { catalogue });
 
   if (isQuiet(check)) {
     return check;
@@ -570,22 +621,44 @@ interface Outranked {
 
 /** The in-use entry with a higher generation that PDFium keeps over the inspector's in-use entry, from a section the inspector parsed. */
 const outrankingOf = (used: XRefEntry, kept: { entry: XRefEntry; unparsed?: true } | undefined) => {
-  return kept && !kept.unparsed && used.type !== 'free' && kept.entry.type !== 'free' && generationOf(kept.entry) > generationOf(used)
+  return kept &&
+    !kept.unparsed &&
+    used.type !== 'free' &&
+    kept.entry.type === 'uncompressed' &&
+    generationOf(kept.entry) > generationOf(used)
     ? { pdfium: kept.entry, used }
     : undefined;
 };
 
-/** How an object differs in PDFium when an outranking entry gives it, or undefined when both entries lead to the same object. */
+/** Whether the inspector has an object for a number, as its own entry may lead nowhere too. */
+const hasObject = (parsed: ParsedDocument, objectNumber: number, used: UsedEntry) => {
+  try {
+    return parsed.getObject(PdfRef.of(objectNumber, generationOf(used))) !== null;
+  } catch {
+    return false;
+  }
+};
+
+/** How an object differs in PDFium when an outranking entry gives it, or undefined when both readers get the same object, or none. */
 const outrankedDifference = (
   { bytes, parsed }: RebuildFile,
   objectNumber: number,
-  { pdfium, used }: { pdfium: UsedEntry; used: UsedEntry }
+  { pdfium, used }: { pdfium: Extract<UsedEntry, { type: 'uncompressed' }>; used: UsedEntry },
+  read: ReturnType<typeof numberedObjectReader>['read']
 ): Difference | undefined => {
-  if (!keptEntry(bytes, objectNumber, pdfium)) {
-    return { kept: 'none', objectNumber, pdfium, used };
+  if (sameLocation(bytes, used, pdfium)) {
+    return undefined;
   }
 
-  return sameCopy(bytes, parsed, used, pdfium) ? undefined : { kept: 'copy', objectNumber, pdfium, used };
+  const copy = read(pdfium.offset, objectNumber);
+
+  if (!copy) {
+    return hasObject(parsed, objectNumber, used) ? { kept: 'none', objectNumber, pdfium, used } : undefined;
+  }
+
+  const same = used.type === 'uncompressed' && sameContent(parsed, read(used.offset, objectNumber), copy);
+
+  return same ? undefined : { kept: 'copy', objectNumber, pdfium, used };
 };
 
 /** Objects packed in an object stream that PDFium reads another copy of, or none: the same index then holds another object, or nothing. */
@@ -606,13 +679,14 @@ const packedInOutranked = (parsed: ParsedDocument, streams: Map<number, Differen
 /**
  * The objects other than the catalogue for which PDFium keeps an in-use entry it reads first, with a higher generation than
  * the inspector's in-use entry, which then doesn't replace it, and the objects packed in an object stream among them. An entry
- * for the same copy, or for one whose bytes match it exactly, changes nothing. Entries from `/XRefStm` streams the inspector
+ * for the same copy, or for one with the same content, changes nothing. Entries from `/XRefStm` streams the inspector
  * can't parse, and numbers whose `/XRefStm` entry PDFium skips, are left out.
  */
 const outrankedObjects = (file: RebuildFile, catalogue: number, skips: (objectNumber: number) => boolean): Outranked => {
   const { complete, entries } = inspectionReaderEntries();
   const found = new Map<number, Difference>();
   const limited: CheckLimit[] = [];
+  const reader = numberedObjectReader(file.bytes, file.parsed, MAX_KEPT_OBJECT_BYTES);
   let checked = 0;
 
   for (const [objectNumber, used] of file.parsed.xref) {
@@ -622,41 +696,30 @@ const outrankedObjects = (file: RebuildFile, catalogue: number, skips: (objectNu
       continue;
     }
 
-    // Each check parses up to three objects, so it has the limit of the byte comparisons.
-    if (checked++ >= MAX_REBUILD_COMPARISONS) {
+    if (checked++ >= MAX_REBUILD_COMPARISONS || reader.exhausted()) {
       limited.push('outranked');
       break;
     }
 
-    const difference = outrankedDifference(file, objectNumber, outranking);
+    const difference = outrankedDifference(file, objectNumber, outranking, reader.read);
 
     if (difference) {
       found.set(objectNumber, difference);
     }
   }
 
-  for (const difference of packedInOutranked(file.parsed, found, skips)) {
-    found.set(difference.objectNumber, difference);
-  }
+  const packed = packedInOutranked(file.parsed, found, skips).map((difference): [number, Difference] => {
+    return [difference.objectNumber, difference];
+  });
 
-  return { differences: found, limited: !complete && found.size ? [...limited, 'sections'] : limited };
+  return { differences: new Map([...found, ...packed]), limited: !complete && found.size ? [...limited, 'sections'] : limited };
 };
 
 /** The object PDFium reads through an entry it keeps, or undefined when there is none to read. */
-const keptObject = ({ bytes, parsed }: RebuildFile, { kept, pdfium }: Difference) => {
-  if (kept === 'none' || pdfium.type === 'compressed') {
-    return undefined;
-  }
-
-  try {
-    return inspectionReadIndirect(bytes, objectStart(bytes, pdfium.offset), (ref) => {
-      const length = parsed.getObject(ref);
-
-      return length?.type === 'number' ? length.value : null;
-    }).value;
-  } catch {
-    return undefined;
-  }
+const keptObject = ({ bytes, parsed }: RebuildFile, { kept, objectNumber, pdfium }: Difference) => {
+  return kept === 'copy' && pdfium.type === 'uncompressed'
+    ? numberedObjectReader(bytes, parsed).read(pdfium.offset, objectNumber)?.value
+    : undefined;
 };
 
 /**
@@ -704,33 +767,28 @@ const keptPages = (file: RebuildFile, root: EngineRef, kept: Map<number, Differe
   return { found, loaded };
 };
 
-/**
- * What PDFium reads when entries it keeps leave it no page and it rebuilds the cross-references. The objects it read before the
- * rebuild stay as they were, and the rest come from the scan.
- */
-const keptPagesRebuild = (
+/** What PDFium reads when it keeps the entries in `kept`: their objects, or the result of a rebuild when it finds no page. */
+const keptCheck = (
   file: RebuildFile,
   root: EngineRef,
-  { kept, loaded, skips }: { kept: Map<number, Difference>; loaded: Set<number>; skips: (objectNumber: number) => boolean }
+  kept: Map<number, Difference>,
+  { reason, skips }: { reason: RebuildReason; skips: (objectNumber: number) => boolean }
 ): RebuildCheck => {
-  const check = rebuildCheck(file, 'generation-pages', skips);
-  const scanned = check.differences.filter(({ objectNumber }) => {
-    return !loaded.has(objectNumber);
-  });
-  const before = [...kept.values()].filter(({ objectNumber }) => {
-    return loaded.has(objectNumber);
+  const { found, loaded } = keptPages(file, root, kept, skips);
+  const check: RebuildCheck = found
+    ? { differences: [...kept.values()], limited: [], reason }
+    : rebuildCheck(file, 'generation-pages', skips, { before: { kept, loaded } });
+  const differs = check.differences.some(({ objectNumber }) => {
+    return objectNumber === root.objectNumber;
   });
 
-  return {
-    ...check,
-    differences: [...before, ...scanned],
-    ...(kept.has(root.objectNumber) && !check.root ? { catalogue: root.objectNumber } : {}),
-  };
+  // When the last trailer names another catalogue, PDFium reads that one after it rebuilds.
+  return differs && !check.root ? { ...check, catalogue: root.objectNumber } : check;
 };
 
 /**
- * What PDFium reads through the in-use entries it keeps for any object, the catalogue included. When those leave it no page,
- * it rebuilds the cross-references. `copy` is the check for a catalogue PDFium reads another copy of.
+ * What PDFium reads through the in-use entries it keeps for any object, the catalogue included. When PDFium finds no page
+ * through its entries, it rebuilds the cross-references. `copy` is the check for a catalogue PDFium reads another copy of.
  */
 const keptObjects = (
   file: RebuildFile,
@@ -739,32 +797,19 @@ const keptObjects = (
   skips: (objectNumber: number) => boolean
 ): RebuildCheck | undefined => {
   const outranked = outrankedObjects(file, root.objectNumber, skips);
+  const { differences: copies, limited, reason }: RebuildCheck = copy ?? { differences: [], limited: [], reason: 'generation-objects' };
+  const limits = [...new Set([...limited, ...outranked.limited])];
 
-  if (!outranked.differences.size && !outranked.limited.length) {
-    return copy;
+  if (!outranked.differences.size) {
+    return { ...copy, differences: copies, limited: limits, reason };
   }
 
-  const limited = [...new Set([...(copy?.limited ?? []), ...outranked.limited])];
-  const catalogue = copy?.differences ?? [];
-  const kept = new Map([
-    ...catalogue.map((difference): [number, Difference] => {
-      return [difference.objectNumber, { ...difference, kept: 'copy' }];
-    }),
-    ...outranked.differences,
-  ]);
-  const { found, loaded } = keptPages(file, root, kept, skips);
+  const catalogue = copies.map((difference): [number, Difference] => {
+    return [difference.objectNumber, { ...difference, kept: 'copy' }];
+  });
+  const check = keptCheck(file, root, new Map([...catalogue, ...outranked.differences]), { reason, skips });
 
-  if (found) {
-    return { reason: 'generation-objects', ...copy, differences: [...kept.values()], limited };
-  }
-
-  const check = keptPagesRebuild(file, root, { kept, loaded, skips });
-
-  return {
-    ...check,
-    limited: isQuiet(check) ? [] : [...new Set([...check.limited, ...limited])],
-    ...(copy ? { catalogueReason: copy.reason as KeptCopyReason } : {}),
-  };
+  return isQuiet(check) ? undefined : { ...check, limited: [...new Set([...limits, ...check.limited])] };
 };
 
 /** Whether the inspector has an in-use cross-reference entry for a number. */
@@ -821,7 +866,7 @@ const LIMIT_TEXT: Record<CheckLimit, string> = {
   decodedBytes: `it reached the inspection limit of ${MAX_DECODED_BYTES / 1024 / 1024} MiB of decoded object streams`,
   headers: `it reached the inspection limit of ${MAX_REBUILD_HEADERS.toLocaleString('en-US')} object headers`,
   objectStreams: `it reached the inspection limit of ${MAX_REBUILD_OBJECT_STREAMS.toLocaleString('en-US')} object streams`,
-  outranked: `it reached the inspection limit of ${MAX_REBUILD_COMPARISONS.toLocaleString('en-US')} byte comparisons, so other objects that PDFium reads through an older entry with a higher generation may not be listed`,
+  outranked: `it reached the inspection limit of ${MAX_REBUILD_COMPARISONS.toLocaleString('en-US')} older entries with a higher generation, or ${MAX_KEPT_OBJECT_BYTES / 1024 / 1024} MiB of the objects they lead to, so other objects that PDFium reads through such entries may not be listed`,
   sections: 'the inspector could not parse a cross-reference section that PDFium may read, which may change the entries PDFium keeps',
   trailers: `it reached the inspection limit of ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers`,
   unreadable: 'the inspector could not read an object stream that PDFium may read, and read no more object streams after it',
@@ -873,19 +918,25 @@ const UNPARSED_REBUILD =
 const GENERATION_REBUILD =
   "PDFium keeps an in-use catalogue entry with a higher generation than the inspector's, and that entry doesn't lead to the catalogue";
 
-/** Why PDFium rebuilds when the in-use entries it keeps over the inspector's leave it no page. */
-const GENERATION_PAGES = "PDFium keeps in-use entries with a higher generation than the inspector's, and finds no page through them";
+/** Why PDFium rebuilds when it keeps in-use entries over the inspector's and finds no page. */
+const GENERATION_PAGES =
+  "PDFium keeps in-use entries with a higher generation than the inspector's, and finds no page through the entries it has";
+
+/** Why PDFium reads a copy of the catalogue without a rebuild, as the start of a sentence that ends with where the copy is. */
+const copyCause = (reason: KeptCopyReason, used: UsedEntry, pdfium: RebuildEntry) => {
+  return reason === 'unparsed-root'
+    ? "An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps"
+    : `It keeps an in-use entry it reads first, with generation ${generationOf(pdfium)}, and doesn't let the in-use entry, generation ${generationOf(used)}, replace it, so it reads the copy the first entry gives`;
+};
 
 /** How PDFium comes to read another copy of a catalogue the inspector has an in-use entry for, as the start of a sentence. */
-const keptCause = (check: RebuildCheck, used: UsedEntry, pdfium: RebuildEntry) => {
-  const reason = check.catalogueReason ?? check.reason;
-
-  if (reason === 'unparsed-root') {
-    return "An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps";
+const keptCause = (check: RebuildCheck, { copyReason, pdfium, used }: Difference & { used: UsedEntry }) => {
+  if (copyReason) {
+    return copyCause(copyReason, used, pdfium);
   }
 
-  if (reason === 'generation-root') {
-    return `It keeps an in-use entry it reads first, with generation ${generationOf(pdfium)}, and doesn't let the in-use entry, generation ${generationOf(used)}, replace it, so it reads the copy the first entry gives`;
+  if (check.reason === 'generation-pages') {
+    return `${rebuildCause(check.reason)} and reads ${lastCopy(check)} with the highest generation`;
   }
 
   if (check.reason === 'generation-rebuild') {
@@ -904,9 +955,13 @@ const keptCause = (check: RebuildCheck, used: UsedEntry, pdfium: RebuildEntry) =
 
 /** The warning for a catalogue the inspector has an in-use entry for, when PDFium reads another copy, which the inspector doesn't index. */
 const keptWarning = (check: RebuildCheck, difference: Difference & { used: UsedEntry }) => {
+  if (difference.stream) {
+    return `Object ${differenceId(difference)}: PDFium reads a different catalogue, or none. ${packedRead(difference.stream, difference.used)}`;
+  }
+
   return (
-    `Object ${differenceId(difference)}: PDFium reads a different catalogue. ${keptCause(check, difference.used, difference.pdfium)}, at ${entryText(difference.pdfium)}.` +
-    `${encryptedScan(check)} The inspector uses the cross-reference entry, ${entryText(difference.used)}.`
+    `Object ${differenceId(difference)}: PDFium reads a different catalogue. ${keptCause(check, difference)}, at ${entryText(difference.pdfium)}.` +
+    `${difference.copyReason ? '' : encryptedScan(check)} The inspector uses the cross-reference entry, ${entryText(difference.used)}.`
   );
 };
 
@@ -927,19 +982,26 @@ const differenceId = ({ objectNumber, pdfium, used }: Difference) => {
   return `${objectNumber} ${generationOf(used ?? pdfium)}`;
 };
 
-/** What PDFium reads through an in-use entry with a higher generation than the inspector's, or through the object stream it gives. */
-const outrankedRead = ({ kept, pdfium, stream }: Difference, used: UsedEntry) => {
-  if (stream) {
-    const read = kept === 'copy' ? `reads another copy of that stream, at ${entryText(stream.pdfium)}` : "can't read that stream";
+/** How PDFium reads the object stream an object is packed in, when it keeps another entry for the stream. */
+const packedRead = (stream: Difference, used: UsedEntry) => {
+  const read = stream.kept === 'copy' ? `reads another copy of that stream, at ${entryText(stream.pdfium)}` : "can't read that stream";
 
-    return `PDFium reads a different object for this number, or none. The object is at ${entryText(used)}, and PDFium ${read}, because it keeps an in-use entry with a higher generation for it.`;
+  return `The object is at ${entryText(used)}, and PDFium ${read}, because it keeps an in-use entry with a higher generation for it.`;
+};
+
+/** What PDFium reads through an in-use entry it keeps over the inspector's, or through the object stream that entry gives. */
+const outrankedRead = ({ copyReason = 'generation-root', kept, pdfium, stream }: Difference, used: UsedEntry) => {
+  if (stream) {
+    const read = kept === 'copy' ? 'a different object for this number, or none' : 'no object for this number';
+
+    return `PDFium reads ${read}. ${packedRead(stream, used)}`;
   }
 
-  const outranks = `It keeps an in-use entry it reads first, with generation ${generationOf(pdfium)}, and doesn't let the in-use entry, generation ${generationOf(used)}, replace it`;
+  const inspector = `The inspector uses the cross-reference entry, ${entryText(used)}.`;
 
   return kept === 'copy'
-    ? `PDFium reads a different object for this number. ${outranks}, so it reads the copy the first entry gives, at ${entryText(pdfium)}. The inspector uses the cross-reference entry, ${entryText(used)}.`
-    : `PDFium reads no object for this number. ${outranks}, and the first entry, at ${entryText(pdfium)}, doesn't lead to the object. The inspector uses the cross-reference entry, ${entryText(used)}.`;
+    ? `PDFium reads a different object for this number. ${copyCause(copyReason, used, pdfium)}, at ${entryText(pdfium)}. ${inspector}`
+    : `PDFium reads no object for this number. It keeps an in-use entry it reads first, with generation ${generationOf(pdfium)}, and doesn't let the in-use entry, generation ${generationOf(used)}, replace it, and the first entry, at ${entryText(pdfium)}, doesn't lead to the object. ${inspector}`;
 };
 
 /** What PDFium reads after the rebuild, as the end of a sentence that starts with why it rebuilds. */
@@ -987,6 +1049,11 @@ const summaryWarnings = (check: RebuildCheck, unlisted: number) => {
   ];
 };
 
+/** Whether PDFium reads no object for a number, rather than another one. */
+const isUnread = (difference: Difference) => {
+  return difference.kept === 'none';
+};
+
 /** Document warnings for a PDFium rebuild check, and the summary the Actions report reads. Quiet when PDFium reads the same objects. */
 export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCheck | undefined): {
   warnings: string[];
@@ -1014,11 +1081,16 @@ export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCh
     ...summaryWarnings(check, others.length - listed.length),
   ];
   const limited = check.limited.length > 0 || check.error !== undefined;
+  const unread = others.filter(isUnread);
+  const differing = (difference: Difference) => {
+    return !isUnread(difference);
+  };
 
   return {
     summary: {
-      count: others.length,
-      ids: listed.map(differenceId),
+      count: others.length - unread.length,
+      ids: listed.filter(differing).map(differenceId),
+      ...(unread.length ? { unread: { count: unread.length, ids: listed.filter(isUnread).map(differenceId) } } : {}),
       reason: check.reason,
       ...(catalogue ? { catalogue: differenceId(catalogue) } : {}),
       ...(check.root ? { root: check.root } : {}),

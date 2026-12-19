@@ -93,7 +93,7 @@ export interface PdfiumRebuild {
    * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps one with a higher generation, which
    * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
    * `generation-objects`: PDFium keeps such entries for other objects only, and reads other copies of them or none.
-   * `generation-pages`: it finds no page through such entries, so it rebuilds them.
+   * `generation-pages`: PDFium keeps such entries and finds no page, so it rebuilds them.
    */
   reason:
     | 'root'
@@ -113,6 +113,8 @@ export interface PdfiumRebuild {
   ids: string[];
   /** All such other object numbers, listed or not. */
   count: number;
+  /** The object numbers the inspector uses for which PDFium reads no object: how many, and their ids up to the warning limit. */
+  unread?: { ids: string[]; count: number };
   /** The catalogue PDFium reads, when the last trailer in the file names a different one. */
   root?: string;
   /** Set when the check stopped early or couldn't read something, so other objects may differ too. */

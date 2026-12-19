@@ -1630,7 +1630,7 @@ const rebuildCause = (reason: PdfiumRebuild['reason']) => {
   }
 
   if (reason === 'generation-pages') {
-    return 'PDFium keeps in-use entries with a higher generation than the ones the inspector uses and finds no page through them, so it rebuilds the cross-references by scanning the file';
+    return 'PDFium keeps in-use entries with a higher generation than the ones the inspector uses and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file';
   }
 
   return reason === 'unlisted-root'
@@ -1649,17 +1649,25 @@ const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   ];
 };
 
+/** Object numbers for a note, such as "object number 4" or "object numbers 4 and 6". */
+const objectNumbers = ({ count, ids }: { count: number; ids: string[] }) => {
+  return `${count === 1 ? 'object number' : 'object numbers'} ${numberList(ids, count)}`;
+};
+
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
 const rebuildNote = (rebuild: PdfiumRebuild) => {
   const read = [
     ...rebuildCatalogue(rebuild),
-    ...(rebuild.count
-      ? [`a different object for ${rebuild.count === 1 ? 'object number' : 'object numbers'} ${numberList(rebuild.ids, rebuild.count)}`]
-      : []),
+    ...(rebuild.count ? [`a different object for ${objectNumbers(rebuild)}`] : []),
     ...(rebuild.root ? [`object ${rebuild.root.split(' ')[0]} as the catalogue`] : []),
+    ...(rebuild.unread ? [`no object for ${objectNumbers(rebuild.unread)}`] : []),
   ];
   const found = read.length ? ` and reads ${NUMBER_LIST.format(read)}` : '';
   const limited = rebuild.limited ? ' The check stopped early, so other objects may differ too.' : '';
+
+  if (rebuild.unread && read.length === 1) {
+    return `${rebuildCause(rebuild.reason)}${found}. Actions are read from the cross-reference entries, so PDFium may not run every action listed.${limited} Issues gives the entries PDFium uses.`;
+  }
 
   return (
     `${rebuildCause(rebuild.reason)}${found}. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
