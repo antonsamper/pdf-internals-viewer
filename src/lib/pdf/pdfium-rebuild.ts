@@ -736,7 +736,7 @@ const withoutCatalogue = (check: RebuildCheck, { pdfium, used }: Difference): Pd
     return undefined;
   }
 
-  return check.reason === 'xrefstm-rebuild' ? 'possible' : 'certain';
+  return check.reason === 'xrefstm-rebuild' || check.limited.length || check.error ? 'possible' : 'certain';
 };
 
 /** The copy of the catalogue a rebuild reads, as the end of a sentence that starts with why it rebuilds. */
@@ -745,9 +745,16 @@ const rebuiltCatalogue = (check: RebuildCheck, pdfium: RebuildEntry) => {
     return `and reads ${lastCopy(check)} with the highest generation, at ${entryText(pdfium)}`;
   }
 
-  return check.reason === 'xrefstm-rebuild'
-    ? `and finds no copy outside an object stream. If it read the entry, ${entryText(pdfium)}, before the stream failed to load, it keeps that entry, which now leads to a different copy of that object stream. Otherwise it has no catalogue and can't open the file`
-    : "and finds no copy outside an object stream. It then has no catalogue and can't open the file";
+  const incomplete = check.limited.length > 0 || check.error !== undefined;
+  const copy = incomplete
+    ? 'and the inspector found no copy outside an object stream for it to read'
+    : 'and finds no copy outside an object stream';
+
+  if (check.reason === 'xrefstm-rebuild') {
+    return `${copy}. If it read the entry, ${entryText(pdfium)}, before the stream failed to load, it keeps that entry, which now leads to a different copy of that object stream. ${incomplete ? 'With neither,' : 'Otherwise'} it has no catalogue and can't open the file`;
+  }
+
+  return `${copy}. ${incomplete ? 'Without one, PDFium' : 'It then'} has no catalogue and can't open the file`;
 };
 
 /** How PDFium comes to read another copy of a catalogue the inspector has an in-use entry for, as the start of a sentence. */

@@ -707,7 +707,8 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail 
  * A file with any number of xref table sections, oldest first, for what PDFium reads while it loads them. Each section has
  * `objects`, laid out as in `hybridLayoutPdf`, a `table` of object numbers to keys, and an optional `stream` for its /XRefStm:
  * its object number `id`, the `keys` of its dictionary as text and its `rows`. `xrefStm` replaces the offset the trailer gives
- * for it, and `prev` the trailer's /Prev. `tail` is appended after the end of the file.
+ * for it, and `prev` the trailer's /Prev. With `format` `stream` the section is its `stream` itself, without a table. `tail` is
+ * appended after the end of the file.
  */
 export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
     const writer = fileWriter();
@@ -715,9 +716,12 @@ export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
     const packed = new Map();
     let previous;
 
-    sections.forEach(({ objects = [], table = {}, stream: entries, xrefStm, prev }, index) => {
+    sections.forEach(({ objects = [], table = {}, stream: entries, xrefStm, prev, format }, index) => {
         layoutObjects(writer, objects, at, packed, encrypt);
         const keys = { ...table };
+        const older = prev ?? previous;
+        const trailer = (stm) => { return `/Root 1 0 R${older === undefined ? '' : ` /Prev ${older}`}${stm === undefined ? '' : ` /XRefStm ${stm}`}${encrypt ? ` ${ENCRYPT_TRAILER}` : ''}`; };
+
         let offset = xrefStm;
 
         if (entries) {
@@ -728,16 +732,22 @@ export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
             const data = Buffer.concat(Object.values(rows).map((key) => { return xrefRow(layoutRow(key, at, packed)); }));
             const ranges = Object.keys(rows).map((id) => { return `${id} 1`; }).join(' ');
 
-            writer.add(entries.id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] ${entries.keys} /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
+            writer.add(entries.id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] ${entries.keys}${format === 'stream' ? ` ${trailer(xrefStm)}` : ''} /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
             keys[entries.id] = `stream ${entries.id}`;
             offset ??= own;
+
+            if (format === 'stream') {
+                writer.append(`startxref\n${own}\n%%EOF\n`);
+                previous = own;
+
+                return;
+            }
         }
 
         const xref = writer.bytes.length;
-        const older = prev ?? previous;
 
         writer.append(`xref\n${index === 0 ? '0 1\n0000000000 65535 f \n' : ''}${layoutTable(keys, at).join('')}`);
-        writer.append(`trailer\n<< /Size 60 /Root 1 0 R${older === undefined ? '' : ` /Prev ${older}`}${offset === undefined ? '' : ` /XRefStm ${offset}`}${encrypt ? ` ${ENCRYPT_TRAILER}` : ''} >>\nstartxref\n${xref}\n%%EOF\n`);
+        writer.append(`trailer\n<< /Size 60 ${trailer(offset)} >>\nstartxref\n${xref}\n%%EOF\n`);
         previous = xref;
     });
 

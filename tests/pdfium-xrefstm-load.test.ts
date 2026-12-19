@@ -379,6 +379,7 @@ type Section = {
   stream?: { id: number; keys: string; rows?: Record<number, string | [number, number, number]> };
   xrefStm?: number;
   prev?: number;
+  format?: 'stream';
 };
 
 const sectionsPdf = (options: { sections: Section[]; encrypt?: boolean; tail?: string }) => {
@@ -455,6 +456,21 @@ describe('the /XRefStm streams PDFium reaches', () => {
   });
 });
 
+describe('a cross-reference stream section with a negative /Prev', () => {
+  it("is one PDFium can't load, so the check names the copy a rebuild reads and says it is incomplete", async () => {
+    const { bytes, offsets } = sectionsPdf({
+      sections: [
+        { ...oldest(), format: 'stream', prev: -5, stream: { id: 10, keys: LOADED, rows: { 1: 'plain', ...PAGE_TABLE } } },
+        withLaterCopy({ table: { 1: 'free' } }),
+      ],
+    });
+    const { document } = await inspect(bytes);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason: 'unlisted-root' });
+    expect(pdfiumWarnings(document.warnings)[0]).toContain(`at offset ${offsets.later}.`);
+  });
+});
+
 describe('references in /XRefStm streams that PDFium resolves while it loads the sections', () => {
   const widths: [string, number, Body] = ['good', 20, '[1 4 2]'];
   const short: [string, number, Body] = ['short', 20, '[1 4]'];
@@ -515,6 +531,24 @@ describe('references in /XRefStm streams that PDFium resolves while it loads the
     ];
 
     expect(await rebuildReason({ sections })).toBe('xrefstm-rebuild');
+  });
+
+  it("doesn't read the /XRefStm of a cross-reference stream section, or give its entries to a table without one", async () => {
+    const sections = (offsets: Record<string, number>): Section[] => {
+      const row = String.fromCodePoint(1, (offsets.short ?? 0) >> 8, (offsets.short ?? 0) & 255, 0);
+      const unread = `<< /Type /XRef /Size 60 /W [1 2 1] /Index [20 1] /Length 4 >>\nstream\n${row}\nendstream`;
+
+      return [
+        oldest([widths, short, ['unread', 40, unread]], { 20: 'good' }),
+        { format: 'stream', stream: { id: 11, keys: LOADED }, xrefStm: offsets.unread ?? 0 },
+        { objects: [['other', 21, '0']], table: { 21: 'other' } },
+        withLaterCopy({ stream: { id: 12, keys: W_REFERENCE } }),
+      ];
+    };
+
+    const { offsets } = sectionsPdf({ sections: sections({}) });
+
+    expect(await rebuildReason({ sections: sections(offsets) })).toBeUndefined();
   });
 
   /** /W is packed in object stream 30, and the newest section lists another copy of that stream. */
@@ -653,6 +687,18 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
     ).toBe(true);
   });
 
+  it("doesn't say PDFium can't open the file when the check is incomplete", async () => {
+    const { actions, document, warnings } = await warningsOf([
+      { ...pagesOnly([packed], { 1: 'freed', 30: 'packed' }), prev: 20 },
+      { ...listing(11, LOADED), objects: [newerCopy] },
+    ]);
+
+    expect(document.pdfiumRebuild).toMatchObject({ limited: true, reason: 'freed-root', withoutCatalogue: 'possible' });
+    expect(warnings[0]).toContain('and the inspector found no copy outside an object stream for it to read. Without one, PDFium has no');
+    expect(actions.notes[0]).toContain('object 1, or nothing, as the catalogue');
+    expect(actions.notes[0]).toContain('The check stopped early');
+  });
+
   it("says PDFium can't open the file when it keeps the catalogue free and the rebuild finds no copy", async () => {
     const { actions, warnings } = await warningsOf([
       pagesOnly([packed], { 1: 'freed', 30: 'packed' }),
@@ -669,6 +715,18 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
 });
 
 describe('the cost of checking /XRefStm streams in crafted files', () => {
+  it("still reports a direct fault after long streams the parser can't read", async () => {
+    const stray = `${LOADED} foo`;
+    const sections = [
+      oldest(),
+      { stream: { id: 10, keys: stray } },
+      { stream: { id: 11, keys: stray } },
+      withLaterCopy({ objects: [['padding', 40, `(${'a'.repeat(3_000_000)})`]], stream: { id: 12, keys: '/Size -1 /W [1 4 2]' } }),
+    ];
+
+    expect(await rebuildReason({ sections })).toBe('xrefstm-rebuild');
+  });
+
   const opened = async (bytes: Uint8Array) => {
     const start = performance.now();
     const { document } = await inspect(bytes);
@@ -747,6 +805,59 @@ describe('the cost of checking /XRefStm streams in crafted files', () => {
     );
 
     expect(document.objects.length).toBeLessThan(20);
+    expect(elapsed).toBeLessThan(5000);
+  });
+
+  // The engine stops at the whitespace each offset points at, but PDFium and this check read on to the stream after it.
+  it('limits how often it reads a long run of whitespace that many sections point into', async () => {
+    const run: [string, number, Body] = [
+      'run',
+      99,
+      `(a)\nendobj\n${' '.repeat(2_000_000)}12 0 obj\n<< /Type /XRef ${LOADED} /Index [1 0] /Length 0 >>\nstream\n\nendstream`,
+    ];
+    const { offsets } = sectionsPdf({ sections: [oldest([run])] });
+    const { elapsed } = await opened(
+      sectionsPdf({
+        sections: [
+          oldest([run]),
+          ...Array.from({ length: 4000 }, (_, i) => {
+            return { xrefStm: (offsets.run ?? 0) + 100 + i };
+          }),
+        ],
+      }).bytes
+    );
+
+    expect(elapsed).toBeLessThan(5000);
+  });
+
+  it('limits how often it reads a long run of whitespace that the /Length of many streams points into', async () => {
+    const streams = referenced.map((id): [string, number, Body] => {
+      return [`s${id}`, id, '<< /Length 1200000 >>\nstream\n\nendstream'];
+    });
+    const widths = referenced
+      .map((id) => {
+        return `${id} 0 R`;
+      })
+      .join(' ');
+    const { elapsed } = await opened(
+      sectionsPdf({
+        sections: [
+          oldest(
+            [...streams, ['run', 99, `(a)${' '.repeat(3_000_000)}`]],
+            entries((i) => {
+              return `s${100 + i}`;
+            })
+          ),
+          withLaterCopy({
+            stream: { id: 10, keys: `/Size 60 /W [1 4 2 ${widths}]` },
+            table: entries(() => {
+              return 'free';
+            }),
+          }),
+        ],
+      }).bytes
+    );
+
     expect(elapsed).toBeLessThan(5000);
   });
 

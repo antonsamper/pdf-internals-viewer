@@ -373,6 +373,15 @@ let inspectionPdfiumXRefStm = false;
  * oldest. PDFium ends the chain at a /Prev of 0 or less, so one of those doesn't count.
  */
 let inspectionChainCut = false;
+/**
+ * Notes that the chain stopped at an offset the parser couldn't read a section at. PDFium ends the chain at a /Prev of 0 or
+ * less, so it misses nothing then, unless a cross-reference stream gives a negative one, which PDFium doesn't load.
+ */
+function inspectionChainStopped(offset) {
+  const prev = inspectionPdfiumInteger({ type: 'number', value: offset });
+  if (prev > 0) inspectionChainCut = true;
+  if (prev > 0 || (prev < 0 && inspectionSectionEntries.at(-1)?.kind === 'stream')) inspectionSectionFailed = true;
+}
 /** PDFium's kMaxXRefSize: a cross-reference stream's /Size above it, or below 0, makes PDFium fail to load the stream. */
 const INSPECTION_PDFIUM_MAX_XREF_SIZE = 24 * 1024 * 1024 + 1;
 /**
@@ -431,6 +440,13 @@ function inspectionObjectHeader(bytes, offset) {
 const INSPECTION_UNKNOWN = Symbol('unknown');
 /** Objects, array items and bytes read to check /XRefStm streams, on top of the file's length. Past this the check can't tell. */
 const INSPECTION_MAX_XREFSTM_WORK = 1000000;
+/** Where the parser stopped when it looked for endstream at a stream's /Length: it skips whitespace there, however long. */
+function inspectionLengthChecked(bytes, value) {
+  const length = value?.type === 'stream' ? value.get('Length') : undefined;
+  if (length?.type !== 'number' || !(length.value >= 0)) return 0;
+  const end = value.data.byteOffset - bytes.byteOffset + Math.trunc(length.value);
+  return end < bytes.length ? inspectionObjectStart(bytes, end) : 0;
+}
 /**
  * The object at an offset for the /XRefStm check, and the bytes read for it. When it can't be parsed strictly, missing says
  * no object header starts there and other that its value isn't a dictionary, so PDFium finds no stream either. Neither means
@@ -444,10 +460,11 @@ function inspectionXRefStmObject(bytes, offset) {
   const scanner = new Scanner(bytes);
   try {
     const read = new IndirectObjectParser(scanner, () => null).parseObjectAt(start);
-    return { read, cost: scanner.position - offset };
-  } catch {
-    // Looking for the end of a stream may have read the rest of the file.
-    return { other: header && !(bytes[header.value] === 60 && bytes[header.value + 1] === 60), cost: bytes.length - offset };
+    return { read, cost: Math.max(scanner.position, inspectionLengthChecked(bytes, read.value)) - offset };
+  } catch (error) {
+    // The parser goes back to where a stream's data starts after it looks for endstream in the rest of the file.
+    const end = String(error?.message).includes('endstream') ? bytes.length : scanner.position;
+    return { other: header && !(bytes[header.value] === 60 && bytes[header.value + 1] === 60), cost: end - offset };
   }
 }
 /**
@@ -644,7 +661,7 @@ function inspectionReferenceReader(sections, bytes, { objectStream, decodedBytes
     const entry = entryAt(ref.objectNumber, stop);
     if (!entry) return undefined;
     if (entry.type === 'compressed') return packedAt(ref, entry, stop);
-    const object = objectAt(entry.offset, true);
+    const object = objectAt(entry.offset);
     if (object.missing) return undefined;
     if (!object.read) throw INSPECTION_UNKNOWN;
     return object.read.objNum === ref.objectNumber ? object.read.value : undefined;
@@ -698,21 +715,20 @@ function inspectionReferenceReader(sections, bytes, { objectStream, decodedBytes
 function inspectionReaderXRefStmFailure(bytes, objectStream, { decodedBytes }) {
   // The engine parses each offset once, so when sections share a stream only the newest of them has its entries.
   const shared = new Map();
-  for (const { stmOffset, xrefStm, unparsed } of inspectionSectionEntries) if (xrefStm) shared.set(stmOffset, { xrefStm, unparsed });
-  const sections = inspectionSectionEntries.map((section) => section.xrefStm ? section : { ...section, ...shared.get(section.stmOffset) }).reverse();
+  for (const { stmOffset, xrefStm, unparsed } of inspectionSectionEntries) if (stmOffset > 0 && xrefStm) shared.set(stmOffset, { xrefStm, unparsed });
+  const sections = inspectionSectionEntries.map((section) => section.xrefStm || !(section.stmOffset > 0) ? section : { ...section, ...shared.get(section.stmOffset) }).reverse();
   let work = INSPECTION_MAX_XREFSTM_WORK + bytes.length;
   const spend = (cost) => {
     work -= cost;
     if (work < 0) throw INSPECTION_UNKNOWN;
   };
   const objects = new Map();
-  // The engine has parsed the streams the sections name, so only a failure adds to what opening the file costs.
-  const objectAt = (offset, referenced) => {
+  const objectAt = (offset) => {
     spend(0);
     if (!objects.has(offset)) {
       const object = inspectionXRefStmObject(bytes, offset);
       objects.set(offset, object);
-      if (referenced || !object.read) spend(object.cost);
+      spend(object.cost);
     }
     return objects.get(offset);
   };
@@ -1568,7 +1584,7 @@ for (const [shape, replacement] of [
   ],
   [
     '\t\t\t\tif (this.options.lenient) {\n\t\t\t\t\tthis.warnings.push(`Error parsing xref at ${offset}: ${message}`);',
-    '\t\t\t\tif (inspectionPdfiumInteger({ type: "number", value: offset }) > 0) inspectionSectionFailed = inspectionChainCut = true;\n\t\t\t\tif (this.options.lenient) {\n\t\t\t\t\tthis.warnings.push(`Error parsing xref at ${offset}: ${message}`);',
+    '\t\t\t\tinspectionChainStopped(offset);\n\t\t\t\tif (this.options.lenient) {\n\t\t\t\t\tthis.warnings.push(`Error parsing xref at ${offset}: ${message}`);',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref chain shape: ${shape.trim().slice(0, 40)}`); }
