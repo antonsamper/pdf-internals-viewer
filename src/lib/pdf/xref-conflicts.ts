@@ -1,8 +1,30 @@
-import type { RebuildEntry, XRefConflict, XRefEntry } from 'pdf-internals-viewer/inspection';
+import type { ReaderEntries, RebuildEntry, XRefConflict, XRefEntry } from 'pdf-internals-viewer/inspection';
 
 import type { XRefConflicts } from './types';
 
 import { MAX_XREF_CONFLICT_WARNINGS } from './limits.ts';
+
+/** The entries PDFium uses: the ones it keeps by its own rules, none of them when it rebuilds, or why that isn't known. */
+export type PdfiumEntryUse =
+  | {
+      type: 'kept';
+      entries: ReaderEntries['entries'];
+      /** Whether the entry PDFium keeps for a number leads to the same object as the one the inspector uses. */
+      leadsAlike: (objectNumber: number, used: XRefEntry, kept: XRefEntry) => boolean;
+    }
+  | { type: 'rebuilt' }
+  /** `because` ends a sentence that says the check is incomplete. */
+  | { type: 'unknown'; because: string };
+
+/**
+ * What PDFium uses for one object number in conflict. `other` is an entry from another section, or none. `alike` says whether
+ * PDFium's entry leads to the same object as the inspector's.
+ */
+type ConflictUse =
+  | { type: 'table'; alike: boolean }
+  | { type: 'stream'; alike: boolean }
+  | { type: 'other'; entry?: XRefEntry; alike: boolean }
+  | Exclude<PdfiumEntryUse, { type: 'kept' }>;
 
 /** Where an entry points, such as "offset 120" or "index 0 of object stream 4". */
 export const entryText = (entry: XRefEntry | RebuildEntry) => {
@@ -25,6 +47,36 @@ const conflictId = ({ objectNumber, stream, table, used }: XRefConflict) => {
   return `${objectNumber} ${entryGeneration(used === 'table' ? table : stream)}`;
 };
 
+const sameEntry = (a: XRefEntry, b: XRefEntry) => {
+  if (a.type === 'compressed' || b.type === 'compressed') {
+    return a.type === b.type && entryText(a) === entryText(b);
+  }
+
+  return a.type === 'uncompressed' && b.type === 'uncompressed' && a.offset === b.offset && a.generation === b.generation;
+};
+
+const conflictUse = ({ objectNumber, stream, table, used }: XRefConflict, use: PdfiumEntryUse): ConflictUse => {
+  if (use.type !== 'kept') {
+    return use;
+  }
+
+  const kept = use.entries.get(objectNumber);
+
+  if (!kept) {
+    return { alike: false, type: 'other' };
+  }
+
+  const { entry } = kept;
+  const inspector = used === 'table' ? table : stream;
+  const alike = sameEntry(entry, inspector) || use.leadsAlike(objectNumber, inspector, entry);
+
+  if (sameEntry(entry, table)) {
+    return { alike, type: 'table' };
+  }
+
+  return sameEntry(entry, stream) ? { alike, type: 'stream' } : { alike, entry, type: 'other' };
+};
+
 /** Names for the section's main entries and its /XRefStm stream. A cross-reference stream can carry /XRefStm too. */
 const sources = (section: XRefConflict['section']) => {
   return section === 'table'
@@ -32,30 +84,119 @@ const sources = (section: XRefConflict['section']) => {
     : { main: 'the main cross-reference stream', other: 'the /XRefStm stream', short: 'main stream' };
 };
 
-const usedText = ({ section, used }: XRefConflict) => {
+/** What PDFium shows through another entry than the inspector's, as the end of a sentence. */
+const readText = (alike: boolean) => {
+  return alike ? 'and it leads to the same object.' : 'and may show a different object.';
+};
+
+/** What PDFium reads through an entry from another section, as a sentence. */
+const otherText = ({ alike, entry }: Extract<ConflictUse, { type: 'other' }>) => {
+  if (!entry || entry.type === 'free') {
+    const kept = entry ? `keeps a free entry with generation ${entry.generation}` : 'has no entry';
+
+    return `PDFium uses neither entry. It ${kept} for this number, so it reads no object.`;
+  }
+
+  return `PDFium uses neither entry. It keeps another one for this number, ${entryText(entry)}, ${readText(alike)}`;
+};
+
+/** What PDFium does when it doesn't use one of the two entries, or when that isn't known, as a sentence. */
+const neitherText = (use: Exclude<ConflictUse, { type: 'table' } | { type: 'stream' }>) => {
+  if (use.type === 'rebuilt') {
+    return 'PDFium rebuilds the cross-references by scanning the file instead, and may show a different object.';
+  }
+
+  return use.type === 'unknown' ? `The check for the entry PDFium uses is incomplete, because ${use.because}.` : otherText(use);
+};
+
+/** Which entry the inspector uses and which one PDFium does, when the inspector uses the main one. */
+const mainUsedText = ({ section }: XRefConflict, use: ConflictUse) => {
   const { other, short } = sources(section);
 
-  if (used === 'table') {
+  if (use.type === 'table') {
     return `The ${short} entry is used, as PDFium does. A reader that uses ${other} entry may show a different object.`;
   }
 
-  return (
-    `No object can start at the ${short} offset, so ${other} entry is used. ` +
-    'PDFium rebuilds the cross-references for such a file instead, and may show a different object.'
-  );
+  const pdfium =
+    use.type === 'stream' ? `PDFium uses ${other} entry, because it has a higher generation, ${readText(use.alike)}` : neitherText(use);
+
+  return `The inspector uses the ${short} entry. ${pdfium}`;
 };
 
-const conflictWarning = (conflict: XRefConflict) => {
+/** Which entry the inspector uses and which one PDFium does, when no object can start at the main entry's offset. */
+const streamUsedText = ({ section }: XRefConflict, use: ConflictUse) => {
+  const { other, short } = sources(section);
+  const used = `No object can start at the ${short} offset, so ${other} entry is used.`;
+
+  if (use.type === 'table') {
+    return `${used} PDFium uses the ${short} entry, so it reads no object for this number.`;
+  }
+
+  return `${used} ${use.type === 'stream' ? 'PDFium uses it too, because it has a higher generation.' : neitherText(use)}`;
+};
+
+const conflictWarning = (conflict: XRefConflict, use: ConflictUse) => {
   const { main, other, short } = sources(conflict.section);
 
   return (
     `Object ${conflictId(conflict)}: ${main} and the /XRefStm cross-reference stream give different objects for this number. ` +
-    `The ${short} points to ${entryText(conflict.table)} and ${other} to ${entryText(conflict.stream)}. ${usedText(conflict)}`
+    `The ${short} points to ${entryText(conflict.table)} and ${other} to ${entryText(conflict.stream)}. ` +
+    (conflict.used === 'table' ? mainUsedText : streamUsedText)(conflict, use)
   );
 };
 
-/** Document warnings for xref table and `/XRefStm` entries that disagree, and the summary the Actions report reads. */
-export const xrefConflictReport = function xrefConflictReport(conflicts: XRefConflict[]): {
+/** The conflicts where PDFium uses another entry than the inspector, or why there is no such list. Undefined when there are none. */
+const pdfiumSummary = (conflicts: XRefConflict[], uses: ConflictUse[]): XRefConflicts['pdfium'] => {
+  const types = new Set(
+    uses.map(({ type }) => {
+      return type;
+    })
+  );
+
+  if (types.has('rebuilt') || types.has('unknown')) {
+    return types.has('rebuilt') ? 'rebuilt' : 'unknown';
+  }
+
+  const differing = conflicts.filter(({ used }, index) => {
+    return uses[index].type !== used;
+  });
+  const alike = uses.every((use) => {
+    return 'alike' in use && use.alike;
+  });
+
+  return differing.length
+    ? {
+        count: differing.length,
+        ids: differing.slice(0, MAX_XREF_CONFLICT_WARNINGS).map(conflictId),
+        ...(alike ? { alike } : {}),
+      }
+    : undefined;
+};
+
+/** Counts the conflicts past the warning limit, and those among them where PDFium uses another entry than the inspector. */
+const unlistedWarning = (conflicts: XRefConflict[], uses: ConflictUse[]) => {
+  const pdfium = pdfiumSummary(conflicts, uses);
+  const differing = typeof pdfium === 'object' ? ` PDFium uses another entry for ${pdfium.count.toLocaleString('en-US')} of them.` : '';
+
+  return (
+    `Cross-reference conflicts not listed: ${conflicts.length.toLocaleString('en-US')} more object numbers have different objects ` +
+    `in the main cross-reference entries and the /XRefStm cross-reference stream. The main entries are used unless no object can start at their offset.${differing}`
+  );
+};
+
+/** A locked file's objects can't be read, so the PDFium check doesn't run. */
+const lockedUse = (): PdfiumEntryUse => {
+  return { because: "the file is locked, so the inspector can't read the objects that decide it", type: 'unknown' };
+};
+
+/**
+ * Document warnings for xref table and `/XRefStm` entries that disagree, and the summary the Actions report reads. `entryUse`
+ * gives the entries PDFium uses. It is only called when there are conflicts, and is left out for a locked file.
+ */
+export const xrefConflictReport = function xrefConflictReport(
+  conflicts: XRefConflict[],
+  entryUse: () => PdfiumEntryUse = lockedUse
+): {
   warnings: string[];
   summary?: XRefConflicts;
 } {
@@ -63,20 +204,24 @@ export const xrefConflictReport = function xrefConflictReport(conflicts: XRefCon
     return { warnings: [] };
   }
 
+  const use = entryUse();
+  const uses = conflicts.map((conflict) => {
+    return conflictUse(conflict, use);
+  });
   const listed = conflicts.slice(0, MAX_XREF_CONFLICT_WARNINGS);
-  const warnings = listed.map(conflictWarning);
-  const unlisted = conflicts.length - listed.length;
+  const warnings = listed.map((conflict, index) => {
+    return conflictWarning(conflict, uses[index]);
+  });
 
-  if (unlisted) {
-    warnings.push(
-      `Cross-reference conflicts not listed: ${unlisted.toLocaleString('en-US')} more object numbers have different objects ` +
-        'in the main cross-reference entries and the /XRefStm cross-reference stream. The main entries are used unless no object can start at their offset.'
-    );
+  if (conflicts.length > listed.length) {
+    warnings.push(unlistedWarning(conflicts.slice(listed.length), uses.slice(listed.length)));
   }
 
   const count = (matches: (conflict: XRefConflict) => boolean) => {
     return conflicts.filter(matches).length;
   };
+
+  const pdfium = pdfiumSummary(conflicts, uses);
 
   const summary = {
     count: conflicts.length,
@@ -87,6 +232,7 @@ export const xrefConflictReport = function xrefConflictReport(conflicts: XRefCon
     streamSectionCount: count((conflict) => {
       return conflict.section === 'stream';
     }),
+    ...(pdfium ? { pdfium } : {}),
   };
 
   return { summary, warnings };

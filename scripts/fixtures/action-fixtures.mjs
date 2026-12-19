@@ -185,9 +185,9 @@ export const hybridConflictPdf = ({ table = 'scripted', stream: streamKind = 'pl
 /**
  * A file whose newest section is a cross-reference stream that also carries /XRefStm, which PDF readers don't expect.
  * The main stream points object 1 at the scripted catalogue, or with `main: 'omit'` marks it free, and the /XRefStm stream
- * points it at the plain one.
+ * points it at the plain one, with `generation`.
  */
-export const streamSectionConflictPdf = ({ main: mainKind = 'scripted' } = {}) => {
+export const streamSectionConflictPdf = ({ main: mainKind = 'scripted', generation = 0 } = {}) => {
     const writer = fileWriter();
     const offsets = new Map([
         [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
@@ -197,7 +197,7 @@ export const streamSectionConflictPdf = ({ main: mainKind = 'scripted' } = {}) =
         [8, writer.add(8, '<< /Type /Action /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>')],
     ]);
     const catalogs = { plain: writer.add(1, PLAIN_CATALOG), scripted: writer.add(1, SCRIPTED_CATALOG) };
-    const xrefStm = addXrefStream(writer, 10, [[1, catalogs.plain, 0]], '1 1');
+    const xrefStm = addXrefStream(writer, 10, [[1, catalogs.plain, generation]], '1 1');
     const main = writer.bytes.length;
     const rows = Array.from({ length: 11 }, (_, id) => {
         if (id === 0) {
@@ -713,15 +713,15 @@ export const KEPT_OBJECT_BODIES = {
 
 /**
  * An in-use row for `keptObjectPdf`: an object's key, a packed `key.number`, `[key, generation]` for an object's offset with
- * another generation, or `stray`, generation 1 at an offset inside the header, which holds no object. `free` gives a free row
- * with generation 0.
+ * another generation, `stray`, generation 1 at an offset inside the header, which holds no object, or `zero`, generation 0 at
+ * offset 0. `free` gives a free row with generation 0, and `freed` one with generation 1.
  */
 const keptObjectRow = (target, at, packed) => {
     if (Array.isArray(target)) {
         return [1, at.get(target[0]).offset, target[1]];
     }
 
-    return target === 'stray' ? [1, 3, 1] : layoutRow(target, at, packed);
+    return { freed: [0, 0, 1], stray: [1, 3, 1], zero: [1, 0, 0] }[target] ?? layoutRow(target, at, packed);
 };
 
 /** The objects `keptObjectPdf` writes before its first section, and that section's entries for them. */
@@ -747,7 +747,7 @@ const keptObjectTable = (writer, { format, id, rows, stmRows, trailer }) => {
  * /OpenAction 4; page 3 is 300 by 300 and page 5 is 612 by 792, and both name 2 as /Parent. `sections`, oldest first, give
  * each section's `format`, `table`, `stream` or `hybrid`, the `objects` written before it as `[key, number, body,
  * generation]`, with a body array making an object stream as in `hybridLayoutPdf`, and `entries`, mapping object numbers to
- * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free` or `stray`. A hybrid section's table takes `entries` and its
+ * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free`, `freed`, `stray` or `zero`. A hybrid section's table takes `entries` and its
  * /XRefStm stream takes `xrefStm`. The first section also writes and lists the catalogue and the pages. Section `i` uses
  * object `20 + i` for a stream. `tail` is appended after the last section.
  */
