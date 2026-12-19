@@ -118,27 +118,27 @@
       "declaredLicense": "OFL-1.1"
     },
     {
-      "key": "@libpdf/core@0.5.3",
+      "key": "@libpdf/core@0.5.4",
       "name": "@libpdf/core",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "declaredLicense": "MIT"
     },
     {
-      "key": "@noble/ciphers@2.4.0",
+      "key": "@noble/ciphers@2.5.0",
       "name": "@noble/ciphers",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT"
     },
     {
-      "key": "@noble/hashes@2.4.0",
+      "key": "@noble/hashes@2.5.0",
       "name": "@noble/hashes",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT"
     },
     {
-      "key": "@scure/base@2.4.0",
+      "key": "@scure/base@2.5.1",
       "name": "@scure/base",
-      "version": "2.4.0",
+      "version": "2.5.1",
       "declaredLicense": "MIT"
     },
     {
@@ -166,9 +166,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "lru-cache@11.5.3",
+      "key": "lru-cache@11.6.0",
       "name": "lru-cache",
-      "version": "11.5.3",
+      "version": "11.6.0",
       "declaredLicense": "BlueOak-1.0.0"
     },
     {
@@ -392,14 +392,14 @@
     },
     {
       "package": "@libpdf/core",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "declaredLicense": "MIT",
       "source": "@libpdf/core/LICENSE.md",
       "sha256": "780f927ddc7dd12f9f2906d0edd26f0474f71d7602d5704c13f1e482b7702821"
     },
     {
       "package": "@noble/ciphers",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT",
       "source": "@noble/ciphers/LICENSE",
       "sha256": "f36671a5487c9c5050efacb58011c37c24c55a889803cb036cf9d9a6347c1e2d"
@@ -413,14 +413,14 @@
     },
     {
       "package": "@noble/hashes",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT",
       "source": "@noble/hashes/LICENSE",
       "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
     },
     {
       "package": "@scure/base",
-      "version": "2.4.0",
+      "version": "2.5.1",
       "declaredLicense": "MIT",
       "source": "@scure/base/LICENSE",
       "sha256": "3239e134eb6e6d64538ca76498c7fcb08a395249dd9d4af9927bf6d0169ee429"
@@ -469,7 +469,7 @@
     },
     {
       "package": "lru-cache",
-      "version": "11.5.3",
+      "version": "11.6.0",
       "declaredLicense": "BlueOak-1.0.0",
       "source": "lru-cache/LICENSE.md",
       "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004"

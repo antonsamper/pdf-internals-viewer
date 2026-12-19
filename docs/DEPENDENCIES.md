@@ -6,7 +6,7 @@
 | -------------- | --------------------------------------------------------------------------------------------------------------- |
 | App            | React 19, Vite 8, TypeScript 7                                                                                  |
 | UI             | Tailwind CSS 4, shadcn/ui components on Base UI, Lucide icons, Geist font                                       |
-| PDF inspection | `@libpdf/core` 0.5.3, pinned exactly                                                                            |
+| PDF inspection | `@libpdf/core` 0.5.4, pinned exactly                                                                            |
 | Page preview   | `@embedpdf/engine` 3.6.0 (PDFium compiled to WebAssembly), pinned exactly                                       |
 | Tests          | Vitest, Playwright, StrykerJS for [mutation testing](MUTATION.md)                                               |
 | Sample PDFs    | `pako` 3.0.3 for the Flate streams in the sample PDFs, pinned exactly                                           |
