@@ -763,7 +763,8 @@ function inspectionReaderXRefStmFailure(bytes, objectStream, { decodedBytes }) {
  * read twice and an older one's first after a newer one's. Then it reads the oldest table and, for each newer section, its
  * /XRefStm stream and then its table, or its cross-reference stream. A free entry replaces the entry before it, except a
  * table's free entry with generation 0, which PDFium ignores. An in-use entry doesn't replace one with a higher generation, and
- * a packed one doesn't replace one with a non-zero generation. advance(stop) reads on to just before the /XRefStm stream of
+ * a packed one doesn't replace one with a non-zero generation. PDFium keeps the low 16 bits of a table's generation, and skips a
+ * stream's in-use row with one above 65535. advance(stop) reads on to just before the /XRefStm stream of
  * the section at position stop, where PDFium loads it, and returns the entries. Stops never go back, so each section is read
  * once.
  */
@@ -771,14 +772,15 @@ function inspectionEntryReplay(objectNumber, sections) {
   const last = sections.length - 1;
   const kept = new Map();
   let next = 0;
-  const generation = (entry) => entry.type === 'compressed' ? 0 : entry.generation;
+  const generation = (entry) => entry.type === 'compressed' ? 0 : entry.generation & 0xffff;
   const apply = (number, entry, table, fromUnparsed) => {
     const current = kept.get(number)?.entry;
     if (entry.type === 'free') {
       if (table && entry.generation === 0) return;
     } else {
+      if (!table && entry.generation > 0xffff) return;
       const floor = current ? generation(current) : 0;
-      if (entry.type === 'uncompressed' ? floor > entry.generation : floor !== 0) return;
+      if (entry.type === 'uncompressed' ? floor > generation(entry) : floor !== 0) return;
     }
     kept.set(number, fromUnparsed === true ? { entry, unparsed: true } : { entry });
   };

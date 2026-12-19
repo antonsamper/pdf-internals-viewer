@@ -10,7 +10,7 @@ export interface NumberedObject {
   /** The value, or undefined when the inspector can't read it, although PDFium may. */
   value?: PdfObject;
   header: Uint8Array;
-  /** The bytes between "N G obj" and "endobj", or what comes in its place, without the whitespace at the end. */
+  /** The bytes between "N G obj" and "endobj", or what comes in its place, without the whitespace around it. */
   body?: Uint8Array;
 }
 
@@ -130,14 +130,19 @@ export const lengthResolver = function lengthResolver(parsed: ParsedDocument) {
   };
 };
 
-const withoutTrailingSpace = (bytes: Uint8Array) => {
+const withoutSpaceAround = (bytes: Uint8Array) => {
+  let start = 0;
   let end = bytes.length;
 
-  while (end > 0 && isSpace(bytes[end - 1])) {
+  while (start < end && isSpace(bytes[start])) {
+    start++;
+  }
+
+  while (end > start && isSpace(bytes[end - 1])) {
     end--;
   }
 
-  return bytes.subarray(0, end);
+  return bytes.subarray(start, end);
 };
 
 /** The offset past a string in parentheses, which may hold others. A backslash escapes the next byte. */
@@ -318,7 +323,7 @@ export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Ar
       return {
         header: bytes.subarray(header.start, header.end),
         ...(object && { value: object.value }),
-        ...(object?.stop === undefined ? {} : { body: withoutTrailingSpace(bytes.subarray(header.end, object.stop)) }),
+        ...(object?.stop === undefined ? {} : { body: withoutSpaceAround(bytes.subarray(header.end, object.stop)) }),
       };
     },
     /** Counts bytes read elsewhere for the same check, such as from an object stream. */

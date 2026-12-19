@@ -1443,6 +1443,15 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     expect(document.warnings.join(' ')).not.toContain('an in-use entry it reads first');
   });
 
+  it('reads the low 16 bits of a generation in an xref table, as PDFium does', async () => {
+    const older = (generation: number): Section => {
+      return { ...scriptedFirst('table'), entries: { 2: 'tree', 4: ['scripted', generation] } };
+    };
+
+    expect((await inspect([older(65_536), uriUpdate('table')])).document.pdfiumRebuild).toBeUndefined();
+    expect((await inspect([older(65_537), uriUpdate('table')])).document.pdfiumRebuild).toMatchObject({ ids: ['4 0'] });
+  });
+
   it.each<[string, Section[]]>([
     [
       'both entries have generation 0',
@@ -1498,6 +1507,38 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
           ],
         },
         uriUpdate('table'),
+      ],
+    ],
+    [
+      'the newer entry is for a packed copy with the same content',
+      [
+        {
+          entries: { 2: 'tree', 4: 'first' },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['first', 4, uri, 1],
+          ],
+        },
+        { entries: { 4: 'packed.4', 10: 'packed' }, format: 'stream', objects: [['packed', 10, [[4, uri]]]] },
+      ],
+    ],
+    [
+      'the newer catalogue entry is for a packed copy with the same content',
+      [
+        {
+          entries: { 1: 'older', 2: 'tree' },
+          format: 'table',
+          objects: [
+            ['older', 1, '<< /Type /Catalog /Pages 2 0 R >>', 1],
+            ['tree', 2, letterTree],
+          ],
+        },
+        {
+          entries: { 1: 'packed.1', 10: 'packed' },
+          format: 'stream',
+          objects: [['packed', 10, [[1, '<< /Type /Catalog /Pages 2 0 R >>']]]],
+        },
       ],
     ],
     [

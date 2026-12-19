@@ -282,6 +282,24 @@ const sameContent = (parsed: ParsedDocument, a: NumberedObject | undefined, b: N
   return matchingBytes(a?.body, b?.body) && (!parsed.securityHandler || matchingBytes(a?.header, b?.header));
 };
 
+/** The inspector's object for an entry. One packed in an object stream has no header, so it never matches a copy in an encrypted file. */
+const usedObject = (
+  parsed: ParsedDocument,
+  objectNumber: number,
+  used: UsedEntry,
+  { read, spend }: ReturnType<typeof numberedObjectReader>
+): NumberedObject | undefined => {
+  if (used.type === 'uncompressed') {
+    return read(used.offset, objectNumber);
+  }
+
+  const location = packedLocation(parsed, objectNumber, used.streamObjNum, used.indexInStream);
+
+  spend(location?.read ?? 0);
+
+  return location && { body: location.bytes, header: new Uint8Array() };
+};
+
 /** The stream objects the inspector parsed, so the scan skips their data by its real length. */
 const streamRanges = (records: Iterable<PdfObjectRecord>) => {
   const ranges: ByteRange[] = [];
@@ -670,12 +688,11 @@ const keptCopy = (
 ): RebuildCheck | undefined => {
   const used = file.parsed.xref.get(catalogue) as UsedEntry;
 
-  const { read } = numberedObjectReader(file.bytes, file.parsed);
+  const reader = numberedObjectReader(file.bytes, file.parsed);
   const same =
     sameLocation(file.bytes, used, kept) ||
-    (used.type === 'uncompressed' &&
-      kept.type === 'uncompressed' &&
-      sameContent(file.parsed, read(used.offset, catalogue), read(kept.offset, catalogue)));
+    (kept.type === 'uncompressed' &&
+      sameContent(file.parsed, usedObject(file.parsed, catalogue, used, reader), reader.read(kept.offset, catalogue)));
 
   return same
     ? undefined
@@ -772,19 +789,19 @@ const outrankedDifference = (
   parsed: ParsedDocument,
   objectNumber: number,
   { pdfium, used }: { pdfium: Extract<UsedEntry, { type: 'uncompressed' }>; used: UsedEntry },
-  { read, start }: ReturnType<typeof numberedObjectReader>
+  reader: ReturnType<typeof numberedObjectReader>
 ): Difference | undefined => {
-  if (used.type === 'uncompressed' && start(used.offset) === start(pdfium.offset)) {
+  if (used.type === 'uncompressed' && reader.start(used.offset) === reader.start(pdfium.offset)) {
     return undefined;
   }
 
-  const copy = read(pdfium.offset, objectNumber);
+  const copy = reader.read(pdfium.offset, objectNumber);
 
   if (!copy) {
     return hasObject(parsed, objectNumber, used) ? { kept: 'none', objectNumber, pdfium, used } : undefined;
   }
 
-  const same = used.type === 'uncompressed' && sameContent(parsed, read(used.offset, objectNumber), copy);
+  const same = sameContent(parsed, usedObject(parsed, objectNumber, used, reader), copy);
 
   return same ? undefined : { kept: 'copy', objectNumber, pdfium, used };
 };
