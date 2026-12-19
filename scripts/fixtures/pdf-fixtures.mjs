@@ -578,6 +578,28 @@ export const longParentChainPdf = (pages = 6000, depth = 6000) => {
 };
 
 /**
+ * Two pages with text, under a root `/Pages` whose `/Count` says three, so PDFium loads pages 1 and 2 but not page 3. With
+ * `loop`, a `/Pages` node listed before the pages leads back to the root, so PDFium loads no page at all.
+ */
+export const unloadablePagePdf = (loop = false) => {
+    const kids = loop ? '6 0 R 3 0 R 4 0 R' : '3 0 R 4 0 R';
+    const objects = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${kids}] /Count ${loop ? 2 : 3} /Resources << /Font << /F1 5 0 R >> >> >>`],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R >>'],
+        [4, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R >>'],
+        [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+        [7, stream('BT\n/F1 24 Tf\n72 700 Td\n(Hello, PDF internals.) Tj\nET\n')],
+    ];
+
+    if (loop) {
+        objects.push([6, '<< /Type /Pages /Parent 2 0 R /Kids [2 0 R] /Count 1 >>']);
+    }
+
+    return classicPdf(objects);
+};
+
+/**
  * A page tree whose root `/Pages` has one `/Pages` kid, which has one, and so on, `depth` `/Pages` nodes in all, with a
  * page under the deepest. Each level in `pagesAt` also gets a page of its own, listed before the next node, and the root
  * lists `after` more pages after the chain. A `/Pages` node at `level` has `level` nodes above it (the root is level 0).
