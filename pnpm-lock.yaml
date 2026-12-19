@@ -91,8 +91,8 @@ importers:
         specifier: ^1.96.0
         version: 1.96.0
       pako:
-        specifier: 2.2.0
-        version: 2.2.0
+        specifier: 3.0.3
+        version: 3.0.3
       react-doctor:
         specifier: ^0.9.23
         version: 0.9.23(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(eslint@10.15.0(jiti@2.7.0))(react@19.3.1)
@@ -3152,6 +3152,9 @@ packages:
 
   pako@2.2.0:
     resolution: {integrity: sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==}
+
+  pako@3.0.3:
+    resolution: {integrity: sha512-tmrebBBYI5FOw8QICGwJNqE8fotC8R+gwcxOvoFNv+GKehOI6Lc6YBolNcQNnC4v96l1wt7rh102ifD4kVeZAQ==}
 
   parse-ms@4.0.0:
     resolution: {integrity: sha512-TXfryirbmq34y8QBwgqCVLi+8oA3oWx2eAnSn62ITyEhEYaWRlVZ2DvMM9eZbMs/RfxPu/PK/aBLyGj4IrqMHw==}
@@ -6228,6 +6231,8 @@ snapshots:
       p-limit: 3.1.0
 
   pako@2.2.0: {}
+
+  pako@3.0.3: {}
 
   parse-ms@4.0.0: {}
 
