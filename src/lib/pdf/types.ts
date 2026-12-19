@@ -78,7 +78,7 @@ export interface PdfDocumentInfo {
   recoveredCatalog?: RecoveredCatalog;
   /** Which trailers in the file the values of the trailer recovery builds come from, for a file recovered by scanning it. */
   recoveredTrailer?: RecoveredTrailer;
-  /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps another entry for the catalogue. */
+  /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps other entries than the inspector. */
   pdfiumRebuild?: PdfiumRebuild;
   trailingData?: TrailingData;
 }
@@ -92,6 +92,10 @@ export interface PdfiumRebuild {
    * `unparsed-rebuild`: it keeps such an entry, which marks the catalogue free or doesn't lead to it, so it rebuilds them.
    * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps one with a higher generation, which
    * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
+   * `generation-objects`: PDFium keeps such entries for other objects only, and reads other copies of them or none.
+   * `generation-pages`: PDFium keeps such entries and finds no page, so it rebuilds them.
+   * `first-entry`: there are such entries, but the first in-use entry of the oldest xref table doesn't lead to its object, so
+   * PDFium drops them all and rebuilds the cross-references.
    * `xrefstm-rebuild`: PDFium fails to load the `/XRefStm` stream of a section other than the oldest, so it rebuilds them.
    */
   reason:
@@ -104,6 +108,9 @@ export interface PdfiumRebuild {
     | 'unparsed-rebuild'
     | 'generation-root'
     | 'generation-rebuild'
+    | 'generation-objects'
+    | 'generation-pages'
+    | 'first-entry'
     | 'xrefstm-rebuild';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
@@ -116,6 +123,8 @@ export interface PdfiumRebuild {
   ids: string[];
   /** All such other object numbers, listed or not. */
   count: number;
+  /** The object numbers the inspector uses for which PDFium reads no object: how many, and their ids up to the warning limit. */
+  unread?: { ids: string[]; count: number };
   /** The catalogue PDFium reads, when the last trailer in the file names a different one. */
   root?: string;
   /** Set when the check stopped early or couldn't read something, so other objects may differ too. */

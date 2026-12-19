@@ -192,9 +192,11 @@ const BytesSection = function BytesSection() {
       <dl>
         <dt>Hex view</dt>
         <dd>
-          The whole file as offsets, hexadecimal and text. The selected object’s byte range is highlighted when its location is known, and
-          clicking a byte opens the object that contains it.
+          The whole file as offsets, hexadecimal and text, with marks for line feeds, carriage returns and tabs. The selected object’s bytes
+          are outlined when its location is known. Clicking a byte opens the object that contains it and marks the byte in both columns.
         </dd>
+        <dt>Selection details</dt>
+        <dd>The line below the bytes names the selected byte and the object, with their offsets and the object’s length.</dd>
         <dt>Go to offset</dt>
         <dd>
           Jump to a decimal offset, or a hexadecimal one starting with <code>0x</code>. Offsets can be shown in either base.
@@ -202,7 +204,7 @@ const BytesSection = function BytesSection() {
         <dt>Copy bytes</dt>
         <dd>Copy the selected bytes as hexadecimal.</dd>
         <dt>Keyboard navigation</dt>
-        <dd>Move through the grid with the arrow keys, Home and End, and press Enter to inspect the object under the cursor.</dd>
+        <dd>Move the selected byte with the arrow keys, Home and End, and press Enter to inspect the object that contains it.</dd>
       </dl>
       <p>
         See <a href="/guide">the keyboard shortcuts</a> and <a href="/examples/find-text-source">finding the source bytes behind text</a>.
@@ -314,9 +316,11 @@ const ActionsSection = function ActionsSection() {
           would rebuild a hybrid file’s cross-references and read different objects, including when it can’t load an <code>/XRefStm</code>{' '}
           stream, or read a catalogue that the cross-references mark free or leave out, or a different copy when PDFium keeps an entry, free
           or in use, with a higher generation than the in-use one or an entry from an <code>/XRefStm</code> stream the inspector can’t
-          parse. Others say when the file has more than one catalogue and which one Actions reads, when a rebuilt file's last trailer names
-          no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page tree in an encrypted object stream, which
-          PDFium can’t read. A note says when a source was read only in part, however many other notes the file causes.
+          parse. A note also says when PDFium keeps an older in-use entry with a higher generation for any other object, such as an action
+          or the page tree, and reads another copy of it or none. Others say when the file has more than one catalogue and which one Actions
+          reads, when a rebuilt file's last trailer names no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page
+          tree in an encrypted object stream, which PDFium can’t read. A note says when a source was read only in part, however many other
+          notes the file causes.
         </dd>
         <dt>Triage</dt>
         <dd>

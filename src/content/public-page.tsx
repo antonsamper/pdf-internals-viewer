@@ -109,7 +109,9 @@ const Guide = function Guide() {
       <p>
         Open a local PDF with the file picker, or drop it anywhere in the app. Use <strong>Properties</strong> for parsed values,{' '}
         <strong>Source</strong> for the object representation, and <strong>Raw stream</strong> or <strong>Decoded</strong> for stream data.
-        Original bytes shows the file as stored, with the selected object's range highlighted when its location is known.
+        Original bytes shows the file as stored, with the selected object's range outlined when its location is known. In its text column,{' '}
+        <code>↵</code> is a line feed, <code>␍</code> a carriage return, <code>→</code> a tab and <code>·</code> any other byte without a
+        printable character.
       </p>
       <p>
         Use <strong>Back</strong> and <strong>Forward</strong> to retrace objects, inspector tabs, sections, and selected byte ranges. Each
@@ -144,7 +146,7 @@ const Guide = function Guide() {
         </dt>
         <dd>Focus the workspace search field.</dd>
         <dt>Arrow keys, with the Original bytes grid focused</dt>
-        <dd>Move the byte cursor: left/right by one byte, or up/down by one row.</dd>
+        <dd>Move the selected byte: left/right by one byte, or up/down by one row.</dd>
         <dt>
           <kbd>Home</kbd> / <kbd>End</kbd>, with the byte grid focused
         </dt>
@@ -154,7 +156,7 @@ const Guide = function Guide() {
         <dt>
           <kbd>Enter</kbd> or <kbd>Space</kbd>, with the byte grid focused
         </dt>
-        <dd>Select the current byte and inspect its containing object, if known.</dd>
+        <dd>Inspect the object that contains the selected byte, if known.</dd>
         <dt>
           <kbd>Enter</kbd>, in Go to offset
         </dt>
@@ -670,12 +672,14 @@ const Limitations = function Limitations() {
         first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the catalogue free with a higher generation
         than the in-use entry, which it then won’t apply. An in-use entry it reads first with a higher generation wins in the same way, and
         PDFium reads the copy that entry gives, or rebuilds when that entry holds no object. The inspector reads the in-use entry, and
-        Issues and Actions say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without <code>/Size</code>,
-        or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that stream frees the
-        catalogue or points it at another copy, Issues and Actions say which copy PDFium reads. When PDFium can’t load the{' '}
-        <code>/XRefStm</code> stream of a section other than the oldest, for example one whose <code>/W</code> array has fewer than three
-        widths, it rebuilds the cross-references whether or not the inspector could parse that stream, and Issues and Actions list the
-        objects it reads differently.
+        Issues and Actions say when PDFium reads another copy. The same rule applies to every other object: PDFium reads the copy an older
+        in-use entry with a higher generation gives, or no object when that entry holds none. Issues gives the offset it reads and Actions
+        notes it, but the inspector doesn’t index that copy, so the pages and actions it leads to aren’t listed. PDFium also reads an{' '}
+        <code>/XRefStm</code> stream without <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the inspector
+        leaves out of its index. When that stream frees the catalogue or points it at another copy, Issues and Actions say which copy PDFium
+        reads. When PDFium can’t load the <code>/XRefStm</code> stream of a section other than the oldest, for example one whose{' '}
+        <code>/W</code> array has fewer than three widths, it rebuilds the cross-references whether or not the inspector could parse that
+        stream, and Issues and Actions list the objects it reads differently.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
