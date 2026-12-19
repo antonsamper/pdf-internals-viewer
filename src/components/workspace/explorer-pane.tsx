@@ -141,6 +141,8 @@ const ObjectRow = ({
         'gap-2.5 px-2.25 text-left text-muted-foreground',
         'rounded-[4px] bg-transparent',
         'hover:bg-accent hover:text-foreground',
+        // Rows are absolutely positioned, so a later row would paint over an outline drawn outside this one.
+        'focus-visible:-outline-offset-2',
         selected && [
           'bg-accent text-accent-foreground',
           'hover:text-accent-foreground',

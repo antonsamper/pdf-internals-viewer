@@ -5,6 +5,8 @@ import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '../src/lib/pdf/
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { oversizedImagePdf, incorrectUnicodePdf, ADDITIONAL_EXAMPLES, attachmentText } from '../scripts/fixtures/example-fixtures.mjs';
+// @ts-expect-error Node ESM fixture generators have no declaration file.
+import { compressedPdf, minimalPdf, resourcesPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
 import { effectiveResources, property } from '../src/lib/pdf/navigation';
@@ -54,6 +56,16 @@ it('bundles reproducible samples whose indexed objects support the walkthrough f
       expect(inspector.readStream('6 0', 'decoded').text).toContain('<31> <0039>');
       expect(inspector.readStream('4 0', 'decoded').text).toContain('Invoice total: \\2431,250.00');
     }
+  }
+});
+
+it('bundles starter samples that match their builders byte for byte', () => {
+  for (const [name, generate] of [
+    ['minimal', minimalPdf],
+    ['resources', resourcesPdf],
+    ['compressed', compressedPdf],
+  ] as const) {
+    expect(Buffer.from(generate().bytes), name).toEqual(readFileSync(`public/samples/${name}.pdf`));
   }
 });
 

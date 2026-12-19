@@ -1,5 +1,6 @@
 /** Original project-owned PDF fixtures, generated without third-party assets. */
 import { deflateSync } from 'node:zlib';
+import { deflate } from 'pako';
 export const classicPdf = (objects, options = {}) => {
     let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
     const offsets = new Map();
@@ -432,7 +433,8 @@ export const pageTextSearchPdf = (compressed = false, customEncoding = false) =>
 const ascii = value => { return Buffer.from(value, 'latin1'); };
 
 const stream = (text, dict = '', encode = false) => {
-    const data = encode ? deflateSync(ascii(text)) : ascii(text);
+    // pako, not node:zlib: Node's zlib output varies with its build, and the starter samples are committed byte for byte.
+    const data = encode ? Buffer.from(deflate(ascii(text))) : ascii(text);
 
     return Buffer.concat([ascii(`<< /Length ${data.length} ${encode ? '/Filter /FlateDecode ' : ''}${dict} >>\nstream\n`), data, ascii('\nendstream')]);
 };

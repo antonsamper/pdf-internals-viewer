@@ -4,30 +4,6 @@ import { ALL_SAMPLES, PRIVACY_SUMMARY } from '@/lib/site-content';
 
 const MiB = 1024 * 1024;
 
-const ResourceFeatures = function ResourceFeatures() {
-  return (
-    <dl>
-      <dt>Resource browser</dt>
-      <dd>
-        Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
-        base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
-        object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when the download
-        list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and a Show more button.
-      </dd>
-      <dt>Download font</dt>
-      <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
-      <dt>Download image</dt>
-      <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
-      <dt>Download attachment</dt>
-      <dd>
-        Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so and
-        shows the stored name. A file that can run code when opened, such as an <code>.exe</code> or <code>.html</code> file, shows a
-        warning first, and Save anyway saves it unchanged.
-      </dd>
-    </dl>
-  );
-};
-
 export const FeaturesPage = function FeaturesPage() {
   return (
     <>
@@ -39,7 +15,29 @@ export const FeaturesPage = function FeaturesPage() {
         Every feature is read-only: nothing here edits, repairs or saves the file. For the limits on each feature, see the{' '}
         <a href="/limitations">limitations</a>.
       </p>
+      <OpenSection />
+      <StructureSection />
+      <ObjectsSection />
+      <StreamsSection />
+      <BytesSection />
+      <SearchSection />
+      <PreviewSection />
+      <ResourcesSection />
+      <ActionsSection />
+      <CompareSection />
+      <PrivacySection />
+      <LimitsSection />
+      <ArticleActions>
+        <a href="/?sample=minimal">Explore a simple sample PDF →</a>
+        <a href="/">Open the inspector →</a>
+      </ArticleActions>
+    </>
+  );
+};
 
+const OpenSection = function OpenSection() {
+  return (
+    <>
       <h2>Open a PDF</h2>
       <dl>
         <dt>Local files</dt>
@@ -75,7 +73,13 @@ export const FeaturesPage = function FeaturesPage() {
         See <a href="/guide">how to inspect a PDF in your browser</a>, <a href="/examples/broken-xref">what a PDF error looks like</a> and
         the <a href="/limitations">file size and encryption limits</a>.
       </p>
+    </>
+  );
+};
 
+const StructureSection = function StructureSection() {
+  return (
+    <>
       <h2>Explore the structure</h2>
       <dl>
         <dt>Explorer sections</dt>
@@ -112,7 +116,13 @@ export const FeaturesPage = function FeaturesPage() {
         See <a href="/guides/inspect-pdf-objects">objects and references</a> and{' '}
         <a href="/examples/inherited-resources">where a page’s resources came from</a>.
       </p>
+    </>
+  );
+};
 
+const ObjectsSection = function ObjectsSection() {
+  return (
+    <>
       <h2>Inspect objects and references</h2>
       <dl>
         <dt>Properties</dt>
@@ -144,7 +154,13 @@ export const FeaturesPage = function FeaturesPage() {
       <p>
         See <a href="/guides/inspect-pdf-objects">what 3 0 R means</a> and <a href="/examples/page-rotation">why a page is rotated</a>.
       </p>
+    </>
+  );
+};
 
+const StreamsSection = function StreamsSection() {
+  return (
+    <>
       <h2>Read streams and drawing instructions</h2>
       <dl>
         <dt>Raw stream and Decoded</dt>
@@ -165,7 +181,13 @@ export const FeaturesPage = function FeaturesPage() {
         See <a href="/guides/decode-pdf-streams">how to inspect and decode PDF streams</a> and the{' '}
         <a href="/limitations">decoding limits</a>.
       </p>
+    </>
+  );
+};
 
+const BytesSection = function BytesSection() {
+  return (
+    <>
       <h2>Check the original bytes</h2>
       <dl>
         <dt>Hex view</dt>
@@ -185,7 +207,13 @@ export const FeaturesPage = function FeaturesPage() {
       <p>
         See <a href="/guide">the keyboard shortcuts</a> and <a href="/examples/find-text-source">finding the source bytes behind text</a>.
       </p>
+    </>
+  );
+};
 
+const SearchSection = function SearchSection() {
+  return (
+    <>
       <h2>Search</h2>
       <p>
         Press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> to focus search, then choose a mode:
@@ -215,7 +243,13 @@ export const FeaturesPage = function FeaturesPage() {
         <a href="/examples/incorrect-text">why copied text can differ from the page</a>. The{' '}
         <a href="/limitations">page text search limits</a> explain when a match can’t be mapped to bytes.
       </p>
+    </>
+  );
+};
 
+const PreviewSection = function PreviewSection() {
+  return (
+    <>
       <h2>Preview pages</h2>
       <dl>
         <dt>Page preview</dt>
@@ -231,15 +265,45 @@ export const FeaturesPage = function FeaturesPage() {
         The preview renderer is separate from the parser, so a page can render even when the inspector can’t decode some of its streams. See{' '}
         <a href="/pdf-inspector-vs-viewer">when to use an inspector or a viewer</a>.
       </p>
+    </>
+  );
+};
 
+const ResourcesSection = function ResourcesSection() {
+  return (
+    <>
       <h2>Find fonts, images and attachments</h2>
-      <ResourceFeatures />
+      <dl>
+        <dt>Resource browser</dt>
+        <dd>
+          Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
+          base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
+          object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when the download
+          list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and a Show more button.
+        </dd>
+        <dt>Download font</dt>
+        <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
+        <dt>Download image</dt>
+        <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
+        <dt>Download attachment</dt>
+        <dd>
+          Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so
+          and shows the stored name. A file that can run code when opened, such as an <code>.exe</code> or <code>.html</code> file, shows a
+          warning first, and Save anyway saves it unchanged.
+        </dd>
+      </dl>
       <p>
         See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}
         <a href="/examples/large-pdf">why a one-page PDF is so large</a>. The <a href="/limitations">export limits</a> say which fonts,
         images and attachments can be saved.
       </p>
+    </>
+  );
+};
 
+const ActionsSection = function ActionsSection() {
+  return (
+    <>
       <h2>Review actions and issues</h2>
       <dl>
         <dt>Actions</dt>
@@ -279,7 +343,13 @@ export const FeaturesPage = function FeaturesPage() {
         <a href="/examples/opening-action">an automatic opening action</a>. The <a href="/limitations">action limits</a> list what the
         Actions panel doesn’t read. An empty list doesn’t prove a PDF is safe.
       </p>
+    </>
+  );
+};
 
+const CompareSection = function CompareSection() {
+  return (
+    <>
       <h2>Bookmark and compare</h2>
       <dl>
         <dt>Bookmarks and notes</dt>
@@ -298,21 +368,29 @@ export const FeaturesPage = function FeaturesPage() {
         <a href="/examples/repeated-logo">why the same logo is stored several times</a>. Comparison checks dictionary keys and values, not
         stream bytes; see the <a href="/limitations">comparison limits</a>.
       </p>
+    </>
+  );
+};
 
+const PrivacySection = function PrivacySection() {
+  return (
+    <>
       <h2>Privacy</h2>
       <p>
         {PRIVACY_SUMMARY} Read <a href="/privacy">privacy and browser storage</a> for what the site loads and what it stores.
       </p>
+    </>
+  );
+};
 
+const LimitsSection = function LimitsSection() {
+  return (
+    <>
       <h2>What it doesn’t do</h2>
       <p>
         PDF Internals doesn’t edit, repair or save PDFs, validate signatures, show older revisions of an object or run OCR. The{' '}
         <a href="/limitations">limitations</a> list file sizes, decoding support and the cases where results are partial.
       </p>
-      <ArticleActions>
-        <a href="/?sample=minimal">Explore a simple sample PDF →</a>
-        <a href="/">Open the inspector →</a>
-      </ArticleActions>
     </>
   );
 };
