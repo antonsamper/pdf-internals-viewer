@@ -110,7 +110,7 @@ export const IssuesPanel = ({
               className={cn(
                 SEVERITY_TONE[issue.severity],
                 'border-t py-4 text-small leading-[1.7]',
-                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                 MARKED[issue.severity] && 'my-3 border-l-3 border-l-(--issue-ink) pl-3.5'
               )}
             >

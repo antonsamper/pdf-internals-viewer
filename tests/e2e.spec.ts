@@ -17,6 +17,7 @@ import {
 import {
   classicPdf,
   digitToUnicodePdf,
+  deepKidsPdf,
   encryptedPdf,
   embeddedFilesPdf,
   flateChainPdf,
@@ -30,6 +31,7 @@ import {
   pageSizesPdf,
   pageTextSearchPdf,
   predictorPdf,
+  unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 const upload = async (page: Page, name: string) => {
   await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
@@ -237,6 +239,33 @@ for (const height of [860, 900, 1100]) {
       if (height > 860) {
         await expect(heading).toBeInViewport();
       }
+    }
+  });
+}
+
+for (const width of [901, 1024, 1100]) {
+  test(`keeps the hero callouts in the window and the sticker off the sample cards at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ height: 768, width });
+    await page.reload();
+    const windowWidth = await page.evaluate(() => {
+      return document.documentElement.clientWidth;
+    });
+
+    for (const detail of ['/Type /Page', '/Contents', '/Font /F1']) {
+      const box = await page.getByText(detail, { exact: true }).locator('..').boundingBox();
+
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(windowWidth);
+    }
+
+    const sticker = await page.getByRole('link', { name: 'About PDF Internals' }).locator('img').boundingBox();
+    const cards = page.getByRole('group', { name: '% samples' }).getByRole('button');
+
+    for (const card of await cards.all()) {
+      const box = await card.boundingBox();
+
+      expect(sticker!.x >= box!.x + box!.width || sticker!.y >= box!.y + box!.height).toBe(true);
     }
   });
 }
@@ -1083,6 +1112,45 @@ test('notes the catalogue PDFium reads when an /XRefStm stream the inspector can
   await page.screenshot({ animations: 'disabled', path: screenshotPath('unparsed-xrefstm-issues.png') });
 });
 
+test("notes the catalogue PDFium reads when it can't load an /XRefStm stream", async ({ page }) => {
+  const fixture = freedCatalogPdf({
+    sections: [
+      { catalogue: 'plain', format: 'table' },
+      { catalogue: 'omit', format: 'hybrid', widths: '1 4', xrefStm: 'omit' },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'unloadable-xrefstm.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue."
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('unloadable-xrefstm-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText("because its /W isn't an array of at least three widths, so it rebuilds the cross-references");
+  await expect(issues).toContainText(
+    `Object 1 0: PDFium reads a different catalogue. It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at offset ${fixture.catalogs.scripted}.`
+  );
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('unloadable-xrefstm-issues.png') });
+});
+
 test('follows page references, reads stream representations, and navigates history', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -1314,6 +1382,30 @@ test('lists the instructions of a content stream that 6,000 pages under one long
   await expect(rows.nth(1)).toContainText('Select font /F1 at size 24.');
 });
 
+test('lists the page under a /Kids chain 6,000 levels deep and says PDFium does not load it', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(deepKidsPdf(6000).bytes),
+    mimeType: 'application/pdf',
+    name: 'deep-kids.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('6002 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('6002 0 obj');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(issues.getByRole('heading', { name: 'Pages PDFium does not load' })).toBeVisible();
+  await expect(issues).toContainText('Object 6002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root');
+  await expect(issues.getByRole('heading', { name: 'Page tree could not be read' })).toHaveCount(0);
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('deep-kids-issues.png') });
+  await issues.getByRole('button', { name: 'Inspect 6002 0 obj' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('6002 0 obj');
+});
+
 test('keeps the rest of the workspace working when one panel fails', async ({ page }) => {
   const errors: string[] = [];
   const logged: string[] = [];
@@ -1445,6 +1537,39 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await expect(details).toBeHidden();
   await failure.getByText('Technical details', { exact: true }).click();
   await expect(details).toContainText('engine failed to boot');
+});
+
+test('says in plain terms when PDFium cannot load a page, in the preview and in page text search', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(unloadablePagePdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'unloadable-page.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+
+  await expect(failure).toContainText('PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page', {
+    timeout: 60000,
+  });
+  await expect(failure).toContainText('/Count is higher than the number of pages it holds');
+  const details = failure.locator('pre');
+
+  await expect(details).toBeHidden();
+  await failure.getByText('Technical details', { exact: true }).click();
+  await expect(details).toContainText('page at index 2 is a direct (non-indirect) PDF object');
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  await expect(results).toContainText('PDFium can’t load page 3 of this PDF. Page text search runs only when PDFium loads every page');
+  await expect(results).toContainText('Other search modes still work.');
+  await expect(results).not.toContainText('non-indirect');
 });
 
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {
