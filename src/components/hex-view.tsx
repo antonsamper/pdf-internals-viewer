@@ -842,42 +842,54 @@ export const HexView = ({
       />
       <HexJumpForm id={inputId} value={jump} disabled={!bytes.length} onChange={setJump} onSubmit={jumpToOffset} />
       <HexColumnHead ref={headRef} columns={columns} cursor={cursor} />
-      <div
-        ref={viewportRef}
-        className={cn(
-          'relative min-h-37.5 flex-1 overflow-auto',
-          '[scrollbar-gutter:stable] -outline-offset-2',
-          'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring'
-        )}
-        data-hex-viewport=""
-        tabIndex={0}
-        role="region"
-        aria-label="Hexadecimal bytes. Use arrow keys to move; Enter to inspect the object containing the byte."
-        onScroll={(event) => {
-          const top = event.currentTarget.scrollTop;
+      <div className="relative flex min-h-37.5 flex-1">
+        <div
+          ref={viewportRef}
+          className={cn(
+            'peer relative min-w-0 flex-1 overflow-auto',
+            '[scrollbar-gutter:stable] outline-none',
+            'focus-visible:rounded-[4px]'
+          )}
+          data-hex-viewport=""
+          tabIndex={0}
+          role="region"
+          aria-label="Hexadecimal bytes. Use arrow keys to move; Enter to inspect the object containing the byte."
+          onScroll={(event) => {
+            const top = event.currentTarget.scrollTop;
 
-          storeScroll(scrollPositionRef, columns, event.currentTarget);
-          if (headRef.current) {
-            headRef.current.scrollLeft = event.currentTarget.scrollLeft;
-          }
+            storeScroll(scrollPositionRef, columns, event.currentTarget);
+            if (headRef.current) {
+              headRef.current.scrollLeft = event.currentTarget.scrollLeft;
+            }
 
-          setViewport((current) => {
-            return { ...current, top };
-          });
-        }}
-        onKeyDown={moveCursor}
-      >
-        <HexRows
-          bytes={bytes}
-          columns={columns}
-          cursor={cursor}
-          decimal={decimal}
-          firstRow={firstRow}
-          lastRow={lastRow}
-          ranges={joinRanges(parts)}
-          totalRows={totalRows}
-          widths={widths}
-          onSelect={selectByte}
+            setViewport((current) => {
+              return { ...current, top };
+            });
+          }}
+          onKeyDown={moveCursor}
+        >
+          <HexRows
+            bytes={bytes}
+            columns={columns}
+            cursor={cursor}
+            decimal={decimal}
+            firstRow={firstRow}
+            lastRow={lastRow}
+            ranges={joinRanges(parts)}
+            totalRows={totalRows}
+            widths={widths}
+            onSelect={selectByte}
+          />
+        </div>
+        {/* The rows, the range and overlay scrollbars all paint over the scroll area's own outline, so its focus ring is drawn above it. */}
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-0',
+            'rounded-[4px] -outline-offset-2',
+            'peer-focus-visible:outline-2 peer-focus-visible:outline-ring'
+          )}
+          data-hex-focus-ring=""
+          aria-hidden="true"
         />
       </div>
       <HexStatus
