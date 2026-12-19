@@ -23,7 +23,7 @@ import { useFileDrop } from '@/components/workspace/use-file-drop';
 import { useResourceIndex } from '@/components/workspace/use-resource-index';
 import { useSourceReveal } from '@/components/workspace/use-source-reveal';
 import { useInitialSample, useWorkspaceShortcuts } from '@/components/workspace/use-workspace-shortcuts';
-import { WorkspaceContent, OpeningProgress, WorkspaceFooter } from '@/components/workspace/workspace-content';
+import { WorkspaceContent, WorkspaceFooter } from '@/components/workspace/workspace-content';
 import { WorkspaceHeader } from '@/components/workspace/workspace-header';
 import { WorkspaceInspector } from '@/components/workspace/workspace-inspector';
 import { WorkspaceLayout } from '@/components/workspace/workspace-layout';
@@ -177,6 +177,14 @@ const PdfWorkspace = ({
     return input.current?.click();
   };
 
+  const dismissError = () => {
+    loader.setError(null);
+  };
+
+  const hasWorkspace = bytes.length > 0 || busy;
+  // The toolbar shows the error itself. The home page and public pages have no toolbar, so they get a banner.
+  const toolbarShown = hasWorkspace && path === '/';
+
   useWorkspaceShortcuts(openFile, search.inputRef, search.setOpen);
 
   useInitialSample(shouldOpenInitialSample, (file) => {
@@ -308,14 +316,7 @@ const PdfWorkspace = ({
             }}
             onOpenFile={openFile}
           />
-          {loader.error && (
-            <ErrorBanner
-              message={loader.error}
-              onDismiss={() => {
-                return loader.setError(null);
-              }}
-            />
-          )}
+          {loader.error && !toolbarShown && <ErrorBanner message={loader.error} onDismiss={dismissError} />}
           <WorkspaceContent
             about={about}
             empty={
@@ -328,21 +329,23 @@ const PdfWorkspace = ({
               />
             }
             path={path}
-            showWorkspace={bytes.length > 0 || busy}
+            showWorkspace={hasWorkspace}
             workspace={
               <>
                 <WorkspaceToolbar
                   busy={busy}
                   canGoBack={exploration.canGoBack}
                   canGoForward={exploration.canGoForward}
+                  error={loader.error}
                   search={search}
                   section={section}
                   trail={selection.trail}
+                  onCancelOpening={endSession}
+                  onDismissError={dismissError}
                   onSelectStep={exploration.selectTrailStep}
                   onTravel={exploration.travel}
                 />
                 <SearchResultsPanel search={search} textSource={textSource} />
-                {busy && <OpeningProgress onCancel={endSession} />}
                 <WorkspaceLayout
                   bytes={byteView}
                   explorer={explorer}

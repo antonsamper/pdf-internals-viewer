@@ -86,6 +86,53 @@ const openMinimal = async (page: Page) => {
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
 };
 
+/** Pixels along each edge of the element that aren't `--ring`, read from a screenshot because styles can't show what is painted over an outline. */
+const ringGaps = async (element: Locator) => {
+  const page = element.page();
+  const screenshot = (await page.screenshot({ animations: 'disabled' })).toString('base64');
+
+  return element.evaluate(async (node, encoded) => {
+    const bytes = Uint8Array.from(atob(encoded), (character) => {
+      return character.charCodeAt(0);
+    });
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+
+    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ring');
+    context.fillRect(0, 0, 1, 1);
+    const ring = context.getImageData(0, 0, 1, 1).data;
+
+    context.drawImage(image, 0, 0);
+    const box = node.getBoundingClientRect();
+    const [left, top, right, bottom] = [box.left, box.top, box.right, box.bottom].map(Math.round);
+    // Leaves out the rounded corners.
+    const corner = 6;
+    const missing = (x: number, y: number, width: number, height: number) => {
+      const { data } = context.getImageData(x, y, width, height);
+
+      return Array.from({ length: width * height }, (_pixel, index) => {
+        return ring.slice(0, 3).some((channel, offset) => {
+          return Math.abs(channel - data[index * 4 + offset]) > 12;
+        });
+      }).filter(Boolean).length;
+    };
+
+    const across = right - left - corner * 2;
+    const down = bottom - top - corner * 2;
+
+    return {
+      bottom: missing(left + corner, bottom - 2, across, 2),
+      left: missing(left, top + corner, 2, down),
+      right: missing(right - 2, top + corner, 2, down),
+      top: missing(left + corner, top, across, 2),
+    };
+  }, screenshot);
+};
+
 /** Outline style, width and offset, then box-shadow: one string to compare focus rings. */
 const focusRing = (element: Locator) => {
   return element.evaluate((node) => {
@@ -697,6 +744,7 @@ test('counts features to check in the overview and links each count to what it c
 
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('hidden-attachment.pdf'));
   await expect(page.locator('[data-filename]')).toContainText('hidden-attachment.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   // A filter left in Resources would hide the attachment the count links to.
   await sections.getByRole('button', { name: /^Resources/ }).click();
   await page.getByLabel('Filter resources').fill('no such resource');
@@ -717,6 +765,7 @@ test('counts features to check in the overview and links each count to what it c
     name: 'locked.pdf',
   });
   await expect(page.locator('[data-filename]')).toContainText('locked.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('Locked document');
   // A locked file has no objects to count resources from.
   await expect(
     sections
@@ -1667,6 +1716,73 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
 });
 
+const notPdf = { buffer: Buffer.alloc(5000, 'not a PDF '), mimeType: 'application/pdf', name: 'broken.pdf' };
+
+for (const { fails, width } of [
+  { fails: false, width: 1440 },
+  { fails: false, width: 390 },
+  { fails: true, width: 1440 },
+  { fails: true, width: 390 },
+]) {
+  test(`keeps a click that is still held when a PDF ${fails ? 'fails to open' : 'finishes opening'} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width });
+    await openMinimal(page);
+
+    // Hold the parser's messages, so opening ends between the mouse press and its release.
+    await page.evaluate(() => {
+      const NativeWorker = window.Worker;
+
+      window.Worker = class extends NativeWorker {
+        constructor(...args: ConstructorParameters<typeof Worker>) {
+          super(...args);
+          const send = this.postMessage.bind(this);
+
+          this.postMessage = (...messageArgs: Parameters<Worker['postMessage']>) => {
+            if (document.documentElement.dataset.parserReleased) {
+              send(...messageArgs);
+            } else {
+              window.addEventListener(
+                'release-parser',
+                () => {
+                  send(...messageArgs);
+                },
+                { once: true }
+              );
+            }
+          };
+        }
+      };
+    });
+
+    await page.getByLabel('Open local PDF').setInputFiles(fails ? notPdf : samplePath('hidden-attachment.pdf'));
+    await expect(page.locator('[data-filename]')).toContainText(fails ? 'broken.pdf' : 'hidden-attachment.pdf');
+    await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeVisible();
+    await page.getByRole('button', { name: width === 1440 ? /^Resources/ : 'Explorer' }).hover();
+    await page.mouse.down();
+
+    await page.evaluate(() => {
+      document.documentElement.dataset.parserReleased = 'true';
+      window.dispatchEvent(new Event('release-parser'));
+    });
+
+    await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
+    await page.mouse.up();
+
+    // The explorer names the section it lists, even when the file has no structure to show.
+    await expect(page.getByText(width === 1440 ? /^RESOURCE OBJECTS/ : /^INDIRECT OBJECTS/)).toBeVisible();
+
+    if (fails) {
+      const workspace = page.locator('[data-workspace]');
+      const before = await workspace.boundingBox();
+
+      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(await workspace.boundingBox()).toEqual(before);
+    }
+  });
+}
+
 test('shows an error and clears the loading state when a sample fails to load', async ({ page }) => {
   await page.route('**/samples/minimal.pdf', (route) => {
     return route.fulfill({ body: '', status: 404 });
@@ -1908,6 +2024,78 @@ for (const colorScheme of ['light', 'dark'] as const) {
     for (const { pair, ratio } of contrast) {
       expect(ratio, pair).toBeGreaterThanOrEqual(4.5);
     }
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`keeps the hex view focus outline above a selected range in ${colorScheme} mode`, async ({ page }) => {
+    const stream = 'q Q\t(.)\r\n'.repeat(400);
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+      [4, `<< /Length ${stream.length} >>\nstream\n${stream}endstream`],
+    ]);
+
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ height: 1000, width: 2000 });
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(fixture.bytes),
+      mimeType: 'application/pdf',
+      name: 'focus-outline.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('4 objects indexed');
+    const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+    const viewport = hex.locator('[data-hex-viewport]');
+    const range = hex.locator('[data-hex-range] path').first();
+    const offset = hex.getByRole('textbox', { exact: true, name: 'Go to offset' });
+
+    await offset.fill('2000');
+    await offset.press('Enter');
+    await expect(viewport).toBeFocused();
+    await viewport.press('Enter');
+    await expect(hex.locator('[data-hex-status]')).toContainText('Object 4 0');
+
+    for (const { columns, width } of [
+      { columns: '16', width: 2000 },
+      { columns: '8', width: 1440 },
+    ]) {
+      await page.setViewportSize({ height: 1000, width });
+      await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', columns);
+
+      // A whole row at the top edge, then a row partly scrolled off.
+      for (const scrollTop of [2200, 2209]) {
+        await viewport.evaluate((element, top) => {
+          element.scrollTop = top;
+        }, scrollTop);
+
+        // The rows follow the scroll position a frame later. Wait until the range crosses both edges.
+        await expect
+          .poll(async () => {
+            const [shape, view] = await Promise.all([range.boundingBox(), viewport.boundingBox()]);
+
+            return shape!.y < view!.y && shape!.y + shape!.height > view!.y + view!.height;
+          })
+          .toBe(true);
+        await expect
+          .poll(() => {
+            return ringGaps(viewport);
+          }, `${columns} columns, scrolled to ${scrollTop}`)
+          .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+      }
+    }
+
+    // The outline takes no space, so the grid and its bytes stay put without it.
+    const boxes = () => {
+      return Promise.all([viewport.boundingBox(), hex.locator('[data-hex-byte]').first().boundingBox()]);
+    };
+
+    const focused = await boxes();
+
+    await offset.focus();
+    await expect(viewport).not.toBeFocused();
+    expect(await boxes()).toEqual(focused);
+    expect((await ringGaps(viewport)).top).toBeGreaterThan(0);
   });
 }
 
