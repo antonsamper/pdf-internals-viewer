@@ -1151,11 +1151,14 @@ function inspectionEncryptedObjectStreams(security) {
 }
 const inspectionObjectStreamCache = new WeakMap();
 /** Parse a verified xref target using the engine, capturing original endobj. */
-/** Pass progress to count the bytes the parser goes over, also when it throws. Its two searches for endstream don't move the scanner. */
+/**
+ * Pass progress to count the bytes the parser goes over, also when it throws, and to read malformed syntax as leniently as
+ * the document parser does. The parser's two searches for endstream don't move the scanner.
+ */
 function inspectionReadIndirect(bytes, offset, lengthResolver, progress) {
   const scanner = new Scanner(bytes);
-  const parser = new IndirectObjectParser(scanner, lengthResolver);
-  if (!progress) return parser.parseObjectAt(offset);
+  if (!progress) return new IndirectObjectParser(scanner, lengthResolver).parseObjectAt(offset);
+  const parser = new IndirectObjectParser(scanner, lengthResolver, { recoveryMode: true });
   parser.isEndstreamAt = (position) => {
     // A long enough /Length is Infinity, and nothing is read past the end.
     if (position < bytes.length) progress.scanned += inspectionObjectStart(bytes, position) - position;
@@ -1249,17 +1252,18 @@ for (const [spread, replacement] of [
 // The viewer needs each object's end offset for its original bytes. The engine's own parse finds it and records it,
 // so the adapter doesn't parse every object a second time. For a non-stream object the parser holds two lookahead
 // tokens, and the first unconsumed one has the exact endobj offset; a stream's end is where endobj was consumed.
+// stop is where the object's own syntax ends, whether or not endobj follows.
 for (const [shape, replacement] of [
-  ['\t\tlet value;\n\t\tif (result.hasStream) {', '\t\tlet value;\n\t\tlet end;\n\t\tif (result.hasStream) {'],
+  ['\t\tlet value;\n\t\tif (result.hasStream) {', '\t\tlet value;\n\t\tlet end;\n\t\tlet stop;\n\t\tif (result.hasStream) {'],
   [
     '\t\t\ttry {\n\t\t\t\tthis.expectKeyword("endobj");\n\t\t\t} catch {}\n',
-    '\t\t\ttry {\n\t\t\t\tthis.expectKeyword("endobj");\n\t\t\t} catch {}\n\t\t\tconst candidate = this.scanner.position;\n\t\t\tif (String.fromCharCode(...this.scanner.bytes.subarray(candidate - 6, candidate)) === "endobj") end = candidate;\n',
+    '\t\t\tstop = this.scanner.position;\n\t\t\ttry {\n\t\t\t\tthis.expectKeyword("endobj");\n\t\t\t} catch {}\n\t\t\tconst candidate = this.scanner.position;\n\t\t\tif (String.fromCharCode(...this.scanner.bytes.subarray(candidate - 6, candidate)) === "endobj") end = candidate;\n',
   ],
   [
     '\t\t\tvalue = result.object;\n\t\t\tconst endObjToken = reader.nextToken();',
-    '\t\t\tvalue = result.object;\n\t\t\tconst endToken = objectParser.buf1;\n\t\t\tif (endToken?.type === "keyword" && endToken.value === "endobj") end = endToken.position + 6;\n\t\t\tconst endObjToken = reader.nextToken();',
+    '\t\t\tvalue = result.object;\n\t\t\tconst endToken = objectParser.buf1;\n\t\t\tstop = endToken?.position;\n\t\t\tif (endToken?.type === "keyword" && endToken.value === "endobj") end = endToken.position + 6;\n\t\t\tconst endObjToken = reader.nextToken();',
   ],
-  ['\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue\n\t\t};', '\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue,\n\t\t\tend\n\t\t};'],
+  ['\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue\n\t\t};', '\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue,\n\t\t\tend,\n\t\t\tstop\n\t\t};'],
   [
     '\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
     '\t\t\t\t\t\tconst inspectionWarnings = this.warnings.length;\n\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
@@ -1483,7 +1487,7 @@ export function inspectionPageWalk():{ pdfiumPages:number|null; stopped:boolean 
 export const inspectionMaxPageTreeEntries:number;
 export const inspectionPdfiumMaxPageLevel:number;
 export function inspectionClearObjectLocations():void;
-export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null, progress?:{scanned:number}):{objNum:number;genNum:number;value:PdfObject;end?:number};
+export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null, progress?:{scanned:number}):{objNum:number;genNum:number;value:PdfObject;end?:number;stop?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
 export function inspectionTruncatedCiphertext(stream:PdfStream):number;

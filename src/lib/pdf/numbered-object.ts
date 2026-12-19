@@ -3,10 +3,12 @@ import type { ParsedDocument } from 'pdf-internals-viewer/inspection';
 
 import { inspectionReadIndirect } from 'pdf-internals-viewer/inspection';
 
-/** The numbered object at an offset: its value, and its bytes after "N G obj" when its end is known. */
+/** The numbered object at an offset. */
 export interface NumberedObject {
-  value: PdfObject;
+  /** The value, or undefined when it can't be read even leniently. */
+  value?: PdfObject;
   header: Uint8Array;
+  /** The bytes between "N G obj" and "endobj", or what comes in its place, without the whitespace at the end. */
   body?: Uint8Array;
 }
 
@@ -68,21 +70,27 @@ const headerAt = (bytes: Uint8Array, offset: number) => {
     : { reached: keyword };
 };
 
-/**
- * Reads numbered objects at offsets a file gives, up to a total of `limit` bytes. Many entries can point at one large object or
- * one long run of whitespace, so every byte read counts, and the header is checked before the object is parsed.
- */
-export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Array, parsed: ParsedDocument, limit = Infinity) {
-  const lengths = new Map<number, number | null>();
-  let remaining = limit;
+/** The numbers /Length references lead to, by object number, for each parsed file. */
+const knownLengths = new WeakMap<ParsedDocument, Map<number, number | null>>();
 
-  // The engine keeps objects by number and generation, so references that differ only in generation would parse one again each time.
-  const lengthOf = (ref: Parameters<ParsedDocument['getObject']>[0]) => {
+/**
+ * Resolves /Length references, reading each object number once. The engine keeps objects by number and generation, so
+ * references that differ only in generation would parse one object again each time.
+ */
+export const lengthResolver = function lengthResolver(parsed: ParsedDocument) {
+  const lengths = knownLengths.get(parsed) ?? new Map<number, number | null>();
+
+  knownLengths.set(parsed, lengths);
+
+  return (ref: Parameters<ParsedDocument['getObject']>[0]) => {
     const known = lengths.get(ref.objectNumber);
 
     if (known !== undefined) {
       return known;
     }
+
+    // An object that fails to parse gives no length either, and setting it first keeps it from being read again.
+    lengths.set(ref.objectNumber, null);
 
     const object = parsed.getObject(ref);
     const length = object?.type === 'number' ? object.value : null;
@@ -91,6 +99,26 @@ export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Ar
 
     return length;
   };
+};
+
+const withoutTrailingSpace = (bytes: Uint8Array) => {
+  let end = bytes.length;
+
+  while (end > 0 && isSpace(bytes[end - 1])) {
+    end--;
+  }
+
+  return bytes.subarray(0, end);
+};
+
+/**
+ * Reads numbered objects at offsets a file gives, up to a total of `limit` bytes. Many entries can point at one large object or
+ * one long run of whitespace, so every byte read counts, and the header is checked before the object is parsed. Malformed
+ * syntax is read leniently, as PDFium does.
+ */
+export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Array, parsed: ParsedDocument, limit = Infinity) {
+  const lengthOf = lengthResolver(parsed);
+  let remaining = limit;
 
   const parse = (start: number) => {
     const progress = { scanned: 0 };
@@ -109,22 +137,23 @@ export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Ar
     exhausted: () => {
       return remaining < 0;
     },
-    /** The object at the offset, or undefined when it has another number or doesn't parse. */
+    /** The object at the offset, or undefined when no object with this number starts there. PDFium reads nothing at offset 0. */
     read: (offset: number, objectNumber: number): NumberedObject | undefined => {
-      const { header, reached } = headerAt(bytes, offset);
+      const { header, reached } = offset > 0 ? headerAt(bytes, offset) : { reached: offset };
 
       remaining -= reached - offset;
 
-      const object = header?.number === objectNumber ? parse(header.start) : undefined;
+      if (header?.number !== objectNumber) {
+        return undefined;
+      }
 
-      return (
-        header &&
-        object && {
-          header: bytes.subarray(header.start, header.end),
-          value: object.value,
-          ...(object.end === undefined ? {} : { body: bytes.subarray(header.end, object.end) }),
-        }
-      );
+      const object = parse(header.start);
+
+      return {
+        header: bytes.subarray(header.start, header.end),
+        ...(object && { value: object.value }),
+        ...(object?.stop === undefined ? {} : { body: withoutTrailingSpace(bytes.subarray(header.end, object.stop)) }),
+      };
     },
     /** Where the syntax at an offset starts, past whitespace, so two offsets can be compared. */
     start: (offset: number) => {

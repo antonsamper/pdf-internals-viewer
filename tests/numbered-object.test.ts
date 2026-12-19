@@ -10,8 +10,13 @@ const noLengths = {
   },
 } as unknown as ParsedDocument;
 
+/** The bytes of an object after a newline, as PDFium reads nothing at offset 0. */
+const bytesOf = (text: string) => {
+  return new Uint8Array(Buffer.from(`\n${text}`, 'latin1'));
+};
+
 const reader = (text: string, limit: number) => {
-  return numberedObjectReader(new Uint8Array(Buffer.from(text, 'latin1')), noLengths, limit);
+  return numberedObjectReader(bytesOf(text), noLengths, limit);
 };
 
 const REST = `\n8 0 obj\n[${'0 '.repeat(2000)}]\nendobj\n`;
@@ -23,7 +28,7 @@ describe('the numbered object reader limit', () => {
   ])('counts an object that %s up to where the parser stops', (_, object, type) => {
     const { exhausted, read } = reader(object + REST, 500);
 
-    expect(read(0, 7)?.value.type).toBe(type);
+    expect(read(1, 7)?.value?.type).toBe(type);
     expect(exhausted()).toBe(false);
   });
 
@@ -37,7 +42,7 @@ describe('the numbered object reader limit', () => {
   ])('counts %s', (_, text) => {
     const { exhausted, read } = reader(text, 500);
 
-    read(0, 7);
+    read(1, 7);
 
     expect(exhausted()).toBe(true);
   });
@@ -46,9 +51,9 @@ describe('the numbered object reader limit', () => {
     const stream = `7 0 obj\n<< /Length ${'9'.repeat(400)} >>\nstream\nendstream\nendobj\n`;
     const { exhausted, read, start } = reader(stream + ' '.repeat(2000), 1000);
 
-    read(0, 7);
+    read(1, 7);
     expect(exhausted()).toBe(false);
-    start(stream.length);
+    start(stream.length + 1);
     expect(exhausted()).toBe(true);
   });
 
@@ -59,12 +64,12 @@ describe('the numbered object reader limit', () => {
     const objects = [0, 1, 2].map((generation) => {
       return `7 0 obj\n<< /Length 9 ${generation} R >>\nstream\nab\nendstream\nendobj\n`;
     });
-    const { read } = numberedObjectReader(new Uint8Array(Buffer.from(objects.join(''), 'latin1')), {
+    const { read } = numberedObjectReader(bytesOf(objects.join('')), {
       getObject,
     } as unknown as ParsedDocument);
 
     for (const index of objects.keys()) {
-      expect(read(index * objects[0].length, 7)?.value.type).toBe('stream');
+      expect(read(index * objects[0].length + 1, 7)?.value?.type).toBe('stream');
     }
 
     expect(getObject).toHaveBeenCalledTimes(1);
@@ -73,7 +78,7 @@ describe('the numbered object reader limit', () => {
   it('counts the whitespace it passes to compare two offsets', () => {
     const { exhausted, start } = reader(`${'\0'.repeat(2000)}7 0 obj`, 500);
 
-    expect(start(0)).toBe(2000);
+    expect(start(1)).toBe(2001);
     expect(exhausted()).toBe(true);
   });
 });

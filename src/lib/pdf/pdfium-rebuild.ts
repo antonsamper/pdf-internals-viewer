@@ -24,7 +24,7 @@ import {
   MAX_RECOVERY_TRAILERS,
   MAX_XREF_CONFLICT_WARNINGS,
 } from './limits.ts';
-import { numberedObjectReader } from './numbered-object.ts';
+import { lengthResolver, numberedObjectReader } from './numbered-object.ts';
 import { entryText } from './xref-conflicts.ts';
 
 /** Why PDFium reads objects the inspector doesn't. */
@@ -34,10 +34,11 @@ type RebuildReason = PdfiumRebuild['reason'];
 type KeptCopyReason = 'unparsed-root' | 'generation-root';
 
 /**
- * Why the check is incomplete: a limit of the scan, too many copies to compare byte by byte, or a cross-reference section
- * the inspector couldn't parse, which may hold the entry PDFium keeps for the catalogue.
+ * Why the check is incomplete: a limit of the scan, too many copies to compare byte by byte, a cross-reference section the
+ * inspector couldn't parse, which may hold the entry PDFium keeps for the catalogue, too many older entries to follow, or a
+ * page tree node packed in another copy of an object stream.
  */
-type CheckLimit = RebuildLimit | 'comparisons' | 'sections' | 'outranked';
+type CheckLimit = RebuildLimit | 'comparisons' | 'sections' | 'outranked' | 'packed';
 
 type UsedEntry = Exclude<XRefEntry, { type: 'free' }>;
 
@@ -236,11 +237,7 @@ const sameLocation = (bytes: Uint8Array, used: XRefEntry, pdfium: RebuildEntry) 
 const objectBytes = (bytes: Uint8Array, offset: number, parsed: ParsedDocument) => {
   try {
     const start = objectStart(bytes, offset);
-    const { end } = inspectionReadIndirect(bytes, start, (ref) => {
-      const length = parsed.getObject(ref);
-
-      return length?.type === 'number' ? length.value : null;
-    });
+    const { end } = inspectionReadIndirect(bytes, start, lengthResolver(parsed));
 
     return end === undefined ? undefined : bytes.subarray(start, end);
   } catch {
@@ -312,11 +309,7 @@ const objectStreamAt = (bytes: Uint8Array, parsed: ParsedDocument) => {
     const object =
       entry?.type === 'uncompressed' && objectStart(bytes, entry.offset) === offset
         ? (parsed.getObject(PdfRef.of(objectNumber, entry.generation)) ?? undefined)
-        : inspectionReadIndirect(bytes, offset, (ref) => {
-            const length = parsed.getObject(ref);
-
-            return length?.type === 'number' ? length.value : null;
-          }).value;
+        : inspectionReadIndirect(bytes, offset, lengthResolver(parsed)).value;
 
     return isStream(object) ? object : null;
   };
@@ -486,17 +479,13 @@ const generationOf = (entry: XRefEntry | RebuildEntry) => {
 };
 
 /** Whether the object at an offset is the numbered object, as PDFium checks before it uses an entry. */
-const holdsObject = (bytes: Uint8Array, offset: number, objectNumber: number) => {
-  try {
-    return inspectionReadIndirect(bytes, objectStart(bytes, offset)).objNum === objectNumber;
-  } catch {
-    return false;
-  }
+const holdsObject = ({ bytes, parsed }: RebuildFile, offset: number, objectNumber: number) => {
+  return numberedObjectReader(bytes, parsed).read(offset, objectNumber)?.value !== undefined;
 };
 
 /** Whether PDFium reads the object through the entry it keeps: an in-use entry whose offset holds the object, or a packed one. */
-const keptEntry = (bytes: Uint8Array, objectNumber: number, kept: XRefEntry | undefined): kept is UsedEntry => {
-  return kept?.type === 'compressed' || (kept?.type === 'uncompressed' && holdsObject(bytes, kept.offset, objectNumber));
+const keptEntry = (file: RebuildFile, objectNumber: number, kept: XRefEntry | undefined): kept is UsedEntry => {
+  return kept?.type === 'compressed' || (kept?.type === 'uncompressed' && holdsObject(file, kept.offset, objectNumber));
 };
 
 /**
@@ -512,7 +501,7 @@ const catalogueWithoutEntry = (
 ): RebuildCheck | undefined => {
   const { complete, entry: kept, unparsed } = inspectionReaderEntry(catalogue);
 
-  if (complete && keptEntry(file.bytes, catalogue, kept)) {
+  if (complete && keptEntry(file, catalogue, kept)) {
     return {
       catalogue,
       differences: [{ objectNumber: catalogue, pdfium: kept }],
@@ -603,7 +592,7 @@ const outrankingEntry = (
     return undefined;
   }
 
-  return keptEntry(file.bytes, catalogue, kept)
+  return keptEntry(file, catalogue, kept)
     ? keptCopy(file, catalogue, kept, { limited, reason: 'generation-root' })
     : keptRebuild(file, catalogue, skips, { kept, limited, reason: 'generation-rebuild' });
 };
@@ -621,7 +610,7 @@ const keptCatalogue = (file: RebuildFile, catalogue: number, skips: (objectNumbe
   const { complete, entry: kept, unparsed } = inspectionReaderEntry(catalogue);
   const limited: CheckLimit[] = complete ? [] : ['sections'];
 
-  if (unparsed && keptEntry(file.bytes, catalogue, kept)) {
+  if (unparsed && keptEntry(file, catalogue, kept)) {
     return keptCopy(file, catalogue, kept, { limited, reason: 'unparsed-root' });
   }
 
@@ -735,31 +724,43 @@ const outrankedObjects = (file: RebuildFile, catalogue: number, skips: (objectNu
   return { differences: new Map([...found, ...packed]), limited: !complete && found.size ? [...limited, 'sections'] : limited };
 };
 
-/** The object PDFium reads through an entry it keeps, or undefined when there is none to read. */
-const keptObject = ({ bytes, parsed }: RebuildFile, { kept, objectNumber, pdfium }: Difference) => {
-  return kept === 'copy' && pdfium.type === 'uncompressed'
-    ? numberedObjectReader(bytes, parsed).read(pdfium.offset, objectNumber)?.value
-    : undefined;
-};
-
 /**
- * Whether PDFium finds a page through the entries it keeps, whether the catalogue it reads isn't a dictionary, and the numbers of the objects it reads to find out. It keeps those
- * objects when it then rebuilds the cross-references. An object packed in a stream PDFium reads another copy of counts as the
- * inspector's, as does a catalogue PDFium reads from an object stream.
+ * Whether PDFium finds a page through the entries it keeps, whether the catalogue it reads isn't a dictionary, and the numbers
+ * of the objects it reads to find out. It keeps those objects when it then rebuilds the cross-references. An object packed in a
+ * stream PDFium reads another copy of counts as the inspector's, as does a catalogue PDFium reads from an object stream, and
+ * `limited` then says that the answer may be wrong.
  */
 const keptPages = (file: RebuildFile, root: EngineRef, kept: Map<number, Difference>, skips: (objectNumber: number) => boolean) => {
   const objects = new Map<number, PdfObject | undefined>();
+  const limited = new Set<CheckLimit>();
+  const reader = numberedObjectReader(file.bytes, file.parsed, MAX_KEPT_OBJECT_BYTES);
+
+  const readCopy = (offset: number, objectNumber: number) => {
+    if (reader.exhausted()) {
+      limited.add('outranked');
+
+      return undefined;
+    }
+
+    return reader.read(offset, objectNumber)?.value;
+  };
 
   const read = (ref: EngineRef) => {
     const difference = kept.get(ref.objectNumber);
 
-    if (skips(ref.objectNumber)) {
+    if (skips(ref.objectNumber) || difference?.kept === 'none') {
       return undefined;
     }
 
-    return difference && (difference.kept === 'none' || difference.pdfium.type === 'uncompressed')
-      ? keptObject(file, difference)
-      : (file.parsed.getObject(ref) ?? undefined);
+    if (difference?.pdfium.type === 'uncompressed') {
+      return readCopy(difference.pdfium.offset, ref.objectNumber);
+    }
+
+    if (difference) {
+      limited.add('packed');
+    }
+
+    return file.parsed.getObject(ref) ?? undefined;
   };
 
   const resolve: Resolve = (value) => {
@@ -777,14 +778,15 @@ const keptPages = (file: RebuildFile, root: EngineRef, kept: Map<number, Differe
 
   const catalogue = resolve(root);
   const pages = isDict(catalogue) ? resolve(catalogue.get('Pages')) : undefined;
-  const found = isDict(pages) && hasPage(pages, resolve);
+  // Past the limit, the walk can't tell that there is no page.
+  const found = (isDict(pages) && hasPage(pages, resolve)) || limited.has('outranked');
   const loaded = new Set(
     [...objects.keys()].filter((objectNumber) => {
       return objects.get(objectNumber) !== undefined;
     })
   );
 
-  return { found, loaded, unusable: catalogue !== undefined && !isDict(catalogue) };
+  return { found, limited, loaded, unusable: catalogue !== undefined && !isDict(catalogue) };
 };
 
 /** What PDFium reads when it keeps the entries in `kept`: their objects, or the result of a rebuild when it finds no page. */
@@ -794,21 +796,27 @@ const keptCheck = (
   kept: Map<number, Difference>,
   { reason, skips }: { reason: RebuildReason; skips: (objectNumber: number) => boolean }
 ): RebuildCheck => {
-  const { found, loaded, unusable } = keptPages(file, root, kept, skips);
+  const { found, limited, loaded, unusable } = keptPages(file, root, kept, skips);
   const rebuilt = found ? undefined : rebuildCheck(file, 'generation-pages', skips, { before: { kept, loaded } });
   // PDFium still has a catalogue that isn't a dictionary after the rebuild, and can't open the file unless the last trailer names another.
-  const check: RebuildCheck = rebuilt && (!unusable || rebuilt.root) ? rebuilt : { differences: [...kept.values()], limited: [], reason };
+  const unchanged: RebuildCheck = { limited: [], ...rebuilt, differences: [...kept.values()], reason };
+  const check = rebuilt && (!unusable || rebuilt.root) ? rebuilt : unchanged;
   const differs = check.differences.some(({ objectNumber }) => {
     return objectNumber === root.objectNumber;
   });
 
   // When the last trailer names another catalogue, PDFium reads that one after it rebuilds.
-  return differs && !check.root ? { ...check, catalogue: root.objectNumber } : check;
+  return {
+    ...check,
+    limited: [...limited, ...check.limited],
+    ...(differs && !check.root ? { catalogue: root.objectNumber } : {}),
+  };
 };
 
 /**
  * What PDFium reads through the in-use entries it keeps for any object, the catalogue included. When PDFium finds no page
- * through its entries, it rebuilds the cross-references. `copy` is the check for a catalogue PDFium reads another copy of.
+ * through its entries, it rebuilds the cross-references. `copy` is the check for a catalogue PDFium reads another copy of. One
+ * that comes from a stream the inspector can't parse isn't followed on its own, as the rebuild's warnings name the generations.
  */
 const keptObjects = (
   file: RebuildFile,
@@ -820,7 +828,7 @@ const keptObjects = (
   const { differences: copies, limited, reason }: RebuildCheck = copy ?? { differences: [], limited: [], reason: 'generation-objects' };
   const limits = [...new Set([...limited, ...outranked.limited])];
 
-  if (!outranked.differences.size) {
+  if (!outranked.differences.size && reason !== 'generation-root') {
     return { ...copy, differences: copies, limited: limits, reason };
   }
 
@@ -829,7 +837,7 @@ const keptObjects = (
   });
   const check = keptCheck(file, root, new Map([...catalogue, ...outranked.differences]), { reason, skips });
 
-  return isQuiet(check) ? undefined : { ...check, limited: [...new Set([...limits, ...check.limited])] };
+  return { ...check, limited: [...new Set([...limits, ...check.limited])] };
 };
 
 /** Whether the inspector has an in-use cross-reference entry for a number. */
@@ -887,6 +895,8 @@ const LIMIT_TEXT: Record<CheckLimit, string> = {
   headers: `it reached the inspection limit of ${MAX_REBUILD_HEADERS.toLocaleString('en-US')} object headers`,
   objectStreams: `it reached the inspection limit of ${MAX_REBUILD_OBJECT_STREAMS.toLocaleString('en-US')} object streams`,
   outranked: `it reached the inspection limit of ${MAX_REBUILD_COMPARISONS.toLocaleString('en-US')} older entries with a higher generation, or ${MAX_KEPT_OBJECT_BYTES / 1024 / 1024} MiB of the objects they lead to, so other objects that PDFium reads through such entries may not be listed`,
+  packed:
+    'PDFium reads the catalogue or a page tree node from another copy of an object stream, which the inspector does not read, so it cannot tell whether PDFium finds a page',
   sections: 'the inspector could not parse a cross-reference section that PDFium may read, which may change the entries PDFium keeps',
   trailers: `it reached the inspection limit of ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers`,
   unreadable: 'the inspector could not read an object stream that PDFium may read, and read no more object streams after it',

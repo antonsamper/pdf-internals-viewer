@@ -298,10 +298,11 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     ];
     const { actions, document, offsets } = await inspect(sections);
 
-    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['6 0'], reason: 'generation-objects' });
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['6 0'], limited: true, reason: 'generation-objects' });
     expect(document.warnings[0]).toBe(
       `Object 1 0: PDFium reads a different catalogue, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset ${offsets.kept}, generation 1, because it keeps an in-use entry with a higher generation for it.`
     );
+    expect(document.warnings.at(-1)).toContain('so it cannot tell whether PDFium finds a page');
     expect(actions.notes[0]).toContain('an unindexed copy of object 1 as the catalogue');
 
     // With a page tree entry that leads nowhere as well, PDFium rebuilds.
@@ -578,6 +579,126 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     expect(document.warnings.at(-1)).toContain(
       `with the highest generation, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5.`
     );
+  });
+
+  it('says it cannot tell whether PDFium rebuilds when the page tree is packed in a stream PDFium reads another copy of', async () => {
+    const data = '8 0 null\n';
+    const { document } = await inspect([
+      {
+        entries: { 4: 'uri', 6: 'kept' },
+        format: 'stream',
+        objects: [
+          ['uri', 4, uri],
+          ['kept', 6, `<< /Type /ObjStm /N 1 /First 4 /Length ${data.length} >>\nstream\n${data}\nendstream`, 1],
+        ],
+      },
+      { entries: { 2: 'packed.2', 6: 'packed' }, format: 'stream', objects: [['packed', 6, [[2, letterTree]]]] },
+    ]);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 2, ids: ['6 0', '2 0'], limited: true, reason: 'generation-objects' });
+    expect(document.warnings.at(-1)).toContain('so it cannot tell whether PDFium finds a page');
+  });
+
+  it.each([
+    ['has a stray keyword', '<< /Type /Action /S /JavaScript /JS (app.alert\\(1\\)) junk >>'],
+    ['has an array that never closes', '<< /S /JavaScript /JS (app.alert\\(1\\)) /X [ >>'],
+  ])('warns about the copy PDFium reads when its dictionary %s, as PDFium reads it leniently', async (_, body) => {
+    const { document, offsets } = await inspect([
+      {
+        entries: { 2: 'tree', 4: 'old' },
+        format: 'table',
+        objects: [
+          ['tree', 2, letterTree],
+          ['old', 4, body, 1],
+        ],
+      },
+      uriUpdate('table'),
+    ]);
+
+    expect(document.warnings).toEqual([copyWarning({ read: offsets.old, used: `offset ${offsets.uri}` })]);
+  });
+
+  describe('when the catalogue is the only object it keeps another copy of', () => {
+    const scriptedCatalogue = `<< /Type /Catalog /Pages 2 0 R /OpenAction ${script} >>`;
+    const catalogueFirst = (body: string): Section[] => {
+      return [
+        {
+          entries: { 1: 'kept', 2: 'tree', 4: 'uri' },
+          format: 'table',
+          objects: [
+            ['kept', 1, body, 1],
+            ['tree', 2, letterTree],
+            ['uri', 4, uri],
+          ],
+        },
+        { entries: { 1: 'catalogue' }, format: 'table' },
+      ];
+    };
+
+    it('names the copy when its dictionary is malformed', async () => {
+      const { document, offsets } = await inspect(catalogueFirst(scriptedCatalogue.replace(/>>$/, 'junk >>')));
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root' });
+      expect(document.warnings[0]).toContain(`so it reads the copy the first entry gives, at offset ${offsets.kept}, generation 1.`);
+    });
+
+    it('follows the rebuild when that copy leads to no page', async () => {
+      const tail = `4 5 obj\n${script}\nendobj\n`;
+      const { bytes, document } = await inspect(catalogueFirst('<< /Type /Catalog /Pages 77 0 R /OpenAction 4 0 R >>'), tail);
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['4 0'], reason: 'generation-pages' });
+      expect(document.warnings[1]).toContain(
+        `${PAGES_CAUSE}, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5.`
+      );
+    });
+
+    it('names the catalogue the last trailer gives when that copy is not a dictionary', async () => {
+      const tail = '9 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n<< /Root 9 0 R >>\n';
+      const { document } = await inspect(catalogueFirst('42'), tail);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'generation-pages', root: '9 0' });
+    });
+
+    it('follows the rebuild when the entry has offset 0, where PDFium reads nothing', async () => {
+      const tail = `1 5 obj\n${scriptedCatalogue}\nendobj\n`;
+      const { bytes } = await inspect(
+        [
+          {
+            entries: { 1: 'stray', 2: 'tree', 4: 'uri' },
+            format: 'table',
+            objects: [
+              ['tree', 2, letterTree],
+              ['uri', 4, uri],
+            ],
+          },
+          { entries: { 1: 'catalogue' }, format: 'table' },
+        ],
+        tail
+      );
+      const text = Buffer.from(bytes).toString('latin1').replace('0000000003 00001 n', '0000000000 00001 n');
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'zero.pdf');
+
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-rebuild' });
+      expect(document.warnings[0]).toContain(`at offset ${text.lastIndexOf(tail)}, generation 5.`);
+    });
+  });
+
+  it('stays quiet when identical copies have no endobj', async () => {
+    const { bytes } = await inspect([
+      {
+        entries: { 2: 'tree', 4: 'old' },
+        format: 'table',
+        objects: [
+          ['tree', 2, letterTree],
+          ['old', 4, uri, 1],
+        ],
+      },
+      uriUpdate('table'),
+    ]);
+    const text = Buffer.from(bytes).toString('latin1').replaceAll(`${uri}\nendobj`, `${uri}\n      `);
+    const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'open.pdf');
+
+    expect(document.pdfiumRebuild).toBeUndefined();
   });
 
   it('stays quiet when PDFium rebuilds because of the catalogue and then reads the same objects as the inspector', async () => {
