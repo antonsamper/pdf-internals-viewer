@@ -744,6 +744,7 @@ test('counts features to check in the overview and links each count to what it c
 
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('hidden-attachment.pdf'));
   await expect(page.locator('[data-filename]')).toContainText('hidden-attachment.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   // A filter left in Resources would hide the attachment the count links to.
   await sections.getByRole('button', { name: /^Resources/ }).click();
   await page.getByLabel('Filter resources').fill('no such resource');
@@ -764,6 +765,7 @@ test('counts features to check in the overview and links each count to what it c
     name: 'locked.pdf',
   });
   await expect(page.locator('[data-filename]')).toContainText('locked.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('Locked document');
   // A locked file has no objects to count resources from.
   await expect(
     sections
@@ -1713,6 +1715,73 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   await expect(loading).toHaveCount(0);
   await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
 });
+
+const notPdf = { buffer: Buffer.alloc(5000, 'not a PDF '), mimeType: 'application/pdf', name: 'broken.pdf' };
+
+for (const { fails, width } of [
+  { fails: false, width: 1440 },
+  { fails: false, width: 390 },
+  { fails: true, width: 1440 },
+  { fails: true, width: 390 },
+]) {
+  test(`keeps a click that is still held when a PDF ${fails ? 'fails to open' : 'finishes opening'} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width });
+    await openMinimal(page);
+
+    // Hold the parser's messages, so opening ends between the mouse press and its release.
+    await page.evaluate(() => {
+      const NativeWorker = window.Worker;
+
+      window.Worker = class extends NativeWorker {
+        constructor(...args: ConstructorParameters<typeof Worker>) {
+          super(...args);
+          const send = this.postMessage.bind(this);
+
+          this.postMessage = (...messageArgs: Parameters<Worker['postMessage']>) => {
+            if (document.documentElement.dataset.parserReleased) {
+              send(...messageArgs);
+            } else {
+              window.addEventListener(
+                'release-parser',
+                () => {
+                  send(...messageArgs);
+                },
+                { once: true }
+              );
+            }
+          };
+        }
+      };
+    });
+
+    await page.getByLabel('Open local PDF').setInputFiles(fails ? notPdf : samplePath('hidden-attachment.pdf'));
+    await expect(page.locator('[data-filename]')).toContainText(fails ? 'broken.pdf' : 'hidden-attachment.pdf');
+    await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeVisible();
+    await page.getByRole('button', { name: width === 1440 ? /^Resources/ : 'Explorer' }).hover();
+    await page.mouse.down();
+
+    await page.evaluate(() => {
+      document.documentElement.dataset.parserReleased = 'true';
+      window.dispatchEvent(new Event('release-parser'));
+    });
+
+    await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
+    await page.mouse.up();
+
+    // The explorer names the section it lists, even when the file has no structure to show.
+    await expect(page.getByText(width === 1440 ? /^RESOURCE OBJECTS/ : /^INDIRECT OBJECTS/)).toBeVisible();
+
+    if (fails) {
+      const workspace = page.locator('[data-workspace]');
+      const before = await workspace.boundingBox();
+
+      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(await workspace.boundingBox()).toEqual(before);
+    }
+  });
+}
 
 test('shows an error and clears the loading state when a sample fails to load', async ({ page }) => {
   await page.route('**/samples/minimal.pdf', (route) => {
