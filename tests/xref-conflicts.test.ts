@@ -470,7 +470,7 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     ]);
 
     expect(warning).toContain(
-      `The inspector uses the table entry. PDFium uses neither entry. It keeps another one for this number, offset ${offsets.first}, generation 2, and may show a different object.`
+      `The inspector uses the table entry. PDFium uses neither entry. It keeps one from another section for this number, offset ${offsets.first}, generation 2, and may show a different object.`
     );
     expect(document.xrefConflicts?.pdfium).toEqual({ count: 1, ids: ['4 0'] });
   });
@@ -574,7 +574,7 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     );
 
     expect(conflictWarnings(document.warnings)[0]).toMatch(
-      /PDFium uses neither entry\. It keeps another one for this number, offset \d+, generation 2, and may show a different object\.$/
+      /PDFium uses neither entry\. It keeps one from another section for this number, offset \d+, generation 2, and may show a different object\.$/
     );
   });
 
@@ -594,8 +594,50 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     const { document } = await inspect(fixture.bytes);
     const entry = `offset ${fixture.catalogs.scripted}, generation 1`;
 
-    expect(conflictWarnings(document.warnings)[0]).toContain(`It keeps another one for this number, ${entry}, and may show`);
+    expect(conflictWarnings(document.warnings)[0]).toContain(`It keeps one from another section for this number, ${entry}, and may show`);
     expect(document.warnings.at(-1)).toContain(`which PDFium keeps, at ${entry}.`);
+  });
+
+  it('is not named when PDFium keeps a catalogue without pages, so it rebuilds, as the PDFium warning names that catalogue', async () => {
+    const { document } = await inspect(
+      sectionsPdf([
+        {
+          objects: [['pageless', 1, '<< /Type /Catalog >>', 1]],
+          stream: { id: 11, keys: '/W [1 4 2]', rows: { 1: 'pageless' } },
+        },
+        conflictSection({ stream: { id: 12, keys: '/Size 60 /W [1 4 2]', rows: { 4: 'scripted' } } }),
+      ])
+    );
+
+    expect(document.pdfiumRebuild?.reason).toBe('unparsed-root');
+    expect(conflictWarnings(document.warnings)[0]).toContain(
+      'is incomplete, because the inspector cannot tell whether PDFium rebuilds the cross-references.'
+    );
+    expect(document.xrefConflicts?.pdfium).toBe('unknown');
+  });
+
+  it('is an older entry when the /XRefStm of a cross-reference stream repeats it, as PDFium never reads that stream', async () => {
+    const fixture = streamSectionConflictPdf({ generation: 1, older: true });
+    const { document } = await inspect(fixture.bytes);
+
+    expect(conflictWarnings(document.warnings)[0]).toContain(
+      `The inspector uses the main stream entry. PDFium uses neither entry. It keeps one from another section for this number, offset ${fixture.catalogs.plain}, generation 1, and may show a different object.`
+    );
+  });
+
+  it('is not named when an older section shares the /XRefStm stream, which PDFium reads there', async () => {
+    const { document } = await inspect(streamSectionConflictPdf({ generation: 1, shared: true }).bytes);
+
+    expect(conflictWarnings(document.warnings)[0]).toContain(
+      'is incomplete, because the inspector cannot tell which entries PDFium reads from a cross-reference stream.'
+    );
+  });
+
+  it('gives no reason for the stream entry when the table generation is above 65535, which PDFium counts as a lower one', async () => {
+    const { warning } = await conflictOf([older(), hybrid({ 4: ['newer', 65536] }, { 4: 'scripted' })]);
+
+    expect(warning).toContain('generation 65536 and the stream to');
+    expect(warning).toContain('PDFium uses the stream entry, and may show a different object.');
   });
 
   it('is not named when a /Prev leads back to a newer section, as PDFium does not load such a chain', async () => {
@@ -631,13 +673,15 @@ const conflict = (objectNumber: number): XRefConflict => {
   };
 };
 
-/** PDFium keeps the entries `entryOf` gives for each number. */
-const keeps = (entryOf: (objectNumber: number) => XRefEntry) => {
+/** PDFium keeps one of the two entries in conflict for each number. */
+const keeps = (sourceOf: (objectNumber: number) => 'stream' | 'table') => {
   return (): PdfiumEntryUse => {
     return {
       entries: new Map(
         Array.from({ length: 2000 }, (_, number) => {
-          return [number, { entry: entryOf(number) }];
+          const from = sourceOf(number);
+
+          return [number, { entry: conflict(number)[from], from }];
         })
       ),
       leadsAlike: () => {
@@ -648,8 +692,8 @@ const keeps = (entryOf: (objectNumber: number) => XRefEntry) => {
   };
 };
 
-const keepsTable = keeps((number) => {
-  return conflict(number).table;
+const keepsTable = keeps(() => {
+  return 'table';
 });
 
 describe('xrefConflictReport', () => {
@@ -694,7 +738,7 @@ describe('xrefConflictReport', () => {
     const summary = xrefConflictReport(
       [conflict(1), { ...conflict(2), used: 'stream' }],
       keeps((number) => {
-        return number === 1 ? conflict(number).table : conflict(number).stream;
+        return number === 1 ? 'table' : 'stream';
       })
     ).summary;
     const notes = documentActions(
@@ -737,7 +781,7 @@ describe('xrefConflictReport', () => {
     const report = xrefConflictReport(
       conflicts,
       keeps((number) => {
-        return number > MAX_XREF_CONFLICT_WARNINGS + 1 ? conflict(number).stream : conflict(number).table;
+        return number > MAX_XREF_CONFLICT_WARNINGS + 1 ? 'stream' : 'table';
       })
     );
 
@@ -757,7 +801,7 @@ describe('xrefConflictReport', () => {
     [
       'it keeps a packed entry',
       { entry: { indexInStream: 1, streamObjNum: 9, type: 'compressed' } },
-      'It keeps another one for this number, index 1 of object stream 9,',
+      'It keeps one from another section for this number, index 1 of object stream 9,',
     ],
   ])('names neither entry when %s', (_, kept, text) => {
     const report = xrefConflictReport([conflict(5)], () => {

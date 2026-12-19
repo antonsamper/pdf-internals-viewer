@@ -1283,7 +1283,7 @@ const hiddenBy = (file: RebuildFile, entries: ReaderEntries, missed: boolean) =>
     return 'sections';
   }
 
-  if (missed) {
+  if (missed || entries.shared) {
     return 'xrefStm';
   }
 
@@ -1295,14 +1295,12 @@ const hiddenBy = (file: RebuildFile, entries: ReaderEntries, missed: boolean) =>
 };
 
 /**
- * Whether PDFium uses the entries it keeps or rebuilds the cross-references, for a file whose `/XRefStm` streams it loads. It
- * uses them when they lead it to a page. `missed` says PDFium may read entries from a stream that the inspector didn't. The
- * answer is unknown when `check` found otherwise, so the two never disagree.
+ * Whether PDFium uses the entries it keeps, as they lead it to a page, or rebuilds the cross-references, for a file whose
+ * `/XRefStm` streams it loads. `missed` says PDFium may read entries from a stream that the inspector didn't.
  */
-const entryUse = (file: RebuildFile, { check, missed }: { check?: RebuildCheck; missed: boolean }): PdfiumEntryUse => {
+const loadedUse = (file: RebuildFile, missed: boolean): PdfiumEntryUse => {
   const root = file.parsed.trailer.getRef('Root');
   const entries = inspectionReaderEntries();
-
   const hidden = hiddenBy(file, entries, missed);
 
   if (hidden || !root) {
@@ -1319,13 +1317,24 @@ const entryUse = (file: RebuildFile, { check, missed }: { check?: RebuildCheck; 
     return unknownUse(limited.includes('outranked') ? 'bytes' : 'nodes');
   }
 
-  if (page === 'none') {
-    return { type: 'rebuilt' };
+  return page === 'none' ? { type: 'rebuilt' } : { entries: entries.entries, leadsAlike: copyComparer(file), type: 'kept' };
+};
+
+/** Whether `check`, which the PDFium warnings come from, says PDFium does something else with its entries than `type`. */
+const contradicts = (check: RebuildCheck | undefined, type: 'kept' | 'rebuilt') => {
+  if (!check) {
+    return false;
   }
 
-  return check && !KEPT_REASONS.includes(check.reason)
-    ? unknownUse('rebuild')
-    : { entries: entries.entries, leadsAlike: copyComparer(file), type: 'kept' };
+  // A check that found no difference doesn't say PDFium keeps its entries.
+  return KEPT_REASONS.includes(check.reason) ? type === 'rebuilt' && check.differences.length > 0 : type === 'kept';
+};
+
+/** The entries PDFium uses, or unknown when the PDFium warnings say otherwise, so the two never disagree. */
+const entryUse = (file: RebuildFile, { check, missed }: { check?: RebuildCheck; missed: boolean }): PdfiumEntryUse => {
+  const use = loadedUse(file, missed);
+
+  return use.type !== 'unknown' && contradicts(check, use.type) ? unknownUse('rebuild') : use;
 };
 
 /** What PDFium reads differently from the inspector, and which cross-reference entries it uses, worked out on demand. */

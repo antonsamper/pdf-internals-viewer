@@ -830,13 +830,16 @@ function inspectionReaderEntry(objectNumber) {
  * oldest section is a table, oldest has the entries PDFium has at that point and first is the lowest in-use number among them,
  * leaving out entries with offset 0. PDFium checks that its entry leads to that number, and otherwise reads no newer table and
  * scans the file. renumbered says whether the engine numbers some rows otherwise than PDFium, and looped whether the /Prev
- * chain leads back to a section already read.
+ * chain leads back to a section already read. For a number in conflict, from says which of the two entries PDFium's is. It is
+ * left out when PDFium's comes from another section, even one that gives the same offset and generation. shared says whether
+ * PDFium reads an /XRefStm stream for a section that has no entries from it here, because a newer section names the same one.
  */
 function inspectionReaderEntries() {
   const sections = inspectionSectionEntries.slice().reverse();
   const replay = inspectionEntryReplay(undefined, sections);
   const entries = new Map();
   const oldest = new Map();
+  const shared = sections.some((section, index) => index > 0 && section.stmOffset > 0 && !section.xrefStm);
   let first;
   if (sections[0]?.kind === 'table') {
     for (const [objectNumber, { entry }] of replay.advance(1)) {
@@ -845,8 +848,14 @@ function inspectionReaderEntries() {
       first = { objectNumber, entry: { ...entry } };
     }
   }
-  for (const [number, kept] of replay.advance(Infinity)) entries.set(number, kept.unparsed ? { entry: { ...kept.entry }, unparsed: true } : { entry: { ...kept.entry } });
-  return { complete: !inspectionSectionFailed, entries, first, oldest, renumbered: inspectionRowsRenumbered, looped: inspectionChainLooped };
+  const kept = replay.advance(Infinity);
+  for (const [number, { entry, unparsed }] of kept) entries.set(number, unparsed ? { entry: { ...entry }, unparsed: true } : { entry: { ...entry } });
+  // The conflicts hold the entries the replay read, and no two sections share one, so the same object means the same entry.
+  for (const { objectNumber, table, stream } of inspectionXRefConflicts) {
+    const entry = kept.get(objectNumber)?.entry;
+    if (entry && (entry === table || entry === stream)) entries.get(objectNumber).from = entry === table ? 'table' : 'stream';
+  }
+  return { complete: !inspectionSectionFailed, entries, first, oldest, renumbered: inspectionRowsRenumbered, looped: inspectionChainLooped, shared };
 }
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
@@ -1822,7 +1831,7 @@ export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
-export interface ReaderEntries { entries:Map<number, { entry:XRefEntry; unparsed?:true }>; complete:boolean; first?:{ objectNumber:number; entry:XRefEntry }; oldest:Map<number, XRefEntry>; renumbered:boolean; looped:boolean }
+export interface ReaderEntries { entries:Map<number, { entry:XRefEntry; unparsed?:true; from?:'table'|'stream' }>; complete:boolean; first?:{ objectNumber:number; entry:XRefEntry }; oldest:Map<number, XRefEntry>; renumbered:boolean; looped:boolean; shared:boolean }
 export function inspectionReaderEntries():ReaderEntries;
 export type XRefStmFault = 'missing'|'stream'|'object-number'|'prev'|'size'|'widths'|'width-sum';
 export function inspectionReaderXRefStmFailure(bytes:Uint8Array, objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{decodedBytes:number}):{ offset:number; fault:XRefStmFault; entry:(objectNumber:number)=>{ entry?:XRefEntry; complete:boolean } }|{ unknown:true }|undefined;

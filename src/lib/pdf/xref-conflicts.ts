@@ -66,15 +66,11 @@ const conflictUse = ({ objectNumber, stream, table, used }: XRefConflict, use: P
     return { alike: false, type: 'other' };
   }
 
-  const { entry } = kept;
+  const { entry, from } = kept;
   const inspector = used === 'table' ? table : stream;
   const alike = sameEntry(entry, inspector) || use.leadsAlike(objectNumber, inspector, entry);
 
-  if (sameEntry(entry, table)) {
-    return { alike, type: 'table' };
-  }
-
-  return sameEntry(entry, stream) ? { alike, type: 'stream' } : { alike, entry, type: 'other' };
+  return from ? { alike, type: from } : { alike, entry, type: 'other' };
 };
 
 /** Names for the section's main entries and its /XRefStm stream. A cross-reference stream can carry /XRefStm too. */
@@ -82,6 +78,14 @@ const sources = (section: XRefConflict['section']) => {
   return section === 'table'
     ? { main: 'the xref table', other: 'the stream', short: 'table' }
     : { main: 'the main cross-reference stream', other: 'the /XRefStm stream', short: 'main stream' };
+};
+
+/**
+ * Why PDFium uses the stream's entry, or nothing when the generations in the warning don't show it: PDFium keeps the low 16 bits
+ * of a table's generation, so one above 65535 counts as a lower one.
+ */
+const higherText = ({ stream, table }: XRefConflict) => {
+  return entryGeneration(stream) > entryGeneration(table) ? ', because it has a higher generation' : '';
 };
 
 /** What PDFium shows through another entry than the inspector's, as the end of a sentence. */
@@ -97,7 +101,7 @@ const otherText = ({ alike, entry }: Extract<ConflictUse, { type: 'other' }>) =>
     return `PDFium uses neither entry. It ${kept} for this number, so it reads no object.`;
   }
 
-  return `PDFium uses neither entry. It keeps another one for this number, ${entryText(entry)}, ${readText(alike)}`;
+  return `PDFium uses neither entry. It keeps one from another section for this number, ${entryText(entry)}, ${readText(alike)}`;
 };
 
 /** What PDFium does when it doesn't use one of the two entries, or when that isn't known, as a sentence. */
@@ -110,29 +114,28 @@ const neitherText = (use: Exclude<ConflictUse, { type: 'table' } | { type: 'stre
 };
 
 /** Which entry the inspector uses and which one PDFium does, when the inspector uses the main one. */
-const mainUsedText = ({ section }: XRefConflict, use: ConflictUse) => {
-  const { other, short } = sources(section);
+const mainUsedText = (conflict: XRefConflict, use: ConflictUse) => {
+  const { other, short } = sources(conflict.section);
 
   if (use.type === 'table') {
     return `The ${short} entry is used, as PDFium does. A reader that uses ${other} entry may show a different object.`;
   }
 
-  const pdfium =
-    use.type === 'stream' ? `PDFium uses ${other} entry, because it has a higher generation, ${readText(use.alike)}` : neitherText(use);
+  const pdfium = use.type === 'stream' ? `PDFium uses ${other} entry${higherText(conflict)}, ${readText(use.alike)}` : neitherText(use);
 
   return `The inspector uses the ${short} entry. ${pdfium}`;
 };
 
 /** Which entry the inspector uses and which one PDFium does, when no object can start at the main entry's offset. */
-const streamUsedText = ({ section }: XRefConflict, use: ConflictUse) => {
-  const { other, short } = sources(section);
+const streamUsedText = (conflict: XRefConflict, use: ConflictUse) => {
+  const { other, short } = sources(conflict.section);
   const used = `No object can start at the ${short} offset, so ${other} entry is used.`;
 
   if (use.type === 'table') {
     return `${used} PDFium uses the ${short} entry, so it reads no object for this number.`;
   }
 
-  return `${used} ${use.type === 'stream' ? 'PDFium uses it too, because it has a higher generation.' : neitherText(use)}`;
+  return `${used} ${use.type === 'stream' ? `PDFium uses it too${higherText(conflict)}.` : neitherText(use)}`;
 };
 
 const conflictWarning = (conflict: XRefConflict, use: ConflictUse) => {

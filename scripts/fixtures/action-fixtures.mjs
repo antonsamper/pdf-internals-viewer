@@ -183,11 +183,29 @@ export const hybridConflictPdf = ({ table = 'scripted', stream: streamKind = 'pl
 };
 
 /**
+ * Writes `count` xref table sections for `streamSectionConflictPdf`, the second with the /XRefStm stream at `xrefStm`, and
+ * returns the /Prev for the next section. `catalogue` is object 1's offset and generation.
+ */
+const olderTables = (writer, offsets, { catalogue, count, xrefStm }) => {
+    const rows = [...(catalogue ? [[1, ...catalogue]] : []), ...[...offsets].map(([id, offset]) => { return [id, offset, 0]; })];
+    const lines = rows.map(([id, offset, generation]) => { return `${id} 1\n${pad(offset)} ${String(generation).padStart(5, '0')} n \n`; });
+
+    return ['', ` /XRefStm ${xrefStm}`].slice(0, count).reduce((previous, keys) => {
+        const at = writer.bytes.length;
+
+        writer.append(`xref\n0 1\n0000000000 65535 f \n${lines.join('')}trailer\n<< /Size 11 /Root 1 0 R${previous}${keys} >>\n`);
+
+        return ` /Prev ${at}`;
+    }, '');
+};
+
+/**
  * A file whose newest section is a cross-reference stream that also carries /XRefStm, which PDF readers don't expect.
  * The main stream points object 1 at the scripted catalogue, or with `main: 'omit'` marks it free, and the /XRefStm stream
- * points it at the plain one, with `generation`.
+ * points it at the plain one, with `generation`. With `older`, an older xref table section gives the same entry as the
+ * /XRefStm stream, and with `shared` it also names that stream as its own /XRefStm, after an oldest section without it.
  */
-export const streamSectionConflictPdf = ({ main: mainKind = 'scripted', generation = 0 } = {}) => {
+export const streamSectionConflictPdf = ({ main: mainKind = 'scripted', generation = 0, older = false, shared = false } = {}) => {
     const writer = fileWriter();
     const offsets = new Map([
         [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
@@ -198,6 +216,7 @@ export const streamSectionConflictPdf = ({ main: mainKind = 'scripted', generati
     ]);
     const catalogs = { plain: writer.add(1, PLAIN_CATALOG), scripted: writer.add(1, SCRIPTED_CATALOG) };
     const xrefStm = addXrefStream(writer, 10, [[1, catalogs.plain, generation]], '1 1');
+    const previous = olderTables(writer, offsets, { catalogue: older ? [catalogs.plain, generation] : undefined, count: shared ? 2 : Number(older), xrefStm });
     const main = writer.bytes.length;
     const rows = Array.from({ length: 11 }, (_, id) => {
         if (id === 0) {
@@ -216,7 +235,7 @@ export const streamSectionConflictPdf = ({ main: mainKind = 'scripted', generati
     });
     const data = Buffer.concat(rows.map(xrefRow));
 
-    writer.add(9, Buffer.concat([ascii(`<< /Type /XRef /Size 11 /Root 1 0 R /XRefStm ${xrefStm} /W [1 4 2] /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
+    writer.add(9, Buffer.concat([ascii(`<< /Type /XRef /Size 11 /Root 1 0 R${previous} /XRefStm ${xrefStm} /W [1 4 2] /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
     writer.append(`startxref\n${main}\n%%EOF\n`);
 
     return { bytes: new Uint8Array(writer.bytes), catalogs };
