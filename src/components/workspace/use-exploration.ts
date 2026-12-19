@@ -56,6 +56,12 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
           : undefined)
     );
   }, [selection.range, selected]);
+  // The object those bytes hold. For an object inside an object stream that is the stream, since the range is the stream's.
+  const rangeObject = selection.range
+    ? undefined
+    : selected?.provenance.type === 'decoded'
+      ? selected.provenance.containerId
+      : selected?.id;
 
   const objectStep = (id: string): ExplorationStep => {
     const pageIndex = document?.pages.indexOf(id) ?? -1;
@@ -179,6 +185,7 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     followReference,
     navigate,
     objectStep,
+    rangeObject,
     reset: () => {
       setHistory(initialHistory());
       setHistoryIndex(0);

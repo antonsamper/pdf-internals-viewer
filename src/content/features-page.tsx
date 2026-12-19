@@ -192,9 +192,11 @@ const BytesSection = function BytesSection() {
       <dl>
         <dt>Hex view</dt>
         <dd>
-          The whole file as offsets, hexadecimal and text. The selected object’s byte range is highlighted when its location is known, and
-          clicking a byte opens the object that contains it.
+          The whole file as offsets, hexadecimal and text, with marks for line feeds, carriage returns and tabs. The selected object’s bytes
+          are outlined when its location is known. Clicking a byte opens the object that contains it and marks the byte in both columns.
         </dd>
+        <dt>Selection details</dt>
+        <dd>The line below the bytes names the selected byte and the object, with their offsets and the object’s length.</dd>
         <dt>Go to offset</dt>
         <dd>
           Jump to a decimal offset, or a hexadecimal one starting with <code>0x</code>. Offsets can be shown in either base.
@@ -202,7 +204,7 @@ const BytesSection = function BytesSection() {
         <dt>Copy bytes</dt>
         <dd>Copy the selected bytes as hexadecimal.</dd>
         <dt>Keyboard navigation</dt>
-        <dd>Move through the grid with the arrow keys, Home and End, and press Enter to inspect the object under the cursor.</dd>
+        <dd>Move the selected byte with the arrow keys, Home and End, and press Enter to inspect the object that contains it.</dd>
       </dl>
       <p>
         See <a href="/guide">the keyboard shortcuts</a> and <a href="/examples/find-text-source">finding the source bytes behind text</a>.
