@@ -5,7 +5,10 @@ import {
   inspectionClearObjectLocations,
   inspectionDecodeAttemptCount,
   inspectionMaxFilters,
+  inspectionMaxPageTreeEntries,
+  inspectionPdfiumMaxPageLevel,
   inspectionObjectLocation,
+  inspectionPageWalk,
 } from 'pdf-internals-viewer/inspection';
 import { describe, expect, it } from 'vitest';
 
@@ -29,11 +32,20 @@ import {
   predictorPdf,
   flateChainPdf,
   largeDecodedStreamsPdf,
+  deepKidsPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
-import { MAX_ARRAY_ITEMS, MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_OBJECT_VALUES } from '../src/lib/pdf/limits';
+import {
+  MAX_ARRAY_ITEMS,
+  MAX_DANGLING_WARNINGS,
+  MAX_DISPLAY_BYTES,
+  MAX_FILTER_CHAIN,
+  MAX_OBJECT_VALUES,
+  MAX_PAGE_TREE_ENTRIES,
+  PDFIUM_MAX_PAGE_DEPTH,
+} from '../src/lib/pdf/limits';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
   const value = document.objects.find((item) => {
@@ -787,6 +799,143 @@ describe('read-only PDF inspection', () => {
     expect(broken.warnings.length).toBeGreaterThan(0);
     expect(broken.stream?.range).toBeUndefined();
     expect(object(document, '4 0').provenance).toEqual({ range: fixture.ranges.get(4), type: 'file' });
+  });
+});
+
+const pdfiumWarnings = (document: Awaited<ReturnType<PdfInspector['open']>>) => {
+  return document.warnings.filter((warning) => {
+    return warning.includes('PDFium stops reading the page tree');
+  });
+};
+
+describe('page tree', () => {
+  it('keeps its limits equal to the parser adapter', () => {
+    expect(PDFIUM_MAX_PAGE_DEPTH).toBe(inspectionPdfiumMaxPageLevel);
+    expect(MAX_PAGE_TREE_ENTRIES).toBe(inspectionMaxPageTreeEntries);
+  });
+
+  it('lists a page under a /Kids chain 20,000 levels deep and says PDFium does not load it', async () => {
+    // Far deeper than the call stack allows a recursive walk to go, in Node or a browser worker.
+    const document = await new PdfInspector().open(deepKidsPdf(20_000).bytes);
+
+    expect(document.pages).toEqual(['20002 0']);
+    expect(
+      document.warnings.some((warning) => {
+        return warning.startsWith('Page tree:');
+      })
+    ).toBe(false);
+    expect(pdfiumWarnings(document)).toEqual([
+      "Object 20002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root, so it doesn't load page 1.",
+    ]);
+    expect(
+      documentIssues(document).map((issue) => {
+        return issue.title;
+      })
+    ).toContain('Pages PDFium does not load');
+  }, 30_000);
+
+  it('warns once a /Pages node with /Kids is as deep as PDFium reads', async () => {
+    const shallowEnough = await new PdfInspector().open(deepKidsPdf(PDFIUM_MAX_PAGE_DEPTH).bytes);
+    const tooDeep = await new PdfInspector().open(deepKidsPdf(PDFIUM_MAX_PAGE_DEPTH + 1).bytes);
+
+    expect(shallowEnough.pages).toHaveLength(1);
+    expect(pdfiumWarnings(shallowEnough)).toEqual([]);
+    expect(tooDeep.pages).toHaveLength(1);
+    expect(pdfiumWarnings(tooDeep)).toHaveLength(1);
+  });
+
+  it('keeps page order across levels and counts every page from where PDFium stops, including later shallow ones', async () => {
+    // The pages under nodes 0, 1022 and 1023 come before node 1024, where PDFium stops; the page under node 1024, the page
+    // at the bottom and the two pages the root lists after the chain come after it.
+    const document = await new PdfInspector().open(deepKidsPdf(2000, [0, 1022, 1023, 1024], 2).bytes);
+
+    expect(document.pages).toEqual(['2002 0', '2003 0', '2004 0', '2005 0', '2006 0', '2007 0', '2008 0']);
+    expect(pdfiumWarnings(document)).toEqual([
+      "Object 2005 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root, so it doesn't load page 4 or the 3 pages after it.",
+    ]);
+  });
+
+  it('does not warn when no page comes after the node where PDFium stops', async () => {
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R >>'],
+      ...Array.from({ length: PDFIUM_MAX_PAGE_DEPTH }, (_, index): [number, string] => {
+        return [4 + index, `<< /Type /Pages /Kids [${index + 1 < PDFIUM_MAX_PAGE_DEPTH ? `${5 + index} 0 R` : ''}] /Count 0 >>`];
+      }),
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+
+    expect(document.pages).toEqual(['3 0']);
+    // PDFium stops at the last node, after page 1.
+    expect(inspectionPageWalk().pdfiumPages).toBe(1);
+    expect(pdfiumWarnings(document)).toEqual([]);
+  });
+
+  it('stops at the /Kids entry limit when /Pages nodes share one /Kids array, and says the list may be incomplete', async () => {
+    // Each of 1,100 nodes lists every node, so a full walk reads 1,210,000 entries.
+    const nodes = 1100;
+    const kids = Array.from({ length: nodes }, (_, index) => {
+      return `${10 + index} 0 R`;
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 10 0 R >>'],
+      [2, '<< /Type /Page /Parent 10 0 R >>'],
+      [3, `[2 0 R ${kids}]`],
+      ...Array.from({ length: nodes }, (_, index): [number, string] => {
+        return [10 + index, '<< /Type /Pages /Kids 3 0 R >>'];
+      }),
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+
+    expect(document.pages).toEqual(['2 0']);
+    const limit = 'Page tree: the walk stopped at the inspection limit of 1,000,000 /Kids entries, so the page list may be incomplete.';
+
+    expect(document.warnings).toContain(limit);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.evidence === limit;
+      })?.title
+    ).toBe('Inspection limited');
+    expect(
+      document.warnings.filter((warning) => {
+        return warning.startsWith('Circular reference in page tree:');
+      })
+    ).toHaveLength(nodes + 1);
+  }, 30_000);
+
+  it('reads a direct /Pages node that lists itself through an indirect /Kids array once, and lists the pages after it', async () => {
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids 3 0 R /Count 1 >>'],
+      [3, '[<< /Type /Pages /Kids 3 0 R >> 4 0 R]'],
+      [4, '<< /Type /Page /Parent 2 0 R >>'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+
+    expect(document.pages).toEqual(['4 0']);
+    expect(document.warnings).toContain('Circular reference in page tree: a direct /Pages dictionary');
+    expect(inspectionPageWalk().stopped).toBe(false);
+  });
+
+  it('reports each repeated page tree reference once and lists each page once', async () => {
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 2 0 R 5 0 R 3 0 R] /Count 3 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R >>'],
+      [4, '<< /Type /Pages /Kids [<< /Type /Pages /Kids [3 0 R 6 0 R] >> << /Type /Page >>] /Parent 2 0 R >>'],
+      [5, '<< /Type /Page /Parent 2 0 R >>'],
+      [6, '<< /Type /Page /Parent 4 0 R >>'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+
+    expect(document.pages).toEqual(['3 0', '6 0', '5 0']);
+    expect(
+      document.warnings.filter((warning) => {
+        return warning.startsWith('Circular reference in page tree:');
+      })
+    ).toEqual(['Circular reference in page tree: 3 0', 'Circular reference in page tree: 2 0']);
+    expect(pdfiumWarnings(document)).toEqual([]);
   });
 });
 

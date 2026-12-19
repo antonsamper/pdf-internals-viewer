@@ -2,7 +2,7 @@ import { localEngine } from '@embedpdf/engine';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { minimalPdf, unloadablePagePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { deepKidsPdf, minimalPdf, unloadablePagePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { unloadablePage, unloadablePreviewMessage, unloadableSearchMessage } from '../src/lib/pdf/unloadable-page';
 
 /** What EmbedPDF rejects with when it lists the pages of `bytes`, or undefined when it lists them. */
@@ -31,6 +31,11 @@ describe('pages PDFium cannot load', () => {
     expect(unloadablePage(await listFailure(unloadablePagePdf(true).bytes))).toBe(1);
   });
 
+  it('names the first page past a /Pages node 1,024 levels below the root, and loads a tree one level shallower', async () => {
+    expect(unloadablePage(await listFailure(deepKidsPdf(1025, [0]).bytes))).toBe(2);
+    expect(await listFailure(deepKidsPdf(1024, [0]).bytes)).toBeUndefined();
+  });
+
   it('lists the pages of a well-formed file', async () => {
     expect(await listFailure(minimalPdf().bytes)).toBeUndefined();
   });
@@ -50,10 +55,10 @@ describe('pages PDFium cannot load', () => {
 
   it('says why the preview and page text search show no page', () => {
     expect(unloadablePreviewMessage(3)).toBe(
-      'PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page, so it can’t show any page of this one. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, or when a /Kids entry is missing, leads back up the tree or sits 1,024 levels deep.'
+      'PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page, so it can’t show any page of this one. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing or leads back up the tree, or when a /Pages node with /Kids is 1,024 levels below the root.'
     );
     expect(unloadableSearchMessage(1)).toBe(
-      'PDFium can’t load page 1 of this PDF. Page text search runs only when PDFium loads every page, so it can’t search this file. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, or when a /Kids entry is missing, leads back up the tree or sits 1,024 levels deep. Other search modes still work.'
+      'PDFium can’t load page 1 of this PDF. Page text search runs only when PDFium loads every page, so it can’t search this file. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing or leads back up the tree, or when a /Pages node with /Kids is 1,024 levels below the root. Other search modes still work.'
     );
   });
 });

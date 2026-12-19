@@ -26,9 +26,11 @@ import {
   MARKDOWN_HEX_BYTES,
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
+  MAX_PAGE_TREE_ENTRIES,
   MAX_RENDER_PIXELS,
   MAX_RENDER_SIDE,
   PAGE_TEXT_MAPPING_MS,
+  PDFIUM_MAX_PAGE_DEPTH,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
@@ -642,9 +644,10 @@ const Limitations = function Limitations() {
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
         decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
-        tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches. When
-        an AES-encrypted stream doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after them and
-        warns that the stream’s encrypted data is truncated.
+        tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches. For
+        RC4 and AES-128 files, a password with accented letters is tried both as UTF-8 and as Latin-1, since writers encode it either way.
+        When an AES-encrypted stream doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
+        them and warns that the stream’s encrypted data is truncated.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
@@ -659,16 +662,17 @@ const Limitations = function Limitations() {
         inspector does not list. PDFium also skips some <code>/XRefStm</code> entries: those of the oldest section, those in a
         cross-reference stream, and those whose number the same section’s table marks free with a non-zero generation. When that leaves it
         without the catalogue or any page, PDFium rebuilds the cross-references by scanning the file and reads the last copy of each object.
-        The inspector keeps the <code>/XRefStm</code> entries and lists each object PDFium reads differently in Issues and Actions, but does
-        not index those copies, so Keys search does not find them. A file whose cross-references give the catalogue no in-use entry, for
-        example because the xref table marks it free, opens without a catalogue. PDFium still reads one, usually after rebuilding the
-        cross-references. Issues and Actions say which copy it reads, and the inspector doesn’t index that copy either. PDFium also rebuilds
-        when an entry it reads first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the catalogue free with
-        a higher generation than the in-use entry, which it then won’t apply. An in-use entry it reads first with a higher generation wins
-        in the same way, and PDFium reads the copy that entry gives, or rebuilds when that entry holds no object. The inspector reads the
-        in-use entry, and Issues and Actions say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without{' '}
-        <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that
-        stream frees the catalogue or points it at another copy, Issues and Actions say which copy PDFium reads.
+        In an encrypted file it rebuilds before it decrypts the file, so it reads no objects from object streams. The inspector keeps the{' '}
+        <code>/XRefStm</code> entries and lists each object PDFium reads differently in Issues and Actions, but does not index those copies,
+        so Keys search does not find them. A file whose cross-references give the catalogue no in-use entry, for example because the xref
+        table marks it free, opens without a catalogue. PDFium still reads one, usually after rebuilding the cross-references. Issues and
+        Actions say which copy it reads, and the inspector doesn’t index that copy either. PDFium also rebuilds when an entry it reads
+        first, in an older section or the same section’s <code>/XRefStm</code> stream, marks the catalogue free with a higher generation
+        than the in-use entry, which it then won’t apply. An in-use entry it reads first with a higher generation wins in the same way, and
+        PDFium reads the copy that entry gives, or rebuilds when that entry holds no object. The inspector reads the in-use entry, and
+        Issues and Actions say when PDFium reads another copy. PDFium also reads an <code>/XRefStm</code> stream without <code>/Size</code>,
+        or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index. When that stream frees the
+        catalogue or points it at another copy, Issues and Actions say which copy PDFium reads.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
@@ -680,10 +684,17 @@ const Limitations = function Limitations() {
         page tree is in one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
       <p>
+        The page list follows <code>/Kids</code> however deep the page tree goes, reading up to{' '}
+        {MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} <code>/Kids</code> entries. Past that, Issues says the list may be incomplete.
+        PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
+        {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on. Issues names the
+        first such page and counts the rest.
+      </p>
+      <p>
         Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
         can’t load one page, neither feature works for the file, and both name the first page that failed. PDFium can fail this way when the
-        page tree’s <code>/Count</code> is higher than the number of pages it holds, or when a <code>/Kids</code> entry is missing, leads
-        back up the tree or sits 1,024 levels deep. The rest of the inspector still reads the file.
+        page tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing or leads
+        back up the tree, or when the tree reaches the depth where PDFium stops. The rest of the inspector still reads the file.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is

@@ -596,3 +596,42 @@ export const unloadablePagePdf = (loop = false) => {
 
     return classicPdf(objects);
 };
+
+/**
+ * A page tree whose root `/Pages` has one `/Pages` kid, which has one, and so on, `depth` `/Pages` nodes in all, with a
+ * page under the deepest. Each level in `pagesAt` also gets a page of its own, listed before the next node, and the root
+ * lists `after` more pages after the chain. A `/Pages` node at `level` has `level` nodes above it (the root is level 0).
+ */
+export const deepKidsPdf = (depth, pagesAt = [], after = 0) => {
+    const node = (level) => { return 2 + level; };
+
+    const shallow = new Map(pagesAt.map((level, index) => { return [level, node(depth) + index]; }));
+    const lastPage = node(depth) + pagesAt.length;
+    const trailing = Array.from({ length: after }, (_, index) => { return `${lastPage + 1 + index} 0 R`; });
+
+    const pagesFrom = (level) => { return 1 + pagesAt.filter((at) => { return at >= level; }).length + (level ? 0 : after); };
+
+    const next = (level) => { return level + 1 < depth ? node(level + 1) : lastPage; };
+
+    const objects = [[1, `<< /Type /Catalog /Pages ${node(0)} 0 R >>`]];
+
+    for (let level = 0; level < depth; level++) {
+        const own = shallow.has(level) ? [`${shallow.get(level)} 0 R`] : [];
+        const kids = [...own, `${next(level)} 0 R`, ...(level ? [] : trailing)];
+        const parent = level ? ` /Parent ${node(level - 1)} 0 R` : '';
+
+        objects.push([node(level), `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pagesFrom(level)}${parent} >>`]);
+    }
+
+    for (const [level, id] of shallow) {
+        objects.push([id, `<< /Type /Page /Parent ${node(level)} 0 R /MediaBox [0 0 612 792] >>`]);
+    }
+
+    objects.push([lastPage, `<< /Type /Page /Parent ${node(depth - 1)} 0 R /MediaBox [0 0 612 792] >>`]);
+
+    for (let index = 0; index < after; index++) {
+        objects.push([lastPage + 1 + index, `<< /Type /Page /Parent ${node(0)} 0 R /MediaBox [0 0 612 792] >>`]);
+    }
+
+    return classicPdf(objects);
+};
