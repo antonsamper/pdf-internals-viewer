@@ -199,7 +199,7 @@ const TOKEN_ENDS = new Map<number, (bytes: Uint8Array, offset: number) => number
 const plainTokenEnd = (bytes: Uint8Array, offset: number) => {
   const endOf = TOKEN_ENDS.get(bytes[offset]);
 
-  if (endOf) {
+  if (typeof endOf === 'function') {
     return endOf(bytes, offset);
   }
 
