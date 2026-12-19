@@ -724,7 +724,7 @@ export const HexView = ({
         className={cn(
           'relative min-h-37.5 flex-1 overflow-auto',
           '[scrollbar-gutter:stable] -outline-offset-2',
-          'focus-visible:outline-2 focus-visible:outline-ring'
+          'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring'
         )}
         data-hex-viewport=""
         tabIndex={0}

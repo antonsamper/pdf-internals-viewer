@@ -27,7 +27,7 @@ const NavigationLink = ({ className, ...props }: ComponentProps<'a'>) => {
   return <HeaderLink className={cn('text-inherit no-underline underline-offset-5', className)} {...props} />;
 };
 
-const SectionLinks = function SectionLinks({ menu, path, onFollowLink }: { menu: boolean; path: SitePath; onFollowLink?: FollowLink }) {
+const SectionLinks = function SectionLinks({ menu, path, onFollowLink }: { menu: boolean; path?: SitePath; onFollowLink?: FollowLink }) {
   return CONTENT_GROUPS.slice(0, 3).map((group) => {
     const href = group.items[0][0];
     const active = group.items.some(([item]) => {
@@ -53,7 +53,7 @@ const SectionLinks = function SectionLinks({ menu, path, onFollowLink }: { menu:
 };
 
 /** The header's section links. Below 760px they collapse into a menu and the inspector link shortens. */
-export const ContentHeaderLinks = function ContentHeaderLinks({ path, onFollowLink }: { path: SitePath; onFollowLink?: FollowLink }) {
+export const ContentHeaderLinks = function ContentHeaderLinks({ path, onFollowLink }: { path?: SitePath; onFollowLink?: FollowLink }) {
   return (
     <nav className="ml-auto flex flex-nowrap items-center gap-2 text-body whitespace-nowrap" aria-label="Main navigation">
       <div className="flex items-center gap-1 max-w760:hidden">
@@ -150,7 +150,8 @@ export const ContentNavigation = function ContentNavigation({
     <>
       <aside
         className={cn(
-          'sticky max-h-[calc(100dvh-160px)] overflow-y-auto pr-3 pb-4 narrow:hidden',
+          // The negative margin and matching padding leave room for a focused link's outline inside the scroll edge.
+          'sticky -ml-1 max-h-[calc(100dvh-160px)] overflow-y-auto pr-3 pb-4 pl-1 narrow:hidden',
           // In the app shell the scrolling main's top padding holds the sidebar 48px down; a document scroll has no such padding.
           standalone ? 'top-[calc(var(--header-height)+--spacing(12))]' : 'top-0'
         )}

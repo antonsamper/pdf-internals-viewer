@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type * as Limits from '../src/lib/pdf/limits';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { hybridLayoutPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { hybridLayoutPdf, xrefSectionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 
@@ -69,6 +69,24 @@ describe('the PDFium rebuild check limit', () => {
     ]);
     expect(notes[0]).toBe(
       "The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The check stopped early, so other objects may differ too. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+    );
+  });
+
+  it('gives both outcomes for a packed catalogue PDFium may have read before an /XRefStm stream failed to load', async () => {
+    const { bytes } = xrefSectionsPdf({
+      encrypt: true,
+      sections: [
+        { objects: [...OBJECTS.slice(1), ['packed', 30, [[1, CATALOGUE]]]], table: { 2: 'pages', 3: 'page', 30: 'packed' } },
+        { stream: { id: 11, keys: '/Size 60 /W [1 4 2]', rows: { 1: 'packed.1' } } },
+        { objects: [['copy', 30, [[1, SCRIPTED]]]], stream: { id: 12, keys: '/Size 60 /W [1 4]' } },
+      ],
+      tail: '20 0 obj\nnull\nendobj\n',
+    });
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.pdfiumRebuild).toMatchObject({ limited: true, reason: 'xrefstm-rebuild', withoutCatalogue: 'possible' });
+    expect(document.warnings.join(' ')).toContain(
+      "and the inspector found no copy outside an object stream for it to read. If it read the entry, index 0 of object stream 30, before the stream failed to load, it keeps that entry, which now leads to a different copy of that object stream. With neither, it has no catalogue and can't open the file."
     );
   });
 

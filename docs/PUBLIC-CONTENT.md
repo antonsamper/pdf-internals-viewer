@@ -16,6 +16,8 @@ Besides the inspector, the site has an About page, a features page, overview pag
 | `src/components/about-page.tsx`                 | The About page                                                                                                                                          |
 | `src/components/reading-page.tsx`, `prose.tsx`  | The page layout, section navigation and article typography shared by every page above                                                                   |
 
+The 404 page is `src/content/not-found-page.tsx`. It isn't in `SITE_PAGES`, so it has no canonical URL and stays out of `sitemap.xml`, and it is marked `noindex`. Cloudflare Pages serves it for a missing path at any depth, so its links and assets must start with `/`.
+
 ## Adding a page
 
 1. Add the route to `SITE_PAGES`.
@@ -23,7 +25,7 @@ Besides the inspector, the site has an About page, a features page, overview pag
 3. Render it from `public-page.tsx`. Write the body as plain HTML; use `Lead` for the opening paragraph, `ExamplePreview` for a preview image and `ComparisonTable` for a table.
 4. Update the sitemap URL count asserted in `scripts/check-public-pages.mjs`.
 
-`pnpm run build` prerenders every route (`scripts/build-prerender.mjs`) and generates `sitemap.xml`. `/` and `/about` are hydrated by the app, so their first render must not use browser APIs; read browser state in effects. Every other route is static HTML with no app JavaScript. After each build, `check:public-pages` checks the metadata, structured data, navigation and links of every page.
+`pnpm run build` prerenders every route (`scripts/build-prerender.mjs`) and generates `404.html` and `sitemap.xml`. `/` and `/about` are hydrated by the app, so their first render must not use browser APIs; read browser state in effects. Every other route is static HTML with no app JavaScript. After each build, `check:public-pages` checks the metadata, structured data, navigation and links of every page, and the 404 page.
 
 Guides and examples show a "Reviewed" date and a `dateModified` value. Change them only after checking the content against the current app.
 
@@ -31,7 +33,7 @@ Guides and examples show a "Reviewed" date and a `dateModified` value. Change th
 
 `/?sample=<id>` opens a bundled sample. Only IDs in `SAMPLES` or `EXAMPLE_SAMPLES` are accepted, and local files, notes and passwords never go into a URL. On the workspace URL, the parameter names the last sample opened: it is set as the sample starts loading and stays if the download fails, so a reload tries again. Opening another sample replaces it, and closing the document or opening a local file removes it. These updates replace the current history entry instead of adding one.
 
-The thirteen sample PDFs in `public/samples/` are original fixtures, defined in `scripts/fixtures/pdf-fixtures.mjs` (three starters) and `scripts/fixtures/example-fixtures.mjs` (ten examples). Regenerate them with `node scripts/fixtures/generate-samples.mjs`; `tests/example-fixtures.test.ts` checks the object relationships the examples rely on. The example font is regenerated with `python3 scripts/fixtures/generate-example-font.py` (fonttools 4.63.0).
+The thirteen sample PDFs in `public/samples/` are original fixtures, defined in `scripts/fixtures/pdf-fixtures.mjs` (three starters) and `scripts/fixtures/example-fixtures.mjs` (ten examples). Regenerate them with `node scripts/fixtures/generate-samples.mjs`; `tests/example-fixtures.test.ts` checks that every sample matches its builder byte for byte and that the examples contain the object relationships they rely on. The example font is regenerated with `python3 scripts/fixtures/generate-example-font.py` (fonttools 4.63.0).
 
 Each example has a preview image in `public/examples/`, rendered with Poppler (except `broken-xref.png`, a screenshot of the Issues panel). After changing a fixture, refresh its image:
 

@@ -27,6 +27,8 @@ const FeatureRow = ({ entry, feature: [title, text, href] }: { entry: number; fe
         className={cn(
           'group grid grid-cols-[150px_minmax(0,220px)_minmax(0,1fr)_auto] items-baseline gap-6 py-4 pr-5 pl-3',
           'transition-colors hover:bg-byte-selection',
+          // Each revealed row animates in its own layer, which would paint the next row over an outline drawn outside this one.
+          'focus-visible:-outline-offset-2',
           'max-w760:grid-cols-[minmax(0,1fr)_auto] max-w760:gap-x-4 max-w760:gap-y-1'
         )}
         href={href}

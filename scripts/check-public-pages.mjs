@@ -51,6 +51,32 @@ for (const url of urls) {
   }
 }
 
+// Pages serves 404.html for every missing path, at any depth.
+const notFound = await readFile('dist/404.html', 'utf8')
+const notFoundMain = notFound.match(/<main\b[\s\S]*?<\/main>/)?.[0] ?? ''
+
+assert.match(notFound, /<meta name="robots" content="noindex" \/>/, '404 page must not be indexed')
+assert.ok(notFound.includes('<script src="/theme.js"></script>'), '404 page must load the theme script from the root')
+assert.match(notFound, /<link\b[^>]*rel="stylesheet"[^>]*href="\/assets\//, '404 page must load the site stylesheet from the root')
+assert.match(notFound, /aria-label="Main navigation"/, '404 page must have the site header')
+assert.match(notFound, /aria-label="Project"/, '404 page must have the site footer')
+
+// The header and footer link to these too, so look only at the page's own content.
+for (const href of ['/', '/guide', '/examples']) {
+  assert.ok(notFoundMain.includes(`href="${href}"`), `404 page content must link to ${href}`)
+}
+
+for (const [, url] of notFound.matchAll(/\b(?:href|src)="([^"]*)"/g)) {
+  assert.match(url, /^(?:\/|https:\/\/)/, `404 page must not use a relative URL: ${url}`)
+  const target = new URL(url, origin)
+
+  if (target.origin !== origin || routes.has(target.pathname)) { continue }
+
+  assert.ok((await stat(join('dist', target.pathname))).isFile(), `404 page: missing local link ${url}`)
+}
+
+assert.ok(!routes.has('/404') && !routes.has('/404.html'), 'Sitemap must not list the 404 page')
+
 const robots = await readFile('dist/robots.txt', 'utf8')
 
 assert.match(robots, /User-agent: \*\s+Allow: \//)
@@ -62,4 +88,4 @@ const about = await readFile('dist/about.html', 'utf8')
 
 assert.ok(about.includes('Bookmarks and notes are saved in this browser'))
 assert.doesNotMatch(about, /Documents, bookmarks, and notes\s+stay in memory/)
-console.log(`Verified ${urls.length} readable public pages, canonical metadata, structured data, internal links, sitemap and robots policy.`)
+console.log(`Verified ${urls.length} readable public pages, canonical metadata, structured data, internal links, sitemap, robots policy and the 404 page.`)
