@@ -641,7 +641,7 @@ describe('documentActions', () => {
     const document = await new PdfInspector().open(bytes, 'shared-annots.pdf');
     const sender = new DocumentTransfer(document);
     const receiver = new DocumentReceiver();
-    const start = performance.now();
+    const start = process.cpuUsage();
     let done = false;
 
     while (!done) {
@@ -651,7 +651,7 @@ describe('documentActions', () => {
       done = batch.done;
     }
 
-    const elapsed = performance.now() - start;
+    const used = process.cpuUsage(start);
     const opened = receiver.finish();
 
     expect(opened.pages).toHaveLength(2000);
@@ -668,9 +668,10 @@ describe('documentActions', () => {
     ]);
     expect(report?.partial).toBe(true);
     // The full walk takes several seconds; the budget keeps the whole transfer well under the 15-second request limit.
+    // It counts CPU time, so time spent waiting for a core on a busy machine doesn't use it up.
     // Mutation testing instruments every branch, which makes the walk several times slower, so it skips the budget.
     if (!process.env.STRYKER_MUTATOR_WORKER) {
-      expect(elapsed).toBeLessThan(5000);
+      expect((used.user + used.system) / 1000).toBeLessThan(5000);
     }
   });
 

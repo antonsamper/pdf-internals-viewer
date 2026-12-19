@@ -150,7 +150,8 @@ export const ContentNavigation = function ContentNavigation({
     <>
       <aside
         className={cn(
-          'sticky max-h-[calc(100dvh-160px)] overflow-y-auto pr-3 pb-4 narrow:hidden',
+          // The negative margin and matching padding leave room for a focused link's outline inside the scroll edge.
+          'sticky -ml-1 max-h-[calc(100dvh-160px)] overflow-y-auto pr-3 pb-4 pl-1 narrow:hidden',
           // In the app shell the scrolling main's top padding holds the sidebar 48px down; a document scroll has no such padding.
           standalone ? 'top-[calc(var(--header-height)+--spacing(12))]' : 'top-0'
         )}
