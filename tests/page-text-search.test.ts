@@ -203,6 +203,26 @@ describe('page text search results', () => {
     engine.destroy.mockClear();
   });
 
+  it('says in plain terms when PDFium cannot load a page, and keeps the engine error as the cause', async () => {
+    const failure = Object.assign(new Error('page at index 2 is a direct (non-indirect) PDF object'), {
+      code: 'MalformedPdf',
+      details: { pageIndex: 2, pageObjectNumber: 0 },
+    });
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce({
+      pages: {
+        list: async () => {
+          throw failure;
+        },
+      },
+    });
+    const result = search();
+
+    await expect(result).rejects.toThrow(/^PDFium can’t load page 3 of this PDF\. Page text search runs only when PDFium loads every page/);
+    await expect(result).rejects.toHaveProperty('cause', failure);
+    expect(engine.destroy).toHaveBeenCalled();
+  });
+
   it('starts the engine on a valid blank PDF and closes it', async () => {
     const close = vi.fn(async () => {
       return undefined;

@@ -1,6 +1,7 @@
 import type { PdfDocumentInfo } from './types';
 
 import { WORKER_FAILED } from './failure';
+import { PDFIUM_MAX_PAGE_DEPTH } from './limits.ts';
 
 // Diagnostics quote names from the PDF, often without their slash ("Missing value for key Limit"), so a lone word
 // such as "limit" or "unsupported" may come from the file. Only the viewer's and the parser's own wording counts.
@@ -85,14 +86,14 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace one with a higher generation. It also reads some /XRefStm streams the inspector can't parse, such as one without /Size. Here the entry it keeps for the catalogue marks it free or doesn't lead to it, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation, or it points to another copy: an in-use entry with a higher generation than the inspector's, or one from such a stream. The inspector uses the in-use entry it parsed, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
+      "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace one with a higher generation. It also reads some /XRefStm streams the inspector can't parse, such as one without /Size. Here the entry it keeps for the catalogue marks it free or doesn't lead to it, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation, or it points to another copy: an in-use entry with a higher generation than the inspector's, or one from such a stream. It also rebuilds them when it can't load the /XRefStm stream of any section but the oldest. The inspector uses the in-use entry it parsed, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^Object \d+ \d+: PDFium reads a different catalogue/),
     severity: 'warning',
     title: 'PDFium reads a different catalogue',
   },
   {
     explanation:
-      "PDFium rebuilds the cross-references of this file by scanning it, and takes the last copy of each object. In an encrypted file it scans before it decrypts the file, so it skips the copies in object streams. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep an entry for it that the in-use entry doesn't replace and that marks it free or doesn't lead to it, or one from an /XRefStm stream the inspector couldn't parse. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
+      "PDFium rebuilds the cross-references of this file by scanning it, and takes the last copy of each object. In an encrypted file it scans before it decrypts the file, so it skips the copies in object streams. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep an entry for it that the in-use entry doesn't replace and that marks it free or doesn't lead to it, or one from an /XRefStm stream the inspector couldn't parse. PDFium also rebuilds them when it can't load the /XRefStm stream of any section but the oldest, for example one whose /W array has fewer than three widths. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
     matches: matching(/^(?:Object \d+ \d+: PDFium reads (?:a different object|an object)|PDFium rebuild:)/),
     severity: 'warning',
     title: 'PDFium reads a different object',
@@ -122,6 +123,12 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/Dangling or unresolved reference:/),
     severity: 'warning',
     title: 'Unresolved object reference',
+  },
+  {
+    explanation: `PDFium reads the page tree in page order and stops when it reaches a /Pages node with /Kids ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root. It doesn't load the pages from that point on, even ones higher in the tree. The inspector lists every page, but readers built on PDFium may show fewer pages or none. The page preview and page text search use PDFium too.`,
+    matches: matching(/^Object \d+ \d+: PDFium stops reading the page tree at a \/Pages node /),
+    severity: 'warning',
+    title: 'Pages PDFium does not load',
   },
   {
     explanation: 'The page list may be incomplete. Inspect the page-tree objects to investigate.',

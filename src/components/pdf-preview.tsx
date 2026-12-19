@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
 import { MAX_RENDER_PIXELS } from '@/lib/pdf/limits';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
+import { unloadablePage, unloadablePreviewMessage } from '@/lib/pdf/unloadable-page';
 /** The engine's refusal of a render over `maxOutputPixels`, made before it allocates the bitmap. */
 const isBudgetRefusal = (error: unknown) => {
   return error instanceof Error && (error as { code?: unknown }).code === 'InvalidArg' && /pixel budget/.test(error.message);
@@ -32,15 +33,24 @@ const errorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : 'The PDF rendering engine could not open this document.';
 };
 
+/** Why the document didn't open, in plain terms when that is known, with the engine's own message kept as technical detail. */
+const openFailure = (error: unknown) => {
+  const pageNumber = unloadablePage(error);
+
+  return pageNumber === undefined
+    ? { error: errorMessage(error), technical: null }
+    : { error: unloadablePreviewMessage(pageNumber), technical: errorMessage(error) };
+};
+
 /** The opened document, if it belongs to these bytes. A new file shows as opening until its own document arrives. */
 const currentDocument = (openedPreview: OpenedPreview | null, bytes: Uint8Array) => {
   if (openedPreview?.bytes !== bytes) {
-    return { document: null, engineFailed: false, error: null, opening: true, pages: EMPTY_PAGES };
+    return { document: null, engineFailed: false, error: null, opening: true, pages: EMPTY_PAGES, technical: null };
   }
 
-  const { document, engineFailed, error, pages } = openedPreview;
+  const { document, engineFailed, error, pages, technical } = openedPreview;
 
-  return { document, engineFailed, error, opening: false, pages };
+  return { document, engineFailed, error, opening: false, pages, technical };
 };
 
 /** The rendered image, if it is for the current document, page and zoom. */
@@ -133,13 +143,25 @@ const PreviewToolbar = ({
   );
 };
 
-const PreviewError = ({ error }: { error: string }) => {
+const TechnicalDetails = ({ children }: { children: string }) => {
+  return (
+    <details className="w-full text-xs text-muted-foreground">
+      <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring">
+        Technical details
+      </summary>
+      <pre className="mt-2.5 rounded-[5px] bg-muted p-3 text-left [overflow-wrap:anywhere] whitespace-pre-wrap">{children}</pre>
+    </details>
+  );
+};
+
+const PreviewError = ({ error, technical }: { error: string; technical: string | null }) => {
   return (
     <div role="alert" className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
       <FileWarning className="size-6 text-muted-foreground" aria-hidden="true" />
       <p className="text-sm font-medium">Page preview unavailable</p>
       <p className="text-xs leading-relaxed break-words text-muted-foreground">{error}</p>
       <p className="text-xs leading-relaxed text-muted-foreground">You can continue exploring the objects and original bytes.</p>
+      {technical && <TechnicalDetails>{technical}</TechnicalDetails>}
     </div>
   );
 };
@@ -194,12 +216,7 @@ const EngineStartError = ({ error }: { error: string }) => {
         Reload page
       </Button>
       <p className="text-xs leading-relaxed text-muted-foreground">You can continue exploring the objects and original bytes.</p>
-      <details className="w-full text-xs text-muted-foreground">
-        <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring">
-          Technical details
-        </summary>
-        <pre className="mt-2.5 rounded-[5px] bg-muted p-3 text-left [overflow-wrap:anywhere] whitespace-pre-wrap">{error}</pre>
-      </details>
+      <TechnicalDetails>{error}</TechnicalDetails>
     </div>
   );
 };
@@ -268,6 +285,7 @@ const PreviewBody = ({
   opening,
   pageNumber,
   pageSize,
+  technical,
   tooLarge,
 }: {
   engineFailed: boolean;
@@ -276,10 +294,11 @@ const PreviewBody = ({
   opening: boolean;
   pageNumber: number;
   pageSize: { width: number; height: number } | undefined;
+  technical: string | null;
   tooLarge: boolean;
 }) => {
   if (error) {
-    return engineFailed ? <EngineStartError error={error} /> : <PreviewError error={error} />;
+    return engineFailed ? <EngineStartError error={error} /> : <PreviewError error={error} technical={technical} />;
   }
 
   if (tooLarge) {
@@ -411,7 +430,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
   const [localPage, setLocalPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const firstHighlight = useRef<SVGPolygonElement | null>(null);
-  const { document, engineFailed, error: openError, opening, pages } = currentDocument(openedPreview, bytes);
+  const { document, engineFailed, error: openError, opening, pages, technical } = currentDocument(openedPreview, bytes);
   const currentPage = Math.max(1, Math.min(pageNumber ?? localPage, Math.max(1, pages.length)));
   const renderIdentity = useMemo(() => {
     return { document, page: currentPage, zoom };
@@ -500,6 +519,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
           engineFailed: false,
           error: listed.pages.length === 0 ? 'This PDF has no renderable pages.' : null,
           pages: listed.pages,
+          technical: null,
         });
       })
       .catch((reason: unknown) => {
@@ -508,7 +528,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
             bytes,
             document: null,
             engineFailed: isEngineStartFailure(reason),
-            error: errorMessage(reason),
+            ...openFailure(reason),
             pages: EMPTY_PAGES,
           });
         }
@@ -550,6 +570,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
           opening={opening}
           pageNumber={currentPage}
           pageSize={listedPage?.size}
+          technical={technical}
           tooLarge={tooLarge}
           image={
             imageUrl && (
@@ -580,6 +601,8 @@ type OpenedPreview = {
   engineFailed: boolean;
   pages: PreviewPages;
   error: string | null;
+  /** The engine's own message, when `error` puts it in plain terms. */
+  technical: string | null;
 };
 type RenderedPreview = {
   request: object;

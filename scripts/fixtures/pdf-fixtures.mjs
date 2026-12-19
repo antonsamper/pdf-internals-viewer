@@ -1,5 +1,6 @@
 /** Original project-owned PDF fixtures, generated without third-party assets. */
 import { deflateSync } from 'node:zlib';
+import { deflate } from 'pako';
 export const classicPdf = (objects, options = {}) => {
     let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
     const offsets = new Map();
@@ -432,7 +433,8 @@ export const pageTextSearchPdf = (compressed = false, customEncoding = false) =>
 const ascii = value => { return Buffer.from(value, 'latin1'); };
 
 const stream = (text, dict = '', encode = false) => {
-    const data = encode ? deflateSync(ascii(text)) : ascii(text);
+    // pako, not node:zlib: Node's zlib output varies with its build, and the starter samples are committed byte for byte.
+    const data = encode ? Buffer.from(deflate(ascii(text))) : ascii(text);
 
     return Buffer.concat([ascii(`<< /Length ${data.length} ${encode ? '/Filter /FlateDecode ' : ''}${dict} >>\nstream\n`), data, ascii('\nendstream')]);
 };
@@ -570,6 +572,67 @@ export const longParentChainPdf = (pages = 6000, depth = 6000) => {
     objects.push([contents, stream('BT\n/F1 24 Tf\n72 700 Td\n(Chained) Tj\nET\n', '', true)]);
     for (let page = 0; page < pages; page++) {
         objects.push([firstPage + page, `<< /Type /Page /Parent ${font - 1} 0 R /MediaBox [0 0 612 792] /Contents ${contents} 0 R >>`]);
+    }
+
+    return classicPdf(objects);
+};
+
+/**
+ * Two pages with text, under a root `/Pages` whose `/Count` says three, so PDFium loads pages 1 and 2 but not page 3. With
+ * `loop`, a `/Pages` node listed before the pages leads back to the root, so PDFium loads no page at all.
+ */
+export const unloadablePagePdf = (loop = false) => {
+    const kids = loop ? '6 0 R 3 0 R 4 0 R' : '3 0 R 4 0 R';
+    const objects = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${kids}] /Count ${loop ? 2 : 3} /Resources << /Font << /F1 5 0 R >> >> >>`],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R >>'],
+        [4, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R >>'],
+        [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+        [7, stream('BT\n/F1 24 Tf\n72 700 Td\n(Hello, PDF internals.) Tj\nET\n')],
+    ];
+
+    if (loop) {
+        objects.push([6, '<< /Type /Pages /Parent 2 0 R /Kids [2 0 R] /Count 1 >>']);
+    }
+
+    return classicPdf(objects);
+};
+
+/**
+ * A page tree whose root `/Pages` has one `/Pages` kid, which has one, and so on, `depth` `/Pages` nodes in all, with a
+ * page under the deepest. Each level in `pagesAt` also gets a page of its own, listed before the next node, and the root
+ * lists `after` more pages after the chain. A `/Pages` node at `level` has `level` nodes above it (the root is level 0).
+ */
+export const deepKidsPdf = (depth, pagesAt = [], after = 0) => {
+    const node = (level) => { return 2 + level; };
+
+    const shallow = new Map(pagesAt.map((level, index) => { return [level, node(depth) + index]; }));
+    const lastPage = node(depth) + pagesAt.length;
+    const trailing = Array.from({ length: after }, (_, index) => { return `${lastPage + 1 + index} 0 R`; });
+
+    const pagesFrom = (level) => { return 1 + pagesAt.filter((at) => { return at >= level; }).length + (level ? 0 : after); };
+
+    const next = (level) => { return level + 1 < depth ? node(level + 1) : lastPage; };
+
+    const objects = [[1, `<< /Type /Catalog /Pages ${node(0)} 0 R >>`]];
+
+    for (let level = 0; level < depth; level++) {
+        const own = shallow.has(level) ? [`${shallow.get(level)} 0 R`] : [];
+        const kids = [...own, `${next(level)} 0 R`, ...(level ? [] : trailing)];
+        const parent = level ? ` /Parent ${node(level - 1)} 0 R` : '';
+
+        objects.push([node(level), `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pagesFrom(level)}${parent} >>`]);
+    }
+
+    for (const [level, id] of shallow) {
+        objects.push([id, `<< /Type /Page /Parent ${node(level)} 0 R /MediaBox [0 0 612 792] >>`]);
+    }
+
+    objects.push([lastPage, `<< /Type /Page /Parent ${node(depth - 1)} 0 R /MediaBox [0 0 612 792] >>`]);
+
+    for (let index = 0; index < after; index++) {
+        objects.push([lastPage + 1 + index, `<< /Type /Page /Parent ${node(0)} 0 R /MediaBox [0 0 612 792] >>`]);
     }
 
     return classicPdf(objects);
