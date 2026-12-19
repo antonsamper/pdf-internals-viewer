@@ -281,7 +281,7 @@ const ActionItem = ({
       tabIndex={tabIndex}
       className={cn(
         'border-t py-4 text-small leading-[1.7]',
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         action.sensitive && [SEVERITY_TONE.warning, 'border-l-3 border-l-(--issue-ink) pl-3.5']
       )}
       data-action-type={action.type ?? (action.destination ? 'destination' : 'none')}
