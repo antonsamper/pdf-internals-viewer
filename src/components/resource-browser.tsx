@@ -16,6 +16,7 @@ import { property } from '@/lib/pdf/navigation';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
+import { cn } from '@/lib/utils';
 const detail = function detail(object: PdfObjectRecord, key: string) {
   const value = property(object.value, key);
 
@@ -186,7 +187,10 @@ export const ResourceBrowser = function ResourceBrowser({
               key={object.id}
               {...focus.itemProps(index)}
               aria-label={`${kind} ${object.id}`}
-              className="min-w-0 py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className={cn(
+                'min-w-0 py-4',
+                'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+              )}
             >
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-small leading-[calc(1.25/0.875)] font-[550]">{kind}</h2>

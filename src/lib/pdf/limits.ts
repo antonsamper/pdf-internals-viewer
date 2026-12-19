@@ -21,6 +21,16 @@ export const MAX_DECODED_BYTES = 32 * 1024 * 1024;
  * costs another pass over the data. The parser adapter sets the same limit, and a test keeps them equal.
  */
 export const MAX_FILTER_CHAIN = 8;
+/**
+ * PDFium stops reading the page tree at a /Pages node with /Kids this many levels below the root, and loads no page from
+ * there on. The parser adapter sets the same value, and a test keeps them equal.
+ */
+export const PDFIUM_MAX_PAGE_DEPTH = 1024;
+/**
+ * /Kids entries one page tree walk reads. Each object is normally listed once, but /Pages nodes that share one /Kids array
+ * make the walk quadratic. The parser adapter sets the same limit, and a test keeps them equal.
+ */
+export const MAX_PAGE_TREE_ENTRIES = 1_000_000;
 export const OPERATION_TIMEOUT_MS = 15_000;
 /**
  * How long page-text search maps its matches to source bytes before it starts no new font or content stream. Pages left after

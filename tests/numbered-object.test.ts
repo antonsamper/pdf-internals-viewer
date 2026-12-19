@@ -1,6 +1,6 @@
 import type { ParsedDocument } from 'pdf-internals-viewer/inspection';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { numberedObjectReader } from '../src/lib/pdf/numbered-object';
 
@@ -50,6 +50,24 @@ describe('the numbered object reader limit', () => {
     expect(exhausted()).toBe(false);
     start(stream.length);
     expect(exhausted()).toBe(true);
+  });
+
+  it('looks up a /Length object once, whatever generation the references give', () => {
+    const getObject = vi.fn(() => {
+      return null;
+    });
+    const objects = [0, 1, 2].map((generation) => {
+      return `7 0 obj\n<< /Length 9 ${generation} R >>\nstream\nab\nendstream\nendobj\n`;
+    });
+    const { read } = numberedObjectReader(new Uint8Array(Buffer.from(objects.join(''), 'latin1')), {
+      getObject,
+    } as unknown as ParsedDocument);
+
+    for (const index of objects.keys()) {
+      expect(read(index * objects[0].length, 7)?.value.type).toBe('stream');
+    }
+
+    expect(getObject).toHaveBeenCalledTimes(1);
   });
 
   it('counts the whitespace it passes to compare two offsets', () => {

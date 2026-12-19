@@ -402,6 +402,42 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 
+  it('checks a page tree promptly when many nodes share one /Kids array', async () => {
+    const numbers = Array.from({ length: 20_000 }, (_, index) => {
+      return 100 + index;
+    });
+    const node = '<< /Type /Pages /Kids 50 0 R /Count 0 >>';
+    const kids = numbers.map((number) => {
+      return `${number} 0 R`;
+    });
+    const started = performance.now();
+    const { document } = await inspect([
+      {
+        entries: {
+          2: 'root',
+          4: 'old',
+          50: 'kids',
+          ...Object.fromEntries(
+            numbers.map((number) => {
+              return [number, ['root', 0]];
+            })
+          ),
+        },
+        format: 'table',
+        objects: [
+          ['root', 2, node],
+          ['old', 4, script, 1],
+          ['kids', 50, `[${kids.join(' ')}]`],
+        ],
+      },
+      uriUpdate('table'),
+    ]);
+
+    expect(document.pdfiumRebuild?.reason).toBe('generation-pages');
+    // Reading the shared array for every node takes 400 million steps.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
   it('stops and says so when many older entries point into one long run of whitespace', async () => {
     const numbers = Array.from({ length: 20 }, (_, index) => {
       return 100 + index;

@@ -109,10 +109,17 @@ const isBranch = (node: PdfDict) => {
   return type === 'Pages' || (type !== 'Page' && node.has('Kids'));
 };
 
-/** Adds a node's unvisited branch kids to the walk, and says whether it has a leaf kid, which is a page. */
-const queueKids = (node: PdfDict, resolve: Resolve, visited: Set<PdfDict>, nodes: PdfDict[]) => {
+/**
+ * Adds a node's unvisited branch kids to the walk, and says whether it has a leaf kid, which is a page. Nodes can share one
+ * indirect /Kids array, so each array is read once: reading it again would find no page and no unvisited kid.
+ */
+const queueKids = (node: PdfDict, resolve: Resolve, visited: Set<PdfDict | PdfArray>, nodes: PdfDict[]) => {
   const kids = resolve(node.get('Kids'));
-  const length = kids?.type === 'array' ? kids.length : 0;
+  const length = kids?.type === 'array' && !visited.has(kids) ? kids.length : 0;
+
+  if (length) {
+    visited.add(kids as PdfArray);
+  }
 
   for (let i = 0; i < length; i++) {
     const kid = resolve((kids as PdfArray).at(i));
@@ -141,7 +148,7 @@ const hasPage = (pages: PdfDict, resolve: Resolve) => {
     return true;
   }
 
-  const visited = new Set<PdfDict>([pages]);
+  const visited = new Set<PdfDict | PdfArray>([pages]);
   const nodes = [pages];
 
   for (let node = nodes.pop(); node; node = nodes.pop()) {

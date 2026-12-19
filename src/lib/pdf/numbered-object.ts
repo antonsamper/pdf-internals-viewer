@@ -73,12 +73,23 @@ const headerAt = (bytes: Uint8Array, offset: number) => {
  * one long run of whitespace, so every byte read counts, and the header is checked before the object is parsed.
  */
 export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Array, parsed: ParsedDocument, limit = Infinity) {
+  const lengths = new Map<number, number | null>();
   let remaining = limit;
 
+  // The engine keeps objects by number and generation, so references that differ only in generation would parse one again each time.
   const lengthOf = (ref: Parameters<ParsedDocument['getObject']>[0]) => {
-    const length = parsed.getObject(ref);
+    const known = lengths.get(ref.objectNumber);
 
-    return length?.type === 'number' ? length.value : null;
+    if (known !== undefined) {
+      return known;
+    }
+
+    const object = parsed.getObject(ref);
+    const length = object?.type === 'number' ? object.value : null;
+
+    lengths.set(ref.objectNumber, length);
+
+    return length;
   };
 
   const parse = (start: number) => {

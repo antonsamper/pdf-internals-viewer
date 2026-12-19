@@ -22,7 +22,7 @@ To reuse the result of your last local run, add `--incremental`. Stryker keeps i
 
 `stryker.config.mjs` mutates `src/lib/**/*.ts` and runs the Vitest suite. It leaves out components and the React hooks and DOM helpers in `src/lib`, because they need a browser and the Vitest suite runs in Node.
 
-Under Stryker every branch is instrumented, so the heaviest walks run several times slower. While `STRYKER_MUTATOR_WORKER` is set, the default Vitest timeout rises from 5 to 60 seconds and the shared-`/Annots` test in `tests/document-actions.test.ts` skips its 5-second budget. Tests that set their own timeout, such as the 30-second parser tests, keep it. Normal runs keep every limit.
+Under Stryker every branch is instrumented, so the heaviest walks run several times slower. While `STRYKER_MUTATOR_WORKER` is set, the default Vitest timeout rises from 30 to 60 seconds and the shared-`/Annots` test in `tests/document-actions.test.ts` skips its 5-second CPU budget. Tests that set their own timeout, such as the 30-second parser tests, keep it. Normal runs keep every limit.
 
 ## Score and threshold
 
