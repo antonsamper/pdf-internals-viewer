@@ -357,12 +357,15 @@ const inChangedStreams = (found: Difference[], packed: Difference[]) => {
 
 /**
  * Whether PDFium still reads a number as it did before the rebuild: it had read the object, or it kept an entry for it that the
- * scan doesn't replace. A packed object with the inspector's entry depends on the object stream the scan finds instead.
+ * scan doesn't replace. For an object packed in an object stream, the scan must replace neither its entry nor the stream's.
  */
 const survivesRebuild = ({ before, rebuilt }: Compare, objectNumber: number) => {
   const kept = before?.kept.get(objectNumber);
 
-  return before?.loaded.has(objectNumber) === true || (kept !== undefined && !kept.stream && !rebuilt.has(objectNumber));
+  return (
+    before?.loaded.has(objectNumber) === true ||
+    (kept !== undefined && !rebuilt.has(objectNumber) && !(kept.stream && rebuilt.has(kept.stream.objectNumber)))
+  );
 };
 
 /** Takes the numbers a rebuild leaves as they were out of `tracked`, and returns the differences among them. */
@@ -419,6 +422,20 @@ const differences = (compare: Compare, tracked: Set<number>) => {
   };
 };
 
+/** The differences among the objects PDFium had read before the rebuild, which hold whatever the scan finds. */
+const loadedDifferences = ({ kept, loaded }: BeforeRebuild) => {
+  return [...kept.values()].filter(({ objectNumber }) => {
+    return loaded.has(objectNumber);
+  });
+};
+
+/** The catalogue the last trailer in the file names, when it isn't the one the inspector reads. */
+const otherRoot = (parsed: ParsedDocument, root: ReturnType<typeof inspectionRebuildScan>['root']) => {
+  return root && root.objectNumber !== parsed.trailer.getRef('Root')?.objectNumber
+    ? refId(PdfRef.of(root.objectNumber, root.generation))
+    : undefined;
+};
+
 /** Runs PDFium's rebuild scan over the file and lists the objects it would read differently. */
 const rebuildCheck = (
   { bytes, parsed, records }: RebuildFile,
@@ -442,11 +459,7 @@ const rebuildCheck = (
       headers: MAX_REBUILD_HEADERS,
       objectStreams: MAX_REBUILD_OBJECT_STREAMS,
     });
-    const root = parsed.trailer.getRef('Root') as EngineRef;
-    const pdfiumRoot =
-      scan.root && scan.root.objectNumber !== root.objectNumber
-        ? refId(PdfRef.of(scan.root.objectNumber, scan.root.generation))
-        : undefined;
+    const pdfiumRoot = otherRoot(parsed, scan.root);
     const { found, tooMany } = differences({ before, bytes, parsed, rebuilt: scan.entries, skips, used }, tracked);
 
     return {
@@ -457,7 +470,7 @@ const rebuildCheck = (
       ...(pdfiumRoot ? { root: pdfiumRoot } : {}),
     };
   } catch (error) {
-    return { differences: [], error: errorMessage(error), limited: [], reason };
+    return { differences: before ? loadedDifferences(before) : [], error: errorMessage(error), limited: [], reason };
   }
 };
 
@@ -641,12 +654,12 @@ const hasObject = (parsed: ParsedDocument, objectNumber: number, used: UsedEntry
 
 /** How an object differs in PDFium when an outranking entry gives it, or undefined when both readers get the same object, or none. */
 const outrankedDifference = (
-  { bytes, parsed }: RebuildFile,
+  parsed: ParsedDocument,
   objectNumber: number,
   { pdfium, used }: { pdfium: Extract<UsedEntry, { type: 'uncompressed' }>; used: UsedEntry },
-  read: ReturnType<typeof numberedObjectReader>['read']
+  { read, start }: ReturnType<typeof numberedObjectReader>
 ): Difference | undefined => {
-  if (sameLocation(bytes, used, pdfium)) {
+  if (used.type === 'uncompressed' && start(used.offset) === start(pdfium.offset)) {
     return undefined;
   }
 
@@ -701,7 +714,7 @@ const outrankedObjects = (file: RebuildFile, catalogue: number, skips: (objectNu
       break;
     }
 
-    const difference = outrankedDifference(file, objectNumber, outranking, reader.read);
+    const difference = outrankedDifference(file.parsed, objectNumber, outranking, reader);
 
     if (difference) {
       found.set(objectNumber, difference);
@@ -723,7 +736,7 @@ const keptObject = ({ bytes, parsed }: RebuildFile, { kept, objectNumber, pdfium
 };
 
 /**
- * Whether PDFium finds a page through the entries it keeps, and the numbers of the objects it reads to find out. It keeps those
+ * Whether PDFium rebuilds because it finds no page through the entries it keeps, and the numbers of the objects it reads to find out. It keeps those
  * objects when it then rebuilds the cross-references. An object packed in a stream PDFium reads another copy of counts as the
  * inspector's, as does a catalogue PDFium reads from an object stream.
  */
@@ -757,14 +770,15 @@ const keptPages = (file: RebuildFile, root: EngineRef, kept: Map<number, Differe
 
   const catalogue = resolve(root);
   const pages = isDict(catalogue) ? resolve(catalogue.get('Pages')) : undefined;
-  const found = isDict(pages) && hasPage(pages, resolve);
+  // PDFium fails to open a file whose catalogue isn't a dictionary, without rebuilding the cross-references.
+  const rebuilds = isDict(catalogue) && !(isDict(pages) && hasPage(pages, resolve));
   const loaded = new Set(
     [...objects.keys()].filter((objectNumber) => {
       return objects.get(objectNumber) !== undefined;
     })
   );
 
-  return { found, loaded };
+  return { loaded, rebuilds };
 };
 
 /** What PDFium reads when it keeps the entries in `kept`: their objects, or the result of a rebuild when it finds no page. */
@@ -774,10 +788,10 @@ const keptCheck = (
   kept: Map<number, Difference>,
   { reason, skips }: { reason: RebuildReason; skips: (objectNumber: number) => boolean }
 ): RebuildCheck => {
-  const { found, loaded } = keptPages(file, root, kept, skips);
-  const check: RebuildCheck = found
-    ? { differences: [...kept.values()], limited: [], reason }
-    : rebuildCheck(file, 'generation-pages', skips, { before: { kept, loaded } });
+  const { loaded, rebuilds } = keptPages(file, root, kept, skips);
+  const check: RebuildCheck = rebuilds
+    ? rebuildCheck(file, 'generation-pages', skips, { before: { kept, loaded } })
+    : { differences: [...kept.values()], limited: [], reason };
   const differs = check.differences.some(({ objectNumber }) => {
     return objectNumber === root.objectNumber;
   });
@@ -1049,6 +1063,11 @@ const summaryWarnings = (check: RebuildCheck, unlisted: number) => {
   ];
 };
 
+/** How many differences there are, and the ids of the first ones, up to the warning limit. */
+const idSummary = (list: Difference[]) => {
+  return { count: list.length, ids: list.slice(0, MAX_XREF_CONFLICT_WARNINGS).map(differenceId) };
+};
+
 /** Whether PDFium reads no object for a number, rather than another one. */
 const isUnread = (difference: Difference) => {
   return difference.kept === 'none';
@@ -1082,15 +1101,14 @@ export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCh
   ];
   const limited = check.limited.length > 0 || check.error !== undefined;
   const unread = others.filter(isUnread);
-  const differing = (difference: Difference) => {
+  const differing = others.filter((difference) => {
     return !isUnread(difference);
-  };
+  });
 
   return {
     summary: {
-      count: others.length - unread.length,
-      ids: listed.filter(differing).map(differenceId),
-      ...(unread.length ? { unread: { count: unread.length, ids: listed.filter(isUnread).map(differenceId) } } : {}),
+      ...idSummary(differing),
+      ...(unread.length ? { unread: idSummary(unread) } : {}),
       reason: check.reason,
       ...(catalogue ? { catalogue: differenceId(catalogue) } : {}),
       ...(check.root ? { root: check.root } : {}),

@@ -1139,8 +1139,25 @@ function inspectionEncryptedObjectStreams(security) {
 }
 const inspectionObjectStreamCache = new WeakMap();
 /** Parse a verified xref target using the engine, capturing original endobj. */
-function inspectionReadIndirect(bytes, offset, lengthResolver) {
-  return new IndirectObjectParser(new Scanner(bytes), lengthResolver).parseObjectAt(offset);
+/** Pass progress to count the bytes the parser goes over, also when it throws. Its two searches for endstream don't move the scanner. */
+function inspectionReadIndirect(bytes, offset, lengthResolver, progress) {
+  const scanner = new Scanner(bytes);
+  const parser = new IndirectObjectParser(scanner, lengthResolver);
+  if (!progress) return parser.parseObjectAt(offset);
+  parser.isEndstreamAt = (position) => {
+    progress.scanned += inspectionObjectStart(bytes, position) - position;
+    return IndirectObjectParser.prototype.isEndstreamAt.call(parser, position);
+  };
+  parser.findEndStream = (start) => {
+    const length = IndirectObjectParser.prototype.findEndStream.call(parser, start);
+    if (length < 0) progress.scanned += bytes.length - start;
+    return length;
+  };
+  try {
+    return parser.parseObjectAt(offset);
+  } finally {
+    progress.scanned += scanner.position - offset;
+  }
 }
 function inspectionCompressedLocation(stream, index, objectNumber) {
   let parser = inspectionObjectStreamCache.get(stream);
@@ -1352,7 +1369,7 @@ export const inspectionMaxFilters:number;
 export function inspectionEncryptedObjectStreams(securityHandler:object|null):boolean;
 export function inspectionDecodeAttemptCount():number;
 export function inspectionClearObjectLocations():void;
-export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null):{objNum:number;genNum:number;value:PdfObject;end?:number};
+export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null, progress?:{scanned:number}):{objNum:number;genNum:number;value:PdfObject;end?:number};
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
 export function inspectionTruncatedCiphertext(stream:PdfStream):number;

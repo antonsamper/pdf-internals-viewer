@@ -44,21 +44,33 @@ const integerAt = (bytes: Uint8Array, offset: number) => {
   return at === offset ? undefined : { end: at, value };
 };
 
-/** The "N G obj" at an offset, or undefined when there is none. */
+/** The "N G obj" at an offset, if there is one, and how far the bytes were read to find out. */
 const headerAt = (bytes: Uint8Array, offset: number) => {
   const start = tokenStart(bytes, offset);
   const number = integerAt(bytes, start);
-  const generation = number && integerAt(bytes, tokenStart(bytes, number.end));
-  const keyword = generation && tokenStart(bytes, generation.end);
 
-  return number && keyword !== undefined && String.fromCharCode(...bytes.subarray(keyword, keyword + 3)) === 'obj'
-    ? { end: keyword + 3, number: number.value, start }
-    : undefined;
+  if (!number) {
+    return { reached: start };
+  }
+
+  const second = tokenStart(bytes, number.end);
+  const generation = integerAt(bytes, second);
+
+  if (!generation) {
+    return { reached: second };
+  }
+
+  const keyword = tokenStart(bytes, generation.end);
+  const end = keyword + 3;
+
+  return String.fromCharCode(...bytes.subarray(keyword, end)) === 'obj'
+    ? { header: { end, number: number.value, start }, reached: end }
+    : { reached: keyword };
 };
 
 /**
- * Reads numbered objects at offsets a file gives, up to a total of `limit` bytes. Many entries can point at one large object, so
- * the header is checked before the object is parsed, and an object that doesn't parse counts up to the end of the file.
+ * Reads numbered objects at offsets a file gives, up to a total of `limit` bytes. Many entries can point at one large object or
+ * one long run of whitespace, so every byte read counts, and the header is checked before the object is parsed.
  */
 export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Array, parsed: ParsedDocument, limit = Infinity) {
   let remaining = limit;
@@ -69,36 +81,51 @@ export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Ar
     return length?.type === 'number' ? length.value : null;
   };
 
+  const parse = (start: number) => {
+    const progress = { scanned: 0 };
+
+    try {
+      return inspectionReadIndirect(bytes, start, lengthOf, progress);
+    } catch {
+      return undefined;
+    } finally {
+      remaining -= progress.scanned;
+    }
+  };
+
   return {
-    /** Whether the limit is used up, so what was read since may be all there is to check. */
+    /** Whether the limit is used up, so there may be more to check than was read. */
     exhausted: () => {
       return remaining < 0;
     },
     /** The object at the offset, or undefined when it has another number or doesn't parse. */
     read: (offset: number, objectNumber: number): NumberedObject | undefined => {
-      const header = headerAt(bytes, offset);
+      const { header, reached } = headerAt(bytes, offset);
 
-      if (header?.number !== objectNumber) {
-        remaining -= (header?.end ?? offset) - offset;
+      remaining -= reached - offset;
 
-        return undefined;
-      }
+      const object = header?.number === objectNumber ? parse(header.start) : undefined;
 
-      try {
-        const { end, value } = inspectionReadIndirect(bytes, header.start, lengthOf);
-
-        remaining -= (end ?? bytes.length) - offset;
-
-        return {
+      return (
+        header &&
+        object && {
           header: bytes.subarray(header.start, header.end),
-          value,
-          ...(end === undefined ? {} : { body: bytes.subarray(header.end, end) }),
-        };
-      } catch {
-        remaining -= bytes.length - offset;
+          value: object.value,
+          ...(object.end === undefined ? {} : { body: bytes.subarray(header.end, object.end) }),
+        }
+      );
+    },
+    /** Where the syntax at an offset starts, past whitespace, so two offsets can be compared. */
+    start: (offset: number) => {
+      let at = offset;
 
-        return undefined;
+      while (at < bytes.length && isSpace(bytes[at])) {
+        at++;
       }
+
+      remaining -= at - offset;
+
+      return at;
     },
   };
 };

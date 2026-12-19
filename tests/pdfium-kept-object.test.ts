@@ -402,6 +402,120 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 
+  it('stops and says so when many older entries point into one long run of whitespace', async () => {
+    const numbers = Array.from({ length: 20 }, (_, index) => {
+      return 100 + index;
+    });
+    const fixture = keptObjectPdf({
+      sections: [
+        {
+          entries: {
+            2: 'tree',
+            4: 'uri',
+            ...Object.fromEntries(
+              numbers.map((number) => {
+                return [number, ['run', 1]];
+              })
+            ),
+          },
+          format: 'table',
+          objects: [
+            ['tree', 2, letterTree],
+            ['uri', 4, uri],
+            ['run', 9, `[${' '.repeat(5_000_000)}]`],
+          ],
+        },
+        {
+          entries: Object.fromEntries(
+            numbers.map((number) => {
+              return [number, `new${number}`];
+            })
+          ),
+          format: 'table',
+          objects: numbers.map((number) => {
+            return [`new${number}`, number, 'null'];
+          }),
+        },
+      ],
+    }) as { bytes: Uint8Array; offsets: Record<string, number> };
+    const entry = (offset: number) => {
+      return `${String(offset).padStart(10, '0')} 00001 n`;
+    };
+
+    // Ten bytes in, past "9 0 obj" and the bracket, is the run itself.
+    const text = Buffer.from(fixture.bytes)
+      .toString('latin1')
+      .replaceAll(entry(fixture.offsets.run), entry(fixture.offsets.run + 10));
+    const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'run.pdf');
+
+    expect(document.pdfiumRebuild?.limited).toBe(true);
+    expect(document.warnings.at(-1)).toContain('32 MiB of the objects they lead to');
+  });
+
+  it('names object numbers in Actions for both groups when there are more differences than warnings', async () => {
+    const numbers = Array.from({ length: 105 }, (_, index) => {
+      return 100 + index;
+    });
+    const key = (prefix: string, number: number) => {
+      return `${prefix}${number}`;
+    };
+
+    const { actions, document } = await inspect([
+      {
+        entries: {
+          2: 'tree',
+          4: 'uri',
+          ...Object.fromEntries(
+            numbers.map((number) => {
+              return [number, number < 200 ? key('old', number) : 'stray'];
+            })
+          ),
+        },
+        format: 'table',
+        objects: [
+          ['tree', 2, letterTree],
+          ['uri', 4, uri],
+          ...numbers.slice(0, 100).map((number): [string, number, string, number] => {
+            return [key('old', number), number, 'true', 1];
+          }),
+        ],
+      },
+      {
+        entries: Object.fromEntries(
+          numbers.map((number) => {
+            return [number, key('new', number)];
+          })
+        ),
+        format: 'table',
+        objects: numbers.map((number): [string, number, string] => {
+          return [key('new', number), number, 'false'];
+        }),
+      },
+    ]);
+
+    expect(document.pdfiumRebuild?.count).toBe(100);
+    expect(document.pdfiumRebuild?.unread).toEqual({ count: 5, ids: ['200 0', '201 0', '202 0', '203 0', '204 0'] });
+    expect(actions.notes[0]).toContain('no object for object numbers 200, 201, 202, 203 and 204');
+  });
+
+  it('does not say PDFium rebuilds when the catalogue it keeps is not a dictionary', async () => {
+    const { document } = await inspect([
+      {
+        entries: { 1: 'number', 2: 'tree', 4: 'scripted' },
+        format: 'table',
+        objects: [
+          ['number', 1, '42', 1],
+          ['tree', 2, letterTree],
+          ['scripted', 4, script, 1],
+        ],
+      },
+      { entries: { 1: 'catalogue', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+    ]);
+
+    expect(document.pdfiumRebuild?.reason).toBe('generation-root');
+    expect(document.warnings.join(' ')).not.toContain('rebuilds');
+  });
+
   it('stays quiet when PDFium rebuilds because of the catalogue and then reads the same objects as the inspector', async () => {
     const { document } = await inspect([
       {
