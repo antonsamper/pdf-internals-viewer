@@ -698,3 +698,46 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail 
 
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };
+
+/**
+ * A file with any number of xref table sections, oldest first, for what PDFium reads while it loads them. Each section has
+ * `objects`, laid out as in `hybridLayoutPdf`, a `table` of object numbers to keys, and an optional `stream` for its /XRefStm:
+ * its object number `id`, the `keys` of its dictionary as text and its `rows`. `xrefStm` replaces the offset the trailer gives
+ * for it, and `prev` the trailer's /Prev. `tail` is appended after the end of the file.
+ */
+export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
+    const writer = fileWriter();
+    const at = new Map();
+    const packed = new Map();
+    let previous;
+
+    sections.forEach(({ objects = [], table = {}, stream: entries, xrefStm, prev }, index) => {
+        layoutObjects(writer, objects, at, packed, encrypt);
+        const keys = { ...table };
+        let offset = xrefStm;
+
+        if (entries) {
+            const own = writer.bytes.length;
+            const rows = { ...entries.rows, [entries.id]: `stream ${entries.id}` };
+
+            at.set(`stream ${entries.id}`, { generation: 0, offset: own });
+            const data = Buffer.concat(Object.values(rows).map((key) => { return xrefRow(layoutRow(key, at, packed)); }));
+            const ranges = Object.keys(rows).map((id) => { return `${id} 1`; }).join(' ');
+
+            writer.add(entries.id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] ${entries.keys} /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
+            keys[entries.id] = `stream ${entries.id}`;
+            offset ??= own;
+        }
+
+        const xref = writer.bytes.length;
+        const older = prev ?? previous;
+
+        writer.append(`xref\n${index === 0 ? '0 1\n0000000000 65535 f \n' : ''}${layoutTable(keys, at).join('')}`);
+        writer.append(`trailer\n<< /Size 60 /Root 1 0 R${older === undefined ? '' : ` /Prev ${older}`}${offset === undefined ? '' : ` /XRefStm ${offset}`}${encrypt ? ` ${ENCRYPT_TRAILER}` : ''} >>\nstartxref\n${xref}\n%%EOF\n`);
+        previous = xref;
+    });
+
+    writer.append(tail);
+
+    return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
+};
