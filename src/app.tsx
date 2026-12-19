@@ -243,6 +243,7 @@ const PdfWorkspace = ({
       activeResult={search.activeResult}
       bytes={bytes}
       range={exploration.selectedRange}
+      rangeObject={exploration.rangeObject}
       revealKey={byteReveal}
       scrollPositionRef={viewports.bytes}
       textSource={textSource}

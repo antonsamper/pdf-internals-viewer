@@ -74,6 +74,7 @@ export const TextSourceBytes = function TextSourceBytes({
   revealKey,
   bytes,
   originalRange,
+  rangeObject,
   scrollPositionRef,
   onByteSelect,
 }: {
@@ -81,6 +82,8 @@ export const TextSourceBytes = function TextSourceBytes({
   revealKey?: number;
   bytes: Uint8Array;
   originalRange?: ByteRange;
+  /** The object `originalRange` covers, or undefined when it isn't an object. */
+  rangeObject?: string;
   scrollPositionRef: ScrollPosition;
   onByteSelect: (offset: number) => void;
 }) {
@@ -115,6 +118,7 @@ export const TextSourceBytes = function TextSourceBytes({
           bytes={bytes}
           range={source.originalRanges?.[0] ?? originalRange}
           ranges={source.originalRanges}
+          rangeObject={source.originalRanges ? undefined : rangeObject}
           scrollPositionRef={scrollPositionRef}
           onByteSelect={onByteSelect}
         />
