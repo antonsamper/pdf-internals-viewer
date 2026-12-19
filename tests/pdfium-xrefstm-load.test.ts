@@ -445,13 +445,12 @@ describe('the /XRefStm streams PDFium reaches', () => {
   });
 
   it('stays quiet when a comment at the offset is too long to see whether an object follows', async () => {
-    const fixture = sectionsPdf({
-      sections: [oldest(), withLaterCopy({ xrefStm: 9999 })],
-      tail: `%${'x'.repeat(2000)}\n10 0 obj\n<< /Type /XRef ${LOADED} foo /Index [50 1] /Length 7 >>\nstream\nunknown\nendstream\nendobj\n`,
-    });
-    const text = latin1(fixture.bytes);
-    const { document } = await inspect(Buffer.from(text.replace('9999', String(text.indexOf('%xx')).padStart(4, '0')), 'latin1'));
+    const stream = `<< /Type /XRef ${LOADED} foo /Index [50 1] /Length 7 >>\nstream\nunknown\nendstream`;
+    const older = oldest([['padding', 40, `null\nendobj\n%${'x'.repeat(2000)}\n10 0 obj\n${stream}`]]);
+    const offset = latin1(sectionsPdf({ sections: [older] }).bytes).indexOf('%xx');
+    const { document } = await inspect(sectionsPdf({ sections: [older, withLaterCopy({ xrefStm: offset })] }).bytes);
 
+    expect(document.warnings).toEqual([expect.stringContaining(`Error parsing /XRefStm at ${offset}:`)]);
     expect(document.pdfiumRebuild).toBeUndefined();
   });
 });
