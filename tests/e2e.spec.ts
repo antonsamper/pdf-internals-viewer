@@ -9,9 +9,11 @@ import {
   actionsPdf,
   attachmentScanPdf,
   crowdedNotesPdf,
+  KEPT_OBJECT_BODIES,
   freedCatalogPdf,
   hybridConflictPdf,
   recoveredCatalogPdf,
+  keptObjectPdf,
 } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import {
@@ -1072,6 +1074,47 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   );
   await heading.scrollIntoViewIfNeeded();
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-issues.png') });
+});
+
+test('notes the action PDFium reads when an older section gives it in use with a higher generation', async ({ page }) => {
+  const fixture = keptObjectPdf({
+    sections: [
+      {
+        entries: { 2: 'tree', 4: 'scripted' },
+        format: 'table',
+        objects: [
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['scripted', 4, KEPT_OBJECT_BODIES.script, 1],
+        ],
+      },
+      { entries: { 4: 'uri' }, format: 'table', objects: [['uri', 4, KEPT_OBJECT_BODIES.uri]] },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'kept-generation-action.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  await expect(page.getByRole('region', { name: 'PDF actions' })).toContainText(
+    'PDFium keeps in-use entries with a higher generation than the ones the inspector uses and reads a different object for object number 4.'
+  );
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-object-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'PDFium reads a different object' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText(`so it reads the copy the first entry gives, at offset ${fixture.offsets.scripted}, generation 1.`);
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-object-issues.png') });
 });
 
 test('notes the catalogue PDFium reads when an /XRefStm stream the inspector cannot parse frees it', async ({ page }) => {

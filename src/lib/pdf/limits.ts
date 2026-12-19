@@ -69,6 +69,11 @@ export const MAX_REBUILD_OBJECT_STREAMS = 10_000;
  * different object, and the check says it may list identical copies.
  */
 export const MAX_REBUILD_COMPARISONS = 10_000;
+/**
+ * Bytes of objects the PDFium check reads through older in-use entries with a higher generation, and to compare them with the
+ * inspector's. Many entries can share one large object. Past this, it says the check is incomplete.
+ */
+export const MAX_KEPT_OBJECT_BYTES = 32 * 1024 * 1024;
 /** Trailers a recovery checks for a usable `/Root`, newest first. The parser adapter sets the same limit, and a test keeps them equal. */
 export const MAX_RECOVERY_TRAILERS = 1000;
 /**

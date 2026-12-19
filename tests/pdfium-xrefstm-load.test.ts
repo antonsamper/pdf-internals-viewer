@@ -434,6 +434,16 @@ describe('the /XRefStm streams PDFium reaches', () => {
     expect(await rebuildReason({ sections: [oldest(), newest] })).toBeUndefined();
   });
 
+  it.each([0x80, 0xff])('stays quiet when byte %i comes before the stream, as PDFium skips it like whitespace', async (byte) => {
+    const { bytes } = sectionsPdf({ sections: [oldest(), withLaterCopy({ stream: { id: 11, keys: LOADED } })] });
+    const at = xrefStmOffset(bytes) - 1;
+    const shifted = patchLast(bytes, `/XRefStm ${at + 1}`, `/XRefStm ${at}`);
+
+    shifted[at] = byte;
+
+    expect((await inspect(shifted)).document.pdfiumRebuild).toBeUndefined();
+  });
+
   it.each(['null', '[1 4', 'foo', '(x)'])("warns when the object at the offset is %s, which can't be a stream", async (body) => {
     const fixture = sectionsPdf({
       sections: [oldest([['other', 20, body]], { 20: 'other' }), withLaterCopy({ xrefStm: 0 })],
@@ -608,7 +618,7 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
   };
 
   const INCOMPLETE =
-    'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may change the entry PDFium keeps for the catalogue.';
+    'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because the inspector could not parse a cross-reference section that PDFium may read, which may change the entries PDFium keeps.';
 
   it('says the check is incomplete when only a stream the inspector could not parse lists the catalogue', async () => {
     const { document, warnings } = await warningsOf([pagesOnly([packed], { 30: 'packed' }), listing(11, SHORT)]);

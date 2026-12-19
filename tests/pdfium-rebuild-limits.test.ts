@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type * as Limits from '../src/lib/pdf/limits';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { hybridLayoutPdf, xrefSectionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { KEPT_OBJECT_BODIES, hybridLayoutPdf, keptObjectPdf, xrefSectionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 
@@ -104,6 +104,36 @@ describe('the PDFium rebuild check limit', () => {
     expect(document.pdfiumRebuild).toMatchObject({ count: 1, limited: true, reason: 'root' });
     expect(document.warnings.at(-1)).toBe(
       'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 byte comparisons, so some copies listed may be identical.'
+    );
+  });
+
+  it('stops checking objects PDFium reads through older entries at the comparison limit, and says so', async () => {
+    const document = await new PdfInspector().open(
+      keptObjectPdf({
+        sections: [
+          {
+            entries: { 2: 'small', 4: 'scripted' },
+            format: 'table',
+            objects: [
+              ['small', 2, KEPT_OBJECT_BODIES.smallTree, 1],
+              ['scripted', 4, KEPT_OBJECT_BODIES.script, 1],
+            ],
+          },
+          {
+            entries: { 2: 'letter', 4: 'uri' },
+            format: 'table',
+            objects: [
+              ['letter', 2, KEPT_OBJECT_BODIES.letterTree],
+              ['uri', 4, KEPT_OBJECT_BODIES.uri],
+            ],
+          },
+        ],
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['2 0'], limited: true, reason: 'generation-objects' });
+    expect(document.warnings.at(-1)).toBe(
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 older entries with a higher generation, or 32 MiB of the objects they lead to, so other objects that PDFium reads through such entries may not be listed.'
     );
   });
 });
