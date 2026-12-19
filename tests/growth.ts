@@ -17,6 +17,9 @@ const cpuTime = async (run: () => unknown) => {
  * How many times longer `run` takes for an input of `size` than for one a quarter of it. A slow machine, or mutation testing's
  * instrumentation, slows both alike, so the result needs no time limit. It counts CPU time, which leaves out waiting for a core,
  * and takes the fastest run of each size. One round is enough unless something else, such as garbage collection, slowed the larger run.
+ *
+ * The smaller input needs at least 5 ms of work, even once earlier tests have warmed the code up. Below that, a little unrelated work
+ * in the process can push linear code past the limit. Repeat the work inside `run` if one pass is shorter.
  */
 export const growth = async <T>(size: number, prepare: (size: number) => T, run: (input: T) => unknown) => {
   const small = prepare(size / 4);
