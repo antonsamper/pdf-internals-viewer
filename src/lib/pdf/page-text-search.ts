@@ -6,6 +6,7 @@ import type { SearchSnippet } from './search-snippet';
 
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from './engine-load';
 import { ENGINE_LOAD_TIMEOUT_MS, OPERATION_TIMEOUT_MS } from './limits';
+import { unloadablePage, unloadableSearchMessage } from './unloadable-page';
 
 const SEARCH_TIMED_OUT = `Page text search exceeded ${OPERATION_TIMEOUT_MS / 1000} seconds. Try a smaller PDF or another search mode.`;
 
@@ -99,6 +100,49 @@ const addMatch = (hits: Map<number, PageTextHit>, match: SearchMatch, text: stri
   });
 };
 
+type EngineDocument = Awaited<ReturnType<ReturnType<typeof localEngine>['open']>>;
+
+/** Pages through the engine's search until MAX_MATCHES matches, grouped by page. */
+const collectMatches = async (
+  document: EngineDocument,
+  text: string,
+  signal: AbortSignal,
+  bounded: <T>(request: PromiseLike<T>) => Promise<T>
+) => {
+  const hits = new Map<number, PageTextHit>();
+  let cursor: string | undefined;
+  let count = 0;
+  let limited = false;
+
+  do {
+    signal.throwIfAborted();
+    // One match past the cap shows whether the search was cut off or had exactly MAX_MATCHES matches.
+    const batch = await bounded(
+      document.search.query({
+        cursor,
+        limit: { matches: MAX_MATCHES + 1 - count, pages: 25 },
+        matchDiacritics: true,
+        snippets: true,
+        text,
+      })
+    );
+
+    for (const match of batch.matches) {
+      if (count === MAX_MATCHES) {
+        limited = true;
+        break;
+      }
+
+      addMatch(hits, match, text);
+      count++;
+    }
+
+    cursor = batch.nextCursor ?? undefined;
+  } while (cursor && !limited);
+
+  return { hits: [...hits.values()], limited };
+};
+
 export interface EngineLoad {
   /** When the engine must have loaded. The caller sets it before importing this module, so the import counts too. */
   deadline?: number;
@@ -145,40 +189,15 @@ export const searchPageText = async function searchPageText(
         return [page.ref.objectNumber, index + 1];
       })
     );
-    const hits = new Map<number, PageTextHit>();
-    let cursor: string | undefined;
-    let count = 0;
-    let limited = false;
-
-    do {
-      signal.throwIfAborted();
-      // One match past the cap shows whether the search was cut off or had exactly MAX_MATCHES matches.
-      const batch = await bounded(
-        document.search.query({
-          cursor,
-          limit: { matches: MAX_MATCHES + 1 - count, pages: 25 },
-          matchDiacritics: true,
-          snippets: true,
-          text,
-        })
-      );
-
-      for (const match of batch.matches) {
-        if (count === MAX_MATCHES) {
-          limited = true;
-          break;
-        }
-
-        addMatch(hits, match, text);
-        count++;
-      }
-
-      cursor = batch.nextCursor ?? undefined;
-    } while (cursor && !limited);
+    const { hits, limited } = await collectMatches(document, text, signal, bounded);
 
     signal.throwIfAborted();
 
-    return { hits: [...hits.values()], limited, pages };
+    return { hits, limited, pages };
+  } catch (error) {
+    const pageNumber = unloadablePage(error);
+
+    throw pageNumber === undefined ? error : new Error(unloadableSearchMessage(pageNumber), { cause: error });
   } finally {
     signal.removeEventListener('abort', abort);
 

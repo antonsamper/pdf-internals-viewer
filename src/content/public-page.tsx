@@ -688,7 +688,13 @@ const Limitations = function Limitations() {
         {MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} <code>/Kids</code> entries. Past that, Issues says the list may be incomplete.
         PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
         {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on. Issues names the
-        first such page and counts the rest. The page preview and page text search use PDFium, and they fail on such a file.
+        first such page and counts the rest.
+      </p>
+      <p>
+        Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
+        can’t load one page, neither feature works for the file, and both name the first page that failed. PDFium can fail this way when the
+        page tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing or leads
+        back up the tree, or when the tree reaches the depth where PDFium stops. The rest of the inspector still reads the file.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
