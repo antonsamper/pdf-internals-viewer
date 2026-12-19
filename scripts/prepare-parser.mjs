@@ -1150,10 +1150,10 @@ function inspectionEncryptedObjectStreams(security) {
   return security?.isAuthenticated === true && security.shouldEncryptStream("ObjStm") && security.streamHandler?.algorithm !== "NONE";
 }
 const inspectionObjectStreamCache = new WeakMap();
-/** Parse a verified xref target using the engine, capturing original endobj. */
 /**
- * Pass progress to count the bytes the parser goes over, also when it throws, and to read malformed syntax as leniently as
- * the document parser does. The parser's two searches for endstream don't move the scanner.
+ * Parse a verified xref target using the engine, capturing original endobj. Pass progress to count the bytes the parser
+ * goes over, also when it throws, and to read malformed syntax as leniently as the document parser does. The parser's two
+ * searches for endstream don't move the scanner.
  */
 function inspectionReadIndirect(bytes, offset, lengthResolver, progress) {
   const scanner = new Scanner(bytes);
