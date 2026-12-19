@@ -119,6 +119,8 @@ export const structuredData = function structuredData(page: SitePage) {
   };
 };
 
+export const ICON_LINK = '<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=8e7cb0ea" />';
+
 export const pageHead = function pageHead(page: SitePage) {
   const url = SITE_URL + page.path;
   const image = `${SITE_URL}/brand/pdf-internals-social.png`;
@@ -127,7 +129,7 @@ export const pageHead = function pageHead(page: SitePage) {
   );
 
   return `<title>${escapeHtml(page.title)}</title>
-<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=8e7cb0ea" />
+${ICON_LINK}
 <meta name="description" content="${escapeHtml(page.description)}" />
 <link rel="canonical" href="${url}" />
 <meta property="og:type" content="${isArticlePath(page.path) ? 'article' : 'website'}" />
