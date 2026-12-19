@@ -747,8 +747,22 @@ const differenceId = ({ objectNumber, pdfium, used }: Difference) => {
   return `${objectNumber} ${generationOf(used ?? pdfium)}`;
 };
 
+/**
+ * Whether PDFium may have no object for a packed number. The scan adds no packed entries from encrypted object streams, so
+ * PDFium has only the entries it read before the rebuild, and an `/XRefStm` stream it can't load stops it part-way through them.
+ */
+const mayBeUnread = (check: RebuildCheck, { pdfium }: Difference) => {
+  return check.encrypted && check.reason === 'xrefstm-rebuild' && pdfium.type === 'compressed';
+};
+
 /** What PDFium reads after the rebuild, as the end of a sentence that starts with why it rebuilds. */
-const rebuiltCopy = (check: RebuildCheck, { pdfium, used }: Difference) => {
+const rebuiltCopy = (check: RebuildCheck, difference: Difference) => {
+  const { pdfium, used } = difference;
+
+  if (mayBeUnread(check, difference)) {
+    return `and finds no copy outside an object stream. If it read the entry, ${entryText(pdfium)}, before the stream failed to load, it keeps that entry, which now leads to a different copy of that object stream. Otherwise it has no object for this number.`;
+  }
+
   // The scan adds no packed entries from encrypted object streams, so a packed entry here is one PDFium read before the rebuild.
   if (check.encrypted && pdfium.type === 'compressed') {
     return `and keeps the entry it read before, ${entryText(pdfium)}, which now leads to a different copy of that object stream.`;
@@ -762,9 +776,10 @@ const rebuiltCopy = (check: RebuildCheck, { pdfium, used }: Difference) => {
 
 const differenceWarning = (check: RebuildCheck, difference: Difference) => {
   const { used } = difference;
+  const different = `a different object for this number${mayBeUnread(check, difference) ? ', or none' : ''}`;
 
   return (
-    `Object ${differenceId(difference)}: PDFium reads ${used ? 'a different object for this number' : 'an object for this number, and the inspector has none'}. ` +
+    `Object ${differenceId(difference)}: PDFium reads ${used ? different : 'an object for this number, and the inspector has none'}. ` +
     `${rebuildCause(check.reason)} ${rebuiltCopy(check, difference)}` +
     (used ? ` The inspector uses the cross-reference entry, ${entryText(used)}.` : '')
   );

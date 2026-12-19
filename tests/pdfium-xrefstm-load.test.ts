@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { freedCatalogPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { freedCatalogPdf, hybridLayoutPdf } from '../scripts/fixtures/action-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
@@ -292,5 +292,82 @@ describe('an /XRefStm stream PDFium fails to load', () => {
 
     expect(document.pdfiumRebuild).toBeUndefined();
     expect(pdfiumWarnings(document.warnings)).toEqual([]);
+  });
+});
+
+const JS_ACTION = '<< /S /JavaScript /JS (app.alert\\("Sample open script."\\);) >>';
+const PLAIN_OBJECTS = [
+  ['plain', 1, '<< /Type /Catalog /Pages 2 0 R >>'],
+  ['pages', 2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+  ['page', 3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+  ['action', 8, JS_ACTION],
+];
+const PLAIN_TABLE = { 1: 'plain', 2: 'pages', 3: 'page', 8: 'action' };
+
+describe('an /XRefStm stream PDFium fails to load in an encrypted file', () => {
+  /** A scripted copy of the catalogue, then another packed in an object stream, and a newer /XRefStm stream with two widths. */
+  const laterCopies = (encrypt: boolean) => {
+    const { bytes, offsets }: { bytes: Uint8Array; offsets: Record<string, number> } = hybridLayoutPdf({
+      encrypt,
+      objects: PLAIN_OBJECTS,
+      stream: {},
+      table: PLAIN_TABLE,
+      update: {
+        objects: [
+          ['scripted', 1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 8 0 R >>'],
+          ['packed', 9, [[1, '<< /Type /Catalog /Pages 2 0 R /PageMode /UseOutlines >>']]],
+        ],
+        stream: {},
+        table: { 9: 'packed' },
+      },
+    });
+
+    return { bytes: patchLast(bytes, '/W [1 4 2]', '/W [1 4  ]'), offsets };
+  };
+
+  it('names the last copy outside an object stream, as PDFium scans the file before it decrypts it', async () => {
+    const { bytes, offsets } = laterCopies(true);
+    const { actions, document } = await inspect(bytes);
+
+    expect(document.encrypted).toBe(true);
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'xrefstm-rebuild' });
+    expect(pdfiumWarnings(document.warnings)).toEqual([
+      `PDFium rebuild: PDFium can't load the /XRefStm stream at offset ${xrefStmOffset(bytes)}, because ${WIDTHS}, so it rebuilds the cross-references by scanning the file and reads the last copy of each object outside an object stream.`,
+      `Object 1 0: PDFium reads a different catalogue. It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads the last copy outside an object stream with the highest generation, at offset ${offsets.scripted}. PDFium scans the file before it decrypts it, so it reads no objects from the encrypted object streams. The inspector uses the cross-reference entry, offset ${offsets.plain}.`,
+    ]);
+    expect(actions.notes[0]).toMatch(/^PDFium can't load an \/XRefStm stream, .* reads an unindexed copy of object 1 as the catalogue\./);
+  });
+
+  it('names the packed copy in the same file without encryption', async () => {
+    const { bytes, offsets } = laterCopies(false);
+    const { document } = await inspect(bytes);
+
+    expect(pdfiumWarnings(document.warnings)).toEqual([
+      causeWarning(bytes, WIDTHS),
+      `Object 1 0: PDFium reads a different catalogue. It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and reads the last copy with the highest generation, at index 0 of object stream 9. The inspector uses the cross-reference entry, offset ${offsets.plain}.`,
+    ]);
+  });
+
+  it("doesn't say PDFium read a packed object's entry when only the stream it can't load lists the object", async () => {
+    const { bytes } = hybridLayoutPdf({
+      encrypt: true,
+      objects: [['plain', 1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 8 0 R >>'], ...PLAIN_OBJECTS.slice(1, 3)],
+      stream: {},
+      table: { 1: 'plain', 2: 'pages', 3: 'page' },
+      update: {
+        objects: [
+          ['packed', 9, [[8, JS_ACTION]]],
+          ['later', 9, [[8, '<< /S /URI /URI (https://example.invalid/) >>']]],
+        ],
+        stream: { 8: 'packed.8' },
+        table: { 9: 'packed' },
+      },
+    });
+    const { document } = await inspect(patchLast(bytes, '/Size 11 /Index', '/Size -1 /Index'));
+
+    expect(document.pdfiumRebuild?.ids).toEqual(['8 0', '9 0']);
+    expect(pdfiumWarnings(document.warnings)[1]).toBe(
+      "Object 8 0: PDFium reads a different object for this number, or none. PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and finds no copy outside an object stream. If it read the entry, index 0 of object stream 9, before the stream failed to load, it keeps that entry, which now leads to a different copy of that object stream. Otherwise it has no object for this number. The inspector uses the cross-reference entry, index 0 of object stream 9."
+    );
   });
 });
