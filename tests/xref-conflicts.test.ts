@@ -10,6 +10,7 @@ import {
   freedCatalogPdf,
   hybridConflictPdf,
   keptObjectPdf,
+  leadingStreamPdf,
   streamSectionConflictPdf,
   xrefSectionsPdf,
 } from '../scripts/fixtures/action-fixtures.mjs';
@@ -652,6 +653,14 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
       expect.stringContaining('PDFium uses the stream entry, because it has a higher generation, and may show a different object.'),
       expect.stringContaining(`so it reads the copy the first entry gives, at offset ${offsets.scripted}, generation 1.`),
     ]);
+  });
+
+  it('does not come from a stream at byte 0, as PDFium takes /XRefStm 0 as none', async () => {
+    const { document } = await inspect(leadingStreamPdf());
+
+    expect(conflictWarnings(document.warnings)).toHaveLength(1);
+    expect(document.warnings.join()).not.toContain('PDFium reads a different catalogue');
+    expect(document.pdfiumRebuild).toBeUndefined();
   });
 
   it('is checked promptly when many sections name one large /XRefStm stream, which passes the work limit', async () => {

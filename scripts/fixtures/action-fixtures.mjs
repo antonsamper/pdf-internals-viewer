@@ -286,6 +286,33 @@ const addRowsStream = (writer, id, rows, extra, { widths = '1 4 2', overrun = fa
     return at;
 };
 
+/**
+ * A file that starts with a cross-reference stream, before its header, which gives object 1 another copy with generation 1. The
+ * newest section, a cross-reference stream, and the older xref table before it both have /XRefStm 0, which PDFium ignores.
+ */
+export const leadingStreamPdf = () => {
+    const leading = (offset) => { return Buffer.concat([ascii('10 0 obj\n<< /Type /XRef /Size 11 /Index [1 1] /W [1 4 2] /Length 7 >>\nstream\n'), xrefRow([1, offset, 1]), ascii('\nendstream\nendobj\n')]); };
+
+    const writer = fileWriter();
+
+    writer.bytes = Buffer.concat([leading(0), writer.bytes]);
+
+    const offsets = new Map([
+        [1, writer.add(1, PLAIN_CATALOG)],
+        [2, writer.add(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>')],
+        [3, writer.add(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>')],
+    ]);
+
+    leading(writer.add(1, '<< /Type /Catalog /Pages 2 0 R /Lang (en) >>')).copy(writer.bytes);
+
+    const previous = olderTables(writer, offsets, { count: 2, xrefStm: 0 });
+    const main = addRowsStream(writer, 9, [...offsets].map(([id, offset]) => { return [id, [1, offset, 0]]; }), ` /Size 11 /Root 1 0 R${previous} /XRefStm 0`);
+
+    writer.append(`startxref\n${main}\n%%EOF\n`);
+
+    return new Uint8Array(writer.bytes);
+};
+
 /** A cross-reference stream section of `freedCatalogPdf`. The first section also marks object 0 free. */
 const freedCatalogStream = (writer, { catalogs, index, others, section, trailer }) => {
     const rows = [

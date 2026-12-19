@@ -729,7 +729,8 @@ function inspectionReplaySections() {
   return inspectionSectionEntries.map((section) => {
     const { kind, stmOffset, unparsed, xrefStm, xrefStmAt } = section;
     // PDFium doesn't read the /XRefStm of a cross-reference stream, so the next table section that names the stream takes it.
-    if (kind === 'stream' && xrefStm) unread.set(xrefStmAt, { xrefStm, unparsed });
+    // It takes an offset of 0 or less as no stream.
+    if (kind === 'stream' && xrefStm && xrefStmAt > 0) unread.set(xrefStmAt, { xrefStm, unparsed });
     if (xrefStm || !unread.has(stmOffset)) return section;
     const shared = unread.get(stmOffset);
     unread.delete(stmOffset);
