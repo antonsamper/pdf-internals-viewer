@@ -290,6 +290,12 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         PDFium reads under the same heading and Actions notes it.
       </p>
       <p>
+        PDFium also rebuilds the cross-references when it can’t load the <code>/XRefStm</code> stream of any section but the oldest, for
+        example because its <code>/W</code> array has fewer than three widths or its <code>/Size</code> is negative. This happens whether or
+        not the inspector could parse the stream. Issues names the stream and the fault and lists each object PDFium reads differently, and
+        Actions notes that PDFium may run actions it doesn’t list.
+      </p>
+      <p>
         In an encrypted file whose cross-references were rebuilt, the catalogue or its page tree can be in an encrypted object stream. The
         inspector decrypts the stream and Actions reads that catalogue, but PDFium rebuilds before it decrypts the file, so it can’t read
         the stream. A note says whether PDFium reads another copy or doesn’t open the file.

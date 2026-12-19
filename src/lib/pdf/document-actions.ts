@@ -1613,6 +1613,7 @@ const REBUILD_CAUSE: Record<PdfiumRebuild['reason'], string> = {
   'unparsed-rebuild':
     "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file",
   'unparsed-root': "PDFium takes the catalogue entry from an /XRefStm stream the inspector couldn't parse",
+  'xrefstm-rebuild': "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file",
 };
 
 /** The catalogue PDFium reads when it isn't the one the cross-reference entries give. */
@@ -1622,7 +1623,7 @@ const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   }
 
   return [
-    `${rebuild.reason === 'older-root' ? 'an older' : 'an unindexed'} copy of object ${rebuild.catalogue.split(' ')[0]} as the catalogue`,
+    `${rebuild.reason === 'older-root' ? 'an older' : 'an unindexed'} copy of object ${rebuild.catalogue.split(' ')[0]}${rebuild.withoutCatalogue ? ', or nothing,' : ''} as the catalogue`,
   ];
 };
 
@@ -1633,6 +1634,10 @@ const objectNumbers = ({ count, ids }: { count: number; ids: string[] }) => {
 
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
 const rebuildNote = (rebuild: PdfiumRebuild) => {
+  if (rebuild.withoutCatalogue === 'certain') {
+    return `${REBUILD_CAUSE[rebuild.reason]}. It then finds no catalogue and can't open the file. Actions are read from the cross-reference entries.`;
+  }
+
   const read = [
     ...rebuildCatalogue(rebuild),
     ...(rebuild.count ? [`a different object for ${objectNumbers(rebuild)}`] : []),

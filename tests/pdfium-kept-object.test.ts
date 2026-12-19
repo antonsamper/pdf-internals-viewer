@@ -1421,11 +1421,26 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       { entries: {}, format: 'hybrid', xrefStm: { 4: 'scripted' } },
       uriUpdate('table'),
     ]);
-    const broken = Buffer.from(Buffer.from(bytes).toString('latin1').replace('/W [1 4 2]', '/W [1 4  ]'), 'latin1');
+    const broken = Buffer.from(Buffer.from(bytes).toString('latin1').replace('/W [1 4 2]', ')W [1 4 2]'), 'latin1');
     const document = await new PdfInspector().open(new Uint8Array(broken), 'kept.pdf');
 
     expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], limited: true, reason: 'generation-objects' });
-    expect(document.warnings.at(-1)).toContain('may change the entries PDFium keeps');
+    expect(document.warnings.join(' ')).toContain('may change the entries PDFium keeps');
+  });
+
+  it('names the rebuild, and not the entry it replaces, when PDFium also fails to load an /XRefStm stream', async () => {
+    const { bytes, offsets } = await inspect([
+      scriptedFirst('table'),
+      { entries: {}, format: 'hybrid', xrefStm: { 4: 'scripted' } },
+      uriUpdate('table'),
+      { entries: {}, format: 'table', objects: [['last', 4, script, 1]] },
+    ]);
+    const broken = Buffer.from(Buffer.from(bytes).toString('latin1').replace('/W [1 4 2]', '/W [1 4  ]'), 'latin1');
+    const document = await new PdfInspector().open(new Uint8Array(broken), 'kept.pdf');
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], reason: 'xrefstm-rebuild' });
+    expect(document.warnings.join(' ')).toContain(`takes the last copy, at offset ${offsets.last}, generation 1.`);
+    expect(document.warnings.join(' ')).not.toContain('an in-use entry it reads first');
   });
 
   it.each<[string, Section[]]>([

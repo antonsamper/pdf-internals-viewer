@@ -257,12 +257,12 @@ const freedCatalogSubsection = (kind, catalogs) => {
 };
 
 /** Writes a cross-reference stream object with `[id, row]` rows, and returns its offset. */
-const addRowsStream = (writer, id, rows, extra, { widths = '1 4 2', overrun = false } = {}) => {
+const addRowsStream = (writer, id, rows, extra, { widths = '1 4 2', overrun = false, type = 'XRef' } = {}) => {
     const at = writer.bytes.length;
     const { data, index } = streamRows([...rows, [id, [1, at, 0]]].toSorted((a, b) => { return a[0] - b[0]; }));
     const ranges = overrun ? `${index} 20 5` : index;
 
-    writer.add(id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] /W [${widths}] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
+    writer.add(id, Buffer.concat([ascii(`<< /Type /${type} /Index [${ranges}] /W [${widths}] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
 
     return at;
 };
@@ -280,11 +280,11 @@ const freedCatalogStream = (writer, { catalogs, index, others, section, trailer 
 
 /** An xref table section of `freedCatalogPdf`, with an /XRefStm stream for a `hybrid` one. */
 const freedCatalogTable = (writer, { catalogs, index, others, section, size, trailer }) => {
-    const { catalogue, format, overrun, unreadable, unsized, xrefStm } = section;
+    const { catalogue, extra = '', format, overrun, unreadable, unsized, widths, xrefStm } = section;
     const rows = () => { return xrefStm === 'omit' ? [] : [[1, freedCatalogRow(xrefStm, catalogs)]]; };
 
-    const options = { overrun, widths: unreadable ? '1 4' : undefined };
-    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, rows(), unsized ? '' : ` /Size ${size}`, options) : undefined;
+    const options = { overrun, type: unreadable ? 'XRaf' : undefined, widths };
+    const stm = format === 'hybrid' ? addRowsStream(writer, 9 + index, rows(), `${unsized ? '' : ` /Size ${size}`}${extra}`, options) : undefined;
     const listed = [...others, ...(stm === undefined ? [] : [[9 + index, stm]])].map(([id, offset]) => { return `${id} 1\n${pad(offset)} 00000 n \n`; });
     const zero = index === 0 ? '0 1\n0000000000 65535 f \n' : '';
     const at = writer.bytes.length;
@@ -304,11 +304,11 @@ const freedCatalogTable = (writer, { catalogs, index, others, section, size, tra
  * /XRefStm stream can also take `stray`, an in-use entry whose offset holds no object. A hybrid section's table takes
  * `catalogue` and its /XRefStm stream takes `xrefStm`; `unsized` leaves out that stream's /Size, which PDFium reads without
  * and the inspector's index can't, `overrun` adds an /Index range past the stream's rows, which PDFium skips and the
- * inspector's index can't, and `unreadable` gives the stream a /W array of two widths, which PDFium rejects too. The first
- * section also lists the other objects. Section `i` uses object `9 + i` for a stream.
- * The `packed` copy is the plain catalogue in object stream 5, which only stream rows can point to, and `twin` is a copy
- * whose bytes match the plain one's. `tail` is appended
- * after the last section, and `root` is each trailer's /Root.
+ * inspector's index can't, and `unreadable` gives the stream a wrong /Type, which PDFium reads past and the inspector can't.
+ * `widths` replaces the stream's /W widths and `extra` adds keys to its dictionary. The first section also lists the other
+ * objects. Section `i` uses object `9 + i` for a stream. The `packed` copy is the plain catalogue in object stream 5, which
+ * only stream rows can point to, and `twin` is a copy whose bytes match the plain one's. `tail` is appended after the last
+ * section, and `root` is each trailer's /Root.
  */
 export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'table' }], copies = [['plain', 0], ['scripted', 0]], root = '1 0 R', tail = '' } = {}) => {
     const writer = fileWriter();
@@ -627,21 +627,25 @@ const layoutObjects = (writer, objects, at, packed, encrypt) => {
     }
 };
 
-/** One xref table subsection per entry: `free`, `freed` or an object's key. */
+/** One xref table subsection per entry: `free`, `freed`, an object's key or an offset. */
 const layoutTable = (table, at) => {
     return Object.entries(table).map(([id, key]) => {
         if (key in FREE_ENTRIES) {
             return `${id} 1\n${FREE_ENTRIES[key]}\n`;
         }
 
-        const { generation, offset } = at.get(key);
+        const { generation, offset } = typeof key === 'number' ? { generation: 0, offset: key } : at.get(key);
 
         return `${id} 1\n${pad(offset)} ${String(generation).padStart(5, '0')} n \n`;
     });
 };
 
-/** An /XRefStm row for an object's key, a packed `key.number`, or anything else as free. */
+/** An /XRefStm row for an object's key, a packed `key.number`, a row as an array, or anything else as free. */
 const layoutRow = (target, at, packed) => {
+    if (Array.isArray(target)) {
+        return target;
+    }
+
     if (packed.has(target)) {
         return [2, ...packed.get(target)];
     }
@@ -769,6 +773,59 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
 
         writer.append(`startxref\n${start}\n%%EOF\n`);
         previous = start;
+    });
+
+    writer.append(tail);
+
+    return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
+};
+
+/**
+ * A file with any number of xref table sections, oldest first, for what PDFium reads while it loads them. Each section has
+ * `objects`, laid out as in `hybridLayoutPdf`, a `table` of object numbers to keys, and an optional `stream` for its /XRefStm:
+ * its object number `id`, the `keys` of its dictionary as text and its `rows`. `xrefStm` replaces the offset the trailer gives
+ * for it, and `prev` the trailer's /Prev. With `format` `stream` the section is its `stream` itself, without a table. `tail` is
+ * appended after the end of the file.
+ */
+export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
+    const writer = fileWriter();
+    const at = new Map();
+    const packed = new Map();
+    let previous;
+
+    sections.forEach(({ objects = [], table = {}, stream: entries, xrefStm, prev, format }, index) => {
+        layoutObjects(writer, objects, at, packed, encrypt);
+        const keys = { ...table };
+        const older = prev ?? previous;
+        const trailer = (stm) => { return `/Root 1 0 R${older === undefined ? '' : ` /Prev ${older}`}${stm === undefined ? '' : ` /XRefStm ${stm}`}${encrypt ? ` ${ENCRYPT_TRAILER}` : ''}`; };
+
+        let offset = xrefStm;
+
+        if (entries) {
+            const own = writer.bytes.length;
+            const rows = { ...entries.rows, [entries.id]: `stream ${entries.id}` };
+
+            at.set(`stream ${entries.id}`, { generation: 0, offset: own });
+            const data = Buffer.concat(Object.values(rows).map((key) => { return xrefRow(layoutRow(key, at, packed)); }));
+            const ranges = Object.keys(rows).map((id) => { return `${id} 1`; }).join(' ');
+
+            writer.add(entries.id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] ${entries.keys}${format === 'stream' ? ` ${trailer(xrefStm)}` : ''} /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
+            keys[entries.id] = `stream ${entries.id}`;
+            offset ??= own;
+
+            if (format === 'stream') {
+                writer.append(`startxref\n${own}\n%%EOF\n`);
+                previous = own;
+
+                return;
+            }
+        }
+
+        const xref = writer.bytes.length;
+
+        writer.append(`xref\n${index === 0 ? '0 1\n0000000000 65535 f \n' : ''}${layoutTable(keys, at).join('')}`);
+        writer.append(`trailer\n<< /Size 60 ${trailer(offset)} >>\nstartxref\n${xref}\n%%EOF\n`);
+        previous = xref;
     });
 
     writer.append(tail);

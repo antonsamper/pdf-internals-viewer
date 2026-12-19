@@ -96,6 +96,7 @@ export interface PdfiumRebuild {
    * `generation-pages`: PDFium keeps such entries and finds no page, so it rebuilds them.
    * `first-entry`: there are such entries, but the first in-use entry of the oldest xref table doesn't lead to its object, so
    * PDFium drops them all and rebuilds the cross-references.
+   * `xrefstm-rebuild`: PDFium fails to load the `/XRefStm` stream of a section other than the oldest, so it rebuilds them.
    */
   reason:
     | 'root'
@@ -109,9 +110,15 @@ export interface PdfiumRebuild {
     | 'generation-rebuild'
     | 'generation-objects'
     | 'generation-pages'
-    | 'first-entry';
+    | 'first-entry'
+    | 'xrefstm-rebuild';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
+  /**
+   * Set when PDFium may have no catalogue, or has none and can't open the file: the one the inspector uses is packed in an
+   * encrypted object stream, which a rebuild doesn't read.
+   */
+  withoutCatalogue?: 'possible' | 'certain';
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
   ids: string[];
   /** All such other object numbers, listed or not. */
