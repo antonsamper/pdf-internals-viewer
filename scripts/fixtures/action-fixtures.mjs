@@ -627,21 +627,25 @@ const layoutObjects = (writer, objects, at, packed, encrypt) => {
     }
 };
 
-/** One xref table subsection per entry: `free`, `freed` or an object's key. */
+/** One xref table subsection per entry: `free`, `freed`, an object's key or an offset. */
 const layoutTable = (table, at) => {
     return Object.entries(table).map(([id, key]) => {
         if (key in FREE_ENTRIES) {
             return `${id} 1\n${FREE_ENTRIES[key]}\n`;
         }
 
-        const { generation, offset } = at.get(key);
+        const { generation, offset } = typeof key === 'number' ? { generation: 0, offset: key } : at.get(key);
 
         return `${id} 1\n${pad(offset)} ${String(generation).padStart(5, '0')} n \n`;
     });
 };
 
-/** An /XRefStm row for an object's key, a packed `key.number`, or anything else as free. */
+/** An /XRefStm row for an object's key, a packed `key.number`, a row as an array, or anything else as free. */
 const layoutRow = (target, at, packed) => {
+    if (Array.isArray(target)) {
+        return target;
+    }
+
     if (packed.has(target)) {
         return [2, ...packed.get(target)];
     }

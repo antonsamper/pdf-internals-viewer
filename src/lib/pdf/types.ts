@@ -107,6 +107,11 @@ export interface PdfiumRebuild {
     | 'xrefstm-rebuild';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
+  /**
+   * Set when PDFium may have no catalogue, or has none and can't open the file: the one the inspector uses is packed in an
+   * encrypted object stream, which a rebuild doesn't read.
+   */
+  withoutCatalogue?: 'possible' | 'certain';
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
   ids: string[];
   /** All such other object numbers, listed or not. */

@@ -1641,12 +1641,16 @@ const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   }
 
   return [
-    `${rebuild.reason === 'older-root' ? 'an older' : 'an unindexed'} copy of object ${rebuild.catalogue.split(' ')[0]} as the catalogue`,
+    `${rebuild.reason === 'older-root' ? 'an older' : 'an unindexed'} copy of object ${rebuild.catalogue.split(' ')[0]}${rebuild.withoutCatalogue ? ', or nothing,' : ''} as the catalogue`,
   ];
 };
 
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
 const rebuildNote = (rebuild: PdfiumRebuild) => {
+  if (rebuild.withoutCatalogue === 'certain') {
+    return `${rebuildCause(rebuild.reason)}. It then finds no catalogue and can't open the file. Actions are read from the cross-reference entries.`;
+  }
+
   const read = [
     ...rebuildCatalogue(rebuild),
     ...(rebuild.count

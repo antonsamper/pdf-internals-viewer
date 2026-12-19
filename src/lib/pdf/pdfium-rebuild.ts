@@ -586,7 +586,7 @@ const catalogueNotFound = (
     return { ...check, catalogue, differences: [...check.differences, { objectNumber: catalogue, pdfium: kept }] };
   }
 
-  return inspectionReaderEntry(catalogue).complete ? undefined : { ...check, limited: [...check.limited, 'sections'] };
+  return complete && inspectionReaderEntry(catalogue).complete ? undefined : { ...check, limited: [...check.limited, 'sections'] };
 };
 
 /**
@@ -730,6 +730,15 @@ const onlyPacked = (check: RebuildCheck, pdfium: RebuildEntry) => {
   return check.encrypted === true && pdfium.type === 'compressed';
 };
 
+/** Whether PDFium may have no catalogue after the rebuild, because the copy the inspector uses is only in an encrypted object stream. */
+const withoutCatalogue = (check: RebuildCheck, { pdfium, used }: Difference): PdfiumRebuild['withoutCatalogue'] => {
+  if (!used || !onlyPacked(check, pdfium)) {
+    return undefined;
+  }
+
+  return check.reason === 'xrefstm-rebuild' ? 'possible' : 'certain';
+};
+
 /** The copy of the catalogue a rebuild reads, as the end of a sentence that starts with why it rebuilds. */
 const rebuiltCatalogue = (check: RebuildCheck, pdfium: RebuildEntry) => {
   if (!onlyPacked(check, pdfium)) {
@@ -853,6 +862,25 @@ const summaryWarnings = (check: RebuildCheck, unlisted: number) => {
   ];
 };
 
+/** What the Actions report reads from a check: the catalogue and the other objects PDFium reads differently. */
+const rebuildSummary = (
+  check: RebuildCheck,
+  catalogue: Difference | undefined,
+  others: Pick<PdfiumRebuild, 'count' | 'ids'>
+): PdfiumRebuild => {
+  const limited = check.limited.length > 0 || check.error !== undefined;
+  const without = catalogue && withoutCatalogue(check, catalogue);
+
+  return {
+    ...others,
+    reason: check.reason,
+    ...(catalogue ? { catalogue: differenceId(catalogue) } : {}),
+    ...(without ? { withoutCatalogue: without } : {}),
+    ...(check.root ? { root: check.root } : {}),
+    ...(limited ? { limited: true as const } : {}),
+  };
+};
+
 /** Document warnings for a PDFium rebuild check, and the summary the Actions report reads. Quiet when PDFium reads the same objects. */
 export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCheck | undefined): {
   warnings: string[];
@@ -884,17 +912,9 @@ export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCh
     }),
     ...summaryWarnings(check, others.length - listed.length),
   ];
-  const limited = check.limited.length > 0 || check.error !== undefined;
 
   return {
-    summary: {
-      count: others.length,
-      ids: listed.map(differenceId),
-      reason: check.reason,
-      ...(catalogue ? { catalogue: differenceId(catalogue) } : {}),
-      ...(check.root ? { root: check.root } : {}),
-      ...(limited ? { limited: true as const } : {}),
-    },
+    summary: rebuildSummary(check, catalogue, { count: others.length, ids: listed.map(differenceId) }),
     warnings,
   };
 };

@@ -375,8 +375,8 @@ describe('an /XRefStm stream PDFium fails to load in an encrypted file', () => {
 type Body = string | [number, string][];
 type Section = {
   objects?: [string, number, Body][];
-  table?: Record<number, string>;
-  stream?: { id: number; keys: string; rows?: Record<number, string> };
+  table?: Record<number, string | number>;
+  stream?: { id: number; keys: string; rows?: Record<number, string | [number, number, number]> };
   xrefStm?: number;
   prev?: number;
 };
@@ -478,12 +478,43 @@ describe('references in /XRefStm streams that PDFium resolves while it loads the
     expect(await rebuildReason({ sections: [older, middle, newest] })).toBeUndefined();
   });
 
-  it("can't tell when the references in an /Index decide which entries PDFium reads", async () => {
-    const older: Section = oldest([['other', 21, '[20 1]'], widths], { 20: 'good', 21: 'other' });
-    const middle = { objects: [short], stream: { id: 11, keys: `${LOADED} /Index 21 0 R` }, table: { 20: 'short' } };
+  it.each([
+    ['/Index', '[20 1]', `${LOADED} /Index 21 0 R`],
+    ['/Size', '60', '/Size 21 0 R /W [1 4 2]'],
+    ['/W', '2', '/Size 60 /W [1 4 21 0 R]'],
+  ])("can't tell when a reference in %s decides which entries PDFium reads", async (_, other, keys) => {
+    const older: Section = oldest([['other', 21, other], short, widths], { 20: 'short', 21: 'other' });
+    const middle = { stream: { id: 11, keys, rows: { 20: 'good' } } };
     const newest = withLaterCopy({ stream: { id: 12, keys: W_REFERENCE } });
 
     expect(await rebuildReason({ sections: [older, middle, newest] })).toBeUndefined();
+  });
+
+  it("can't tell when the ranges of a stream without /Index come from a referenced /Size", async () => {
+    const older: Section = oldest([['other', 21, '23'], short, widths], { 20: 'short', 21: 'other' });
+    const listed: Record<number, string> = { 1: 'plain', ...PAGE_TABLE, 20: 'good', 21: 'other' };
+    const rows = Object.fromEntries(
+      Array.from({ length: 22 }, (_, id) => {
+        return [id, listed[id] ?? 'none'];
+      })
+    );
+    const middle = { stream: { id: 22, keys: '/Size 21 0 R /W [1 4 2] /Index null', rows } };
+    const newest = withLaterCopy({ stream: { id: 23, keys: W_REFERENCE } });
+
+    expect(await rebuildReason({ sections: [older, middle, newest] })).toBeUndefined();
+  });
+
+  it('follows references past a section that names the same stream as a newer one', async () => {
+    const older = oldest([short], { 20: 'short' });
+    const { offsets } = sectionsPdf({ sections: [older, { stream: { id: 11, keys: LOADED } }] });
+    const sections = [
+      older,
+      { stream: { id: 11, keys: LOADED } },
+      { xrefStm: offsets['stream 11'] },
+      withLaterCopy({ stream: { id: 12, keys: W_REFERENCE } }),
+    ];
+
+    expect(await rebuildReason({ sections })).toBe('xrefstm-rebuild');
   });
 
   /** /W is packed in object stream 30, and the newest section lists another copy of that stream. */
@@ -538,9 +569,9 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
   };
 
   const warningsOf = async (sections: Section[]) => {
-    const { document } = await inspect(sectionsPdf({ encrypt: true, sections }).bytes);
+    const { actions, document } = await inspect(sectionsPdf({ encrypt: true, sections }).bytes);
 
-    return { document, warnings: pdfiumWarnings(document.warnings) };
+    return { actions, document, warnings: pdfiumWarnings(document.warnings) };
   };
 
   const INCOMPLETE =
@@ -563,6 +594,25 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
     expect(warnings).toEqual([expect.stringContaining("PDFium can't load the /XRefStm stream"), INCOMPLETE]);
   });
 
+  it('says the check is incomplete when an earlier stream with a referenced /Index may list the catalogue', async () => {
+    const { warnings } = await warningsOf([
+      pagesOnly([packed, ['other', 21, '[1 1 11 1]']], { 21: 'other', 30: 'packed' }),
+      { stream: { id: 11, keys: `${LOADED} /Index 21 0 R` } },
+      { stream: { id: 12, keys: '/Size -1 /W [1 4 2]' } },
+    ]);
+
+    expect(warnings).toEqual([expect.stringContaining("PDFium can't load the /XRefStm stream"), INCOMPLETE]);
+  });
+
+  it('stays quiet when no section lists the catalogue, with or without a /Prev of 0 that ends the chain', async () => {
+    for (const prev of [undefined, 0]) {
+      const older = { ...pagesOnly([packed], { 30: 'packed' }), ...(prev === undefined ? {} : { prev }) };
+      const { warnings } = await warningsOf([older, { stream: { id: 11, keys: '/Size -1 /W [1 4 2]' } }]);
+
+      expect(warnings).toEqual([]);
+    }
+  });
+
   it('names the older entry PDFium keeps when a newer table marks the catalogue free with generation 0', async () => {
     const { document, warnings } = await warningsOf([
       pagesOnly([packed], { 30: 'packed' }),
@@ -577,13 +627,22 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
   });
 
   it("doesn't say a packed entry is a copy outside an object stream when the object stream has a newer copy", async () => {
-    const { document, warnings } = await warningsOf([
+    const { actions, document, warnings } = await warningsOf([
       pagesOnly([packed], { 30: 'packed' }),
       listing(11, LOADED),
       { objects: [newerCopy], stream: { id: 12, keys: SHORT } },
     ]);
 
-    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['30 0'], reason: 'xrefstm-rebuild' });
+    expect(document.pdfiumRebuild).toEqual({
+      catalogue: '1 0',
+      count: 1,
+      ids: ['30 0'],
+      reason: 'xrefstm-rebuild',
+      withoutCatalogue: 'possible',
+    });
+    expect(actions.notes[0]).toContain(
+      'reads an unindexed copy of object 1, or nothing, as the catalogue and a different object for object number 30.'
+    );
     expect(warnings[1]).toBe(
       "Object 1 0: PDFium reads a different catalogue, or none. It can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file and finds no copy outside an object stream. If it read the entry, index 0 of object stream 30, before the stream failed to load, it keeps that entry, which now leads to a different copy of that object stream. Otherwise it has no catalogue and can't open the file. PDFium scans the file before it decrypts it, so it reads no objects from the encrypted object streams. The inspector uses the cross-reference entry, index 0 of object stream 30."
     );
@@ -595,7 +654,7 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
   });
 
   it("says PDFium can't open the file when it keeps the catalogue free and the rebuild finds no copy", async () => {
-    const { warnings } = await warningsOf([
+    const { actions, warnings } = await warningsOf([
       pagesOnly([packed], { 1: 'freed', 30: 'packed' }),
       { ...listing(11, LOADED), objects: [newerCopy] },
     ]);
@@ -603,6 +662,9 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
     expect(warnings[0]).toMatch(
       /^Object 1 0: PDFium reads a different catalogue, or none\. .* finds no copy outside an object stream\. It then has no catalogue and can't open the file\./
     );
+    expect(actions.notes).toEqual([
+      "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file. It then finds no catalogue and can't open the file. Actions are read from the cross-reference entries.",
+    ]);
   });
 });
 
@@ -642,6 +704,80 @@ describe('the cost of checking /XRefStm streams in crafted files', () => {
     );
 
     expect(document.pdfiumRebuild).toBeUndefined();
+    expect(elapsed).toBeLessThan(5000);
+  });
+
+  const referenced = Array.from({ length: 4000 }, (_, i) => {
+    return 100 + i;
+  });
+  const entries = (value: (index: number) => string | number) => {
+    return Object.fromEntries(
+      referenced.map((id, i) => {
+        return [id, value(i)];
+      })
+    );
+  };
+
+  // Each reference leads to another offset in one long run. The newest table frees them all, so only this check reads them.
+  it.each(['x', '(', ' ', '1'])('limits how often it reads a long run of %j that many references lead into', async (sign) => {
+    const run: [string, number, Body] = ['run', 99, `(a) ${sign.repeat(2_000_000)}`];
+    const { offsets } = sectionsPdf({ sections: [oldest([run])] });
+    const widths = referenced
+      .map((id) => {
+        return `${id} 0 R`;
+      })
+      .join(' ');
+    const { document, elapsed } = await opened(
+      sectionsPdf({
+        sections: [
+          oldest(
+            [run],
+            entries((i) => {
+              return offsets.run + 100 + i;
+            })
+          ),
+          withLaterCopy({
+            stream: { id: 10, keys: `/Size 60 /W [1 4 2 ${widths}]` },
+            table: entries(() => {
+              return 'free';
+            }),
+          }),
+        ],
+      }).bytes
+    );
+
+    expect(document.objects.length).toBeLessThan(20);
+    expect(elapsed).toBeLessThan(5000);
+  });
+
+  // An offset past the end of an object stream's data must not add to the work left, or the shared /W is read for each section.
+  it('keeps the limit when an object stream gives an offset past its data', async () => {
+    const shared: Section = { stream: { id: 12, keys: '/Size 60 /W 22 0 R' } };
+    const older: Section = oldest(
+      [
+        ['long', 22, `[${'0 '.repeat(60_000)}]`],
+        ['packed', 30, '<< /Type /ObjStm /N 1 /First 20 /Length 22 >>\nstream\n20 999999999999999  60\nendstream'],
+      ],
+      { 22: 'long', 30: 'packed' }
+    );
+    const sections: Section[] = [
+      older,
+      { stream: { id: 11, keys: LOADED, rows: { 20: [2, 30, 0] } } },
+      { stream: { id: 13, keys: '/Prev 22 0 R /Size 20 0 R /W [1 4 2]' } },
+      shared,
+    ];
+    const offset = sectionsPdf({ sections }).offsets['stream 12'];
+    const { elapsed } = await opened(
+      sectionsPdf({
+        sections: [
+          ...sections,
+          ...Array.from({ length: 16_000 }, () => {
+            return { xrefStm: offset };
+          }),
+        ],
+      }).bytes
+    );
+
     expect(elapsed).toBeLessThan(5000);
   });
 });
