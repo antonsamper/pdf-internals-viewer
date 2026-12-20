@@ -50,7 +50,15 @@ const PublicPageActions = ({
     <>
       <ContentHeaderLinks path={sitePage(path)!.path} onFollowLink={onFollowLink} />
       {filename && (
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label={closeLabel(busy)} title={closeLabel(busy)}>
+        <Button
+          // The tap area sits off centre, because the menu on the left is closer than the theme button.
+          className="narrow:tap-area narrow:before:-left-1.25 narrow:before:translate-x-0"
+          variant="ghost"
+          size="icon-sm"
+          onClick={onClose}
+          aria-label={closeLabel(busy)}
+          title={closeLabel(busy)}
+        >
           <X size={15} aria-hidden="true" />
         </Button>
       )}
@@ -103,7 +111,15 @@ const FileAction = ({
   onOpenFile: () => void;
 }) => {
   return hasFile ? (
-    <Button className={ACTION_COMPACT} variant="ghost" size="sm" onClick={onClose} aria-label={closeLabel(busy)} title={closeLabel(busy)}>
+    <Button
+      // The tap area starts at the button's left edge, because the guide link is closer than the theme button.
+      className={cn(ACTION_COMPACT, 'narrow:tap-area narrow:before:-left-px narrow:before:translate-x-0')}
+      variant="ghost"
+      size="sm"
+      onClick={onClose}
+      aria-label={closeLabel(busy)}
+      title={closeLabel(busy)}
+    >
       <X size={15} aria-hidden="true" />
       <ActionLabel>{closeLabel(busy)}</ActionLabel>
     </Button>

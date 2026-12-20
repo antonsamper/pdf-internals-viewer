@@ -1,4 +1,6 @@
-import { ArrowLeft, ArrowRight, TriangleAlert, X } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import { ArrowLeft, ArrowRight, TriangleAlert } from 'lucide-react';
 
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 
@@ -9,6 +11,7 @@ import { cn } from '@/lib/utils';
 import type { Section } from './types';
 import type { useDocumentSearch } from './use-document-search';
 
+import { DismissErrorButton } from './dismiss-error-button';
 import { ExplorationTrail } from './exploration-trail';
 import { SearchForm } from './search-form';
 
@@ -16,7 +19,7 @@ const OpeningProgress = ({ onCancel }: { onCancel: () => void }) => {
   return (
     <LoadingMessage render={<div />} className="ml-2 p-0 text-xs">
       Opening PDF…{' '}
-      <Button variant="ghost" size="xs" className="text-xs" onClick={onCancel}>
+      <Button variant="ghost" size="xs" className="text-xs narrow:tap-area" onClick={onCancel}>
         Cancel
       </Button>
     </LoadingMessage>
@@ -38,9 +41,7 @@ const OpeningError = ({ message, onDismiss }: { message: string; onDismiss: () =
       <span className="line-clamp-2 min-w-0 flex-1" title={message}>
         {message}
       </span>
-      <Button variant="ghost" size="icon-sm" aria-label="Dismiss error" onClick={onDismiss}>
-        <X size={14} />
-      </Button>
+      <DismissErrorButton onDismiss={onDismiss} />
     </div>
   );
 };
@@ -77,6 +78,24 @@ const ToolbarStatus = ({
   return <ExplorationTrail section={section} trail={trail} onSelectStep={onSelectStep} />;
 };
 
+const TravelButton = ({
+  children,
+  enabled,
+  label,
+  onTravel,
+}: {
+  children: ReactNode;
+  enabled: boolean;
+  label: string;
+  onTravel: () => void;
+}) => {
+  return (
+    <Button variant="ghost" size="icon-sm" className="narrow:tap-area" aria-label={label} disabled={!enabled} onClick={onTravel}>
+      {children}
+    </Button>
+  );
+};
+
 export const WorkspaceToolbar = ({
   busy,
   canGoBack,
@@ -107,32 +126,30 @@ export const WorkspaceToolbar = ({
       className={cn(
         'flex min-h-11.25 items-center justify-between',
         'gap-5 border-b px-3 py-1.5',
-        'narrow:flex-wrap narrow:gap-0.5 narrow:px-2.5 narrow:pt-1 narrow:pb-2'
+        'narrow:flex-wrap narrow:gap-0 narrow:px-2.5 narrow:pt-0 narrow:pb-2'
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-0.75 narrow:min-h-8 narrow:w-full">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Back"
-          disabled={!canGoBack}
-          onClick={() => {
-            return onTravel(-1);
-          }}
-        >
-          <ArrowLeft size={15} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Forward"
-          disabled={!canGoForward}
-          onClick={() => {
-            return onTravel(1);
-          }}
-        >
-          <ArrowRight size={15} />
-        </Button>
+      <div className="flex min-w-0 flex-1 items-center gap-0.75 narrow:min-h-11 narrow:basis-full">
+        <div className="flex gap-0.75 narrow:gap-4">
+          <TravelButton
+            label="Back"
+            enabled={canGoBack}
+            onTravel={() => {
+              return onTravel(-1);
+            }}
+          >
+            <ArrowLeft size={15} />
+          </TravelButton>
+          <TravelButton
+            label="Forward"
+            enabled={canGoForward}
+            onTravel={() => {
+              return onTravel(1);
+            }}
+          >
+            <ArrowRight size={15} />
+          </TravelButton>
+        </div>
         <ToolbarStatus
           busy={busy}
           error={error}

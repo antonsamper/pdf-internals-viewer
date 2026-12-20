@@ -1,0 +1,17 @@
+/* A transparent area of at least 44px by 44px around a small control, centred on it and drawn by its `::before`.
+   The control keeps its size. When a neighbour leaves less room on one side,
+   add `before:translate-x-0` with `before:left-*` or `before:right-*`. */
+@utility tap-area {
+  position: relative;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: calc(50% - --spacing(5.5));
+    left: 50%;
+    width: 100%;
+    min-width: --spacing(11);
+    height: --spacing(11);
+    translate: -50% 0;
+  }
+}
