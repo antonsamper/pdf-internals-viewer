@@ -97,6 +97,8 @@ export interface PdfiumRebuild {
    * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
    * `generation-objects`: PDFium keeps such entries for other objects only, and reads other copies of them or none.
    * `generation-pages`: PDFium keeps such entries and finds no page, so it rebuilds them.
+   * `unusable-root`: the copy of the catalogue PDFium keeps isn't a dictionary, so it rebuilds them and reads the catalogue the
+   * last trailer names.
    * `first-entry`: there are such entries, but the first in-use entry of the oldest xref table doesn't lead to its object, so
    * PDFium drops them all and rebuilds the cross-references.
    * `xrefstm-rebuild`: PDFium fails to load the `/XRefStm` stream of a section other than the oldest, so it rebuilds them.
@@ -113,6 +115,7 @@ export interface PdfiumRebuild {
     | 'generation-rebuild'
     | 'generation-objects'
     | 'generation-pages'
+    | 'unusable-root'
     | 'first-entry'
     | 'xrefstm-rebuild';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
@@ -122,6 +125,11 @@ export interface PdfiumRebuild {
    * encrypted object stream, which a rebuild doesn't read.
    */
   withoutCatalogue?: 'possible' | 'certain';
+  /**
+   * Set when the copy of the catalogue PDFium keeps isn't a dictionary: `certain` when PDFium can't open the file because of it,
+   * and `possible` when the inspector can't tell.
+   */
+  unusableCatalogue?: 'possible' | 'certain';
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
   ids: string[];
   /** All such other object numbers, listed or not. */
@@ -177,10 +185,11 @@ export interface XRefConflicts {
   streamSectionCount: number;
   /**
    * Unset when PDFium uses the same entries as the inspector. Otherwise the conflicts where it uses another entry, or
-   * `rebuilt` when it rebuilds the cross-references, or `unknown` when the check couldn't tell. `alike` is
+   * `rebuilt` when it rebuilds the cross-references, or `unknown` when the check couldn't tell, or
+   * `unopened` when PDFium can't open the file. `alike` is
    * set when each of those other entries leads to the same object as the inspector's.
    */
-  pdfium?: 'rebuilt' | 'unknown' | { ids: string[]; count: number; alike?: true };
+  pdfium?: 'rebuilt' | 'unknown' | 'unopened' | { ids: string[]; count: number; alike?: true };
 }
 export interface StreamResult {
   objectId: string;

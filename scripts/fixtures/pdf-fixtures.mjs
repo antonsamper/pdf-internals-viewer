@@ -1,6 +1,7 @@
 /** Original project-owned PDF fixtures, generated without third-party assets. */
 import { deflateSync } from 'node:zlib';
 import { deflate } from 'pako';
+/** `options.trailer` adds trailer entries, and `options.startXref` replaces the offset after `startxref` with any number or text. */
 export const classicPdf = (objects, options = {}) => {
     let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
     const offsets = new Map();
@@ -22,7 +23,7 @@ export const classicPdf = (objects, options = {}) => {
         table += offsets.has(id) ? `${String(offsets.get(id)).padStart(10, '0')} 00000 n \n` : '0000000000 00000 f \n';
     }
 
-    result = Buffer.concat([result, ascii(`${table}trailer\n<< /Size ${size} /Root 1 0 R ${options.trailer ?? ''} >>\nstartxref\n${xref}\n%%EOF\n`)]);
+    result = Buffer.concat([result, ascii(`${table}trailer\n<< /Size ${size} /Root 1 0 R ${options.trailer ?? ''} >>\nstartxref\n${options.startXref ?? xref}\n%%EOF\n`)]);
 
     return { bytes: new Uint8Array(result), offsets, ranges, size, xref };
 };
@@ -447,7 +448,7 @@ const baseObjects = () => { return [
     [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
 ]; };
 
-export const minimalPdf = () => { return classicPdf(baseObjects()); };
+export const minimalPdf = (options) => { return classicPdf(baseObjects(), options); };
 
 /** Names that plain JavaScript objects inherit, used as content-stream operators, dictionary keys, a resource name and a filter name. */
 export const INHERITED_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf'];
@@ -760,4 +761,38 @@ export const separateLengthsPdf = () => {
     ], new Map([[4, [20, 21]], [5, [22, 23]]])).bytes;
 
     return { bytes, data: new Map(streams.map(({ id, text }) => { return [`${id} 0`, text]; })) };
+};
+
+/** `count` references to object 4, each with the next generation, from 1. */
+const generationReferences = (count) => { return Array.from({ length: count }, (_, index) => { return `4 ${index + 1} R`; }).join(' '); };
+
+/**
+ * A page tree whose root lists object 4 `entries` times, each time with another generation, and then page 3. Object 4 is a
+ * `/Pages` node that lists itself in the same way, or `kid` when given. With `packed`, it's in an object stream.
+ */
+export const kidGenerationsPdf = ({ entries, kid, packed = false }) => {
+    const references = generationReferences(entries);
+    const value = kid ?? `<< /Type /Pages /Parent 2 0 R /Count 0 /Kids [${references}] >>`;
+    const objects = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${references} 3 0 R] /Count 1 >>`],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ];
+
+    return packed
+        ? xrefStreamPdf([...objects, [5, objectStreamBody([[4, value]])]], [[5, [4]]])
+        : classicPdf([...objects, [4, value]]);
+};
+
+/** `nodes` `/Pages` nodes that share one `/Kids` array, object 4, each naming it with another generation. It lists page 3 `nodes` times. */
+export const sharedKidsGenerationsPdf = (nodes) => {
+    const ids = Array.from({ length: nodes }, (_, index) => { return 10 + index; });
+
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${ids.map((id) => { return `${id} 0 R`; }).join(' ')}] /Count 1 >>`],
+        [3, '<< /Type /Page /Parent 10 0 R /MediaBox [0 0 612 792] >>'],
+        [4, `[${'3 0 R '.repeat(nodes)}]`],
+        ...ids.map((id, index) => { return [id, `<< /Type /Pages /Parent 2 0 R /Count 1 /Kids 4 ${index + 1} R >>`]; }),
+    ]);
 };

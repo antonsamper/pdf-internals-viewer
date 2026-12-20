@@ -4,7 +4,7 @@ import type { XRefConflicts } from './types';
 
 import { MAX_XREF_CONFLICT_WARNINGS } from './limits.ts';
 
-/** The entries PDFium uses: the ones it keeps by its own rules, none of them when it rebuilds, or why that isn't known. */
+/** The entries PDFium uses: the ones it keeps by its own rules, none when it rebuilds or can't open the file, or why that isn't known. */
 export type PdfiumEntryUse =
   | {
       type: 'kept';
@@ -13,6 +13,7 @@ export type PdfiumEntryUse =
       leadsAlike: (objectNumber: number, used: XRefEntry, kept: XRefEntry) => boolean;
     }
   | { type: 'rebuilt' }
+  | { type: 'unopened' }
   /** `because` ends a sentence that says the check is incomplete. */
   | { type: 'unknown'; because: string };
 
@@ -110,6 +111,10 @@ const neitherText = (use: Exclude<ConflictUse, { type: 'table' } | { type: 'stre
     return 'PDFium rebuilds the cross-references by scanning the file instead, and may show a different object.';
   }
 
+  if (use.type === 'unopened') {
+    return "PDFium can't open the file, so it shows neither object.";
+  }
+
   return use.type === 'unknown' ? `The check for the entry PDFium uses is incomplete, because ${use.because}.` : otherText(use);
 };
 
@@ -156,8 +161,11 @@ const pdfiumSummary = (conflicts: XRefConflict[], uses: ConflictUse[]): XRefConf
     })
   );
 
-  if (types.has('rebuilt') || types.has('unknown')) {
-    return types.has('rebuilt') ? 'rebuilt' : 'unknown';
+  // These hold for the whole file, so every conflict has the same one.
+  for (const type of ['rebuilt', 'unknown', 'unopened'] as const) {
+    if (types.has(type)) {
+      return type;
+    }
   }
 
   const differing = conflicts.filter(({ used }, index) => {
