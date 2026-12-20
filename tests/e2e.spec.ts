@@ -898,6 +898,60 @@ test('lists the open action from the xref table entry of a hybrid file and notes
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-issues.png') });
 });
 
+test('says PDFium uses the /XRefStm entry of a hybrid file when it has a higher generation than the table entry', async ({ page }) => {
+  const fixture = keptObjectPdf({
+    sections: [
+      {
+        entries: { 2: 'tree', 4: 'older' },
+        format: 'table',
+        objects: [
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['older', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      {
+        entries: { 4: 'uri' },
+        format: 'hybrid',
+        objects: [
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+          ['scripted', 4, KEPT_OBJECT_BODIES.script, 1],
+        ],
+        xrefStm: { 4: 'scripted' },
+      },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'hybrid-generation.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    'Actions are read from the objects in the table. PDFium uses another entry for object number 4, and may run different actions.'
+  );
+  await expect(actions).not.toContainText('as PDFium does');
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-generation-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'Conflicting cross-reference entries' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText('PDFium uses the stream entry, because it has a higher generation, and may show a different object.');
+  await expect(issues).toContainText(`so it reads the copy the first entry gives, at offset ${fixture.offsets.scripted}, generation 1.`);
+  await expect(issues).not.toContainText('as PDFium does');
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-generation-issues.png') });
+});
+
 test('lists the open action from the catalogue the trailer names in a recovered file and notes the decoy catalogue', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Open local PDF').setInputFiles({

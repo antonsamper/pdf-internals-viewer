@@ -1,5 +1,5 @@
 import type { PdfDict, PdfStream } from '@libpdf/core';
-import type { ParsedDocument, RecoveryRoot, XRefEntry } from 'pdf-internals-viewer/inspection';
+import type { ParsedDocument, RecoveryRoot, XRefConflict, XRefEntry } from 'pdf-internals-viewer/inspection';
 
 import {
   InspectionDocumentParser,
@@ -36,7 +36,7 @@ import {
   PDFIUM_MAX_PAGE_DEPTH,
 } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
-import { pdfiumRebuild, pdfiumRebuildReport } from './pdfium-rebuild.ts';
+import { pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
 import { saslPrep } from './saslprep.ts';
 import { trailingData } from './trailing-data.ts';
@@ -342,6 +342,25 @@ const deliveredStream = (data: Uint8Array, purpose: StreamPurpose, nativeJpeg: b
   };
 };
 
+/** What PDFium reads differently, and the conflicting entries with the ones PDFium uses. Neither applies to a recovered file. */
+const pdfiumReports = ({
+  bytes,
+  conflictList,
+  locked,
+  parsed,
+  records,
+}: {
+  bytes: Uint8Array;
+  conflictList: XRefConflict[];
+  locked: boolean;
+  parsed: ParsedDocument;
+  records: Map<string, PdfObjectRecord>;
+}) => {
+  const pdfium = locked || parsed.recoveredViaBruteForce ? undefined : pdfiumReading(bytes, parsed, records.values());
+
+  return { conflicts: xrefConflictReport(conflictList, pdfium?.entryUse), rebuild: pdfiumRebuildReport(pdfium?.check) };
+};
+
 /** Read-only adapter around a pinned established parser; no PDF writing occurs. */
 export class PdfInspector {
   private encrypted = false;
@@ -360,14 +379,15 @@ export class PdfInspector {
     const lockedReason = encryptionError(parsed, locked);
     const warnings = documentWarnings(parsed, locked, lockedReason);
     // A recovered file's object index comes from a scan, not from the cross-reference sections the conflicts were read from.
-    const conflicts = xrefConflictReport(parsed.recoveredViaBruteForce ? [] : inspectionXRefConflictList());
+    const conflictList = parsed.recoveredViaBruteForce ? [] : inspectionXRefConflictList();
+    const conflictsAt = warnings.length;
 
     // The recovery record is module state shared by every document this worker opens, so it is read only for a recovered one.
     const recovery = parsed.recoveredViaBruteForce ? inspectionRecoveryReport() : null;
     const root = parsed.trailer.getRef('Root');
     const recovered = recoveredCatalogReport(recovery, root && refId(root));
 
-    warnings.push(...conflicts.warnings, ...recovered.warnings, ...recoveredStreamWarnings(recovery, locked));
+    warnings.push(...recovered.warnings, ...recoveredStreamWarnings(recovery, locked));
     const entries = inspectableEntries(parsed);
     // Object graphs and display records belong to this opening operation only.
     // After delivery the worker needs just streams for subsequent byte requests.
@@ -391,11 +411,11 @@ export class PdfInspector {
     linkRecords(records);
     // A recovered file's index already comes from a scan, and a locked one has no objects to compare. Running after indexing
     // means the objects the check reads are already parsed.
-    const rebuild = pdfiumRebuildReport(
-      locked || parsed.recoveredViaBruteForce ? undefined : pdfiumRebuild(bytes, parsed, records.values())
-    );
+    const { conflicts, rebuild } = pdfiumReports({ bytes, conflictList, locked, parsed, records });
 
     warnings.push(...rebuild.warnings);
+    // The conflicts are about the file as a whole, so they come before the warnings about its objects.
+    warnings.splice(conflictsAt, 0, ...conflicts.warnings);
 
     return documentInfo({
       bytes,
