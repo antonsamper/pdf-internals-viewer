@@ -24,6 +24,7 @@ import { ValueView } from '@/components/value-view';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { pageRotationSummary } from '@/lib/pdf/page-rotation';
 import { recoveredTrailerNote } from '@/lib/pdf/recovered-catalog';
+import { startXrefRange } from '@/lib/pdf/start-xref';
 import { triageSummary } from '@/lib/pdf/triage';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { cn } from '@/lib/utils';
@@ -63,6 +64,10 @@ export interface OverviewPaneProps {
 }
 
 type DocumentProps = OverviewPaneProps & { document: PdfDocumentInfo };
+
+const hexOffset = (offset: number) => {
+  return `0x${offset.toString(16).toUpperCase()}`;
+};
 
 const OverviewText = ({ className, ...props }: ComponentProps<'p'>) => {
   return <p className={cn('text-detail leading-[1.8] text-muted-foreground', className)} {...props} />;
@@ -171,27 +176,50 @@ const EncryptionNotice = (props: DocumentProps) => {
   return null;
 };
 
+const XrefEntryPoint = ({
+  byteCount,
+  startXref,
+  onSelectRange,
+}: Pick<DocumentProps, 'byteCount' | 'onSelectRange'> & { startXref: number | undefined }) => {
+  if (startXref === undefined) {
+    return <OverviewText>No reliable startxref location available.</OverviewText>;
+  }
+
+  const range = startXrefRange(startXref, byteCount);
+
+  if (!range) {
+    return (
+      <OverviewText>
+        {/* A larger number was rounded when it was read, so its digits wouldn't match the file. */}
+        {Number.isSafeInteger(startXref) ? (
+          <code>startxref → {hexOffset(startXref)}</code>
+        ) : (
+          'The startxref offset is too large to show and'
+        )}{' '}
+        is outside the file. The last byte is at <code>{hexOffset(byteCount - 1)}</code>.
+      </OverviewText>
+    );
+  }
+
+  return (
+    <Button
+      variant="outline"
+      className="font-mono text-small"
+      onClick={() => {
+        onSelectRange(range);
+      }}
+    >
+      startxref → {hexOffset(startXref)}
+      <ArrowUpRight size={14} />
+    </Button>
+  );
+};
+
 const StructureSection = ({ byteCount, document, onFollowReference, onSelectRange }: DocumentProps) => {
   return (
     <>
       <SectionHeading>Cross-reference entry point</SectionHeading>
-      {document.startXref !== undefined ? (
-        <Button
-          variant="outline"
-          className="font-mono text-small"
-          onClick={() => {
-            onSelectRange({
-              end: Math.min(byteCount, document.startXref! + 32),
-              start: document.startXref!,
-            });
-          }}
-        >
-          startxref → 0x{document.startXref.toString(16).toUpperCase()}
-          <ArrowUpRight size={14} />
-        </Button>
-      ) : (
-        <OverviewText>No reliable startxref location available.</OverviewText>
-      )}
+      <XrefEntryPoint byteCount={byteCount} startXref={document.startXref} onSelectRange={onSelectRange} />
       <SectionHeading className="flex items-center gap-2">
         Trailer dictionary
         {document.recovered && <Badge variant="outline">Rebuilt</Badge>}

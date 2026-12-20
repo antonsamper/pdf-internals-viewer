@@ -29,6 +29,7 @@ import {
   LONG_NUMBER_DIGITS,
   longNumberPdf,
   longParentChainPdf,
+  minimalPdf,
   nestedContentsPdf,
   pageSizesPdf,
   pageTextSearchPdf,
@@ -3492,6 +3493,46 @@ test('restores sections and exact byte selections through history', async ({ pag
   // A new visit from the middle replaces the abandoned forward branch.
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await expect(forward).toBeDisabled();
+});
+
+for (const { name, startXref, text } of [
+  { name: 'past the end of the file', startXref: 999_999, text: 'startxref → 0xF423F is outside the file. The last byte is at 0x25F.' },
+  { name: 'equal to the length of the file', startXref: 605, text: 'startxref → 0x25D is outside the file. The last byte is at 0x25C.' },
+  {
+    name: 'too large to show',
+    startXref: '9'.repeat(400),
+    text: 'The startxref offset is too large to show and is outside the file. The last byte is at 0x3E9.',
+  },
+]) {
+  test(`says a startxref offset ${name} is outside the file`, async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(minimalPdf({ startXref }).bytes),
+      mimeType: 'application/pdf',
+      name: 'startxref-outside.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+    await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+
+    await expect(page.getByText('outside the file')).toHaveText(text);
+    await expect(page.getByRole('button', { name: /startxref/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { exact: true, name: 'Bookmark' })).toHaveCount(0);
+  });
+}
+
+test('selects the last byte of the file when startxref points at it', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(minimalPdf({ startXref: 604 }).bytes),
+    mimeType: 'application/pdf',
+    name: 'startxref-last-byte.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+  await page.getByRole('button', { exact: true, name: 'startxref → 0x25C' }).click();
+
+  await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
+  await expect(page.locator('[data-hex-byte][data-selected]')).toHaveCount(1);
 });
 
 test('restores byte-search results and unknown-byte selections', async ({ page }) => {
