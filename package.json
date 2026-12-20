@@ -41,7 +41,7 @@
     "@base-ui/react": "^1.9.0",
     "@embedpdf/engine": "3.6.0",
     "@fontsource-variable/geist": "^5.3.1",
-    "@libpdf/core": "0.5.3",
+    "@libpdf/core": "0.5.4",
     "@tailwindcss/vite": "^4",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
@@ -83,7 +83,7 @@
     ]
   },
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.22.1"
   },
   "packageManager": "pnpm@10.33.4+sha512.1c67b3b359b2d408119ba1ed289f34b8fc3c6873412bec6fd264fbdc82489e510fcbecb9ce9d22dae7f3b76269d8441046014bdca53b9979cd7a561ad631b800"
 }

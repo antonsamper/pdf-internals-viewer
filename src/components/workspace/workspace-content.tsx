@@ -4,9 +4,7 @@ import type { PdfDocumentInfo } from '@/lib/pdf/types';
 import type { SitePath } from '@/lib/site-content';
 
 import { AboutPage } from '@/components/about-page';
-import { LoadingMessage } from '@/components/inspector/loading-message';
 import { SiteLinks } from '@/components/site-links';
-import { Button } from '@/components/ui/button';
 import { PublicPage } from '@/content/public-page';
 import { sitePage } from '@/lib/site-content';
 
@@ -68,15 +66,4 @@ export const WorkspaceFooter = ({
   }
 
   return <StatusBar busy={busy} byteCount={byteCount} document={document} objectCount={objectCount} onFollowLink={onFollowLink} />;
-};
-
-export const OpeningProgress = ({ onCancel }: { onCancel: () => void }) => {
-  return (
-    <LoadingMessage render={<div />} className="border-b py-1.5 text-detail">
-      Opening PDF…{' '}
-      <Button variant="ghost" size="xs" className="text-detail" onClick={onCancel}>
-        Cancel
-      </Button>
-    </LoadingMessage>
-  );
 };

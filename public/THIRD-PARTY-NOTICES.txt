@@ -1,7 +1,9 @@
 THIRD-PARTY NOTICES
 PDF Internals Viewer
 Inventory recorded 2026-11-12 from the installed packages; EmbedPDF
-packages re-recorded 2026-12-13.
+packages re-recorded 2026-12-13; @libpdf/core, @noble/ciphers,
+@noble/hashes 2.x, @scure/base, lru-cache, @fontsource-variable/geist,
+lucide-react and react-resizable-panels re-recorded 2026-12-19.
 
 This file preserves available notices for the JavaScript, CSS, and font
 packages conservatively included by the application's runtime dependency
@@ -579,7 +581,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-@fontsource-variable/geist@5.3.0 — LICENSE
+@fontsource-variable/geist@5.3.1 — LICENSE
 ========================================================================
 
 Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
@@ -677,7 +679,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ========================================================================
-@libpdf/core@0.5.3 — LICENSE.md
+@libpdf/core@0.5.4 — LICENSE.md
 ========================================================================
 
 MIT License
@@ -703,7 +705,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-@noble/ciphers@2.4.0 — LICENSE
+@noble/ciphers@2.5.0 — LICENSE
 ========================================================================
 
 The MIT License (MIT)
@@ -731,7 +733,7 @@ THE SOFTWARE.
 
 ========================================================================
 @noble/hashes@1.8.0 — LICENSE
-@noble/hashes@2.4.0 — LICENSE
+@noble/hashes@2.5.0 — LICENSE
 ========================================================================
 
 The MIT License (MIT)
@@ -757,7 +759,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-@scure/base@2.4.0 — LICENSE
+@scure/base@2.5.1 — LICENSE
 ========================================================================
 
 The MIT License (MIT)
@@ -1293,7 +1295,7 @@ detect-libc@2.1.2 — LICENSE
    limitations under the License.
 
 ========================================================================
-lru-cache@11.5.3 — LICENSE.md
+lru-cache@11.6.0 — LICENSE.md
 ========================================================================
 
 # Blue Oak Model License
@@ -1353,7 +1355,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 
 ========================================================================
-lucide-react@1.72.0 — LICENSE
+lucide-react@1.87.0 — LICENSE
 ========================================================================
 
 ISC License
@@ -1546,7 +1548,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-react-resizable-panels@4.21.0 — LICENSE.md
+react-resizable-panels@4.27.0 — LICENSE.md
 ========================================================================
 
 The MIT License (MIT)
