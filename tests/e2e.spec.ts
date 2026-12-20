@@ -142,6 +142,16 @@ const focusRing = (element: Locator) => {
   });
 };
 
+/**
+ * By default, Tab in WebKit on macOS skips native buttons, while Option+Tab reaches them whatever the system's Keyboard
+ * navigation setting. Firefox doesn't move focus on Option+Tab, so every other case presses plain Tab.
+ */
+const tabToNextControl = async (page: Page) => {
+  const optionTab = process.platform === 'darwin' && test.info().project.use.browserName === 'webkit';
+
+  await page.keyboard.press(optionTab ? 'Alt+Tab' : 'Tab');
+};
+
 const samplePath = (name: string) => {
   return resolve('public/samples', name);
 };
@@ -1179,6 +1189,71 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-issues.png') });
 });
 
+for (const { cause, name, sections: layout } of [
+  {
+    cause: "It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it",
+    name: 'an older section gives a higher generation',
+    sections: [
+      {
+        entries: { 1: 'kept', 2: 'tree', 4: 'uri' },
+        format: 'table',
+        objects: [
+          ['kept', 1, '42', 1],
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      { entries: { 1: 'catalogue' }, format: 'table' },
+    ],
+  },
+  {
+    cause: "An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps",
+    name: 'an unparsed /XRefStm stream gives',
+    sections: [
+      {
+        entries: { 2: 'tree', 4: 'uri' },
+        format: 'table',
+        objects: [
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      { entries: {}, format: 'hybrid', objects: [['kept', 1, '42']], unsized: true, xrefStm: { 1: 'kept' } },
+    ],
+  },
+]) {
+  test(`says PDFium cannot open a file when the catalogue copy ${name} is not a dictionary`, async ({ page }) => {
+    const fixture = keptObjectPdf({ sections: layout });
+    const file = name.startsWith('an older') ? 'kept-number' : 'unparsed-number';
+
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(fixture.bytes),
+      mimeType: 'application/pdf',
+      name: `${file}-catalogue.pdf`,
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+    await sections.getByRole('button', { name: /^Actions/ }).click();
+    await expect(page.getByRole('region', { name: 'PDF actions' })).toContainText(
+      "That entry leads to a copy that isn't a dictionary, so PDFium can't open the file."
+    );
+    await mkdir(resolve('.context'), { recursive: true });
+    await page.screenshot({ animations: 'disabled', path: screenshotPath(`${file}-actions.png`) });
+    await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+    await page.getByRole('button', { name: 'View issues and coverage' }).click();
+    const issues = page.getByRole('region', { name: 'PDF issues' });
+    const heading = issues.getByRole('heading', { name: "PDFium can't use the catalogue it keeps" });
+
+    await expect(heading).toBeVisible();
+    await expect(issues).toContainText(`Object 1 0: PDFium can't open the file. ${cause}`);
+    await expect(issues).not.toContainText('PDFium reads a different catalogue');
+    await heading.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: 'disabled', path: screenshotPath(`${file}-issues.png`) });
+  });
+}
+
 test('notes the action PDFium reads when an older section gives it in use with a higher generation', async ({ page }) => {
   const fixture = keptObjectPdf({
     sections: [
@@ -1899,20 +1974,15 @@ for (const width of [390, 320]) {
     const expectTapAreas = async (firstRow: Locator[], others: Locator[]) => {
       const searchTop = (await form.boundingBox())!.y;
 
-      for (const control of [...firstRow, ...others]) {
-        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
-      }
-
       for (const control of firstRow) {
-        expect.soft((await tapArea(control)).bottom, `${control}`).toBeLessThanOrEqual(searchTop);
+        const { bottom, side } = await tapArea(control);
+
+        expect.soft(side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+        expect.soft(bottom, `${control}`).toBeLessThanOrEqual(searchTop);
       }
 
-      // The close button's area leaves its neighbours their whole 36px.
-      for (const neighbour of [
-        page.getByRole('link', { name: 'User guide' }),
-        page.getByRole('button', { name: /^Switch to (dark|light) mode$/ }),
-      ]) {
-        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(36);
+      for (const control of others) {
+        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
       }
 
       expect(
@@ -1969,11 +2039,68 @@ for (const width of [390, 320]) {
     await expect(button('Show search results')).toBeVisible();
     await page.keyboard.press('Escape');
     await expectTapAreas(travel, [...searchRow, button('Clear search'), button('Show search results')]);
+  });
 
-    // The public pages' header has its own close button.
-    await page.getByRole('link', { exact: true, name: 'User guide' }).click();
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
-    expect((await tapArea(button('Close PDF'))).side).toBeGreaterThanOrEqual(TAP_AREA);
+  test(`gives the header's buttons 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const header = page.getByRole('banner');
+    const button = (name: string) => {
+      return header.getByRole('button', { exact: true, name });
+    };
+
+    const guide = header.getByRole('link', { exact: true, name: 'User guide' });
+    const menu = header.locator('summary');
+    const theme = header.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
+    const identity = header.getByRole('link', { exact: true, name: 'PDF Internals' });
+    const inspector = header.getByRole('link', { exact: true, name: 'Inspector →' });
+    const filename = header.locator('[data-filename]');
+
+    const expectTapAreas = async (controls: Locator[], neighbours: Locator[]) => {
+      for (const control of controls) {
+        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+      }
+
+      // The areas leave what is beside them its whole width.
+      for (const neighbour of neighbours) {
+        const box = (await neighbour.boundingBox())!;
+
+        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(Math.floor(box.width));
+      }
+
+      expect(
+        await page.evaluate(() => {
+          return document.documentElement.scrollWidth <= innerWidth;
+        })
+      ).toBe(true);
+    };
+
+    await expectTapAreas([guide, button('Open PDF'), theme], [identity]);
+
+    await holdParser(page);
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: await readFile(samplePath('minimal.pdf')),
+      mimeType: 'application/pdf',
+      name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf',
+    });
+    await expect(button('Cancel opening PDF')).toBeVisible();
+    await expectTapAreas([guide, button('Cancel opening PDF'), theme], [identity, filename]);
+
+    await releaseParser(page);
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    await expectTapAreas([guide, button('Close PDF'), theme], [identity, filename]);
+
+    await guide.click();
+    await expect(menu).toBeVisible();
+    await expectTapAreas([menu, button('Close PDF'), theme], [identity, inspector]);
+
+    // A public page opened directly scrolls the document and has no close button.
+    await page.goto('/guide');
+    await expectTapAreas([menu, theme], [identity, inspector]);
+
+    const box = (await menu.boundingBox())!;
+
+    await page.mouse.click(box.x - 4, box.y - 2);
+    await expect(header.locator('details')).toHaveAttribute('open', '');
   });
 }
 
@@ -7640,7 +7767,7 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await expect(inspector.getByRole('button', { name: /Show more items/ })).toHaveCount(0);
   // Focus lands just before the first item the click revealed, so Tab continues there rather than at the top.
   await expect(inspector.getByText('All 2,501 items shown')).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(inspector.getByTitle('Open object 2010 0 in the inspector')).toBeFocused();
 
   // Seven dangling references give seven warnings: one click shows them all.
@@ -7691,7 +7818,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await expect(resources.getByRole('button', { name: 'Show 50 more resources' })).toHaveCount(0);
   await expect(resources.getByRole('article')).toHaveCount(120);
   await expect(resources.getByRole('article').nth(100)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(resources.getByRole('article').nth(100).getByRole('button').first()).toBeFocused();
 
   await sections.getByRole('button', { name: /^Issues/ }).click();
@@ -7705,7 +7832,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await expect(issues.getByRole('button', { name: /^Show more/ })).toHaveCount(0);
   await expect(issueRows).toHaveCount(120);
   await expect(issueRows.nth(100)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(issueRows.nth(100).getByRole('button')).toBeFocused();
 
   await sections.getByRole('button', { name: /^Actions/ }).click();
@@ -7722,7 +7849,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await actionRows.nth(200).scrollIntoViewIfNeeded();
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('panel-list-focus.png') });
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(actionRows.nth(200).getByRole('button').first()).toBeFocused();
 });
 
@@ -7769,7 +7896,7 @@ test('keeps keyboard focus in the page tree after its last Show more click', asy
   await expect(tree.getByRole('button', { name: /^Show \d+ more pages$/ })).toHaveCount(0);
   await expect(pages).toHaveCount(52);
   await expect(pages.nth(50)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(tree.getByRole('button', { exact: true, name: 'Page 51 53 0 obj' })).toBeFocused();
 
   await tree.getByRole('button', { exact: true, name: 'Expand Page 52 54 0' }).click();
@@ -7784,7 +7911,7 @@ test('keeps keyboard focus in the page tree after its last Show more click', asy
   await entries.nth(50).scrollIntoViewIfNeeded();
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('page-tree-focus.png') });
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(tree.getByRole('button', { exact: true, name: 'Expand [50] 55 0' })).toBeFocused();
 });
 

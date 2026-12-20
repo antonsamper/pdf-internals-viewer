@@ -277,7 +277,8 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         higher generation than the entry that lists the catalogue in use. Actions reads the catalogue the in-use entry gives, but PDFium
         keeps the first entry. If it marks the catalogue free, PDFium rebuilds the cross-references and reads another copy; if it is in use,
         PDFium reads the copy it points to, or rebuilds when no object is there. Issues names that copy under PDFium reads a different
-        catalogue.
+        catalogue. If the copy isn’t a dictionary, PDFium can’t open the file unless the last trailer names another catalogue, so it runs
+        none of the actions listed. Issues says so under PDFium can’t use the catalogue it keeps.
       </p>
       <p>
         Any other object can be swapped the same way, such as the action the catalogue’s <code>/OpenAction</code> names or the page tree.

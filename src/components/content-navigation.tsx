@@ -69,6 +69,8 @@ export const ContentHeaderLinks = function ContentHeaderLinks({ path, onFollowLi
             buttonVariants({ size: 'icon-lg', variant: 'ghost' }),
             'flex list-none [&::-webkit-details-marker]:hidden',
             'cursor-pointer',
+            // The tap area grows to the left, because the close button's area starts at the menu's right edge.
+            'narrow:tap-area narrow:before:-right-px narrow:before:left-auto narrow:before:translate-x-0',
             'group-open:bg-muted group-open:bg-clip-border hover:bg-clip-border',
             'dark:hover:bg-muted'
           )}

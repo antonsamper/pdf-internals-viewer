@@ -99,6 +99,57 @@ const startsValue = (bytes: Uint8Array, offset: number) => {
   };
 };
 
+/**
+ * What PDFium takes the syntax at an offset for, by its first tokens. A stream counts as a dictionary. PDFium reads a malformed
+ * dictionary leniently, and follows a reference, so neither says what it ends up with.
+ */
+export const valueKind = (bytes: Uint8Array, offset: number): 'dictionary' | 'reference' | 'other' | undefined => {
+  const { end, start, text } = wordAt(bytes, offset);
+
+  if (!startsValue(bytes, offset).starts) {
+    return undefined;
+  }
+
+  if (!text) {
+    return bytes[start] === 0x3c && bytes[start + 1] === 0x3c ? 'dictionary' : 'other';
+  }
+
+  const generation = wordAt(bytes, end);
+
+  return integerOf(text) !== undefined && integerOf(generation.text) !== undefined && wordAt(bytes, generation.end).text === 'R'
+    ? 'reference'
+    : 'other';
+};
+
+/**
+ * Whether a /Root anywhere in the bytes refers to an object other than the numbered one, in or out of a trailer. A name may
+ * spell its letters as #52. Long comments after many such names could make each read cost the whole file, so once the reads add
+ * up to the file's length, it says yes.
+ */
+export const namesOtherRoot = (bytes: Uint8Array, objectNumber: number) => {
+  let remaining = bytes.length;
+
+  for (let at = bytes.indexOf(0x2f); at !== -1; at = bytes.indexOf(0x2f, at + 1)) {
+    // Only an R or an escape can start the name, so most names cost no more than this.
+    const { end, text } = bytes[at + 1] === 0x52 || bytes[at + 1] === 0x23 ? wordAt(bytes, at + 1) : { end: at, text: '' };
+    const name = text.replace(/#([\da-f]{2})/gi, (_, code: string) => {
+      return String.fromCharCode(Number.parseInt(code, 16));
+    });
+
+    if (name === 'Root') {
+      const number = wordAt(bytes, end);
+
+      remaining -= wordAt(bytes, wordAt(bytes, number.end).end).end - end;
+
+      if (remaining < 0 || (valueKind(bytes, end) === 'reference' && integerOf(number.text) !== objectNumber)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
 /** The numbers /Length references lead to, by object number, for each parsed file. */
 const knownLengths = new WeakMap<ParsedDocument, Map<number, number | null>>();
 
@@ -241,14 +292,19 @@ const parsesCleanly = (bytes: Uint8Array, start: number, lengthOf: ReturnType<ty
   }
 };
 
+/** Where an object is in an object stream, or undefined when PDFium finds another object at that index. */
+export const packedIn = (stream: Parameters<typeof inspectionCompressedLocation>[0], index: number, objectNumber: number) => {
+  const location = inspectionCompressedLocation(stream, index, objectNumber);
+
+  return location?.shifted ? undefined : location;
+};
+
 /** Where an object packed in an object stream is, or undefined when PDFium finds another object at that index. */
 export const packedLocation = (parsed: ParsedDocument, objectNumber: number, streamNumber: number, index: number) => {
   try {
     const stream = parsed.getObject(PdfRef.of(streamNumber, 0)) ?? undefined;
 
-    const location = isStream(stream) ? inspectionCompressedLocation(stream, index, objectNumber) : undefined;
-
-    return location?.shifted ? undefined : location;
+    return isStream(stream) ? packedIn(stream, index, objectNumber) : undefined;
   } catch {
     return undefined;
   }
@@ -309,6 +365,12 @@ export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Ar
       const header = locate(offset, objectNumber);
 
       return header !== undefined && parse(header.start) !== undefined && parsesCleanly(bytes, header.start, lengthOf);
+    },
+    /** What PDFium takes the object at the offset for, or undefined when it reads no object with this number there. */
+    kind: (offset: number, objectNumber: number) => {
+      const header = locate(offset, objectNumber);
+
+      return header && valueKind(bytes, header.end);
     },
     /** The object at the offset, or undefined when PDFium reads no object with this number there. */
     read: (offset: number, objectNumber: number): NumberedObject | undefined => {
