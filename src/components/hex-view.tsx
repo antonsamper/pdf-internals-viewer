@@ -211,6 +211,14 @@ const reflows = (saved: SavedScroll | undefined, columns: number): saved is Save
   return saved?.byteColumns !== undefined && saved.byteColumns !== columns;
 };
 
+/**
+ * Pixel positions refer to different bytes in the 8- and 16-column grids, so this keeps the first visible byte at the
+ * top, aligned to a complete row.
+ */
+const reflowedScrollTop = (saved: { byteColumns: number; top: number }, columns: number) => {
+  return Math.floor(((saved.top / ROW_HEIGHT) * saved.byteColumns) / columns) * ROW_HEIGHT;
+};
+
 const nextScrollTop = (
   saved: SavedScroll | undefined,
   columns: number,
@@ -225,10 +233,8 @@ const nextScrollTop = (
     return rangeTop;
   }
 
-  // Pixel positions refer to different bytes in the 8- and 16-column grids.
-  // Reflow around the previously visible byte, aligned to a complete row.
   if (reflows(saved, columns)) {
-    return Math.floor(((saved.top / ROW_HEIGHT) * saved.byteColumns) / columns) * ROW_HEIGHT;
+    return reflowedScrollTop(saved, columns);
   }
 
   return saved?.top ?? rangeTop;
@@ -567,15 +573,34 @@ const HexRows = ({
   );
 };
 
+/** The rows, the range and overlay scrollbars all paint over the scroll area's own outline, so its focus ring is drawn above it. */
+const HexFocusRing = () => {
+  return (
+    <div
+      className={cn(
+        'pointer-events-none absolute inset-0',
+        'rounded-[4px] -outline-offset-2',
+        'peer-focus-visible:outline-2 peer-focus-visible:outline-ring'
+      )}
+      data-hex-focus-ring=""
+      aria-hidden="true"
+    />
+  );
+};
+
+const spanOf = (start: number | undefined, end: number | undefined): ByteRange | null => {
+  return start === undefined || end === undefined ? null : { end, start };
+};
+
 /** The top and bottom of the selected rows, in pixels from the first row. */
 type SelectedRows = { bottom: number; top: number };
 
-const rowsOf = (start: number | undefined, end: number | undefined, columns: number): SelectedRows | null => {
-  if (start === undefined || end === undefined) {
-    return null;
-  }
-
+const rowsOf = ({ end, start }: ByteRange, columns: number): SelectedRows => {
   return { bottom: Math.ceil(end / columns) * ROW_HEIGHT, top: Math.floor(start / columns) * ROW_HEIGHT };
+};
+
+const firstRowInView = (rows: SelectedRows, scrollTop: number, height: number) => {
+  return rows.top < scrollTop + height && rows.top + ROW_HEIGHT > scrollTop;
 };
 
 /**
@@ -583,16 +608,37 @@ const rowsOf = (start: number | undefined, end: number | undefined, columns: num
  * or that was scrolled out of view, moves nothing. One too long to fit only keeps its first row.
  */
 const scrollTopAfterShrink = (rows: SelectedRows, scrollTop: number, oldHeight: number, height: number) => {
-  const oldBottom = scrollTop + oldHeight;
-  const firstRowBottom = rows.top + ROW_HEIGHT;
-
-  if (rows.top >= oldBottom || firstRowBottom <= scrollTop) {
+  if (!firstRowInView(rows, scrollTop, oldHeight)) {
     return scrollTop;
   }
 
-  const bottom = rows.bottom <= oldBottom ? rows.bottom : firstRowBottom;
+  const bottom = rows.bottom <= scrollTop + oldHeight ? rows.bottom : rows.top + ROW_HEIGHT;
 
   return Math.max(scrollTop, Math.min(rows.top, bottom - height));
+};
+
+/**
+ * The scroll position once the rows hold a different number of bytes. Selected rows that were in view stay in view.
+ * Ones that were scrolled out of view don't change the position.
+ */
+const scrollTopAfterReflow = (
+  saved: { byteColumns: number; top: number },
+  columns: number,
+  selected: ByteRange | null,
+  oldHeight: number,
+  height: number
+) => {
+  const top = reflowedScrollTop(saved, columns);
+  const oldRows = selected && rowsOf(selected, saved.byteColumns);
+
+  if (!oldRows || !firstRowInView(oldRows, saved.top, oldHeight)) {
+    return top;
+  }
+
+  const rows = rowsOf(selected, columns);
+  const bottom = oldRows.bottom <= saved.top + oldHeight ? rows.bottom : rows.top + ROW_HEIGHT;
+
+  return Math.min(rows.top, Math.max(top, bottom - height));
 };
 
 /**
@@ -600,8 +646,13 @@ const scrollTopAfterShrink = (rows: SelectedRows, scrollTop: number, oldHeight: 
  * the bar shows, to check the height as soon as it changes. The returned ref follows the cursor; set it when a range is
  * selected instead.
  */
-const useSelectionInView = (viewportRef: RefObject<HTMLDivElement | null>, cursor: number | null, columns: number, status: string) => {
-  const selectedRowsRef = useRef<SelectedRows | null>(null);
+const useSelectionInView = (
+  viewportRef: RefObject<HTMLDivElement | null>,
+  cursor: number | null,
+  columnsRef: RefObject<number>,
+  status: string
+) => {
+  const selectedRef = useRef<ByteRange | null>(null);
   const keepInViewRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
@@ -623,8 +674,10 @@ const useSelectionInView = (viewportRef: RefObject<HTMLDivElement | null>, curso
         return;
       }
 
-      if (selectedRowsRef.current && height < oldHeight) {
-        element.scrollTop = scrollTopAfterShrink(selectedRowsRef.current, element.scrollTop, oldHeight, height);
+      if (selectedRef.current && height < oldHeight) {
+        const rows = rowsOf(selectedRef.current, columnsRef.current);
+
+        element.scrollTop = scrollTopAfterShrink(rows, element.scrollTop, oldHeight, height);
       }
 
       oldHeight = height;
@@ -660,25 +713,35 @@ const useSelectionInView = (viewportRef: RefObject<HTMLDivElement | null>, curso
         cancelAnimationFrame(frame);
       }
     };
-  }, [viewportRef]);
+  }, [columnsRef, viewportRef]);
 
   useLayoutEffect(() => {
     if (cursor !== null) {
-      selectedRowsRef.current = rowsOf(cursor, cursor + 1, columns);
+      selectedRef.current = { end: cursor + 1, start: cursor };
     }
-  }, [cursor, columns]);
+  }, [cursor]);
 
   // The observer misses a bar that unwraps and wraps again between two frames, as held arrow keys can make it do.
   useLayoutEffect(() => {
     keepInViewRef.current?.();
   }, [status]);
 
-  return selectedRowsRef;
+  return selectedRef;
+};
+
+const columnsFor = (width: number) => {
+  return width >= 650 ? 16 : 8;
 };
 
 /** The size and scroll position of the scrolling element, which decide the columns and the rendered rows. */
 const useViewport = (viewportRef: RefObject<HTMLDivElement | null>) => {
   const [viewport, setViewport] = useState({ height: 500, top: 0, width: 600 });
+  const columns = columnsFor(viewport.width);
+  const columnsRef = useRef(columns);
+
+  useLayoutEffect(() => {
+    columnsRef.current = columns;
+  }, [columns]);
 
   useEffect(() => {
     const viewportElement = viewportRef.current;
@@ -708,7 +771,89 @@ const useViewport = (viewportRef: RefObject<HTMLDivElement | null>) => {
     };
   }, [viewportRef]);
 
-  return [viewport, setViewport] as const;
+  return { columns, columnsRef, setViewport, viewport };
+};
+
+/**
+ * Moves the scroll position to the same bytes when the number of columns changes. The selection isn't new, so it stays,
+ * and so does keyboard focus on a byte, although its button is replaced.
+ */
+const useColumnReflow = (
+  viewportRef: RefObject<HTMLDivElement | null>,
+  { columns, columnsRef, setViewport, viewport }: ReturnType<typeof useViewport>,
+  selectedRef: RefObject<ByteRange | null>,
+  scrollPositionRef: ScrollPosition
+) => {
+  const { height } = viewport;
+  const oldHeightRef = useRef(height);
+  const byteFocusedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const element = viewportRef.current;
+    const saved = scrollPositionRef.current;
+
+    if (!element || !reflows(saved, columns)) {
+      return;
+    }
+
+    element.scrollTop = scrollTopAfterReflow(saved, columns, selectedRef.current, oldHeightRef.current, element.clientHeight);
+    storeScroll(scrollPositionRef, columns, element);
+
+    setViewport((current) => {
+      return { ...current, top: element.scrollTop };
+    });
+
+    if (!byteFocusedRef.current) {
+      return;
+    }
+
+    byteFocusedRef.current = false;
+
+    // The rows at the new scroll position render before the next frame.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === element) {
+        element.querySelector<HTMLElement>('button[data-cursor]')?.focus({ preventScroll: true });
+      }
+    });
+
+    return () => {
+      return cancelAnimationFrame(frame);
+    };
+  }, [columns, scrollPositionRef, selectedRef, setViewport, viewportRef]);
+
+  // After the reflow, which needs the height from before it.
+  useLayoutEffect(() => {
+    oldHeightRef.current = height;
+  }, [height]);
+
+  useEffect(() => {
+    const element = viewportRef.current;
+
+    if (!element) {
+      return;
+    }
+
+    // Focus would be lost with the old button, so the grid holds it until the new one is there.
+    const observer = new ResizeObserver(([entry]) => {
+      const focused = document.activeElement;
+
+      if (
+        entry &&
+        columnsFor(entry.contentRect.width) !== columnsRef.current &&
+        focused?.hasAttribute('data-hex-byte') &&
+        element.contains(focused)
+      ) {
+        byteFocusedRef.current = true;
+        element.focus({ preventScroll: true });
+      }
+    });
+
+    observer.observe(element);
+
+    return () => {
+      return observer.disconnect();
+    };
+  }, [columnsRef, viewportRef]);
 };
 
 const scrollRowIntoView = (element: HTMLElement, row: number) => {
@@ -737,7 +882,8 @@ export const HexView = ({
   const viewportRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const widths = useColumnWidths();
-  const [viewport, setViewport] = useViewport(viewportRef);
+  const grid = useViewport(viewportRef);
+  const { columns, columnsRef, setViewport, viewport } = grid;
   const [decimal, setDecimal] = useState(false);
   const [jump, setJump] = useState('');
   const [message, setMessage] = useState('');
@@ -753,7 +899,6 @@ export const HexView = ({
   const lastReveal = useRef<number | undefined>(undefined);
   const rangeStart = range?.start;
   const rangeEnd = range?.end;
-  const columns = viewport.width >= 650 ? 16 : 8;
   const totalRows = Math.ceil(bytes.length / columns);
   const firstRow = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN);
   const lastRow = Math.min(totalRows, firstRow + Math.ceil(viewport.height / ROW_HEIGHT) + OVERSCAN * 2);
@@ -762,7 +907,7 @@ export const HexView = ({
   const shownStart = shownRanges[0]?.start;
   const shownEnd = shownRanges.at(-1)?.end;
   const status = `${cursor} ${shownStart} ${shownEnd} ${rangeObject} ${decimal} ${message}`;
-  const selectedRowsRef = useSelectionInView(viewportRef, cursor, columns, status);
+  const selectedRef = useSelectionInView(viewportRef, cursor, columnsRef, status);
 
   useLayoutEffect(() => {
     const viewportElement = viewportRef.current;
@@ -775,12 +920,18 @@ export const HexView = ({
 
     lastReveal.current = revealKey;
     const saved = scrollPositionRef.current;
+    const currentColumns = columnsRef.current;
 
     // A byte click may select its enclosing object, whose start can be far
     // above the viewport. Preserve the clicked byte's position and cursor.
-    if (!reveal && !reflows(saved, columns) && keepsLocalSelection(localSelection.current, bytes, { end: rangeEnd, start: rangeStart })) {
+    if (!reveal && keepsLocalSelection(localSelection.current, bytes, { end: rangeEnd, start: rangeStart })) {
       localSelection.current = null;
-      storeScroll(scrollPositionRef, columns, viewportElement);
+
+      // A position from a different number of columns is left for `useColumnReflow`.
+      if (!reflows(saved, currentColumns)) {
+        storeScroll(scrollPositionRef, currentColumns, viewportElement);
+      }
+
       setMessage('');
       setCopying(false);
 
@@ -792,13 +943,13 @@ export const HexView = ({
     }
 
     // The last cursor stays until the next frame, but the new range is already the selection.
-    selectedRowsRef.current = rowsOf(shownStart, shownEnd, columns);
+    selectedRef.current = spanOf(shownStart, shownEnd);
 
-    viewportElement.scrollTop = nextScrollTop(saved, columns, reveal, bytes.length, rangeStart);
+    viewportElement.scrollTop = nextScrollTop(saved, currentColumns, reveal, bytes.length, rangeStart);
     viewportElement.scrollLeft = saved?.left ?? 0;
     // Store synchronously too: Strict Mode may repeat this layout effect
     // before the browser emits a scroll event for the explicit reveal.
-    storeScroll(scrollPositionRef, columns, viewportElement);
+    storeScroll(scrollPositionRef, currentColumns, viewportElement);
 
     setViewport((current) => {
       return { ...current, top: viewportElement.scrollTop };
@@ -813,7 +964,10 @@ export const HexView = ({
     return () => {
       return cancelAnimationFrame(frame);
     };
-  }, [rangeStart, rangeEnd, shownStart, shownEnd, columns, bytes, scrollPositionRef, revealKey, selectedRowsRef, setViewport]);
+    // Not `columns`: the same selection in a different number of columns is still selected, which `useColumnReflow` handles.
+  }, [rangeStart, rangeEnd, shownStart, shownEnd, columnsRef, bytes, scrollPositionRef, revealKey, selectedRef, setViewport]);
+
+  useColumnReflow(viewportRef, grid, selectedRef, scrollPositionRef);
 
   useEffect(() => {
     return () => {
@@ -998,16 +1152,7 @@ export const HexView = ({
             onSelect={selectByte}
           />
         </div>
-        {/* The rows, the range and overlay scrollbars all paint over the scroll area's own outline, so its focus ring is drawn above it. */}
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-0',
-            'rounded-[4px] -outline-offset-2',
-            'peer-focus-visible:outline-2 peer-focus-visible:outline-ring'
-          )}
-          data-hex-focus-ring=""
-          aria-hidden="true"
-        />
+        <HexFocusRing />
       </div>
       <HexStatus
         bytes={bytes}
