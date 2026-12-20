@@ -55,6 +55,8 @@ export const MIN_ARRAY_ITEMS = MAX_CONTENT_REFERENCES;
  * name one stream under different filenames.
  */
 export const MAX_DOWNLOAD_ENTRIES = 2 * MAX_OBJECTS;
+/** Visits per walk for Actions. A shared `/Annots` array is visited once per page, so a small file can ask for millions. */
+export const MAX_ACTION_STEPS = 500_000;
 /** Dangling-reference warnings listed for one object, and for the whole document. Past either, the object gets one warning that counts the rest. */
 export const MAX_DANGLING_WARNINGS = 1000;
 export const MAX_DOCUMENT_DANGLING_WARNINGS = 10_000;

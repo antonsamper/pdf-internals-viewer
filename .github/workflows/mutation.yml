@@ -18,7 +18,7 @@ on:
       - vitest.config.ts
 permissions:
   contents: read
-# A run takes over an hour, so a new one queues behind it instead of discarding its report.
+# A run can take hours, so a new one queues behind it instead of discarding its report.
 concurrency:
   group: mutation-${{ github.ref }}
   cancel-in-progress: false
@@ -28,6 +28,7 @@ jobs:
     env:
       RESULT: reports/stryker-incremental.json
       SOURCES: reports/stryker-incremental-sources.json
+    # At this limit GitHub cancels the job and nothing is saved, so the Stryker step stops itself first.
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,10 +61,11 @@ jobs:
         run: |
           node scripts/mutation-baseline.mjs prune "$RESULT" "$SOURCES"
           if [ -f "$RESULT" ]; then echo "hash=$(sha256sum < "$RESULT")" >> "$GITHUB_OUTPUT"; fi
+      # The last 15 minutes of the job are for the setup above and for saving the result.
       - id: stryker
-        run: pnpm run test:mutation --incremental
-      # Save only a result Stryker wrote, which a run that fails the threshold still does. A partial result is safe:
-      # the mutants missing from it run next time.
+        run: node scripts/mutation-baseline.mjs run "$RESULT" 165
+      # Save only a result Stryker wrote, which a run that fails the threshold or stops at its time limit still does.
+      # An unfinished result is safe: the mutants missing from it run next time.
       - id: result
         if: ${{ !cancelled() && (steps.stryker.outcome == 'success' || steps.stryker.outcome == 'failure') }}
         run: |

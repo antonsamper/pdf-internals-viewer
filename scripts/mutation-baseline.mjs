@@ -1,5 +1,8 @@
-/** Prepare a saved Stryker incremental result so the next run re-tests every mutant a change could affect. */
-import { execFileSync } from 'node:child_process';
+/**
+ * Prepare a saved Stryker incremental result so the next run re-tests every mutant a change could affect, and run Stryker
+ * with a time limit that leaves it time to save one.
+ */
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -96,7 +99,8 @@ const changesReachEveryTest = function changesReachEveryTest(report, read, sourc
 
   return Object.entries(sources.mutate).some(([file, hash]) => {
     const current = read(file);
-    const entry = report.files?.[file];
+    // An unfinished result lacks some of the file's mutants, so it can't show every test that runs the edited code.
+    const entry = report.unfinished ? undefined : report.files?.[file];
 
     return sourceHash(current) !== hash && !(entry && editStaysInFunctions(entry, current));
   });
@@ -160,9 +164,9 @@ const removeUncoveredStaticMutants = function removeUncoveredStaticMutants(repor
  * Removes every test in a test file that changed, and every test that covered or killed a mutant in a mutated
  * file that changed. `sources` holds the hashes of the files in Stryker's `mutate` scope (`mutate`) and of the
  * test files (`tests`) when the result was saved. Every test is removed when `sources` is missing, or when a
- * file without mutants changed, or a file changed outside its functions. When any test is removed, or a file
- * in `testFiles` is new or changed, static mutants that weren't killed are removed too. Returns how many tests
- * and mutants were removed.
+ * file without mutants changed, a file changed outside its functions, or any file in the scope changed after a run
+ * that stopped early. When any test is removed, or a file in `testFiles` is new or changed, static mutants that
+ * weren't killed are removed too. Returns how many tests and mutants were removed.
  */
 export const pruneBaseline = function pruneBaseline(report, sources, read = readSource, testFiles = []) {
   const everything = changesReachEveryTest(report, read, sources);
@@ -449,6 +453,111 @@ const prune = function prune(reportFile, sourcesFile) {
   }
 };
 
+// Writing a result of every mutant takes a few seconds. Past this, Stryker is stuck.
+const SAVE_GRACE_MS = 2 * 60_000;
+
+// Stryker logs this once it has written the full result, just before it shuts down.
+const FINISHED = 'Final mutation score';
+
+/**
+ * Runs a Node script and interrupts it after `limit` ms, unless it has logged `FINISHED` by then. `stopped` is true when the
+ * interrupt ended it before it finished.
+ */
+export const runWithLimit = function runWithLimit(args, limit, grace = SAVE_GRACE_MS) {
+  return new Promise((done, fail) => {
+    // Vitest's GitHub reporter adds a report to the job summary for every mutant, which passes GitHub's size limit.
+    const env = { ...process.env, GITHUB_STEP_SUMMARY: '' };
+    const child = spawn(process.execPath, args, { env, stdio: ['inherit', 'pipe', 'inherit'] });
+    let finished = false;
+    let tail = '';
+    let kill;
+    const interrupt = setTimeout(() => {
+      // Stryker saves its result on the first signal and gives up on a second, so it only gets one.
+      child.kill('SIGINT');
+
+      kill = setTimeout(() => {
+        child.kill('SIGKILL');
+      }, grace);
+    }, limit);
+
+    child.stdout.on('data', (chunk) => {
+      process.stdout.write(chunk);
+      tail = `${tail}${chunk}`;
+
+      if (tail.includes(FINISHED)) {
+        finished = true;
+        clearTimeout(interrupt);
+      }
+
+      // The text may arrive split across two chunks.
+      tail = tail.slice(-FINISHED.length);
+    });
+
+    child.on('error', fail);
+
+    // `close` comes after the last of the output, which `exit` may not.
+    child.on('close', (code, signal) => {
+      clearTimeout(interrupt);
+      clearTimeout(kill);
+
+      done({ code, stopped: !finished && kill !== undefined && (signal !== null || code === 130) });
+    });
+  });
+};
+
+/**
+ * Marks the result of an interrupted run as unfinished, for `pruneBaseline`, and returns how many mutants it covers. Leaves the
+ * file alone if it still holds `previous`, as Stryker then stopped before it tested anything, and the workflow saves only a
+ * file that changed. Deletes a file cut off while Stryker wrote it, so it can't replace an earlier result.
+ */
+export const markUnfinished = function markUnfinished(reportFile, previous) {
+  const written = readSource(reportFile);
+
+  if (written === undefined) {
+    return 0;
+  }
+
+  try {
+    const report = JSON.parse(written);
+
+    if (written !== previous) {
+      writeFileSync(reportFile, JSON.stringify({ ...report, unfinished: true }));
+    }
+
+    return Object.values(report.files).reduce((sum, { mutants }) => {
+      return sum + mutants.length;
+    }, 0);
+  } catch {
+    rmSync(reportFile, { force: true });
+
+    return 0;
+  }
+};
+
+/**
+ * Stops Stryker before the job's own limit. At that limit GitHub signals only the step's shell, which doesn't pass the signal
+ * on, and skips the steps that save the result. An interrupted Stryker writes the mutants it has tested and gives no score.
+ */
+const runStryker = async function runStryker(reportFile, minutes) {
+  const stryker = join(dirname(fileURLToPath(import.meta.resolve('@stryker-mutator/core/package.json'))), 'bin/stryker.js');
+  const previous = readSource(reportFile);
+  const { code, stopped } = await runWithLimit([stryker, 'run', '--incremental', '--incrementalFile', reportFile], minutes * 60_000);
+
+  if (!stopped) {
+    return code ?? 1;
+  }
+
+  const saved = markUnfinished(reportFile, previous);
+
+  console.log(
+    `::error title=No mutation score::Stryker reached its ${minutes}-minute limit before it had tested every mutant, so this run has no score. ${
+      saved ? `The next run continues from the ${saved} mutants that have a result.` : 'It saved no result.'
+    }`
+  );
+
+  return 1;
+};
+
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, first, second] = process.argv.slice(2);
 
@@ -458,8 +567,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     prune(first, second);
   } else if (command === 'sources' && first) {
     writeFileSync(first, JSON.stringify(await sourceHashes()));
+  } else if (command === 'run' && first && Number(second) > 0) {
+    process.exitCode = await runStryker(first, Number(second));
   } else {
-    console.error('Usage: mutation-baseline.mjs fingerprint | prune <result> <sources> | sources <sources>');
+    console.error('Usage: mutation-baseline.mjs fingerprint | prune <result> <sources> | run <result> <minutes> | sources <sources>');
     process.exit(2);
   }
 }

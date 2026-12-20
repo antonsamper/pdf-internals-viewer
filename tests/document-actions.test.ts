@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type * as Limits from '../src/lib/pdf/limits';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { actionsPdf, crowdedNotesPdf } from '../scripts/fixtures/action-fixtures.mjs';
@@ -9,6 +11,26 @@ import { documentActions, flattenActions, scriptText } from '../src/lib/pdf/docu
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { MAX_ARRAY_ITEMS } from '../src/lib/pdf/limits';
+
+// A test can set a lower step limit here. The walk reads it at each step, so the real code still stops.
+const stepLimit = vi.hoisted(() => {
+  return { steps: undefined as number | undefined };
+});
+
+vi.mock('../src/lib/pdf/limits', async (importOriginal) => {
+  const limits = await importOriginal<typeof Limits>();
+
+  return {
+    ...limits,
+    get MAX_ACTION_STEPS() {
+      return stepLimit.steps ?? limits.MAX_ACTION_STEPS;
+    },
+  };
+});
+
+afterEach(() => {
+  stepLimit.steps = undefined;
+});
 
 const inspect = async (bytes: Uint8Array) => {
   const document = await new PdfInspector().open(bytes, 'actions.pdf');
@@ -613,6 +635,8 @@ describe('documentActions', () => {
   });
 
   it('stops a walk that would visit one shared /Annots array on every page, and the document still opens', async () => {
+    // Mutation testing makes each step several times slower, and a lower limit catches the same mutants.
+    stepLimit.steps = process.env.STRYKER_MUTATOR_WORKER ? 10_000 : undefined;
     // 2,000 pages share one array of 2,000 references to the same link, so a full walk makes 4,000,000 visits.
     const pages = Array.from({ length: 2000 }, (_, index) => {
       return 100 + index;
@@ -663,7 +687,7 @@ describe('documentActions', () => {
       })
     ).toEqual([['When the page opens', 'Page 1', 'GoTo']]);
     expect(report?.notes).toEqual([
-      'The list stops after 500000 steps. Later actions and destinations are not listed.',
+      `The list stops after ${stepLimit.steps ?? 500_000} steps. Later actions and destinations are not listed.`,
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
     ]);
     expect(report?.partial).toBe(true);
