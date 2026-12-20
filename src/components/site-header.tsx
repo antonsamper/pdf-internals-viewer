@@ -31,7 +31,7 @@ export const SiteHeader = function SiteHeader({
         '[--header-inline-padding:22px] [--theme-control-size:32px]',
         'narrow:[--header-inline-padding:14px]',
         content
-          ? 'max-w760:gap-2 max-w760:pr-[calc(var(--header-inline-padding)+var(--theme-control-size)+8px)] max-w760:[--theme-control-size:36px] max-w760:has-[nav+button]:gap-1 min-w760:narrow:gap-3'
+          ? 'max-w760:gap-2 max-w760:pr-[calc(var(--header-inline-padding)+var(--theme-control-size)+8px)] max-w760:[--theme-control-size:36px] max-w760:has-[nav+button]:gap-1 max-w760:has-[nav+button]:pr-[calc(var(--header-inline-padding)+var(--theme-control-size)+12px)] min-w760:narrow:gap-3'
           : 'max-w600:grid max-w600:grid-cols-[auto_minmax(0,1fr)_auto] max-w600:gap-2 max-w600:py-2 max-w600:[--theme-control-size:36px] min-w600:narrow:gap-3'
       )}
     >

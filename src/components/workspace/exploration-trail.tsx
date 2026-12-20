@@ -36,6 +36,7 @@ export const ExplorationTrail = ({
       className={cn(
         'flex min-w-0 flex-1 items-center overflow-x-auto',
         'ml-2 [scrollbar-width:thin] gap-1 text-xs',
+        'narrow:h-11 narrow:overflow-y-hidden',
         'max-w360:[&>span:not(:last-child)]:hidden'
       )}
       aria-label="Exploration trail"
@@ -51,6 +52,8 @@ export const ExplorationTrail = ({
               </span>
             ) : (
               <ReferenceButton
+                // The trail's scroll area would cut off a tap area that starts left of its first step.
+                className="narrow:tap-area narrow:before:left-0 narrow:before:translate-x-0"
                 onClick={() => {
                   return onSelectStep(index);
                 }}
