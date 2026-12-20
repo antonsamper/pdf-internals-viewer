@@ -2347,6 +2347,359 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
+/**
+ * A PDF with bytes inside and outside an object that fill the hex status bar: long offsets, and 0x17, whose name
+ * "end of transmission block" is the longest. The ones outside an object are in a comment in the trailer.
+ * The object stays below the 64 KiB copy limit, so Copy reaches the clipboard.
+ */
+const openStatusFixture = async (page: Page) => {
+  const stream = 'q Q\t\x17(.)\r\n'.repeat(6000);
+  const { bytes, xref } = classicPdf(
+    [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+      [4, `<< /Length ${stream.length} >>\nstream\n${stream}endstream`],
+    ],
+    { trailer: `%${'\x17'.repeat(800)}\n` }
+  ) as { bytes: Uint8Array; xref: number };
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'status-bar.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('4 objects indexed');
+  const panes = page.getByRole('navigation', { name: 'Workspace pane' });
+
+  if (await panes.isVisible()) {
+    await panes.getByRole('button', { name: 'Original bytes' }).click();
+  }
+
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const viewport = hex.locator('[data-hex-viewport]');
+  const status = hex.locator('[data-hex-status]');
+  const barHeight = () => {
+    return status.evaluate((element) => {
+      return element.getBoundingClientRect().height;
+    });
+  };
+
+  /** How many pixels of the selected byte, or of a range's first or last byte, are outside the grid. */
+  const hiddenPixels = () => {
+    return viewport.evaluate((element) => {
+      const cursor = element.querySelector('button[data-cursor]');
+      const selected = cursor ? [cursor] : [...element.querySelectorAll('button[data-selected]')];
+      const [first, last] = [selected[0], selected.at(-1)];
+
+      if (!first || !last) {
+        return null;
+      }
+
+      const top = element.getBoundingClientRect().top + element.clientTop;
+
+      return Math.round(
+        Math.max(0, top - first.getBoundingClientRect().top, last.getBoundingClientRect().bottom - top - element.clientHeight)
+      );
+    });
+  };
+
+  /** Runs an action that has to make the status bar taller, then checks the selection is still in view. */
+  const expectVisibleAfterWrap = async (label: string, action: () => Promise<unknown>) => {
+    const height = await barHeight();
+
+    await action();
+    await expect.poll(barHeight, `${label}: status bar height`).toBeGreaterThan(height);
+    await expect.poll(hiddenPixels, `${label}: hidden pixels`).toBe(0);
+  };
+
+  return {
+    barHeight,
+    expectVisibleAfterWrap,
+    hex,
+    hiddenPixels,
+    inObject: bytes.indexOf(0x17, 50_000),
+    jump: async (offset: number) => {
+      const input = hex.getByRole('textbox', { exact: true, name: 'Go to offset' });
+
+      await input.fill(`${offset}`);
+      await input.press('Enter');
+      await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', new RegExp(`^Offset ${offset},`));
+      await expect.poll(hiddenPixels).toBe(0);
+    },
+    lastByte: bytes.length - 1,
+    outsideObjects: bytes.indexOf(0x17, xref) + 400,
+    /** Scrolls so the row holding `offset` is the last one in view, with nothing of the next row showing. */
+    scrollToBottomRow: async (offset: number) => {
+      await viewport.evaluate((element, target) => {
+        const columns = Number(getComputedStyle(element.querySelector('[data-hex-spacer]')!).getPropertyValue('--hex-columns'));
+
+        // Chromium can go back to the position from before the bar last changed height. Scrolling away first stops that.
+        element.scrollTop = 0;
+        element.scrollTop = (Math.floor(target / columns) + 1) * 26 - element.clientHeight;
+      }, offset);
+
+      const byte = hex.getByRole('button', { name: `Offset ${offset},` });
+
+      await expect(byte).toBeInViewport({ ratio: 0.99 });
+
+      return byte;
+    },
+    status,
+    viewport,
+    xref,
+  };
+};
+
+/** Makes Copy report that the clipboard is unavailable, the longest message the hex status bar shows. */
+const failCopies = (page: Page) => {
+  return page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: () => {
+          return Promise.reject(new Error('Denied by the test'));
+        },
+      },
+    });
+  });
+};
+
+for (const { colorScheme, width } of [
+  { colorScheme: 'light', width: 320 },
+  { colorScheme: 'dark', width: 390 },
+  { colorScheme: 'dark', width: 1024 },
+  { colorScheme: 'light', width: 1440 },
+] as const) {
+  test(`keeps the selected byte in view when the hex status bar wraps at ${width}px`, async ({ page }) => {
+    await failCopies(page);
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ height: 700, width });
+    await page.goto('/');
+    const {
+      expectVisibleAfterWrap,
+      hex,
+      hiddenPixels,
+      inObject,
+      jump,
+      lastByte,
+      outsideObjects,
+      scrollToBottomRow,
+      status,
+      viewport,
+      xref,
+    } = await openStatusFixture(page);
+    const copy = hex.getByRole('button', { exact: true, name: 'Copy selected bytes as hexadecimal' });
+
+    // The first selection. On a small screen a click inside an object would switch to the Inspector.
+    await expect(status).toHaveText(/offsets are zero-based$/);
+    const first = await scrollToBottomRow(width > 900 ? inObject : outsideObjects);
+
+    if (width < 1440) {
+      await expectVisibleAfterWrap('first click', () => {
+        return first.click();
+      });
+    } else {
+      // The pane is wide enough for both parts, so only Copy wraps the bar.
+      await first.click();
+    }
+
+    await expect(first).toHaveAttribute('data-cursor', '');
+    await expect.poll(hiddenPixels).toBe(0);
+
+    await expectVisibleAfterWrap('copy after a click', () => {
+      return copy.click();
+    });
+
+    // Go to offset, then selecting the byte with Enter.
+    await jump(lastByte);
+    await viewport.press('Enter');
+    await expect(status).toContainText('1 byte selected');
+    await expect.poll(hiddenPixels).toBe(0);
+    await scrollToBottomRow(lastByte);
+
+    await expectVisibleAfterWrap('copy after a jump', () => {
+      return copy.click();
+    });
+
+    // Names of different lengths wrap and unwrap the bar as the arrow keys move down past the bottom row.
+    await (await scrollToBottomRow(outsideObjects - 450)).click();
+    for (let step = 0; step < 12; step++) {
+      await viewport.press(step % 2 ? 'ArrowRight' : 'ArrowDown');
+      await expect.poll(hiddenPixels, `arrow key ${step}`).toBe(0);
+    }
+
+    await expectVisibleAfterWrap('copy after arrow keys', () => {
+      return copy.click();
+    });
+
+    // A search match opens at the top where it can, so scroll its last byte down to the bottom row.
+    await selectSearchScope(page, 'text');
+    const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+
+    await search.fill('%%EOF');
+    await search.press('Enter');
+    await expect(status).toContainText('5 bytes selected');
+    await expect.poll(hiddenPixels).toBe(0);
+    // The results cover the Copy button on smaller screens.
+    await page.getByRole('button', { exact: true, name: 'Clear search' }).click();
+    await scrollToBottomRow(lastByte - 1);
+
+    await expectVisibleAfterWrap('copy after a search', () => {
+      return copy.click();
+    });
+
+    // A link from another pane.
+    if (width <= 900) {
+      await page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button', { name: 'Explorer' }).click();
+    }
+
+    await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+    await page.getByRole('button', { name: /startxref →/ }).click();
+    await expect(status).toContainText('32 bytes selected');
+    await expect.poll(hiddenPixels).toBe(0);
+    await scrollToBottomRow(xref + 31);
+
+    await expectVisibleAfterWrap('copy after a link', () => {
+      return copy.click();
+    });
+  });
+}
+
+for (const { from, to } of [
+  { from: 390, to: 320 },
+  { from: 1440, to: 1024 },
+]) {
+  test(`keeps the selected byte in view when a resize from ${from}px to ${to}px wraps the hex status bar`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: from });
+    const { expectVisibleAfterWrap, hex, hiddenPixels, inObject, jump, lastByte, scrollToBottomRow, status, viewport } =
+      await openStatusFixture(page);
+
+    if (from > 900) {
+      await (await scrollToBottomRow(inObject)).click();
+      await expect(status).toContainText('Object 4 0');
+    } else {
+      await jump(lastByte);
+      await viewport.press('Enter');
+      await expect(status).toContainText('1 byte selected');
+    }
+
+    await expect.poll(hiddenPixels).toBe(0);
+    const selected = await hex.locator('button[data-cursor]').getAttribute('aria-label');
+
+    await expectVisibleAfterWrap('resize', () => {
+      return page.setViewportSize({ height: 700, width: to });
+    });
+
+    await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', selected!);
+  });
+}
+
+test('keeps the selected byte in view when the hex status bar wraps and unwraps within a frame', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 390 });
+  const { barHeight, hex, hiddenPixels, outsideObjects, scrollToBottomRow, viewport } = await openStatusFixture(page);
+  // The first 0x17 byte wraps the bar, the % before it doesn't, and the byte below the % is another 0x17.
+  const first = outsideObjects - 400;
+
+  await (await scrollToBottomRow(first)).click();
+  await expect.poll(hiddenPixels).toBe(0);
+  const wrapped = await barHeight();
+
+  await viewport.press('ArrowLeft');
+  await expect.poll(barHeight).toBeLessThan(wrapped);
+  await viewport.press('ArrowRight');
+  await expect.poll(barHeight).toBe(wrapped);
+  await expect.poll(hiddenPixels).toBe(0);
+
+  // Held arrow keys can repeat faster than a busy page paints. React renders each key in its own microtask.
+  await viewport.evaluate(async (element) => {
+    for (const key of ['ArrowLeft', 'ArrowDown']) {
+      element.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key }));
+      await Promise.resolve();
+    }
+  });
+
+  await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', `Offset ${first + 7}, byte 17`);
+  expect(await barHeight()).toBe(wrapped);
+  await expect.poll(hiddenPixels).toBe(0);
+});
+
+test('moves the bytes only when the hex status bar would cover the selected one', async ({ page }) => {
+  await failCopies(page);
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await page.goto('/');
+  const { barHeight, hex, hiddenPixels, scrollToBottomRow, viewport } = await openStatusFixture(page);
+  const copy = hex.getByRole('button', { exact: true, name: 'Copy selected bytes as hexadecimal' });
+  const scrollTop = () => {
+    return viewport.evaluate((element) => {
+      return element.scrollTop;
+    });
+  };
+
+  // A byte in the middle of the grid isn't covered.
+  await scrollToBottomRow(50_000);
+  const middle = hex.getByRole('button', { name: 'Offset 49952,' });
+
+  await middle.click();
+  const height = await barHeight();
+  const before = await scrollTop();
+
+  await copy.click();
+  await expect.poll(barHeight).toBeGreaterThan(height);
+  expect(await scrollTop()).toBe(before);
+
+  // Neither is one that was scrolled out of view before the bar changed.
+  await middle.click();
+  await expect.poll(barHeight).toBe(height);
+  await scrollToBottomRow(40_000);
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+  const away = await scrollTop();
+
+  await copy.click();
+  await expect.poll(barHeight).toBeGreaterThan(height);
+  expect(await scrollTop()).toBe(away);
+  expect(await hiddenPixels()).not.toBe(0);
+});
+
+test('keeps the bytes still under a held press while the hex status bar wraps', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: () => {
+          return new Promise((_resolve, reject) => {
+            window.addEventListener('finish-copy', reject, { once: true });
+          });
+        },
+      },
+    });
+  });
+
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await page.goto('/');
+  const { barHeight, hex, hiddenPixels, scrollToBottomRow } = await openStatusFixture(page);
+
+  await (await scrollToBottomRow(50_000)).click();
+  await expect.poll(hiddenPixels).toBe(0);
+  await scrollToBottomRow(50_000);
+  const height = await barHeight();
+
+  await hex.getByRole('button', { exact: true, name: 'Copy selected bytes as hexadecimal' }).click();
+  const pressed = hex.getByRole('button', { name: 'Offset 49992,' });
+  const box = (await pressed.boundingBox())!;
+
+  await page.mouse.move(box.x + box.width / 2, box.y + 3);
+  await page.mouse.down();
+
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('finish-copy'));
+  });
+
+  await expect.poll(barHeight).toBeGreaterThan(height);
+  expect((await pressed.boundingBox())!.y).toBe(box.y);
+  await page.mouse.up();
+  await expect(pressed).toHaveAttribute('data-cursor', '');
+  await expect.poll(hiddenPixels).toBe(0);
+});
+
 test('keeps a clicked byte in place while selecting its containing object', async ({ page }) => {
   const data = 'x'.repeat(20000);
   const fixture = classicPdf([

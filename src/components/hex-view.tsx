@@ -567,6 +567,115 @@ const HexRows = ({
   );
 };
 
+/** The top and bottom of the selected rows, in pixels from the first row. */
+type SelectedRows = { bottom: number; top: number };
+
+const rowsOf = (start: number | undefined, end: number | undefined, columns: number): SelectedRows | null => {
+  if (start === undefined || end === undefined) {
+    return null;
+  }
+
+  return { bottom: Math.ceil(end / columns) * ROW_HEIGHT, top: Math.floor(start / columns) * ROW_HEIGHT };
+};
+
+/**
+ * The least scrolling that keeps the selected rows in view when the grid gets shorter. A selection that still fits,
+ * or that was scrolled out of view, moves nothing. One too long to fit only keeps its first row.
+ */
+const scrollTopAfterShrink = (rows: SelectedRows, scrollTop: number, oldHeight: number, height: number) => {
+  const oldBottom = scrollTop + oldHeight;
+  const firstRowBottom = rows.top + ROW_HEIGHT;
+
+  if (rows.top >= oldBottom || firstRowBottom <= scrollTop) {
+    return scrollTop;
+  }
+
+  const bottom = rows.bottom <= oldBottom ? rows.bottom : firstRowBottom;
+
+  return Math.max(scrollTop, Math.min(rows.top, bottom - height));
+};
+
+/**
+ * Keeps the selected rows in view when the status bar wraps, or anything else makes the grid shorter. `status` is what
+ * the bar shows, to check the height as soon as it changes. The returned ref follows the cursor; set it when a range is
+ * selected instead.
+ */
+const useSelectionInView = (viewportRef: RefObject<HTMLDivElement | null>, cursor: number | null, columns: number, status: string) => {
+  const selectedRowsRef = useRef<SelectedRows | null>(null);
+  const keepInViewRef = useRef<(() => void) | undefined>(undefined);
+
+  useEffect(() => {
+    const element = viewportRef.current;
+
+    if (!element) {
+      return;
+    }
+
+    let oldHeight = element.clientHeight;
+    let pressed = false;
+    let frame: number | undefined;
+
+    const keepInView = () => {
+      const height = element.clientHeight;
+
+      // A hidden pane has no height. Moving the bytes under a held press would make its click miss.
+      if (!height || pressed) {
+        return;
+      }
+
+      if (selectedRowsRef.current && height < oldHeight) {
+        element.scrollTop = scrollTopAfterShrink(selectedRowsRef.current, element.scrollTop, oldHeight, height);
+      }
+
+      oldHeight = height;
+    };
+
+    // Only a press on a byte has a click to protect. One on the scrollbar may never report its release.
+    const press = (event: PointerEvent) => {
+      pressed = event.target instanceof Element && event.target.closest('[data-hex-byte]') !== null;
+    };
+
+    const release = () => {
+      if (pressed) {
+        pressed = false;
+        // The click comes after the release and is still aimed at the old position.
+        frame = requestAnimationFrame(keepInView);
+      }
+    };
+
+    const observer = new ResizeObserver(keepInView);
+
+    keepInViewRef.current = keepInView;
+    observer.observe(element);
+    element.addEventListener('pointerdown', press);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('pointerdown', press);
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+      }
+    };
+  }, [viewportRef]);
+
+  useLayoutEffect(() => {
+    if (cursor !== null) {
+      selectedRowsRef.current = rowsOf(cursor, cursor + 1, columns);
+    }
+  }, [cursor, columns]);
+
+  // The observer misses a bar that unwraps and wraps again between two frames, as held arrow keys can make it do.
+  useLayoutEffect(() => {
+    keepInViewRef.current?.();
+  }, [status]);
+
+  return selectedRowsRef;
+};
+
 /** The size and scroll position of the scrolling element, which decide the columns and the rendered rows. */
 const useViewport = (viewportRef: RefObject<HTMLDivElement | null>) => {
   const [viewport, setViewport] = useState({ height: 500, top: 0, width: 600 });
@@ -649,6 +758,11 @@ export const HexView = ({
   const firstRow = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN);
   const lastRow = Math.min(totalRows, firstRow + Math.ceil(viewport.height / ROW_HEIGHT) + OVERSCAN * 2);
   const { end: selectionEnd, parts, selectedLength, start: selectionStart } = currentSelection(bytes.length, { range, ranges }, cursor);
+  const shownRanges = joinRanges(parts);
+  const shownStart = shownRanges[0]?.start;
+  const shownEnd = shownRanges.at(-1)?.end;
+  const status = `${cursor} ${shownStart} ${shownEnd} ${rangeObject} ${decimal} ${message}`;
+  const selectedRowsRef = useSelectionInView(viewportRef, cursor, columns, status);
 
   useLayoutEffect(() => {
     const viewportElement = viewportRef.current;
@@ -677,6 +791,9 @@ export const HexView = ({
       localSelection.current = null;
     }
 
+    // The last cursor stays until the next frame, but the new range is already the selection.
+    selectedRowsRef.current = rowsOf(shownStart, shownEnd, columns);
+
     viewportElement.scrollTop = nextScrollTop(saved, columns, reveal, bytes.length, rangeStart);
     viewportElement.scrollLeft = saved?.left ?? 0;
     // Store synchronously too: Strict Mode may repeat this layout effect
@@ -696,7 +813,7 @@ export const HexView = ({
     return () => {
       return cancelAnimationFrame(frame);
     };
-  }, [rangeStart, rangeEnd, columns, bytes, scrollPositionRef, revealKey, setViewport]);
+  }, [rangeStart, rangeEnd, shownStart, shownEnd, columns, bytes, scrollPositionRef, revealKey, selectedRowsRef, setViewport]);
 
   useEffect(() => {
     return () => {
@@ -875,7 +992,7 @@ export const HexView = ({
             decimal={decimal}
             firstRow={firstRow}
             lastRow={lastRow}
-            ranges={joinRanges(parts)}
+            ranges={shownRanges}
             totalRows={totalRows}
             widths={widths}
             onSelect={selectByte}
