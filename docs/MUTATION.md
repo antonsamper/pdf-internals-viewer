@@ -24,6 +24,8 @@ To reuse the result of your last local run, add `--incremental`. Stryker keeps i
 
 Under Stryker every branch is instrumented, so the heaviest walks run several times slower. While `STRYKER_MUTATOR_WORKER` is set, the default Vitest timeout rises from 30 to 60 seconds and the shared-`/Annots` test in `tests/document-actions.test.ts` skips its 5-second CPU budget. Tests that set their own timeout, such as the 30-second parser tests, keep it. Normal runs keep every limit.
 
+To check that code runs in linear time, use `growth` from `tests/growth.ts` instead of a time limit. It compares the CPU time for one input with the time for an input four times the size. Instrumentation slows both, so the check gives the same answer under Stryker as in a normal run.
+
 ## Score and threshold
 
 The run fails when the score drops below `thresholds.break` in `stryker.config.mjs`. Set it to a whole number no more than 2 points under the latest full score. Timeouts vary between machines, so it doesn't sit right at the score. Raise it as the tests improve. Mutants in files with no unit tests count as undetected, so they pull the score down until those files get tests.

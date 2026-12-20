@@ -12,10 +12,10 @@ const sourceFile = require.resolve('@libpdf/core');
 const sourceDir = dirname(sourceFile);
 const pkg = JSON.parse(await readFile(join(sourceDir, '../package.json'), 'utf8'));
 
-if (pkg.version !== '0.5.3') { throw new Error('Inspection adapter requires @libpdf/core exactly 0.5.3. Review parser instrumentation before upgrading.'); }
+if (pkg.version !== '0.5.4') { throw new Error('Inspection adapter requires @libpdf/core exactly 0.5.4. Review parser instrumentation before upgrading.'); }
 
 const source = await readFile(sourceFile, 'utf8');
-const expected = '7b9b699034c81be2ab6af3337e0d2559df2b91b5016913b2c202cbaafc534400';
+const expected = '5698ba020e55b021be8662294af64db78aca2b0ddbf5a237311ccc79d634aef4';
 const digest = createHash('sha256').update(source).digest('hex');
 
 if (digest !== expected) { throw new Error('Pinned parser bundle changed; review instrumentation.'); }
@@ -1876,4 +1876,4 @@ export function inspectionObjectLocation(objectNumber:number,generation:number):
 export function inspectionTruncatedCiphertext(stream:PdfStream):number;
 export { PdfRef } from '@libpdf/core';
 `);
-console.log(`Prepared LibPDF 0.5.3 inspection adapter (sha256 ${digest})`);
+console.log(`Prepared LibPDF 0.5.4 inspection adapter (sha256 ${digest})`);

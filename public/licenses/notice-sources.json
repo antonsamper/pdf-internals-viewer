@@ -112,33 +112,33 @@
       "declaredLicense": "Apache-2.0"
     },
     {
-      "key": "@fontsource-variable/geist@5.3.0",
+      "key": "@fontsource-variable/geist@5.3.1",
       "name": "@fontsource-variable/geist",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "declaredLicense": "OFL-1.1"
     },
     {
-      "key": "@libpdf/core@0.5.3",
+      "key": "@libpdf/core@0.5.4",
       "name": "@libpdf/core",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "declaredLicense": "MIT"
     },
     {
-      "key": "@noble/ciphers@2.4.0",
+      "key": "@noble/ciphers@2.5.0",
       "name": "@noble/ciphers",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT"
     },
     {
-      "key": "@noble/hashes@2.4.0",
+      "key": "@noble/hashes@2.5.0",
       "name": "@noble/hashes",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT"
     },
     {
-      "key": "@scure/base@2.4.0",
+      "key": "@scure/base@2.5.1",
       "name": "@scure/base",
-      "version": "2.4.0",
+      "version": "2.5.1",
       "declaredLicense": "MIT"
     },
     {
@@ -166,9 +166,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "lru-cache@11.5.3",
+      "key": "lru-cache@11.6.0",
       "name": "lru-cache",
-      "version": "11.5.3",
+      "version": "11.6.0",
       "declaredLicense": "BlueOak-1.0.0"
     },
     {
@@ -214,9 +214,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "lucide-react@1.72.0",
+      "key": "lucide-react@1.87.0",
       "name": "lucide-react",
-      "version": "1.72.0",
+      "version": "1.87.0",
       "declaredLicense": "ISC"
     },
     {
@@ -238,9 +238,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "react-resizable-panels@4.21.0",
+      "key": "react-resizable-panels@4.27.0",
       "name": "react-resizable-panels",
-      "version": "4.21.0",
+      "version": "4.27.0",
       "declaredLicense": "MIT"
     },
     {
@@ -385,21 +385,21 @@
     },
     {
       "package": "@fontsource-variable/geist",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "declaredLicense": "OFL-1.1",
       "source": "@fontsource-variable/geist/LICENSE",
       "sha256": "71609cbb5c78b5870d712eab73a31d76622635c6ed034ab5cee3b9ecbda8685f"
     },
     {
       "package": "@libpdf/core",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "declaredLicense": "MIT",
       "source": "@libpdf/core/LICENSE.md",
       "sha256": "780f927ddc7dd12f9f2906d0edd26f0474f71d7602d5704c13f1e482b7702821"
     },
     {
       "package": "@noble/ciphers",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT",
       "source": "@noble/ciphers/LICENSE",
       "sha256": "f36671a5487c9c5050efacb58011c37c24c55a889803cb036cf9d9a6347c1e2d"
@@ -413,14 +413,14 @@
     },
     {
       "package": "@noble/hashes",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "declaredLicense": "MIT",
       "source": "@noble/hashes/LICENSE",
       "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
     },
     {
       "package": "@scure/base",
-      "version": "2.4.0",
+      "version": "2.5.1",
       "declaredLicense": "MIT",
       "source": "@scure/base/LICENSE",
       "sha256": "3239e134eb6e6d64538ca76498c7fcb08a395249dd9d4af9927bf6d0169ee429"
@@ -469,14 +469,14 @@
     },
     {
       "package": "lru-cache",
-      "version": "11.5.3",
+      "version": "11.6.0",
       "declaredLicense": "BlueOak-1.0.0",
       "source": "lru-cache/LICENSE.md",
       "sha256": "8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004"
     },
     {
       "package": "lucide-react",
-      "version": "1.72.0",
+      "version": "1.87.0",
       "declaredLicense": "ISC",
       "source": "lucide-react/LICENSE",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
@@ -518,7 +518,7 @@
     },
     {
       "package": "react-resizable-panels",
-      "version": "4.21.0",
+      "version": "4.27.0",
       "declaredLicense": "MIT",
       "source": "react-resizable-panels/LICENSE.md",
       "sha256": "a8f1e0280bf14adcf5d017547db85eb5c3bac0feb1690ca98650874002eaa8ea"
