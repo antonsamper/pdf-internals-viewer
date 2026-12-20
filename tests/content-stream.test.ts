@@ -13,6 +13,7 @@ import {
 } from '../src/lib/pdf/content-stream';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { property } from '../src/lib/pdf/navigation';
+import { LINEAR_GROWTH, growth } from './growth';
 
 const dict = (entries: Record<string, PdfValue>): PdfValue => {
   return {
@@ -194,17 +195,29 @@ describe('number tokens', () => {
     }
   });
 
-  it('lexes a 256 KiB digit run that ends in a letter in well under a second', () => {
-    const run = '1'.repeat(256 * 1024 - 1);
-    const started = performance.now();
+  it('lexes a digit run that ends in a letter in linear time', async () => {
+    const size = 64 * 1024;
+    const digitRun = (length: number) => {
+      return '1'.repeat(length - 1);
+    };
+
+    // A number pattern that backtracks takes 16 times as long for a run 4 times the length.
+    expect(
+      await growth(8 * 1024, digitRun, (run) => {
+        // One pass over the smaller run takes microseconds, which is too short to measure.
+        for (let repeat = 0; repeat < 40; repeat++) {
+          contentInstructions(`${run}a`);
+          contentInstructions(`${run.slice(1)}.a`);
+        }
+      })
+    ).toBeLessThan(LINEAR_GROWTH);
+
+    const run = digitRun(size);
     const letter = contentInstructions(`${run}a`);
     const point = contentInstructions(`${run.slice(1)}.a`);
     const number = contentInstructions(`${run} w`);
-    const elapsed = performance.now() - started;
 
-    // A backtracking number pattern takes about 30 seconds on each of the first two.
-    expect(elapsed).toBeLessThan(1000);
-    expect(letter.instructions[0].tokens[0]).toMatchObject({ end: 256 * 1024, kind: 'operator' });
+    expect(letter.instructions[0].tokens[0]).toMatchObject({ end: size, kind: 'operator' });
     expect(point.instructions[0].tokens[0].kind).toBe('operator');
     expect(
       number.instructions[0].tokens.map((token) => {
