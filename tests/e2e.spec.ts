@@ -2058,6 +2058,141 @@ test('shows an error and clears the loading state when a sample fails to load', 
   await openMinimal(page);
 });
 
+const SAMPLE_FAILED = 'The sample could not be loaded. Try opening a local PDF.';
+
+const expectFailedSample = async (page: Page, sample: string) => {
+  await expect(page.getByRole('alert')).toHaveText(SAMPLE_FAILED);
+  await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/\\?sample=${sample}$`));
+};
+
+for (const { from, open, sample } of [
+  {
+    from: 'a sample card',
+    open: (page: Page) => {
+      return page.getByRole('button', { name: /^A simple page/ }).click();
+    },
+    sample: 'minimal',
+  },
+  {
+    from: 'the invoice button',
+    open: (page: Page) => {
+      return page.getByRole('button', { name: 'Open invoice example' }).click();
+    },
+    sample: 'find-text-source',
+  },
+  {
+    from: 'a sample link',
+    open: (page: Page) => {
+      return page.goto('/?sample=compressed');
+    },
+    sample: 'compressed',
+  },
+]) {
+  test(`says a sample could not be loaded when the connection fails after opening it from ${from}`, async ({ page }) => {
+    await page.route('**/samples/*.pdf', (route) => {
+      return route.abort('connectionfailed');
+    });
+
+    await open(page);
+    await expectFailedSample(page, sample);
+  });
+}
+
+test('says a sample could not be loaded when the connection drops partway through the file', async ({ page }) => {
+  // A route can't fail once it has sent a response, so the page gets one whose body stops after the first bytes.
+  await page.evaluate(() => {
+    const nativeFetch = window.fetch;
+
+    window.fetch = (...args) => {
+      if (!String(args[0]).endsWith('/samples/minimal.pdf')) {
+        return nativeFetch(...args);
+      }
+
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          if (sent) {
+            controller.error(new TypeError('The connection was lost.'));
+          } else {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode('%PDF-1.7\n'));
+          }
+        },
+      });
+
+      return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/pdf' } }));
+    };
+  });
+
+  await page.getByRole('button', { name: /^A simple page/ }).click();
+  await expectFailedSample(page, 'minimal');
+});
+
+for (const { action, act, settled } of [
+  {
+    act: (page: Page) => {
+      return page.getByRole('button', { exact: true, name: 'Cancel' }).click();
+    },
+    action: 'cancelling it',
+    settled: (page: Page) => {
+      return expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
+    },
+  },
+  {
+    act: (page: Page) => {
+      return upload(page, 'resources.pdf');
+    },
+    action: 'choosing another file',
+    settled: (page: Page) => {
+      return expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+    },
+  },
+]) {
+  test(`shows no error when a sample download fails after ${action}`, async ({ page }) => {
+    let fail!: () => void;
+    const failed = new Promise<void>((done) => {
+      fail = done;
+    });
+
+    await page.route('**/samples/minimal.pdf', async (route) => {
+      await failed;
+      await route.abort('connectionfailed');
+    });
+
+    await page.getByRole('button', { name: /^A simple page/ }).click();
+    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
+    await act(page);
+    await settled(page);
+
+    const requestFailed = page.waitForEvent('requestfailed');
+
+    fail();
+    await requestFailed;
+
+    // Two frames give the page time to handle the failure and show an error, if it were going to.
+    await page.evaluate(() => {
+      return new Promise((done) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(done);
+        });
+      });
+    });
+
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await settled(page);
+  });
+}
+
+test('keeps the parser message when a downloaded sample is not a PDF', async ({ page }) => {
+  await page.route('**/samples/minimal.pdf', (route) => {
+    return route.fulfill({ body: 'not a PDF', contentType: 'application/pdf' });
+  });
+
+  await page.getByRole('button', { name: /^A simple page/ }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not recover PDF structure: no objects found');
+});
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
