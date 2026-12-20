@@ -14,6 +14,7 @@ import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
 import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
 import { MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_DOCUMENT_DANGLING_WARNINGS } from './limits.ts';
+import { lengthResolver } from './numbered-object.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 
 type InUseEntry = Exclude<XRefEntry, { type: 'free' }>;
@@ -126,10 +127,6 @@ const sourcePreview = (bytes: Uint8Array, start: number, end: number) => {
   return `${preview}\n… Source preview limited to 256 KiB. Inspect original bytes for the full object.`;
 };
 
-const numberObjectValue = (object: PdfObject | null) => {
-  return object?.type === 'number' ? object.value : null;
-};
-
 /**
  * Where the object at an uncompressed xref entry starts and ends, its identity and its raw stream bytes.
  * The document parser records these when it loads the object. Only an object it didn't load, such as the
@@ -142,9 +139,7 @@ const indirectLocation = (index: ObjectIndex, number: number, entry: Uncompresse
     return recorded;
   }
 
-  const result = inspectionReadIndirect(index.bytes, entry.offset, (ref) => {
-    return numberObjectValue(index.parsed.getObject(ref));
-  });
+  const result = inspectionReadIndirect(index.bytes, entry.offset, lengthResolver(index.parsed));
 
   return { ...result, rawData: isStream(result.value) ? result.value.data : undefined };
 };
