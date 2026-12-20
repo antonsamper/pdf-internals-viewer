@@ -25,6 +25,21 @@ const unlockingPassword = (document: PdfDocumentInfo, password: string) => {
   return document.preparedPassword ? (saslPrep(password) ?? password) : password;
 };
 
+// The browser's own text for a dropped connection differs between browsers and doesn't say what to do next.
+const downloadSample = async (file: string) => {
+  try {
+    const response = await fetch(`${import.meta.env.BASE_URL}samples/${file}`);
+
+    if (!response.ok) {
+      throw new Error(`The server returned status ${response.status}.`);
+    }
+
+    return await response.arrayBuffer();
+  } catch (cause) {
+    throw new Error('The sample could not be loaded. Try opening a local PDF.', { cause });
+  }
+};
+
 /** Opening, unlocking and reading from one PDF through a parser worker. */
 export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }: LoaderDeps) => {
   const client = useRef<PdfWorkerClient | null>(null);
@@ -229,13 +244,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
 
     setBusy(true);
     try {
-      const response = await fetch(`${import.meta.env.BASE_URL}samples/${file}`);
-
-      if (!response.ok) {
-        throw new Error('The sample could not be loaded. Try opening a local PDF.');
-      }
-
-      const data = await response.arrayBuffer();
+      const data = await downloadSample(file);
 
       if (token !== requestId.current) {
         return;
