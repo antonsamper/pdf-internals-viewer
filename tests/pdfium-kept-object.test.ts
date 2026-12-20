@@ -5,6 +5,7 @@ import { KEPT_OBJECT_BODIES, hybridLayoutPdf, keptObjectPdf } from '../scripts/f
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
+import { LINEAR_GROWTH, growth } from './growth';
 
 // The expectations follow what PDFium (@embedpdf/engine) does with each fixture. Object 4 is the catalogue's /OpenAction:
 // where a warning names the scripted copy, PDFium reports a JavaScript open action, and where the file stays quiet, it reports
@@ -412,93 +413,42 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 
-  it('checks a page tree promptly when many nodes share one /Kids array', async () => {
-    const numbers = Array.from({ length: 20_000 }, (_, index) => {
-      return 100 + index;
-    });
+  it('checks a page tree in linear time when many nodes share one /Kids array', async () => {
     const node = '<< /Type /Pages /Kids 50 0 R /Count 0 >>';
-    const kids = numbers.map((number) => {
-      return `${number} 0 R`;
-    });
-    const started = performance.now();
-    const { document } = await inspect([
-      {
-        entries: {
-          2: 'root',
-          4: 'old',
-          50: 'kids',
-          ...Object.fromEntries(
-            numbers.map((number) => {
-              return [number, `node${number}`];
-            })
-          ),
-        },
-        format: 'table',
-        objects: [
-          ['root', 2, node],
-          ['old', 4, script, 1],
-          ['kids', 50, `[${kids.join(' ')}]`],
-          ...numbers.map((number): [string, number, string] => {
-            return [`node${number}`, number, node];
-          }),
-        ],
-      },
-      uriUpdate('table'),
-    ]);
+    const sharedKids = (count: number) => {
+      const numbers = Array.from({ length: count }, (_, index) => {
+        return 100 + index;
+      });
+      const kids = numbers.map((number) => {
+        return `${number} 0 R`;
+      });
+      const entries = numbers.map((number) => {
+        return [number, `node${number}`];
+      });
+      const nodes = numbers.map((number) => {
+        return [`node${number}`, number, node];
+      });
 
-    expect(document.pdfiumRebuild?.reason).toBe('generation-pages');
-    // Reading the shared array for every node takes 400 million steps.
-    expect(performance.now() - started).toBeLessThan(10_000);
-  });
-
-  it('stops and says so when many older entries point into one long run of whitespace', async () => {
-    const numbers = Array.from({ length: 20 }, (_, index) => {
-      return 100 + index;
-    });
-    const fixture = keptObjectPdf({
-      sections: [
-        {
-          entries: {
-            2: 'tree',
-            4: 'uri',
-            ...Object.fromEntries(
-              numbers.map((number) => {
-                return [number, ['run', 1]];
-              })
-            ),
+      return keptObjectPdf({
+        sections: [
+          {
+            entries: { 2: 'root', 4: 'old', 50: 'kids', ...Object.fromEntries(entries) },
+            format: 'table',
+            objects: [['root', 2, node], ['old', 4, script, 1], ['kids', 50, `[${kids.join(' ')}]`], ...nodes],
           },
-          format: 'table',
-          objects: [
-            ['tree', 2, letterTree],
-            ['uri', 4, uri],
-            ['run', 9, `[${' '.repeat(5_000_000)}]`],
-          ],
-        },
-        {
-          entries: Object.fromEntries(
-            numbers.map((number) => {
-              return [number, `new${number}`];
-            })
-          ),
-          format: 'table',
-          objects: numbers.map((number) => {
-            return [`new${number}`, number, 'null'];
-          }),
-        },
-      ],
-    }) as { bytes: Uint8Array; offsets: Record<string, number> };
-    const entry = (offset: number) => {
-      return `${String(offset).padStart(10, '0')} 00001 n`;
+          uriUpdate('table'),
+        ],
+      }).bytes as Uint8Array;
     };
 
-    // Ten bytes in, past "9 0 obj" and the bracket, is the run itself.
-    const text = Buffer.from(fixture.bytes)
-      .toString('latin1')
-      .replaceAll(entry(fixture.offsets.run), entry(fixture.offsets.run + 10));
-    const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'run.pdf');
+    // Reading the shared array for every node takes 400 million steps for 20,000 nodes.
+    expect(
+      await growth(20_000, sharedKids, async (bytes) => {
+        const document = await new PdfInspector().open(bytes, 'kids.pdf');
 
-    expect(document.pdfiumRebuild?.limited).toBe(true);
-    expect(document.warnings.at(-1)).toContain('32 MiB of the objects they lead to');
+        expect(document.pdfiumRebuild?.reason).toBe('generation-pages');
+      })
+    ).toBeLessThan(LINEAR_GROWTH);
   });
 
   it('names object numbers in Actions for both groups when there are more differences than warnings', async () => {

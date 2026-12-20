@@ -70,7 +70,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      'The main cross-reference entries and the /XRefStm cross-reference stream point the same object number at different objects. The evidence says which one the inspector shows. A reader that uses the other may show different content or actions.',
+      'The main cross-reference entries and the /XRefStm cross-reference stream point the same object number at different objects. The evidence says which one the inspector shows and which one PDFium uses, when the inspector can tell. A reader that uses the other may show different content or actions.',
     matches: matching(
       /^(?:Object \d+ \d+: the (?:xref table|main cross-reference stream) and the \/XRefStm|Cross-reference conflicts not listed:)/
     ),

@@ -898,6 +898,60 @@ test('lists the open action from the xref table entry of a hybrid file and notes
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-issues.png') });
 });
 
+test('says PDFium uses the /XRefStm entry of a hybrid file when it has a higher generation than the table entry', async ({ page }) => {
+  const fixture = keptObjectPdf({
+    sections: [
+      {
+        entries: { 2: 'tree', 4: 'older' },
+        format: 'table',
+        objects: [
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['older', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      {
+        entries: { 4: 'uri' },
+        format: 'hybrid',
+        objects: [
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+          ['scripted', 4, KEPT_OBJECT_BODIES.script, 1],
+        ],
+        xrefStm: { 4: 'scripted' },
+      },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'hybrid-generation.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    'Actions are read from the objects in the table. PDFium uses another entry for object number 4, and may run different actions.'
+  );
+  await expect(actions).not.toContainText('as PDFium does');
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-generation-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'Conflicting cross-reference entries' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText('PDFium uses the stream entry, because it has a higher generation, and may show a different object.');
+  await expect(issues).toContainText(`so it reads the copy the first entry gives, at offset ${fixture.offsets.scripted}, generation 1.`);
+  await expect(issues).not.toContainText('as PDFium does');
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-generation-issues.png') });
+});
+
 test('lists the open action from the catalogue the trailer names in a recovered file and notes the decoy catalogue', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Open local PDF').setInputFiles({
@@ -5869,7 +5923,8 @@ for (const compressed of [false, true]) {
   });
 }
 
-test('preview search highlights follow page rotation, zoom and page navigation', async ({ page }) => {
+/** Searches a two-page PDF for "hello" and previews page 1, which is rotated 90° and has both matches near its right edge. */
+const openRotatedSearchPreview = async (page: Page) => {
   await cacheEngineAssets(page);
   const content = 'BT /F1 12 Tf 72 700 Td (Hello Hello) Tj ET';
   const other = 'BT /F1 12 Tf 72 700 Td (Other page) Tj ET';
@@ -5903,9 +5958,18 @@ test('preview search highlights follow page rotation, zoom and page navigation',
   await expect(polygons).toHaveCount(2);
   await expect(polygons.first()).toBeInViewport();
   await expect(preview.getByRole('status')).toHaveText('2 text matches on this page for “hello”');
-  const relativeHighlight = async () => {
-    const mark = (await polygons.first().boundingBox())!;
-    const bounds = (await image.boundingBox())!;
+
+  return { image, polygons, preview };
+};
+
+/**
+ * Where the first highlight sits on the page image, as fractions of the image's size. The preview scrolls a match into view a
+ * frame after the page renders, so both boxes come from one call: a scroll between two calls would look like a moved highlight.
+ */
+const relativeHighlight = (preview: Locator) => {
+  return preview.evaluate((element) => {
+    const mark = element.querySelector('[data-pdf-search-highlights] polygon')!.getBoundingClientRect();
+    const bounds = element.querySelector('img')!.getBoundingClientRect();
 
     return {
       height: mark.height / bounds.height,
@@ -5913,9 +5977,18 @@ test('preview search highlights follow page rotation, zoom and page navigation',
       x: (mark.x - bounds.x) / bounds.width,
       y: (mark.y - bounds.y) / bounds.height,
     };
-  };
+  });
+};
 
-  const before = await relativeHighlight();
+const expectSamePlace = (actual: Awaited<ReturnType<typeof relativeHighlight>>, expected: typeof actual) => {
+  for (const key of ['x', 'y', 'width', 'height'] as const) {
+    expect(actual[key], key).toBeCloseTo(expected[key], 3);
+  }
+};
+
+test('preview search highlights follow page rotation, zoom and page navigation', async ({ page }) => {
+  const { image, polygons, preview } = await openRotatedSearchPreview(page);
+  const before = await relativeHighlight(preview);
 
   // Rotated text is vertical near the right side of this landscape page.
   expect(before.x).toBeGreaterThan(0.8);
@@ -5924,11 +5997,7 @@ test('preview search highlights follow page rotation, zoom and page navigation',
   await preview.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
   await expect(preview.getByText('125%', { exact: true })).toBeVisible();
   await expect(polygons).toHaveCount(2);
-  const after = await relativeHighlight();
-
-  for (const key of ['x', 'y', 'width', 'height'] as const) {
-    expect(after[key]).toBeCloseTo(before[key], 3);
-  }
+  expectSamePlace(await relativeHighlight(preview), before);
 
   await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
   await expect(image).toHaveAttribute('alt', 'rotated-search.pdf, page 2');
@@ -5943,6 +6012,52 @@ test('preview search highlights follow page rotation, zoom and page navigation',
   await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
   await expect(preview.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
   await expect(polygons).toHaveCount(0);
+});
+
+test('preview search highlights keep their place while the zoomed page scrolls to them', async ({ page }) => {
+  const { polygons, preview } = await openRotatedSearchPreview(page);
+  const before = await relativeHighlight(preview);
+
+  // The scroll waits for an animation frame, so holding frames stops the preview between the render and the scroll.
+  const frames = await page.evaluateHandle(() => {
+    const requestFrame = window.requestAnimationFrame;
+    const held: FrameRequestCallback[] = [];
+
+    window.requestAnimationFrame = (callback) => {
+      return held.push(callback);
+    };
+
+    return {
+      held,
+      release: () => {
+        window.requestAnimationFrame = requestFrame;
+
+        held.forEach((callback) => {
+          callback(performance.now());
+        });
+      },
+    };
+  });
+
+  await preview.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+  await expect(preview.getByText('125%', { exact: true })).toBeVisible();
+  await expect(polygons).toHaveCount(2);
+  await expect
+    .poll(() => {
+      return frames.evaluate(({ held }) => {
+        return held.length;
+      });
+    })
+    .toBeGreaterThan(0);
+  await expect(polygons.first()).not.toBeInViewport();
+  expectSamePlace(await relativeHighlight(preview), before);
+
+  await frames.evaluate(({ release }) => {
+    release();
+  });
+
+  await expect(polygons.first()).toBeInViewport();
+  expectSamePlace(await relativeHighlight(preview), before);
 });
 
 test('page text search labels unsupported font mappings as candidate streams on mobile', async ({ page }) => {
