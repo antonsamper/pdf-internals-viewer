@@ -1589,6 +1589,10 @@ const conflictPdfium = ({ count, pdfium, streamCount }: XRefConflicts, { other, 
     return '. PDFium rebuilds the cross-references by scanning the file instead, and may run different actions.';
   }
 
+  if (pdfium === 'unopened') {
+    return ". PDFium can't open the file, so it runs no actions. Issues says why.";
+  }
+
   if (pdfium === 'unknown') {
     return '. The check for the entries PDFium uses is incomplete, so PDFium may run different actions. Issues says why.';
   }
@@ -1632,6 +1636,7 @@ const REBUILD_CAUSE: Record<PdfiumRebuild['reason'], string> = {
   'unparsed-rebuild':
     "PDFium keeps the catalogue entry of an /XRefStm stream the inspector couldn't parse, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file",
   'unparsed-root': "PDFium takes the catalogue entry from an /XRefStm stream the inspector couldn't parse",
+  'unusable-root': "The catalogue copy PDFium keeps isn't a dictionary, so it rebuilds the cross-references by scanning the file",
   'xrefstm-rebuild': "PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file",
 };
 
@@ -1646,10 +1651,26 @@ const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   ];
 };
 
+/** What PDFium does with a catalogue copy it keeps that isn't a dictionary. */
+const unusableNote = (rebuild: PdfiumRebuild) => {
+  const { count, reason, unusableCatalogue } = rebuild;
+  const others = count ? `read a different object for ${objectNumbers(rebuild)} and ` : '';
+  const opens =
+    unusableCatalogue === 'certain'
+      ? "PDFium can't open the file"
+      : `PDFium may not open the file. The check is incomplete, so PDFium may also ${others}run actions that are not listed. Issues says why`;
+
+  return `${REBUILD_CAUSE[reason]}. That entry leads to a copy that isn't a dictionary, so ${opens}. Actions are read from the cross-reference entries.`;
+};
+
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
 const rebuildNote = (rebuild: PdfiumRebuild) => {
   if (rebuild.withoutCatalogue === 'certain') {
     return `${REBUILD_CAUSE[rebuild.reason]}. It then finds no catalogue and can't open the file. Actions are read from the cross-reference entries.`;
+  }
+
+  if (rebuild.unusableCatalogue) {
+    return unusableNote(rebuild);
   }
 
   const read = [

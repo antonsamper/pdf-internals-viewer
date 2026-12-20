@@ -12,7 +12,10 @@ export const ThemeControl = function ThemeControl() {
         'inline-flex size-(--theme-control-size) shrink-0 items-center justify-center p-0',
         'bg-background text-foreground [color-scheme:dark]',
         'cursor-pointer rounded-sm border border-border',
-        'hover:bg-muted'
+        'hover:bg-muted',
+        // The tap area grows to the right, because the control on the left uses the gap between them.
+        // `narrow:absolute` undoes the utility's relative position.
+        'narrow:tap-area narrow:absolute narrow:before:-left-px narrow:before:translate-x-0'
       )}
       title="Toggle light and dark mode"
       data-theme-control=""

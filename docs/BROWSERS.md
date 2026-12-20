@@ -53,6 +53,8 @@ The development and preview servers use port 9500. Stop any server already liste
 
 Tests run with four workers and `fullyParallel`, locally and in CI. Use `--workers=1` for serial debugging or `--workers=N` to change concurrency.
 
+By default, pressing Tab in WebKit on macOS skips native buttons, so a test that tabs to one passes on Linux and fails on a Mac. Call `tabToNextControl` in `tests/e2e.spec.ts` instead: it presses Option+Tab there and Tab everywhere else.
+
 Tests that take screenshots write them to `.context/<browser>/`, one directory per engine, so `--browser=all` runs do not overwrite each other. Playwright keeps a screenshot for each failed test under `test-results/`. Locally it records no trace unless you pass `--trace on`; open one with `pnpm exec playwright show-trace <path-to-trace.zip>`. Both directories are gitignored.
 
 ## Continuous integration
