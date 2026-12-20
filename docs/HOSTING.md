@@ -4,7 +4,7 @@ PDF Internals Viewer is a static site hosted on Cloudflare Pages at https://pdfi
 
 ## Deployment
 
-Production deploys only from the `deploy` job in `.github/workflows/ci.yml`, after a merge to `main` and once the `secrets`, `check` and `browsers` jobs pass. Pull requests never deploy, and neither does a merge that only changes documentation, because `check` and `browsers` skip it (see [BROWSERS.md](BROWSERS.md#continuous-integration)). Never deploy manually, and never use `wrangler deploy`, which targets Workers rather than Pages.
+Production deploys only from the `deploy` job in `.github/workflows/ci.yml`, after a merge to `main` and once the `secrets`, `format`, `check` and `browsers` jobs pass. Pull requests never deploy, and neither does a merge that only changes documentation, because `check` and `browsers` skip it (see [BROWSERS.md](BROWSERS.md#continuous-integration)). Never deploy manually, and never use `wrangler deploy`, which targets Workers rather than Pages.
 
 The `check` job builds the site, runs the asset check on `dist/` and saves it as the `site` artefact on the workflow run. The `deploy` job downloads that artefact, runs the asset check and the native notice check on it again, and uploads it with Cloudflare's Direct Upload, so production gets the files `check` built without a second build. The `browsers` jobs run the browser tests against their own build of the same commit, made from the same lockfile. Every build in the workflow uses the exact Node version in `NODE_VERSION` at the top of `ci.yml`.
 
