@@ -24,7 +24,7 @@ export const HeaderLink = function HeaderLink({ className, ...props }: Component
 
 /** A main-navigation link in the header's text colour. The caller underlines the current section. */
 const NavigationLink = ({ className, ...props }: ComponentProps<'a'>) => {
-  return <HeaderLink className={cn('text-inherit no-underline underline-offset-5', className)} {...props} />;
+  return <HeaderLink className={cn('narrow:tap-area', 'text-inherit no-underline underline-offset-5', className)} {...props} />;
 };
 
 const SectionLinks = function SectionLinks({ menu, path, onFollowLink }: { menu: boolean; path?: SitePath; onFollowLink?: FollowLink }) {

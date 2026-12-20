@@ -38,7 +38,7 @@ export const SiteHeader = function SiteHeader({
       <a
         className={cn(
           'flex items-center gap-2.5 text-reading font-semibold tracking-tight whitespace-nowrap',
-          'max-w480:gap-1.75 narrow:text-body',
+          'max-w480:gap-1.75 narrow:tap-area narrow:text-body',
           content && 'max-w760:min-w-0'
         )}
         data-app-identity=""
