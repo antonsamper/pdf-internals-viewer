@@ -1573,6 +1573,15 @@ function inspectionReadIndirect(bytes, offset, lengthResolver, progress) {
     progress.scanned += scanner.position - offset;
   }
 }
+/** Runs read without counting what it decodes towards the document's total, for a stream that only PDFium reads. */
+function inspectionUncounted(read) {
+  const decodedBefore = inspectionDecodedBytes;
+  try {
+    return read();
+  } finally {
+    inspectionDecodedBytes = decodedBefore;
+  }
+}
 function inspectionCompressedLocation(stream, index, objectNumber) {
   let parser = inspectionObjectStreamCache.get(stream);
   if (!parser) {
@@ -1596,7 +1605,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end), shifted, read: scanner.position - start };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionUncounted, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel };
 `;
@@ -1913,6 +1922,7 @@ export const inspectionMaxPageTreeEntries:number;
 export const inspectionPdfiumMaxPageLevel:number;
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null, progress?:{scanned:number}):{objNum:number;genNum:number;value:PdfObject;end?:number;stop?:number};
+export function inspectionUncounted<T>(read:()=>T):T;
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array;shifted:boolean;read:number};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
 export function inspectionTruncatedCiphertext(stream:PdfStream):number;

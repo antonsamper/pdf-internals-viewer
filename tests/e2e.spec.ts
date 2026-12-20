@@ -1189,6 +1189,71 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-issues.png') });
 });
 
+for (const { cause, name, sections: layout } of [
+  {
+    cause: "It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it",
+    name: 'an older section gives a higher generation',
+    sections: [
+      {
+        entries: { 1: 'kept', 2: 'tree', 4: 'uri' },
+        format: 'table',
+        objects: [
+          ['kept', 1, '42', 1],
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      { entries: { 1: 'catalogue' }, format: 'table' },
+    ],
+  },
+  {
+    cause: "An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps",
+    name: 'an unparsed /XRefStm stream gives',
+    sections: [
+      {
+        entries: { 2: 'tree', 4: 'uri' },
+        format: 'table',
+        objects: [
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      { entries: {}, format: 'hybrid', objects: [['kept', 1, '42']], unsized: true, xrefStm: { 1: 'kept' } },
+    ],
+  },
+]) {
+  test(`says PDFium cannot open a file when the catalogue copy ${name} is not a dictionary`, async ({ page }) => {
+    const fixture = keptObjectPdf({ sections: layout });
+    const file = name.startsWith('an older') ? 'kept-number' : 'unparsed-number';
+
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(fixture.bytes),
+      mimeType: 'application/pdf',
+      name: `${file}-catalogue.pdf`,
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+    await sections.getByRole('button', { name: /^Actions/ }).click();
+    await expect(page.getByRole('region', { name: 'PDF actions' })).toContainText(
+      "That entry leads to a copy that isn't a dictionary, so PDFium can't open the file."
+    );
+    await mkdir(resolve('.context'), { recursive: true });
+    await page.screenshot({ animations: 'disabled', path: screenshotPath(`${file}-actions.png`) });
+    await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+    await page.getByRole('button', { name: 'View issues and coverage' }).click();
+    const issues = page.getByRole('region', { name: 'PDF issues' });
+    const heading = issues.getByRole('heading', { name: "PDFium can't use the catalogue it keeps" });
+
+    await expect(heading).toBeVisible();
+    await expect(issues).toContainText(`Object 1 0: PDFium can't open the file. ${cause}`);
+    await expect(issues).not.toContainText('PDFium reads a different catalogue');
+    await heading.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: 'disabled', path: screenshotPath(`${file}-issues.png`) });
+  });
+}
+
 test('notes the action PDFium reads when an older section gives it in use with a higher generation', async ({ page }) => {
   const fixture = keptObjectPdf({
     sections: [
