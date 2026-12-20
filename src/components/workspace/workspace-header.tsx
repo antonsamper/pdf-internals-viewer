@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
 import { BookOpen, File as FileIcon, FolderOpen, X } from 'lucide-react';
 
@@ -99,6 +99,13 @@ const FileName = ({ byteCount, filename }: { byteCount: number; filename: string
   );
 };
 
+/** The header's Open or Close button. Its tap area grows to the right, because the guide link is closer than the theme button. */
+const FileButton = (props: Omit<ComponentProps<typeof Button>, 'className' | 'size'>) => {
+  return (
+    <Button className={cn(ACTION_COMPACT, 'narrow:tap-area narrow:before:-left-px narrow:before:translate-x-0')} size="sm" {...props} />
+  );
+};
+
 const FileAction = ({
   busy,
   hasFile,
@@ -111,23 +118,15 @@ const FileAction = ({
   onOpenFile: () => void;
 }) => {
   return hasFile ? (
-    <Button
-      // The tap area starts at the button's left edge, because the guide link is closer than the theme button.
-      className={cn(ACTION_COMPACT, 'narrow:tap-area narrow:before:-left-px narrow:before:translate-x-0')}
-      variant="ghost"
-      size="sm"
-      onClick={onClose}
-      aria-label={closeLabel(busy)}
-      title={closeLabel(busy)}
-    >
+    <FileButton variant="ghost" onClick={onClose} aria-label={closeLabel(busy)} title={closeLabel(busy)}>
       <X size={15} aria-hidden="true" />
       <ActionLabel>{closeLabel(busy)}</ActionLabel>
-    </Button>
+    </FileButton>
   ) : (
-    <Button className={ACTION_COMPACT} onClick={onOpenFile} size="sm" aria-label="Open PDF" title="Open PDF">
+    <FileButton onClick={onOpenFile} aria-label="Open PDF" title="Open PDF">
       <FolderOpen size={15} aria-hidden="true" />
       <ActionLabel>Open PDF</ActionLabel>
-    </Button>
+    </FileButton>
   );
 };
 
@@ -154,7 +153,14 @@ const WorkspaceActions = ({
         className={cn('flex items-center gap-2', 'max-w600:col-start-3 max-w600:row-start-1', 'max-w480:gap-0.5')}
         data-header-actions=""
       >
-        <HeaderLink className={ACTION_COMPACT} href="/guide" aria-label="User guide" title="User guide" onClick={onFollowLink}>
+        <HeaderLink
+          // The tap area grows to the left, over the gap beside the filename, because the next button is closer.
+          className={cn(ACTION_COMPACT, 'narrow:tap-area narrow:before:-right-px narrow:before:left-auto narrow:before:translate-x-0')}
+          href="/guide"
+          aria-label="User guide"
+          title="User guide"
+          onClick={onFollowLink}
+        >
           <BookOpen size={15} aria-hidden="true" /> <ActionLabel>User guide</ActionLabel>
         </HeaderLink>
         <FileAction busy={busy} hasFile={Boolean(filename)} onClose={onClose} onOpenFile={onOpenFile} />

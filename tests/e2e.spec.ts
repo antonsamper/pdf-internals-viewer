@@ -1899,20 +1899,15 @@ for (const width of [390, 320]) {
     const expectTapAreas = async (firstRow: Locator[], others: Locator[]) => {
       const searchTop = (await form.boundingBox())!.y;
 
-      for (const control of [...firstRow, ...others]) {
-        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
-      }
-
       for (const control of firstRow) {
-        expect.soft((await tapArea(control)).bottom, `${control}`).toBeLessThanOrEqual(searchTop);
+        const { bottom, side } = await tapArea(control);
+
+        expect.soft(side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+        expect.soft(bottom, `${control}`).toBeLessThanOrEqual(searchTop);
       }
 
-      // The close button's area leaves its neighbours their whole 36px.
-      for (const neighbour of [
-        page.getByRole('link', { name: 'User guide' }),
-        page.getByRole('button', { name: /^Switch to (dark|light) mode$/ }),
-      ]) {
-        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(36);
+      for (const control of others) {
+        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
       }
 
       expect(
@@ -1969,11 +1964,68 @@ for (const width of [390, 320]) {
     await expect(button('Show search results')).toBeVisible();
     await page.keyboard.press('Escape');
     await expectTapAreas(travel, [...searchRow, button('Clear search'), button('Show search results')]);
+  });
 
-    // The public pages' header has its own close button.
-    await page.getByRole('link', { exact: true, name: 'User guide' }).click();
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
-    expect((await tapArea(button('Close PDF'))).side).toBeGreaterThanOrEqual(TAP_AREA);
+  test(`gives the header's buttons 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const header = page.getByRole('banner');
+    const button = (name: string) => {
+      return header.getByRole('button', { exact: true, name });
+    };
+
+    const guide = header.getByRole('link', { exact: true, name: 'User guide' });
+    const menu = header.locator('summary');
+    const theme = header.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
+    const identity = header.getByRole('link', { exact: true, name: 'PDF Internals' });
+    const inspector = header.getByRole('link', { exact: true, name: 'Inspector →' });
+    const filename = header.locator('[data-filename]');
+
+    const expectTapAreas = async (controls: Locator[], neighbours: Locator[]) => {
+      for (const control of controls) {
+        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+      }
+
+      // The areas leave what is beside them its whole width.
+      for (const neighbour of neighbours) {
+        const box = (await neighbour.boundingBox())!;
+
+        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(Math.floor(box.width));
+      }
+
+      expect(
+        await page.evaluate(() => {
+          return document.documentElement.scrollWidth <= innerWidth;
+        })
+      ).toBe(true);
+    };
+
+    await expectTapAreas([guide, button('Open PDF'), theme], [identity]);
+
+    await holdParser(page);
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: await readFile(samplePath('minimal.pdf')),
+      mimeType: 'application/pdf',
+      name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf',
+    });
+    await expect(button('Cancel opening PDF')).toBeVisible();
+    await expectTapAreas([guide, button('Cancel opening PDF'), theme], [identity, filename]);
+
+    await releaseParser(page);
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    await expectTapAreas([guide, button('Close PDF'), theme], [identity, filename]);
+
+    await guide.click();
+    await expect(menu).toBeVisible();
+    await expectTapAreas([menu, button('Close PDF'), theme], [identity, inspector]);
+
+    // A public page opened directly scrolls the document and has no close button.
+    await page.goto('/guide');
+    await expectTapAreas([menu, theme], [identity, inspector]);
+
+    const box = (await menu.boundingBox())!;
+
+    await page.mouse.click(box.x - 4, box.y - 2);
+    await expect(header.locator('details')).toHaveAttribute('open', '');
   });
 }
 
