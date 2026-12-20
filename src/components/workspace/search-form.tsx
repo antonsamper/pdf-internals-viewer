@@ -15,7 +15,7 @@ const formClass = (hasResults: boolean) => {
     'gap-1 py-0.5 pr-1 pl-2 text-muted-foreground',
     'rounded-sm border',
     'has-[input:focus]:border-ring has-[input:focus]:shadow-[0_0_0_2px_color-mix(in_oklch,var(--ring)_20%,transparent)]',
-    'narrow:grid narrow:h-auto narrow:w-full narrow:max-w-none narrow:gap-x-1.5 narrow:gap-y-1 narrow:py-1 narrow:pr-1 narrow:pl-2.5',
+    'narrow:grid narrow:h-auto narrow:w-full narrow:max-w-none narrow:gap-x-1.5 narrow:gap-y-2 narrow:py-1 narrow:pr-1 narrow:pl-2.5',
     'max-w360:grid-cols-[18px_minmax(0,1.3fr)_minmax(0,1fr)_auto]',
     "w360-w900:grid-cols-[18px_minmax(0,1fr)_auto_auto] w360-w900:[grid-template-areas:'icon_query_mode_submit']",
     hasResults
@@ -27,7 +27,7 @@ const formClass = (hasResults: boolean) => {
 /** From 361px to 900px the results toggle sits inside the field, so the query keeps room on its right. */
 const queryPadding = (query: string, hasResults: boolean) => {
   if (hasResults) {
-    return 'w360-w900:pr-21';
+    return 'w360-w900:pr-22';
   }
 
   return query ? 'w360-w900:pr-9' : '';
@@ -40,7 +40,8 @@ const inputClass = (query: string, hasResults: boolean) => {
     'bg-transparent',
     'rounded-none border-0',
     'focus-visible:ring-0',
-    'narrow:h-9 narrow:text-reading supports-[-webkit-touch-callout:none]:narrow:text-subheading',
+    // The text field is 44px tall without making its 36px row taller.
+    'narrow:-my-1 narrow:h-11 narrow:text-reading supports-[-webkit-touch-callout:none]:narrow:text-subheading',
     'dark:bg-transparent',
     query && 'max-w360:pr-9',
     queryPadding(query, hasResults)
@@ -68,11 +69,13 @@ const ResultsToggle = ({ count, onToggle, open, scope }: { count: number; onTogg
       data-search-show=""
       className={cn(
         'whitespace-nowrap',
+        // The tap area grows to the left, over the query's padding, because the clear button is on the right.
+        'narrow:tap-area w360-w900:before:-right-px w360-w900:before:left-auto w360-w900:before:translate-x-0',
         'narrow:h-9 narrow:min-w-9 narrow:justify-between narrow:rounded-sm narrow:border-0 narrow:bg-muted narrow:text-body narrow:text-foreground',
         'narrow:hover:bg-muted narrow:aria-expanded:bg-accent narrow:aria-expanded:hover:bg-accent',
         'narrow:dark:hover:bg-muted narrow:aria-expanded:dark:hover:bg-accent',
         'max-w360:w-full max-w360:px-2.5 max-w360:[grid-area:results]',
-        'w360-w900:z-1 w360-w900:mr-9 w360-w900:h-6.5 w360-w900:min-w-0 w360-w900:gap-0.5 w360-w900:self-center w360-w900:justify-self-end w360-w900:rounded-[13px] w360-w900:px-2 w360-w900:[grid-area:query]'
+        'w360-w900:z-1 w360-w900:mr-10.5 w360-w900:h-6.5 w360-w900:min-w-0 w360-w900:gap-0.5 w360-w900:self-center w360-w900:justify-self-end w360-w900:rounded-[13px] w360-w900:px-2 w360-w900:[grid-area:query]'
       )}
       aria-haspopup="dialog"
       aria-expanded={open}
@@ -94,10 +97,7 @@ const ClearButton = ({ onClear }: { onClear: () => void }) => {
       variant="ghost"
       aria-label="Clear search"
       title="Clear query and results"
-      className={cn(
-        'narrow:relative narrow:z-1 narrow:size-9 narrow:justify-self-end narrow:[grid-area:query]',
-        'narrow:before:absolute narrow:before:-inset-x-0.5 narrow:before:-inset-y-1'
-      )}
+      className="narrow:tap-area narrow:z-1 narrow:size-9 narrow:justify-self-end narrow:[grid-area:query]"
       type="button"
       onClick={onClear}
     >
@@ -202,7 +202,7 @@ export const SearchForm = ({ busy, search }: { busy: boolean; search: ReturnType
         title="Run search"
         className={cn(
           '[grid-area:submit]',
-          'narrow:relative narrow:h-9 narrow:min-w-9 narrow:bg-[color-mix(in_oklch,var(--primary)_16%,transparent)] narrow:bg-clip-border narrow:font-semibold narrow:text-(--brand-red-ink) narrow:before:absolute narrow:before:-inset-x-0.5 narrow:before:-inset-y-1',
+          'narrow:tap-area narrow:h-9 narrow:min-w-9 narrow:bg-[color-mix(in_oklch,var(--primary)_16%,transparent)] narrow:bg-clip-border narrow:font-semibold narrow:text-(--brand-red-ink)',
           'narrow:enabled:hover:bg-[color-mix(in_oklch,var(--primary)_26%,transparent)] narrow:enabled:hover:text-(--brand-red-ink)',
           'narrow:dark:enabled:hover:bg-[color-mix(in_oklch,var(--primary)_26%,transparent)]',
           'max-w360:w-auto max-w360:px-2.5',

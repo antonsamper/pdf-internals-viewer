@@ -15,6 +15,7 @@ import {
 
 import type { NumberedObject } from './numbered-object.ts';
 import type { ByteRange, PdfiumRebuild, PdfObjectRecord } from './types';
+import type { PdfiumEntryUse } from './xref-conflicts.ts';
 
 import { errorMessage, isStream, refId } from './engine-objects.ts';
 import {
@@ -1002,15 +1003,15 @@ const keptObjectReader = (file: RebuildFile, kept: Map<number, Difference>, { en
 /**
  * Why it isn't known whether PDFium finds a page: a node the inspector can't read, or one it may read differently. A page found
  * through a malformed node still counts when PDFium reads an object through every entry in `kept`, as no warning then depends
- * on it.
+ * on it, unless `strict` is set.
  */
 const pageLimits = (
   { isExact, limited }: ReturnType<typeof keptObjectReader>,
   found: boolean,
   kept: Map<number, Difference>,
-  { complete }: ReaderEntries
+  { complete, strict }: { complete: boolean; strict: boolean }
 ): CheckLimit[] => {
-  if (found && ![...kept.values()].some(isUnread)) {
+  if (found && !strict && ![...kept.values()].some(isUnread)) {
     return [];
   }
 
@@ -1022,13 +1023,19 @@ const pageLimits = (
 };
 
 /** Follows the entries PDFium keeps from the catalogue to a page. */
-const keptPages = (file: RebuildFile, root: EngineRef, kept: Map<number, Difference>, entries: ReaderEntries): KeptPages => {
+const keptPages = (
+  file: RebuildFile,
+  root: EngineRef,
+  kept: Map<number, Difference>,
+  entries: ReaderEntries,
+  strict = false
+): KeptPages => {
   const reader = keptObjectReader(file, kept, entries);
   const { loaded, resolve } = reader;
   const catalogue = resolve(root);
   const pages = isDict(catalogue) ? resolve(catalogue.get('Pages')) : undefined;
   const found = isDict(pages) && hasPage(pages, resolve);
-  const limited = pageLimits(reader, found, kept, entries);
+  const limited = pageLimits(reader, found, kept, { complete: entries.complete, strict });
   const known = found ? 'found' : 'none';
 
   return {
@@ -1077,10 +1084,17 @@ const keepsEntries = ({ bytes }: RebuildFile, { complete, first }: ReaderEntries
   return !complete || !first || (first.entry.type === 'uncompressed' && startsWithNumber(bytes, first.entry.offset, first.objectNumber));
 };
 
+/**
+ * Whether the file's layout hides which entries PDFium keeps. PDFium takes a packed first entry's stream number as an offset,
+ * so `keepsEntries` can pass for one.
+ */
+const hidesEntries = ({ bytes }: RebuildFile, { first, renumbered }: ReaderEntries) => {
+  return renumbered || !startsWithHeader(bytes) || first?.entry.type === 'compressed';
+};
+
 /** What PDFium reads through the entries in `kept`, or after it rebuilds, as far as the file's layout shows which it does. */
 const entriesCheck: typeof keptCheck = (file, root, kept, { entries, reason, skips }) => {
-  // PDFium takes a packed first entry's stream number as an offset, so the check below can pass for one.
-  if (entries.renumbered || !startsWithHeader(file.bytes) || entries.first?.entry.type === 'compressed') {
+  if (hidesEntries(file, entries)) {
     return { differences: [...kept.values()], limited: ['layout'], reason };
   }
 
@@ -1129,7 +1143,7 @@ const keptObjects = (
   );
 };
 
-type XRefStmFailure = NonNullable<ReturnType<typeof inspectionReaderXRefStmFailure>>;
+type XRefStmFailure = Extract<ReturnType<typeof inspectionReaderXRefStmFailure>, { fault: XRefStmFault }>;
 
 /** Whether the inspector has an in-use cross-reference entry for a number. */
 const hasEntry = (parsed: ParsedDocument, objectNumber: number) => {
@@ -1210,19 +1224,15 @@ const xrefStmRebuild = (file: RebuildFile, failure: XRefStmFailure, skips: (obje
  * gives, or none when it doesn't lead to the object, and rebuilds when that leaves it no page. Normal files, where PDFium
  * finds the objects the entries give, report none.
  */
-export const pdfiumRebuild = function pdfiumRebuild(
-  bytes: Uint8Array,
-  parsed: ParsedDocument,
-  records: Iterable<PdfObjectRecord>
-): RebuildCheck | undefined {
+const rebuildOrKept = (file: RebuildFile, xrefStm: XRefStmFailure | undefined): RebuildCheck | undefined => {
+  const { parsed } = file;
   const root = parsed.trailer.getRef('Root');
   const skipped = new Set(inspectionReaderSkippedNumbers());
   const skips = skippedBy(parsed, skipped);
-  const xrefStm = inspectionReaderXRefStmFailure(bytes, objectStreamAt(bytes, parsed), { decodedBytes: MAX_DECODED_BYTES });
 
   // PDFium rebuilds as soon as it fails to load an /XRefStm stream, before any of the entry rules below apply.
   if (xrefStm) {
-    const check = xrefStmRebuild({ bytes, parsed, records }, xrefStm, skips);
+    const check = xrefStmRebuild(file, xrefStm, skips);
 
     return isQuiet(check) ? undefined : { ...check, xrefStm: { fault: xrefStm.fault, offset: xrefStm.offset } };
   }
@@ -1231,10 +1241,123 @@ export const pdfiumRebuild = function pdfiumRebuild(
   const reason = listed && skipped.size ? rebuildReason(parsed, skips) : undefined;
 
   if (reason) {
-    return rebuildCheck({ bytes, parsed, records }, reason, skips);
+    return rebuildCheck(file, reason, skips);
   }
 
-  return root ? keptEntries({ bytes, parsed, records }, root, skips) : undefined;
+  return root ? keptEntries(file, root, skips) : undefined;
+};
+
+/** The reasons for which PDFium reads other objects without rebuilding the cross-references. */
+const KEPT_REASONS: RebuildReason[] = [...KEPT_ROOT_REASONS, 'generation-objects'];
+
+const unknownUse = (limit: keyof typeof USE_LIMIT_TEXT): PdfiumEntryUse => {
+  return { because: USE_LIMIT_TEXT[limit], type: 'unknown' };
+};
+
+/**
+ * Says whether the entry PDFium keeps for a number leads to the inspector's object: the same copy, or one with the same
+ * content. Past the limits on copies and bytes it says no, as it does when PDFium finds no object there.
+ */
+const copyComparer = ({ bytes, parsed }: RebuildFile) => {
+  const reader = numberedObjectReader(bytes, parsed, MAX_KEPT_OBJECT_BYTES);
+  let compared = 0;
+
+  return (objectNumber: number, used: XRefEntry, kept: XRefEntry) => {
+    if (used.type === 'free' || kept.type !== 'uncompressed' || compared++ >= MAX_REBUILD_COMPARISONS || reader.exhausted()) {
+      return false;
+    }
+
+    const copy = reader.read(kept.offset, objectNumber);
+
+    if (copy && used.type === 'uncompressed' && reader.start(used.offset) === reader.start(kept.offset)) {
+      return true;
+    }
+
+    return sameContent(parsed, copy && usedObject(parsed, objectNumber, used, reader), copy);
+  };
+};
+
+/** Why the inspector may not have the entries PDFium keeps, or undefined when it does. */
+const hiddenBy = (file: RebuildFile, entries: ReaderEntries, missed: boolean) => {
+  if (!entries.complete) {
+    return 'sections';
+  }
+
+  if (missed) {
+    return 'xrefStm';
+  }
+
+  if (entries.looped) {
+    return 'rebuild';
+  }
+
+  return hidesEntries(file, entries) ? 'layout' : undefined;
+};
+
+/**
+ * Whether PDFium uses the entries it keeps, as they lead it to a page, or rebuilds the cross-references, for a file whose
+ * `/XRefStm` streams it loads. `missed` says PDFium may read entries from a stream that the inspector didn't.
+ */
+const loadedUse = (file: RebuildFile, missed: boolean): PdfiumEntryUse => {
+  const root = file.parsed.trailer.getRef('Root');
+  const entries = inspectionReaderEntries();
+  const hidden = hiddenBy(file, entries, missed);
+
+  if (hidden || !root) {
+    return unknownUse(hidden ?? 'rebuild');
+  }
+
+  if (!keepsEntries(file, entries)) {
+    return { type: 'rebuilt' };
+  }
+
+  const { limited, page } = keptPages(file, root, new Map(), entries, true);
+
+  if (page === 'unknown') {
+    return unknownUse(limited.includes('outranked') ? 'bytes' : 'nodes');
+  }
+
+  return page === 'none' ? { type: 'rebuilt' } : { entries: entries.entries, leadsAlike: copyComparer(file), type: 'kept' };
+};
+
+/** Whether `check`, which the PDFium warnings come from, says PDFium does something else with its entries than `type`. */
+const contradicts = (check: RebuildCheck | undefined, type: 'kept' | 'rebuilt') => {
+  if (!check) {
+    return false;
+  }
+
+  // A check that found no difference doesn't say PDFium keeps its entries.
+  return KEPT_REASONS.includes(check.reason) ? type === 'rebuilt' && check.differences.length > 0 : type === 'kept';
+};
+
+/** The entries PDFium uses, or unknown when the PDFium warnings say otherwise, so the two never disagree. */
+const entryUse = (file: RebuildFile, { check, missed }: { check?: RebuildCheck; missed: boolean }): PdfiumEntryUse => {
+  const use = loadedUse(file, missed);
+
+  return use.type !== 'unknown' && contradicts(check, use.type) ? unknownUse('rebuild') : use;
+};
+
+/** What PDFium reads differently from the inspector, and which cross-reference entries it uses, worked out on demand. */
+export const pdfiumReading = function pdfiumReading(bytes: Uint8Array, parsed: ParsedDocument, records: Iterable<PdfObjectRecord>) {
+  const file: RebuildFile = { bytes, parsed, records };
+  const xrefStm = inspectionReaderXRefStmFailure(bytes, objectStreamAt(bytes, parsed), { decodedBytes: MAX_DECODED_BYTES });
+  const failure = xrefStm && 'fault' in xrefStm ? xrefStm : undefined;
+  const check = rebuildOrKept(file, failure);
+
+  return {
+    check,
+    entryUse: (): PdfiumEntryUse => {
+      if (failure) {
+        return { type: 'rebuilt' };
+      }
+
+      try {
+        return entryUse(file, { check, missed: xrefStm !== undefined });
+      } catch {
+        return unknownUse('rebuild');
+      }
+    },
+  };
 };
 
 const LIMIT_TEXT: Record<CheckLimit, string> = {
@@ -1252,6 +1375,16 @@ const LIMIT_TEXT: Record<CheckLimit, string> = {
   sections: 'the inspector could not parse a cross-reference section that PDFium may read, which may change the entries PDFium keeps',
   trailers: `it reached the inspection limit of ${MAX_RECOVERY_TRAILERS.toLocaleString('en-US')} trailers`,
   unreadable: 'the inspector could not read an object stream that PDFium may read, and read no more object streams after it',
+};
+
+/** Why it isn't known which entries PDFium uses, as the end of a sentence. */
+export const USE_LIMIT_TEXT = {
+  bytes: `the check read ${MAX_KEPT_OBJECT_BYTES / 1024 / 1024} MiB of objects without reaching a page`,
+  layout: LIMIT_TEXT.layout,
+  nodes: LIMIT_TEXT.nodes,
+  rebuild: 'the inspector cannot tell whether PDFium rebuilds the cross-references',
+  sections: LIMIT_TEXT.sections,
+  xrefStm: 'the inspector cannot tell which entries PDFium reads from a cross-reference stream',
 };
 
 const REASON_TEXT: Record<'pages' | 'root', string> = {

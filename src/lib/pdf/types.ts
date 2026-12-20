@@ -72,7 +72,10 @@ export interface PdfDocumentInfo {
   warnings: string[];
   xrefFormat: 'table' | 'stream' | 'hybrid' | 'rebuilt';
   startXref?: number;
-  /** Object numbers whose in-use xref table entry and `/XRefStm` entry disagree in one section. The table entry is used. */
+  /**
+   * Object numbers whose in-use xref table entry and `/XRefStm` entry disagree in one section. The table entry is used, unless
+   * no object can start at its offset.
+   */
   xrefConflicts?: XRefConflicts;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
@@ -172,6 +175,12 @@ export interface XRefConflicts {
   streamCount: number;
   /** Conflicts whose main entries came from a cross-reference stream carrying `/XRefStm`, not from an xref table. */
   streamSectionCount: number;
+  /**
+   * Unset when PDFium uses the same entries as the inspector. Otherwise the conflicts where it uses another entry, or
+   * `rebuilt` when it rebuilds the cross-references, or `unknown` when the check couldn't tell. `alike` is
+   * set when each of those other entries leads to the same object as the inspector's.
+   */
+  pdfium?: 'rebuilt' | 'unknown' | { ids: string[]; count: number; alike?: true };
 }
 export interface StreamResult {
   objectId: string;
