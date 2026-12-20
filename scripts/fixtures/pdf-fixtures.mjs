@@ -637,3 +637,127 @@ export const deepKidsPdf = (depth, pagesAt = [], after = 0) => {
 
     return classicPdf(objects);
 };
+
+/** An array of `items` numbers that ends in `>>` in place of `]`, so it doesn't parse. */
+const brokenArray = (items) => { return `[${'0 '.repeat(items)}>>`; };
+
+/** One page, and `streams` small streams from object 10 on, whose /Length is `target` with the generation `generation` gives. */
+const lengthReferenceObjects = ({ generation, streams, target }) => { return [
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ...Array.from({ length: streams }, (_, index) => {
+        return [10 + index, `<< /Length ${target(index)} ${generation(index)} R >>\nstream\nabc\nendstream`];
+    }),
+]; };
+
+/**
+ * Many streams whose /Length names object 4, which is an array of `items` numbers that doesn't parse, or `value` when given.
+ * `generation` gives the reference's generation for each stream. With `mismatched`, each stream's header has generation 1
+ * and its xref entry 0, so the inspector parses it again for its range.
+ */
+export const sharedLengthPdf = ({ streams, items = 1000, value = brokenArray(items), generation = () => { return 0; }, mismatched = false }) => {
+    const objects = lengthReferenceObjects({ generation, streams, target: () => { return 4; } });
+
+    objects.splice(3, 0, [4, value]);
+    const fixture = classicPdf(objects);
+
+    if (mismatched) {
+        for (const [id, offset] of fixture.offsets) {
+            if (id >= 10) { fixture.bytes[offset + `${id} `.length] = 0x31; }
+        }
+    }
+
+    return fixture;
+};
+
+/** An object stream's body, holding each `[number, value]` of `values` in order. `dict` adds to its dictionary. */
+const objectStreamBody = (values, dict = '') => {
+    let index = '';
+    let body = '';
+
+    for (const [id, value] of values) {
+        index += `${id} ${body.length} `;
+        body += `${value}\n`;
+    }
+
+    return stream(index + body, `/Type /ObjStm /N ${values.length} /First ${index.length}${dict}`);
+};
+
+/**
+ * A file that ends in a cross-reference stream, numbered after its last object. `containers` gives the numbers packed in each
+ * object stream, in order, by the object stream's own number.
+ */
+const xrefStreamPdf = (objects, containers) => {
+    let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
+    const offsets = new Map();
+    const rows = new Map();
+
+    for (const [id, value] of objects) {
+        offsets.set(id, result.length);
+        result = Buffer.concat([result, ascii(`${id} 0 obj\n`), typeof value === 'string' ? ascii(value) : value, ascii('\nendobj\n')]);
+    }
+
+    for (const [container, numbers] of containers) {
+        numbers.forEach((id, index) => { rows.set(id, [2, container, index]); });
+    }
+
+    const xref = Math.max(...offsets.keys(), ...rows.keys()) + 1;
+
+    offsets.set(xref, result.length);
+    for (const [id, offset] of offsets) { rows.set(id, [1, offset, 0]); }
+
+    const table = Buffer.alloc((xref + 1) * 7);
+
+    for (const [id, [type, field, index]] of rows) {
+        table[id * 7] = type;
+        table.writeUInt32BE(field, id * 7 + 1);
+        table.writeUInt16BE(index, id * 7 + 5);
+    }
+
+    result = Buffer.concat([
+        result,
+        ascii(`${xref} 0 obj\n<< /Type /XRef /Size ${xref + 1} /Root 1 0 R /W [1 4 2] /Length ${table.length} >>\nstream\n`),
+        table,
+        ascii(`\nendstream\nendobj\nstartxref\n${offsets.get(xref)}\n%%EOF\n`),
+    ]);
+
+    return { bytes: new Uint8Array(result), offsets };
+};
+
+/**
+ * Many streams whose /Length is packed in object stream 5. They all name object 4, which is an array of `items` numbers that
+ * doesn't parse. With `brokenContainer`, they name object 4 and 6 to 9 in turn, and the dictionary of object stream 5 has the
+ * broken array instead, so the stream itself doesn't parse.
+ */
+export const packedLengthPdf = ({ streams, items = 1000, generation = () => { return 0; }, brokenContainer = false }) => {
+    const numbers = [4, 6, 7, 8, 9];
+    const objects = lengthReferenceObjects({ generation, streams, target: (index) => { return brokenContainer ? numbers[index % numbers.length] : 4; } });
+    const values = numbers.map((id) => { return [id, id === 4 && !brokenContainer ? brokenArray(items) : '3']; });
+
+    objects.splice(3, 0, [5, objectStreamBody(values, brokenContainer ? ` /X ${brokenArray(items)}` : '')]);
+
+    return xrefStreamPdf(objects, new Map([[5, numbers]]));
+};
+
+/**
+ * Eight streams from object 10 on, each with a /Length of its own in objects 20 to 27: two in object stream 4, two in object
+ * stream 5, and four next to each other in the file. Each stream's data has "endstream" in it, so only its own /Length gives
+ * all of it. `data` has what each stream holds, by object id.
+ */
+export const separateLengthsPdf = () => {
+    const streams = Array.from({ length: 8 }, (_, index) => { return { id: 10 + index, length: 20 + index, text: `endstream ${'x'.repeat(10 * (index + 1))}` }; });
+    const lengths = streams.map(({ length, text }) => { return [length, String(text.length)]; });
+
+    const bytes = xrefStreamPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+        [4, objectStreamBody(lengths.slice(0, 2))],
+        [5, objectStreamBody(lengths.slice(2, 4))],
+        ...streams.map(({ id, length, text }) => { return [id, `<< /Length ${length} 0 R >>\nstream\n${text}\nendstream`]; }),
+        ...lengths.slice(4),
+    ], new Map([[4, [20, 21]], [5, [22, 23]]])).bytes;
+
+    return { bytes, data: new Map(streams.map(({ id, text }) => { return [`${id} 0`, text]; })) };
+};

@@ -10,7 +10,7 @@ import {
   inspectionObjectLocation,
   inspectionPageWalk,
 } from 'pdf-internals-viewer/inspection';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { PdfValue } from '../src/lib/pdf/types';
 
@@ -33,6 +33,9 @@ import {
   flateChainPdf,
   largeDecodedStreamsPdf,
   deepKidsPdf,
+  sharedLengthPdf,
+  packedLengthPdf,
+  separateLengthsPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
@@ -799,6 +802,167 @@ describe('read-only PDF inspection', () => {
     expect(broken.warnings.length).toBeGreaterThan(0);
     expect(broken.stream?.range).toBeUndefined();
     expect(object(document, '4 0').provenance).toEqual({ range: fixture.ranges.get(4), type: 'file' });
+  });
+});
+
+/** How many times opening a file moves a parser to an offset of the file, and to the start of an object stream's first object. */
+const countReads = async (bytes: Uint8Array, offset: number) => {
+  const moveTo = vi.spyOn(InspectionScanner.prototype, 'moveTo');
+
+  try {
+    const document = await new PdfInspector().open(bytes);
+    const scans = moveTo.mock.calls.map(([target], index) => {
+      return { inFile: moveTo.mock.contexts[index].bytes === bytes, target };
+    });
+
+    return {
+      document,
+      file: scans.filter(({ inFile, target }) => {
+        return inFile && target === offset;
+      }).length,
+      packed: scans.filter(({ inFile, target }) => {
+        return !inFile && target === 0;
+      }).length,
+    };
+  } finally {
+    moveTo.mockRestore();
+  }
+};
+
+const nextGeneration = (index: number) => {
+  return index + 1;
+};
+
+/** Reads of object stream 5 and of the first object in it. */
+const packedReads = async (options: { brokenContainer?: boolean; generation?: typeof nextGeneration; streams: number }) => {
+  const { bytes, offsets } = packedLengthPdf(options);
+
+  return countReads(bytes, offsets.get(5));
+};
+
+describe('streams that share one /Length object', () => {
+  const broken = 'Failed to parse object 4 0: Unexpected delimiter: >>';
+
+  it.each([
+    ['one reference', {}],
+    ['a different generation in each reference', { generation: nextGeneration }],
+    ['streams parsed again for their range', { generation: nextGeneration, mismatched: true }],
+    ['an object nested too deep to parse', { generation: nextGeneration, value: '['.repeat(50_000) }],
+    ['an object that parses but is not a number', { generation: nextGeneration, value: '[1 2 3]' }],
+  ])('reads the object as often for 200 streams as for 2: %s', async (_, options) => {
+    const reads = async (streams: number) => {
+      const { bytes, offsets } = sharedLengthPdf({ streams, ...options });
+
+      return countReads(bytes, offsets.get(4));
+    };
+
+    const few = await reads(2);
+    const many = await reads(200);
+
+    expect(few.file).toBeGreaterThan(0);
+    expect(many.file).toBe(few.file);
+    expect(object(many.document, '209 0').stream?.length).toBe(3);
+  });
+
+  it('lists the broken object in Issues and keeps the streams that name it', async () => {
+    const { bytes, ranges } = sharedLengthPdf({ generation: nextGeneration, streams: 3 });
+    const inspector = new PdfInspector();
+    const document = await inspector.open(bytes);
+
+    expect(
+      documentIssues(document).map((issue) => {
+        return issue.evidence;
+      })
+    ).toContain(broken);
+    for (const id of [10, 11, 12]) {
+      expect(object(document, `${id} 0`).provenance).toEqual({ range: ranges.get(id), type: 'file' });
+      expect(inspector.readStream(`${id} 0`, 'raw').text).toBe('abc');
+    }
+  });
+
+  it('does not list the parse error again for each generation when streams are parsed again for their range', async () => {
+    const { bytes } = sharedLengthPdf({ generation: nextGeneration, mismatched: true, streams: 20 });
+    const { warnings } = await new PdfInspector().open(bytes);
+
+    expect(
+      warnings.filter((warning) => {
+        return warning.startsWith('Failed to parse object 4 ');
+      })
+    ).toEqual([broken, 'Failed to parse object 4 1: Unexpected delimiter: >>']);
+  });
+
+  it('uses a shared number for every stream, whatever generation names it', async () => {
+    // The data holds "endstream", so only the right /Length gives the whole stream.
+    const data = 'a endstream b';
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, `<< /Length 6 1 R >>\nstream\n${data}\nendstream`],
+      [4, `<< /Length 6 2 R >>\nstream\n${data}\nendstream`],
+      [5, `<< /Length 6 0 R >>\nstream\n${data}\nendstream`],
+      [6, String(data.length)],
+    ]);
+    const inspector = new PdfInspector();
+
+    await inspector.open(fixture.bytes);
+
+    expect(
+      ['3 0', '4 0', '5 0'].map((id) => {
+        return inspector.readStream(id, 'raw').text;
+      })
+    ).toEqual([data, data, data]);
+  });
+
+  it('gives each stream its own /Length when they are packed in two object streams or next to each other in the file', async () => {
+    const { bytes, data } = separateLengthsPdf();
+    const inspector = new PdfInspector();
+
+    await inspector.open(bytes);
+
+    expect(
+      new Map(
+        [...data.keys()].map((id) => {
+          return [id, inspector.readStream(id, 'raw').text];
+        })
+      )
+    ).toEqual(data);
+  });
+
+  it('reads a broken object packed in an object stream as often for 200 streams as for 2', async () => {
+    const few = await packedReads({ generation: nextGeneration, streams: 2 });
+    const many = await packedReads({ generation: nextGeneration, streams: 200 });
+
+    expect(few.packed).toBeGreaterThan(0);
+    expect(many.packed).toBe(few.packed);
+    expect(many.document.warnings).toContain(broken);
+    expect(object(many.document, '209 0').stream?.length).toBe(3);
+  });
+
+  it('decodes an object stream again for the next stream after a failure that may not last', () => {
+    const { bytes } = packedLengthPdf({ streams: 2 });
+    const parsed = new InspectionDocumentParser(new InspectionScanner(bytes), { lenient: true }).parse();
+    const container = parsed.getObject(PdfRef.of(5, 0));
+    const decode = vi.spyOn(Object.getPrototypeOf(container), 'getDecodedData').mockImplementation(() => {
+      throw new RangeError('Array buffer allocation failed');
+    });
+
+    try {
+      parsed.getObject(PdfRef.of(10, 0));
+      expect(decode).toHaveBeenCalledTimes(1);
+      parsed.getObject(PdfRef.of(11, 0));
+      expect(decode).toHaveBeenCalledTimes(2);
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it('reads an object stream that does not parse as often for 200 streams as for 5', async () => {
+    const few = await packedReads({ brokenContainer: true, streams: 5 });
+    const many = await packedReads({ brokenContainer: true, streams: 200 });
+
+    expect(few.file).toBeGreaterThan(0);
+    expect(many.file).toBe(few.file);
+    expect(object(many.document, '209 0').stream?.length).toBe(3);
   });
 });
 

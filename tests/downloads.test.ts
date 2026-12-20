@@ -10,6 +10,7 @@ import { attachmentScan, downloadFilename, embeddedDownloads, MAX_STORED_NAME_LE
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { MAX_DOWNLOAD_ENTRIES } from '../src/lib/pdf/limits';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
+import { LINEAR_GROWTH, growth } from './growth';
 
 describe('embedded file extraction', () => {
   it('exports complete binary data beyond the display limit and resolves Unicode attachment filenames', async () => {
@@ -607,14 +608,14 @@ describe('stored attachment names', () => {
 });
 
 describe('download index limits', () => {
-  it('lists one stream under 25,000 filenames in linear time', () => {
+  it('lists one stream under 25,000 filenames in linear time', async () => {
     const count = 25_000;
-    const objects = sharedStream(count);
-    const started = performance.now();
-    const scan = attachmentScan(objects);
 
-    // A duplicate check that scans the stream's list makes this quadratic, at several seconds.
-    expect(performance.now() - started).toBeLessThan(2000);
+    // A duplicate check that scans the stream's list makes this quadratic.
+    expect(await growth(count, sharedStream, attachmentScan)).toBeLessThan(LINEAR_GROWTH);
+
+    const scan = attachmentScan(sharedStream(count));
+
     expect(scan.downloads.get('2 0')).toHaveLength(count);
     expect(scan.downloads.get(`${10 + count - 1} 0`)).toEqual([
       { filename: `copy-${count - 1}.txt`, kind: 'attachment', streamId: '2 0', subset: false },

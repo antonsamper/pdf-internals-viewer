@@ -1554,7 +1554,11 @@ const numberList = (ids: string[], count: number) => {
   return NUMBER_LIST.format(more ? [...shown, `${more.toLocaleString('en-US')} more`] : shown);
 };
 
-/** Names the objects whose stream version readers may use instead, since any of them could hold an action. */
+/** Object numbers for a note, such as "object number 4" or "object numbers 4 and 6". */
+const objectNumbers = ({ count, ids }: { count: number; ids: string[] }) => {
+  return `${count === 1 ? 'object number' : 'object numbers'} ${numberList(ids, count)}`;
+};
+
 /** Names for the main entries: an xref table, or a cross-reference stream that also carries /XRefStm. */
 const conflictSources = ({ count, streamSectionCount }: XRefConflicts) => {
   if (!streamSectionCount) {
@@ -1568,30 +1572,45 @@ const conflictSources = ({ count, streamSectionCount }: XRefConflicts) => {
   return { main: 'The main cross-reference entries', other: 'the /XRefStm stream', short: 'main entries' };
 };
 
+/** Where Actions are read from when entries conflict, as a sentence without its full stop. */
 const conflictSource = ({ count, streamCount }: XRefConflicts, { other, short }: ReturnType<typeof conflictSources>) => {
   if (!streamCount) {
-    return `Actions are read from the objects in the ${short}, as PDFium does. A reader that uses ${other} may run different actions.`;
+    return `Actions are read from the objects in the ${short}`;
   }
 
-  if (streamCount === count) {
-    return (
-      `No object can start at the ${short} offsets, so Actions are read from the objects in ${other}. ` +
-      'PDFium rebuilds the cross-references for such a file instead, and may run different actions.'
-    );
+  return streamCount === count
+    ? `No object can start at the ${short} offsets, so Actions are read from the objects in ${other}`
+    : `Actions are read from the ${short} where an object can start at its offset, and from ${other} otherwise`;
+};
+
+/** Which of the conflicting entries PDFium uses, as the end of the sentence that says where Actions are read from. */
+const conflictPdfium = ({ count, pdfium, streamCount }: XRefConflicts, { other, short }: ReturnType<typeof conflictSources>) => {
+  if (pdfium === 'rebuilt') {
+    return '. PDFium rebuilds the cross-references by scanning the file instead, and may run different actions.';
   }
 
-  return (
-    `Actions are read from the ${short} where an object can start at its offset, as PDFium does, and from ${other} otherwise. ` +
-    'Issues names the source for each number. A reader that uses the other entry may run different actions.'
-  );
+  if (pdfium === 'unknown') {
+    return '. The check for the entries PDFium uses is incomplete, so PDFium may run different actions. Issues says why.';
+  }
+
+  if (pdfium) {
+    const read = pdfium.alike ? `which ${pdfium.count === 1 ? 'leads' : 'lead'} to the same object` : 'and may run different actions';
+
+    return `. PDFium uses another entry for ${objectNumbers(pdfium)}, ${read}. Issues compares the entries.`;
+  }
+
+  const sameSource = streamCount === 0 || streamCount === count;
+  const reader = streamCount ? `the ${short}` : other;
+
+  return sameSource
+    ? `, as PDFium does. A reader that uses ${reader} may run different actions.`
+    : ', as PDFium does. Issues names the source for each number. A reader that uses the other entry may run different actions.';
 };
 
 const conflictNote = (conflicts: XRefConflicts) => {
-  const numbers = numberList(conflicts.ids, conflicts.count);
-  const subject = conflicts.count === 1 ? `object number ${numbers}` : `object numbers ${numbers}`;
   const sources = conflictSources(conflicts);
 
-  return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${subject}. ${conflictSource(conflicts, sources)}`;
+  return `${sources.main} and the /XRefStm cross-reference stream give different objects for ${objectNumbers(conflicts)}. ${conflictSource(conflicts, sources)}${conflictPdfium(conflicts, sources)}`;
 };
 
 /** Why PDFium reads other objects, as the start of a sentence that ends with what it reads. */
@@ -1625,11 +1644,6 @@ const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   return [
     `${rebuild.reason === 'older-root' ? 'an older' : 'an unindexed'} copy of object ${rebuild.catalogue.split(' ')[0]}${rebuild.withoutCatalogue ? ', or nothing,' : ''} as the catalogue`,
   ];
-};
-
-/** Object numbers for a note, such as "object number 4" or "object numbers 4 and 6". */
-const objectNumbers = ({ count, ids }: { count: number; ids: string[] }) => {
-  return `${count === 1 ? 'object number' : 'object numbers'} ${numberList(ids, count)}`;
 };
 
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */

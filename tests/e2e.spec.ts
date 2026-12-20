@@ -744,6 +744,7 @@ test('counts features to check in the overview and links each count to what it c
 
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('hidden-attachment.pdf'));
   await expect(page.locator('[data-filename]')).toContainText('hidden-attachment.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   // A filter left in Resources would hide the attachment the count links to.
   await sections.getByRole('button', { name: /^Resources/ }).click();
   await page.getByLabel('Filter resources').fill('no such resource');
@@ -764,6 +765,7 @@ test('counts features to check in the overview and links each count to what it c
     name: 'locked.pdf',
   });
   await expect(page.locator('[data-filename]')).toContainText('locked.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('Locked document');
   // A locked file has no objects to count resources from.
   await expect(
     sections
@@ -894,6 +896,60 @@ test('lists the open action from the xref table entry of a hybrid file and notes
   await expect(issues.getByRole('heading', { name: 'Conflicting cross-reference entries' })).toBeVisible();
   await expect(issues).toContainText('Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects');
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-issues.png') });
+});
+
+test('says PDFium uses the /XRefStm entry of a hybrid file when it has a higher generation than the table entry', async ({ page }) => {
+  const fixture = keptObjectPdf({
+    sections: [
+      {
+        entries: { 2: 'tree', 4: 'older' },
+        format: 'table',
+        objects: [
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['older', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      {
+        entries: { 4: 'uri' },
+        format: 'hybrid',
+        objects: [
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+          ['scripted', 4, KEPT_OBJECT_BODIES.script, 1],
+        ],
+        xrefStm: { 4: 'scripted' },
+      },
+    ],
+  });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'hybrid-generation.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions).toContainText(
+    'Actions are read from the objects in the table. PDFium uses another entry for object number 4, and may run different actions.'
+  );
+  await expect(actions).not.toContainText('as PDFium does');
+  await mkdir(resolve('.context'), { recursive: true });
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-generation-actions.png') });
+  await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+  const heading = issues.getByRole('heading', { name: 'Conflicting cross-reference entries' });
+
+  await expect(heading).toBeVisible();
+  await expect(issues).toContainText('PDFium uses the stream entry, because it has a higher generation, and may show a different object.');
+  await expect(issues).toContainText(`so it reads the copy the first entry gives, at offset ${fixture.offsets.scripted}, generation 1.`);
+  await expect(issues).not.toContainText('as PDFium does');
+  await heading.scrollIntoViewIfNeeded();
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-generation-issues.png') });
 });
 
 test('lists the open action from the catalogue the trailer names in a recovered file and notes the decoy catalogue', async ({ page }) => {
@@ -1714,6 +1770,213 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
 });
 
+/** Holds the parser's messages until `releaseParser`, so the page stays in its opening state. */
+const holdParser = (page: Page) => {
+  return page.evaluate(() => {
+    const NativeWorker = window.Worker;
+
+    window.Worker = class extends NativeWorker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        const send = this.postMessage.bind(this);
+
+        this.postMessage = (...messageArgs: Parameters<Worker['postMessage']>) => {
+          if (document.documentElement.dataset.parserReleased) {
+            send(...messageArgs);
+          } else {
+            window.addEventListener(
+              'release-parser',
+              () => {
+                send(...messageArgs);
+              },
+              { once: true }
+            );
+          }
+        };
+      }
+    };
+  });
+};
+
+const releaseParser = (page: Page) => {
+  return page.evaluate(() => {
+    document.documentElement.dataset.parserReleased = 'true';
+    window.dispatchEvent(new Event('release-parser'));
+  });
+};
+
+const notPdf = { buffer: Buffer.alloc(5000, 'not a PDF '), mimeType: 'application/pdf', name: 'broken.pdf' };
+
+for (const { fails, width } of [
+  { fails: false, width: 1440 },
+  { fails: false, width: 390 },
+  { fails: true, width: 1440 },
+  { fails: true, width: 390 },
+]) {
+  test(`keeps a click that is still held when a PDF ${fails ? 'fails to open' : 'finishes opening'} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width });
+    await openMinimal(page);
+
+    // Opening ends between the mouse press and its release.
+    await holdParser(page);
+    await page.getByLabel('Open local PDF').setInputFiles(fails ? notPdf : samplePath('hidden-attachment.pdf'));
+    await expect(page.locator('[data-filename]')).toContainText(fails ? 'broken.pdf' : 'hidden-attachment.pdf');
+    await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeVisible();
+    await page.getByRole('button', { name: width === 1440 ? /^Resources/ : 'Explorer' }).hover();
+    await page.mouse.down();
+
+    await releaseParser(page);
+    await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
+    await page.mouse.up();
+
+    // The explorer names the section it lists, even when the file has no structure to show.
+    await expect(page.getByText(width === 1440 ? /^RESOURCE OBJECTS/ : /^INDIRECT OBJECTS/)).toBeVisible();
+
+    if (fails) {
+      const workspace = page.locator('[data-workspace]');
+      const before = await workspace.boundingBox();
+
+      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(await workspace.boundingBox()).toEqual(before);
+    }
+  });
+}
+
+/** 44px, less the pixel Firefox can lose to rounding when an area starts at a fraction of one. */
+const TAP_AREA = 43;
+
+/**
+ * The side of the largest square in which every pixel reaches the control, the number of pixels that do across its
+ * middle, and the last row that does.
+ * A pixel has one owner, so controls that all pass have areas that don't overlap.
+ */
+const tapArea = (control: Locator) => {
+  return control.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    let above: number[] = [];
+    let side = 0;
+    let bottom = 0;
+    let across = 0;
+    const middle = Math.round(box.top + box.height / 2);
+
+    for (let y = Math.floor(box.top) - 30; y < box.bottom + 30; y++) {
+      const row: number[] = [];
+
+      for (let x = Math.floor(box.left) - 30, column = 0; x < box.right + 30; x++, column++) {
+        const reached = element.contains(document.elementFromPoint(x, y));
+
+        row[column] = reached ? Math.min(row[column - 1] ?? 0, above[column] ?? 0, above[column - 1] ?? 0) + 1 : 0;
+        side = Math.max(side, row[column]);
+        bottom = reached ? y + 1 : bottom;
+        across += reached && y === middle ? 1 : 0;
+      }
+
+      above = row;
+    }
+
+    return { across, bottom, side };
+  });
+};
+
+for (const width of [390, 320]) {
+  test(`gives the toolbar and the close button 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const button = (name: string) => {
+      return page.getByRole('button', { exact: true, name });
+    };
+
+    const form = page.locator('form', { has: page.getByRole('textbox', { name: 'Search document' }) });
+    const toolbar = form.locator('..');
+    const travel = [button('Back'), button('Forward')];
+    const searchRow = [
+      page.getByRole('textbox', { name: 'Search document' }),
+      page.getByRole('combobox', { name: 'Search scope' }),
+      button('Run search'),
+    ];
+
+    const expectTapAreas = async (firstRow: Locator[], others: Locator[]) => {
+      const searchTop = (await form.boundingBox())!.y;
+
+      for (const control of [...firstRow, ...others]) {
+        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+      }
+
+      for (const control of firstRow) {
+        expect.soft((await tapArea(control)).bottom, `${control}`).toBeLessThanOrEqual(searchTop);
+      }
+
+      // The close button's area leaves its neighbours their whole 36px.
+      for (const neighbour of [
+        page.getByRole('link', { name: 'User guide' }),
+        page.getByRole('button', { name: /^Switch to (dark|light) mode$/ }),
+      ]) {
+        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(36);
+      }
+
+      expect(
+        await toolbar.evaluate((element) => {
+          return document.documentElement.scrollWidth <= innerWidth && element.scrollWidth <= element.clientWidth;
+        })
+      ).toBe(true);
+    };
+
+    await openMinimal(page);
+
+    // Hit-testing skips a disabled button, because it ignores the pointer.
+    await page.evaluate(() => {
+      // The deployed style policy blocks an added style element.
+      const sheet = new CSSStyleSheet();
+
+      sheet.replaceSync('button:disabled { pointer-events: auto !important; }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    });
+
+    const { height } = (await toolbar.boundingBox())!;
+
+    await expectTapAreas(travel, [button('Close PDF'), ...searchRow]);
+
+    // The trail shows only the current object at 360px and below.
+    if (width === 390) {
+      await button('First page').click();
+      await button('4 0 R').first().click();
+      const step = page.getByRole('navigation', { name: 'Exploration trail' }).getByRole('button', { exact: true, name: 'Page 1' });
+
+      await expectTapAreas([...travel, step], []);
+      expect((await toolbar.boundingBox())!.height).toBe(height);
+    }
+
+    await holdParser(page);
+    await page
+      .getByLabel('Open local PDF')
+      .setInputFiles({ ...notPdf, name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf' });
+    await expect(button('Cancel')).toBeVisible();
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+    await expectTapAreas([...travel, button('Cancel')], [button('Cancel opening PDF'), ...searchRow]);
+
+    await releaseParser(page);
+    await expect(page.getByRole('alert')).toContainText('no objects found');
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+    await expectTapAreas([...travel, button('Dismiss error')], [button('Close PDF'), ...searchRow]);
+
+    await button('Dismiss error').click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+
+    await page.getByRole('textbox', { name: 'Search document' }).fill('PDF');
+    await selectSearchScope(page, 'text');
+    await expect(button('Show search results')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expectTapAreas(travel, [...searchRow, button('Clear search'), button('Show search results')]);
+
+    // The public pages' header has its own close button.
+    await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    expect((await tapArea(button('Close PDF'))).side).toBeGreaterThanOrEqual(TAP_AREA);
+  });
+}
+
 test('shows an error and clears the loading state when a sample fails to load', async ({ page }) => {
   await page.route('**/samples/minimal.pdf', (route) => {
     return route.fulfill({ body: '', status: 404 });
@@ -1727,6 +1990,8 @@ test('shows an error and clears the loading state when a sample fails to load', 
   await page.reload();
   await expect(page.getByRole('alert').filter({ hasText: 'The sample could not be loaded. Try opening a local PDF.' })).toBeVisible();
   await expect(page).toHaveURL(/\/\?sample=minimal$/);
+  await page.setViewportSize({ height: 844, width: 320 });
+  expect((await tapArea(page.getByRole('button', { exact: true, name: 'Dismiss error' }))).side).toBeGreaterThanOrEqual(TAP_AREA);
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
 });
@@ -6011,7 +6276,8 @@ for (const compressed of [false, true]) {
   });
 }
 
-test('preview search highlights follow page rotation, zoom and page navigation', async ({ page }) => {
+/** Searches a two-page PDF for "hello" and previews page 1, which is rotated 90° and has both matches near its right edge. */
+const openRotatedSearchPreview = async (page: Page) => {
   await cacheEngineAssets(page);
   const content = 'BT /F1 12 Tf 72 700 Td (Hello Hello) Tj ET';
   const other = 'BT /F1 12 Tf 72 700 Td (Other page) Tj ET';
@@ -6045,9 +6311,18 @@ test('preview search highlights follow page rotation, zoom and page navigation',
   await expect(polygons).toHaveCount(2);
   await expect(polygons.first()).toBeInViewport();
   await expect(preview.getByRole('status')).toHaveText('2 text matches on this page for “hello”');
-  const relativeHighlight = async () => {
-    const mark = (await polygons.first().boundingBox())!;
-    const bounds = (await image.boundingBox())!;
+
+  return { image, polygons, preview };
+};
+
+/**
+ * Where the first highlight sits on the page image, as fractions of the image's size. The preview scrolls a match into view a
+ * frame after the page renders, so both boxes come from one call: a scroll between two calls would look like a moved highlight.
+ */
+const relativeHighlight = (preview: Locator) => {
+  return preview.evaluate((element) => {
+    const mark = element.querySelector('[data-pdf-search-highlights] polygon')!.getBoundingClientRect();
+    const bounds = element.querySelector('img')!.getBoundingClientRect();
 
     return {
       height: mark.height / bounds.height,
@@ -6055,9 +6330,18 @@ test('preview search highlights follow page rotation, zoom and page navigation',
       x: (mark.x - bounds.x) / bounds.width,
       y: (mark.y - bounds.y) / bounds.height,
     };
-  };
+  });
+};
 
-  const before = await relativeHighlight();
+const expectSamePlace = (actual: Awaited<ReturnType<typeof relativeHighlight>>, expected: typeof actual) => {
+  for (const key of ['x', 'y', 'width', 'height'] as const) {
+    expect(actual[key], key).toBeCloseTo(expected[key], 3);
+  }
+};
+
+test('preview search highlights follow page rotation, zoom and page navigation', async ({ page }) => {
+  const { image, polygons, preview } = await openRotatedSearchPreview(page);
+  const before = await relativeHighlight(preview);
 
   // Rotated text is vertical near the right side of this landscape page.
   expect(before.x).toBeGreaterThan(0.8);
@@ -6066,11 +6350,7 @@ test('preview search highlights follow page rotation, zoom and page navigation',
   await preview.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
   await expect(preview.getByText('125%', { exact: true })).toBeVisible();
   await expect(polygons).toHaveCount(2);
-  const after = await relativeHighlight();
-
-  for (const key of ['x', 'y', 'width', 'height'] as const) {
-    expect(after[key]).toBeCloseTo(before[key], 3);
-  }
+  expectSamePlace(await relativeHighlight(preview), before);
 
   await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
   await expect(image).toHaveAttribute('alt', 'rotated-search.pdf, page 2');
@@ -6085,6 +6365,52 @@ test('preview search highlights follow page rotation, zoom and page navigation',
   await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
   await expect(preview.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
   await expect(polygons).toHaveCount(0);
+});
+
+test('preview search highlights keep their place while the zoomed page scrolls to them', async ({ page }) => {
+  const { polygons, preview } = await openRotatedSearchPreview(page);
+  const before = await relativeHighlight(preview);
+
+  // The scroll waits for an animation frame, so holding frames stops the preview between the render and the scroll.
+  const frames = await page.evaluateHandle(() => {
+    const requestFrame = window.requestAnimationFrame;
+    const held: FrameRequestCallback[] = [];
+
+    window.requestAnimationFrame = (callback) => {
+      return held.push(callback);
+    };
+
+    return {
+      held,
+      release: () => {
+        window.requestAnimationFrame = requestFrame;
+
+        held.forEach((callback) => {
+          callback(performance.now());
+        });
+      },
+    };
+  });
+
+  await preview.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+  await expect(preview.getByText('125%', { exact: true })).toBeVisible();
+  await expect(polygons).toHaveCount(2);
+  await expect
+    .poll(() => {
+      return frames.evaluate(({ held }) => {
+        return held.length;
+      });
+    })
+    .toBeGreaterThan(0);
+  await expect(polygons.first()).not.toBeInViewport();
+  expectSamePlace(await relativeHighlight(preview), before);
+
+  await frames.evaluate(({ release }) => {
+    release();
+  });
+
+  await expect(polygons.first()).toBeInViewport();
+  expectSamePlace(await relativeHighlight(preview), before);
 });
 
 test('page text search labels unsupported font mappings as candidate streams on mobile', async ({ page }) => {

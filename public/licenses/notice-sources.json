@@ -112,9 +112,9 @@
       "declaredLicense": "Apache-2.0"
     },
     {
-      "key": "@fontsource-variable/geist@5.3.0",
+      "key": "@fontsource-variable/geist@5.3.1",
       "name": "@fontsource-variable/geist",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "declaredLicense": "OFL-1.1"
     },
     {
@@ -214,9 +214,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "lucide-react@1.72.0",
+      "key": "lucide-react@1.87.0",
       "name": "lucide-react",
-      "version": "1.72.0",
+      "version": "1.87.0",
       "declaredLicense": "ISC"
     },
     {
@@ -238,9 +238,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "react-resizable-panels@4.21.0",
+      "key": "react-resizable-panels@4.27.0",
       "name": "react-resizable-panels",
-      "version": "4.21.0",
+      "version": "4.27.0",
       "declaredLicense": "MIT"
     },
     {
@@ -385,7 +385,7 @@
     },
     {
       "package": "@fontsource-variable/geist",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "declaredLicense": "OFL-1.1",
       "source": "@fontsource-variable/geist/LICENSE",
       "sha256": "71609cbb5c78b5870d712eab73a31d76622635c6ed034ab5cee3b9ecbda8685f"
@@ -476,7 +476,7 @@
     },
     {
       "package": "lucide-react",
-      "version": "1.72.0",
+      "version": "1.87.0",
       "declaredLicense": "ISC",
       "source": "lucide-react/LICENSE",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
@@ -518,7 +518,7 @@
     },
     {
       "package": "react-resizable-panels",
-      "version": "4.21.0",
+      "version": "4.27.0",
       "declaredLicense": "MIT",
       "source": "react-resizable-panels/LICENSE.md",
       "sha256": "a8f1e0280bf14adcf5d017547db85eb5c3bac0feb1690ca98650874002eaa8ea"

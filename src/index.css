@@ -4,6 +4,7 @@
 @import '@fontsource-variable/geist';
 @import './styles/breakpoints.css';
 @import './styles/surfaces.css';
+@import './styles/tap-area.css';
 @import './styles/home-motion.css';
 
 @custom-variant dark (&:is(.dark *));
