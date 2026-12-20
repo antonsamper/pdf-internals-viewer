@@ -29,6 +29,7 @@ import {
   LONG_NUMBER_DIGITS,
   longNumberPdf,
   longParentChainPdf,
+  minimalPdf,
   nestedContentsPdf,
   pageSizesPdf,
   pageTextSearchPdf,
@@ -1189,6 +1190,71 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-issues.png') });
 });
 
+for (const { cause, name, sections: layout } of [
+  {
+    cause: "It keeps an in-use entry it reads first, with generation 1, and doesn't let the in-use entry, generation 0, replace it",
+    name: 'an older section gives a higher generation',
+    sections: [
+      {
+        entries: { 1: 'kept', 2: 'tree', 4: 'uri' },
+        format: 'table',
+        objects: [
+          ['kept', 1, '42', 1],
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      { entries: { 1: 'catalogue' }, format: 'table' },
+    ],
+  },
+  {
+    cause: "An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps",
+    name: 'an unparsed /XRefStm stream gives',
+    sections: [
+      {
+        entries: { 2: 'tree', 4: 'uri' },
+        format: 'table',
+        objects: [
+          ['tree', 2, KEPT_OBJECT_BODIES.letterTree],
+          ['uri', 4, KEPT_OBJECT_BODIES.uri],
+        ],
+      },
+      { entries: {}, format: 'hybrid', objects: [['kept', 1, '42']], unsized: true, xrefStm: { 1: 'kept' } },
+    ],
+  },
+]) {
+  test(`says PDFium cannot open a file when the catalogue copy ${name} is not a dictionary`, async ({ page }) => {
+    const fixture = keptObjectPdf({ sections: layout });
+    const file = name.startsWith('an older') ? 'kept-number' : 'unparsed-number';
+
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(fixture.bytes),
+      mimeType: 'application/pdf',
+      name: `${file}-catalogue.pdf`,
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+    await sections.getByRole('button', { name: /^Actions/ }).click();
+    await expect(page.getByRole('region', { name: 'PDF actions' })).toContainText(
+      "That entry leads to a copy that isn't a dictionary, so PDFium can't open the file."
+    );
+    await mkdir(resolve('.context'), { recursive: true });
+    await page.screenshot({ animations: 'disabled', path: screenshotPath(`${file}-actions.png`) });
+    await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
+    await page.getByRole('button', { name: 'View issues and coverage' }).click();
+    const issues = page.getByRole('region', { name: 'PDF issues' });
+    const heading = issues.getByRole('heading', { name: "PDFium can't use the catalogue it keeps" });
+
+    await expect(heading).toBeVisible();
+    await expect(issues).toContainText(`Object 1 0: PDFium can't open the file. ${cause}`);
+    await expect(issues).not.toContainText('PDFium reads a different catalogue');
+    await heading.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: 'disabled', path: screenshotPath(`${file}-issues.png`) });
+  });
+}
+
 test('notes the action PDFium reads when an older section gives it in use with a higher generation', async ({ page }) => {
   const fixture = keptObjectPdf({
     sections: [
@@ -2077,6 +2143,141 @@ test('shows an error and clears the loading state when a sample fails to load', 
   await openMinimal(page);
 });
 
+const SAMPLE_FAILED = 'The sample could not be loaded. Try opening a local PDF.';
+
+const expectFailedSample = async (page: Page, sample: string) => {
+  await expect(page.getByRole('alert')).toHaveText(SAMPLE_FAILED);
+  await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/\\?sample=${sample}$`));
+};
+
+for (const { from, open, sample } of [
+  {
+    from: 'a sample card',
+    open: (page: Page) => {
+      return page.getByRole('button', { name: /^A simple page/ }).click();
+    },
+    sample: 'minimal',
+  },
+  {
+    from: 'the invoice button',
+    open: (page: Page) => {
+      return page.getByRole('button', { name: 'Open invoice example' }).click();
+    },
+    sample: 'find-text-source',
+  },
+  {
+    from: 'a sample link',
+    open: (page: Page) => {
+      return page.goto('/?sample=compressed');
+    },
+    sample: 'compressed',
+  },
+]) {
+  test(`says a sample could not be loaded when the connection fails after opening it from ${from}`, async ({ page }) => {
+    await page.route('**/samples/*.pdf', (route) => {
+      return route.abort('connectionfailed');
+    });
+
+    await open(page);
+    await expectFailedSample(page, sample);
+  });
+}
+
+test('says a sample could not be loaded when the connection drops partway through the file', async ({ page }) => {
+  // A route can't fail once it has sent a response, so the page gets one whose body stops after the first bytes.
+  await page.evaluate(() => {
+    const nativeFetch = window.fetch;
+
+    window.fetch = (...args) => {
+      if (!String(args[0]).endsWith('/samples/minimal.pdf')) {
+        return nativeFetch(...args);
+      }
+
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          if (sent) {
+            controller.error(new TypeError('The connection was lost.'));
+          } else {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode('%PDF-1.7\n'));
+          }
+        },
+      });
+
+      return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/pdf' } }));
+    };
+  });
+
+  await page.getByRole('button', { name: /^A simple page/ }).click();
+  await expectFailedSample(page, 'minimal');
+});
+
+for (const { action, act, settled } of [
+  {
+    act: (page: Page) => {
+      return page.getByRole('button', { exact: true, name: 'Cancel' }).click();
+    },
+    action: 'cancelling it',
+    settled: (page: Page) => {
+      return expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
+    },
+  },
+  {
+    act: (page: Page) => {
+      return upload(page, 'resources.pdf');
+    },
+    action: 'choosing another file',
+    settled: (page: Page) => {
+      return expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+    },
+  },
+]) {
+  test(`shows no error when a sample download fails after ${action}`, async ({ page }) => {
+    let fail!: () => void;
+    const failed = new Promise<void>((done) => {
+      fail = done;
+    });
+
+    await page.route('**/samples/minimal.pdf', async (route) => {
+      await failed;
+      await route.abort('connectionfailed');
+    });
+
+    await page.getByRole('button', { name: /^A simple page/ }).click();
+    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
+    await act(page);
+    await settled(page);
+
+    const requestFailed = page.waitForEvent('requestfailed');
+
+    fail();
+    await requestFailed;
+
+    // Two frames give the page time to handle the failure and show an error, if it were going to.
+    await page.evaluate(() => {
+      return new Promise((done) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(done);
+        });
+      });
+    });
+
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await settled(page);
+  });
+}
+
+test('keeps the parser message when a downloaded sample is not a PDF', async ({ page }) => {
+  await page.route('**/samples/minimal.pdf', (route) => {
+    return route.fulfill({ body: 'not a PDF', contentType: 'application/pdf' });
+  });
+
+  await page.getByRole('button', { name: /^A simple page/ }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not recover PDF structure: no objects found');
+});
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
@@ -2727,6 +2928,135 @@ test('keeps the bytes still under a held press while the hex status bar wraps', 
   await page.mouse.up();
   await expect(pressed).toHaveAttribute('data-cursor', '');
   await expect.poll(hiddenPixels).toBe(0);
+});
+
+/** Checks that the byte is still selected, named in the status bar and in view in rows of `columns` bytes. */
+const expectKeptByte = async (
+  { hex, hiddenPixels, status }: Awaited<ReturnType<typeof openStatusFixture>>,
+  offset: number,
+  columns: number
+) => {
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', `${columns}`);
+  await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', `Offset ${offset}, byte 17`);
+  await expect(status).toContainText(`17 end of transmission block at 0x${offset.toString(16).toUpperCase()}`);
+  await expect.poll(hiddenPixels).toBe(0);
+};
+
+for (const { narrow, wide } of [
+  { narrow: 1440, wide: 2000 },
+  // The status bar also wraps at these narrower widths, in the same resize.
+  { narrow: 1024, wide: 2000 },
+  { narrow: 320, wide: 800 },
+]) {
+  test(`keeps the selected byte when a resize between ${wide}px and ${narrow}px changes the bytes per row`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: wide });
+    const fixture = await openStatusFixture(page);
+    const { hex, inObject, outsideObjects, scrollToBottomRow, viewport } = fixture;
+    // On a small screen a click inside an object would switch to the Inspector.
+    const offset = wide > 900 ? inObject : outsideObjects;
+    const byte = hex.getByRole('button', { name: `Offset ${offset},` });
+
+    // From the bottom row, the first visible byte alone would leave the selected one out of view in shorter rows.
+    await (await scrollToBottomRow(offset)).click();
+    await expectKeptByte(fixture, offset, 16);
+
+    for (const [width, columns] of [
+      [narrow, 8],
+      [wide, 16],
+      [narrow, 8],
+    ]) {
+      await page.setViewportSize({ height: 700, width });
+      await expectKeptByte(fixture, offset, columns);
+      await expect(byte).toBeFocused();
+    }
+
+    // The arrow keys carry on from the byte and focus the grid, which then keeps the focus.
+    await page.keyboard.press('ArrowRight');
+    const next = hex.locator('button[data-cursor]');
+
+    await expect(next).toHaveAttribute('aria-label', new RegExp(`^Offset ${offset + 1},`));
+    await page.setViewportSize({ height: 700, width: wide });
+    await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '16');
+    await expect(next).toHaveAttribute('aria-label', new RegExp(`^Offset ${offset + 1},`));
+    await expect(viewport).toBeFocused();
+  });
+}
+
+test('keeps the selected byte when resizing the pane changes the bytes per row', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1720 });
+  const fixture = await openStatusFixture(page);
+  const { inObject, scrollToBottomRow } = fixture;
+  const divider = page.locator('[data-workspace="desktop"]').getByRole('separator').last();
+  const drag = async (distance: number) => {
+    const handle = (await divider.boundingBox())!;
+    const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + distance, y, { steps: 8 });
+    await page.mouse.up();
+  };
+
+  await (await scrollToBottomRow(inObject)).click();
+  await expectKeptByte(fixture, inObject, 8);
+
+  await drag(-200);
+  await expectKeptByte(fixture, inObject, 16);
+  await scrollToBottomRow(inObject);
+  await drag(200);
+  await expectKeptByte(fixture, inObject, 8);
+
+  await divider.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expectKeptByte(fixture, inObject, 16);
+  await scrollToBottomRow(inObject);
+  await page.keyboard.press('ArrowRight');
+  await expectKeptByte(fixture, inObject, 8);
+  await expect(divider).toBeFocused();
+});
+
+test('keeps the place in the file when the selected byte was scrolled away before the bytes per row change', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 2000 });
+  const { hex, inObject, scrollToBottomRow, status, viewport } = await openStatusFixture(page);
+
+  await (await scrollToBottomRow(inObject)).click();
+  await expect(status).toContainText('17 end of transmission block');
+
+  await viewport.evaluate((element) => {
+    element.scrollTop = 26 * 1000;
+  });
+
+  await expect(hex.getByRole('button', { name: 'Offset 16000,' })).toBeInViewport();
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '8');
+  await expect
+    .poll(() => {
+      return viewport.evaluate((element) => {
+        return element.scrollTop;
+      });
+    })
+    .toBe(26 * 2000);
+  await expect(status).toContainText('17 end of transmission block');
+});
+
+test('clears the selected byte for another object after the bytes per row change', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  const fixture = await openStatusFixture(page);
+  const { hex, inObject, scrollToBottomRow, status } = fixture;
+
+  await (await scrollToBottomRow(inObject)).click();
+  await page.setViewportSize({ height: 700, width: 2000 });
+  await expectKeptByte(fixture, inObject, 16);
+
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+  await expect(status).not.toContainText('end of transmission block');
+
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '8');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+  await expect(status).toContainText('Object 3 0');
 });
 
 test('keeps a clicked byte in place while selecting its containing object', async ({ page }) => {
@@ -3511,6 +3841,46 @@ test('restores sections and exact byte selections through history', async ({ pag
   // A new visit from the middle replaces the abandoned forward branch.
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await expect(forward).toBeDisabled();
+});
+
+for (const { name, startXref, text } of [
+  { name: 'past the end of the file', startXref: 999_999, text: 'startxref → 0xF423F is outside the file. The last byte is at 0x25F.' },
+  { name: 'equal to the length of the file', startXref: 605, text: 'startxref → 0x25D is outside the file. The last byte is at 0x25C.' },
+  {
+    name: 'too large to show',
+    startXref: '9'.repeat(400),
+    text: 'The startxref offset is too large to show and is outside the file. The last byte is at 0x3E9.',
+  },
+]) {
+  test(`says a startxref offset ${name} is outside the file`, async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(minimalPdf({ startXref }).bytes),
+      mimeType: 'application/pdf',
+      name: 'startxref-outside.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+    await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+
+    await expect(page.getByText('outside the file')).toHaveText(text);
+    await expect(page.getByRole('button', { name: /startxref/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { exact: true, name: 'Bookmark' })).toHaveCount(0);
+  });
+}
+
+test('selects the last byte of the file when startxref points at it', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(minimalPdf({ startXref: 604 }).bytes),
+    mimeType: 'application/pdf',
+    name: 'startxref-last-byte.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+  await page.getByRole('button', { exact: true, name: 'startxref → 0x25C' }).click();
+
+  await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
+  await expect(page.locator('[data-hex-byte][data-selected]')).toHaveCount(1);
 });
 
 test('restores byte-search results and unknown-byte selections', async ({ page }) => {

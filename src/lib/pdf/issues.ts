@@ -86,6 +86,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
+      "PDFium keeps another entry for the catalogue than the inspector: an older one that a later section doesn't replace, or one from an /XRefStm stream. The copy that entry leads to isn't a dictionary, so PDFium can't use it as the catalogue. It then rebuilds the cross-references by scanning the file, but keeps that copy, so it opens the file only when the last trailer names another object that is a dictionary. The evidence gives the copy. The inspector uses the cross-reference entries, as other readers do.",
+    matches: matching(/^Object \d+ \d+: PDFium (?:can't|may not) open the file/),
+    severity: 'warning',
+    title: "PDFium can't use the catalogue it keeps",
+  },
+  {
+    explanation:
       "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace one with a higher generation. It also reads some /XRefStm streams the inspector can't parse, such as one without /Size. Here the entry it keeps for the catalogue marks it free or doesn't lead to it, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation, or it points to another copy: an in-use entry with a higher generation than the inspector's, or one from such a stream. It also rebuilds them when it can't load the /XRefStm stream of any section but the oldest. The inspector uses the in-use entry it parsed, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^Object \d+ \d+: PDFium reads a different catalogue/),
     severity: 'warning',

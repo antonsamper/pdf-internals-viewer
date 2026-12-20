@@ -225,6 +225,12 @@ describe('diagnostic classification', () => {
       "PDFium reads the page tree in page order and stops when it reaches a /Pages node with /Kids 1,024 levels below the root. It doesn't load the pages from that point on, even ones higher in the tree. The inspector lists every page, but readers built on PDFium may show fewer pages or none. The page preview and page text search use PDFium too.",
     ],
     [
+      "Object 1 0: PDFium can't open the file. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset 556.",
+      'warning',
+      "PDFium can't use the catalogue it keeps",
+      expect.stringContaining('opens the file only when the last trailer names another object that is a dictionary'),
+    ],
+    [
       'Page tree: /Kids is not an array.',
       'warning',
       'Page tree could not be read',

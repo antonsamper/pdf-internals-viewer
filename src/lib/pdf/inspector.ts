@@ -356,7 +356,7 @@ const pdfiumReports = ({
   parsed: ParsedDocument;
   records: Map<string, PdfObjectRecord>;
 }) => {
-  const pdfium = locked || parsed.recoveredViaBruteForce ? undefined : pdfiumReading(bytes, parsed, records.values());
+  const pdfium = locked || parsed.recoveredViaBruteForce ? undefined : pdfiumReading(bytes, parsed, [...records.values()]);
 
   return { conflicts: xrefConflictReport(conflictList, pdfium?.entryUse), rebuild: pdfiumRebuildReport(pdfium?.check) };
 };
