@@ -777,8 +777,8 @@ const KEPT_OBJECT_BASE = {
 };
 
 /** An xref table section of `keptObjectPdf`, with the /XRefStm stream for a `hybrid` one. Returns the table's offset. */
-const keptObjectTable = (writer, { format, id, rows, stmRows, trailer }) => {
-    const stm = format === 'hybrid' ? addRowsStream(writer, id, stmRows, ' /Size 30') : undefined;
+const keptObjectTable = (writer, { format, id, rows, stmRows, trailer, unsized }) => {
+    const stm = format === 'hybrid' ? addRowsStream(writer, id, stmRows, unsized ? '' : ' /Size 30') : undefined;
     const listed = stm === undefined ? rows : [...rows, [id, [1, stm, 0]]];
     const start = writer.bytes.length;
     const lines = listed.map(([number, [type, offset, generation]]) => { return `${number} 1\n${pad(offset)} ${String(generation).padStart(5, '0')} ${type === 0 ? 'f' : 'n'} \n`; });
@@ -793,9 +793,10 @@ const keptObjectTable = (writer, { format, id, rows, stmRows, trailer }) => {
  * /OpenAction 4; page 3 is 300 by 300 and page 5 is 612 by 792, and both name 2 as /Parent. `sections`, oldest first, give
  * each section's `format`, `table`, `stream` or `hybrid`, the `objects` written before it as `[key, number, body,
  * generation]`, with a body array making an object stream as in `hybridLayoutPdf`, and `entries`, mapping object numbers to
- * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free`, `freed`, `stray` or `zero`. A hybrid section's table takes `entries` and its
- * /XRefStm stream takes `xrefStm`. The first section also writes and lists the catalogue and the pages. Section `i` uses
- * object `20 + i` for a stream. `tail` is appended after the last section.
+ * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free`, `freed`, `stray` or `zero`. A
+ * hybrid section's table takes `entries` and its /XRefStm stream takes `xrefStm`. With `unsized` that stream has no /Size, so
+ * only PDFium reads it. The first section also writes and lists the catalogue and the pages. Section `i` uses object `20 + i`
+ * for a stream. `tail` is appended after the last section.
  */
 export const keptObjectPdf = ({ sections, tail = '' }) => {
     const writer = fileWriter();
@@ -805,7 +806,7 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
 
     let previous;
 
-    sections.forEach(({ entries, format, objects = [], xrefStm }, index) => {
+    sections.forEach(({ entries, format, objects = [], unsized, xrefStm }, index) => {
         const id = 20 + index;
         const base = index === 0 ? KEPT_OBJECT_BASE : { entries: {}, objects: [] };
 
@@ -815,7 +816,7 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
         const trailer = ` /Size 30 /Root 1 0 R${previous === undefined ? '' : ` /Prev ${previous}`}`;
         const start = format === 'stream'
             ? addRowsStream(writer, id, rows, trailer)
-            : keptObjectTable(writer, { format, id, rows, stmRows: rowsOf(xrefStm), trailer });
+            : keptObjectTable(writer, { format, id, rows, stmRows: rowsOf(xrefStm), trailer, unsized });
 
         writer.append(`startxref\n${start}\n%%EOF\n`);
         previous = start;
