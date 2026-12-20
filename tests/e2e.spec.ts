@@ -1956,6 +1956,13 @@ const tapArea = (control: Locator) => {
   });
 };
 
+/** Nothing beside the element covers part of its width. */
+const expectWholeWidth = async (element: Locator) => {
+  const box = (await element.boundingBox())!;
+
+  expect.soft((await tapArea(element)).across, `${element}`).toBeGreaterThanOrEqual(Math.floor(box.width));
+};
+
 for (const width of [390, 320]) {
   test(`gives the toolbar and the close button 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
@@ -2041,8 +2048,10 @@ for (const width of [390, 320]) {
     await page.keyboard.press('Escape');
     await expectTapAreas(travel, [...searchRow, button('Clear search'), button('Show search results')]);
   });
+}
 
-  test(`gives the header's buttons 44px tap areas at ${width}px`, async ({ page }) => {
+for (const width of [800, 390, 320]) {
+  test(`gives the header's links and buttons 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
     const header = page.getByRole('banner');
     const button = (name: string) => {
@@ -2053,19 +2062,19 @@ for (const width of [390, 320]) {
     const menu = header.locator('summary');
     const theme = header.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
     const identity = header.getByRole('link', { exact: true, name: 'PDF Internals' });
-    const inspector = header.getByRole('link', { exact: true, name: 'Inspector →' });
+    const inspector = header.getByRole('link', { name: /inspector →$/i });
+    const sections = ['Overview', 'Guides', 'Examples'].map((name) => {
+      return header.getByRole('link', { exact: true, name });
+    });
     const filename = header.locator('[data-filename]');
+    // The section links collapse into the menu at 760px and below.
+    const collapsed = width <= 760;
+    const navigation = [inspector, ...(collapsed ? [menu] : sections)];
 
-    const expectTapAreas = async (controls: Locator[], neighbours: Locator[]) => {
+    const expectTapAreas = async (controls: Locator[]) => {
       for (const control of controls) {
         expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
-      }
-
-      // The areas leave what is beside them its whole width.
-      for (const neighbour of neighbours) {
-        const box = (await neighbour.boundingBox())!;
-
-        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(Math.floor(box.width));
+        await expectWholeWidth(control);
       }
 
       expect(
@@ -2075,7 +2084,7 @@ for (const width of [390, 320]) {
       ).toBe(true);
     };
 
-    await expectTapAreas([guide, button('Open PDF'), theme], [identity]);
+    await expectTapAreas([identity, guide, button('Open PDF'), theme]);
 
     await holdParser(page);
     await page.getByLabel('Open local PDF').setInputFiles({
@@ -2084,24 +2093,34 @@ for (const width of [390, 320]) {
       name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf',
     });
     await expect(button('Cancel opening PDF')).toBeVisible();
-    await expectTapAreas([guide, button('Cancel opening PDF'), theme], [identity, filename]);
+    await expectTapAreas([identity, guide, button('Cancel opening PDF'), theme]);
+    await expectWholeWidth(filename);
 
     await releaseParser(page);
     await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
-    await expectTapAreas([guide, button('Close PDF'), theme], [identity, filename]);
+    await expectTapAreas([identity, guide, button('Close PDF'), theme]);
+    await expectWholeWidth(filename);
 
     await guide.click();
-    await expect(menu).toBeVisible();
-    await expectTapAreas([menu, button('Close PDF'), theme], [identity, inspector]);
+    await expect(inspector).toBeVisible();
+    await expectTapAreas([identity, ...navigation, button('Close PDF'), theme]);
 
     // A public page opened directly scrolls the document and has no close button.
     await page.goto('/guide');
-    await expectTapAreas([menu, theme], [identity, inspector]);
+    await expectTapAreas([identity, ...navigation, theme]);
 
-    const box = (await menu.boundingBox())!;
+    if (collapsed) {
+      const box = (await menu.boundingBox())!;
 
-    await page.mouse.click(box.x - 4, box.y - 2);
-    await expect(header.locator('details')).toHaveAttribute('open', '');
+      await page.mouse.click(box.x - 4, box.y - 2);
+      await expect(header.locator('details')).toHaveAttribute('open', '');
+      await expectTapAreas(sections);
+    }
+
+    const box = (await inspector.boundingBox())!;
+
+    await page.mouse.click(box.x + box.width / 2, box.y - 2);
+    await expect(guide).toBeVisible();
   });
 }
 
