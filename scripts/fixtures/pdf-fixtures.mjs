@@ -762,3 +762,37 @@ export const separateLengthsPdf = () => {
 
     return { bytes, data: new Map(streams.map(({ id, text }) => { return [`${id} 0`, text]; })) };
 };
+
+/** `count` references to object 4, each with the next generation, from 1. */
+const generationReferences = (count) => { return Array.from({ length: count }, (_, index) => { return `4 ${index + 1} R`; }).join(' '); };
+
+/**
+ * A page tree whose root lists object 4 `entries` times, each time with another generation, and then page 3. Object 4 is a
+ * `/Pages` node that lists itself in the same way, or `kid` when given. With `packed`, it's in an object stream.
+ */
+export const kidGenerationsPdf = ({ entries, kid, packed = false }) => {
+    const references = generationReferences(entries);
+    const value = kid ?? `<< /Type /Pages /Parent 2 0 R /Count 0 /Kids [${references}] >>`;
+    const objects = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${references} 3 0 R] /Count 1 >>`],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ];
+
+    return packed
+        ? xrefStreamPdf([...objects, [5, objectStreamBody([[4, value]])]], [[5, [4]]])
+        : classicPdf([...objects, [4, value]]);
+};
+
+/** `nodes` `/Pages` nodes that share one `/Kids` array, object 4, each naming it with another generation. It lists page 3 `nodes` times. */
+export const sharedKidsGenerationsPdf = (nodes) => {
+    const ids = Array.from({ length: nodes }, (_, index) => { return 10 + index; });
+
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${ids.map((id) => { return `${id} 0 R`; }).join(' ')}] /Count 1 >>`],
+        [3, '<< /Type /Page /Parent 10 0 R /MediaBox [0 0 612 792] >>'],
+        [4, `[${'3 0 R '.repeat(nodes)}]`],
+        ...ids.map((id, index) => { return [id, `<< /Type /Pages /Parent 2 0 R /Count 1 /Kids 4 ${index + 1} R >>`]; }),
+    ]);
+};
