@@ -1770,6 +1770,41 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
 });
 
+/** Holds the parser's messages until `releaseParser`, so the page stays in its opening state. */
+const holdParser = (page: Page) => {
+  return page.evaluate(() => {
+    const NativeWorker = window.Worker;
+
+    window.Worker = class extends NativeWorker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        const send = this.postMessage.bind(this);
+
+        this.postMessage = (...messageArgs: Parameters<Worker['postMessage']>) => {
+          if (document.documentElement.dataset.parserReleased) {
+            send(...messageArgs);
+          } else {
+            window.addEventListener(
+              'release-parser',
+              () => {
+                send(...messageArgs);
+              },
+              { once: true }
+            );
+          }
+        };
+      }
+    };
+  });
+};
+
+const releaseParser = (page: Page) => {
+  return page.evaluate(() => {
+    document.documentElement.dataset.parserReleased = 'true';
+    window.dispatchEvent(new Event('release-parser'));
+  });
+};
+
 const notPdf = { buffer: Buffer.alloc(5000, 'not a PDF '), mimeType: 'application/pdf', name: 'broken.pdf' };
 
 for (const { fails, width } of [
@@ -1782,43 +1817,15 @@ for (const { fails, width } of [
     await page.setViewportSize({ height: 1000, width });
     await openMinimal(page);
 
-    // Hold the parser's messages, so opening ends between the mouse press and its release.
-    await page.evaluate(() => {
-      const NativeWorker = window.Worker;
-
-      window.Worker = class extends NativeWorker {
-        constructor(...args: ConstructorParameters<typeof Worker>) {
-          super(...args);
-          const send = this.postMessage.bind(this);
-
-          this.postMessage = (...messageArgs: Parameters<Worker['postMessage']>) => {
-            if (document.documentElement.dataset.parserReleased) {
-              send(...messageArgs);
-            } else {
-              window.addEventListener(
-                'release-parser',
-                () => {
-                  send(...messageArgs);
-                },
-                { once: true }
-              );
-            }
-          };
-        }
-      };
-    });
-
+    // Opening ends between the mouse press and its release.
+    await holdParser(page);
     await page.getByLabel('Open local PDF').setInputFiles(fails ? notPdf : samplePath('hidden-attachment.pdf'));
     await expect(page.locator('[data-filename]')).toContainText(fails ? 'broken.pdf' : 'hidden-attachment.pdf');
     await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeVisible();
     await page.getByRole('button', { name: width === 1440 ? /^Resources/ : 'Explorer' }).hover();
     await page.mouse.down();
 
-    await page.evaluate(() => {
-      document.documentElement.dataset.parserReleased = 'true';
-      window.dispatchEvent(new Event('release-parser'));
-    });
-
+    await releaseParser(page);
     await expect(page.getByRole('main', { name: 'Document inspection' })).toHaveAttribute('aria-busy', 'false');
     await page.mouse.up();
 
@@ -1837,6 +1844,139 @@ for (const { fails, width } of [
   });
 }
 
+/** 44px, less the pixel Firefox can lose to rounding when an area starts at a fraction of one. */
+const TAP_AREA = 43;
+
+/**
+ * The side of the largest square in which every pixel reaches the control, the number of pixels that do across its
+ * middle, and the last row that does.
+ * A pixel has one owner, so controls that all pass have areas that don't overlap.
+ */
+const tapArea = (control: Locator) => {
+  return control.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    let above: number[] = [];
+    let side = 0;
+    let bottom = 0;
+    let across = 0;
+    const middle = Math.round(box.top + box.height / 2);
+
+    for (let y = Math.floor(box.top) - 30; y < box.bottom + 30; y++) {
+      const row: number[] = [];
+
+      for (let x = Math.floor(box.left) - 30, column = 0; x < box.right + 30; x++, column++) {
+        const reached = element.contains(document.elementFromPoint(x, y));
+
+        row[column] = reached ? Math.min(row[column - 1] ?? 0, above[column] ?? 0, above[column - 1] ?? 0) + 1 : 0;
+        side = Math.max(side, row[column]);
+        bottom = reached ? y + 1 : bottom;
+        across += reached && y === middle ? 1 : 0;
+      }
+
+      above = row;
+    }
+
+    return { across, bottom, side };
+  });
+};
+
+for (const width of [390, 320]) {
+  test(`gives the toolbar and the close button 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const button = (name: string) => {
+      return page.getByRole('button', { exact: true, name });
+    };
+
+    const form = page.locator('form', { has: page.getByRole('textbox', { name: 'Search document' }) });
+    const toolbar = form.locator('..');
+    const travel = [button('Back'), button('Forward')];
+    const searchRow = [
+      page.getByRole('textbox', { name: 'Search document' }),
+      page.getByRole('combobox', { name: 'Search scope' }),
+      button('Run search'),
+    ];
+
+    const expectTapAreas = async (firstRow: Locator[], others: Locator[]) => {
+      const searchTop = (await form.boundingBox())!.y;
+
+      for (const control of [...firstRow, ...others]) {
+        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+      }
+
+      for (const control of firstRow) {
+        expect.soft((await tapArea(control)).bottom, `${control}`).toBeLessThanOrEqual(searchTop);
+      }
+
+      // The close button's area leaves its neighbours their whole 36px.
+      for (const neighbour of [
+        page.getByRole('link', { name: 'User guide' }),
+        page.getByRole('button', { name: /^Switch to (dark|light) mode$/ }),
+      ]) {
+        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(36);
+      }
+
+      expect(
+        await toolbar.evaluate((element) => {
+          return document.documentElement.scrollWidth <= innerWidth && element.scrollWidth <= element.clientWidth;
+        })
+      ).toBe(true);
+    };
+
+    await openMinimal(page);
+
+    // Hit-testing skips a disabled button, because it ignores the pointer.
+    await page.evaluate(() => {
+      // The deployed style policy blocks an added style element.
+      const sheet = new CSSStyleSheet();
+
+      sheet.replaceSync('button:disabled { pointer-events: auto !important; }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    });
+
+    const { height } = (await toolbar.boundingBox())!;
+
+    await expectTapAreas(travel, [button('Close PDF'), ...searchRow]);
+
+    // The trail shows only the current object at 360px and below.
+    if (width === 390) {
+      await button('First page').click();
+      await button('4 0 R').first().click();
+      const step = page.getByRole('navigation', { name: 'Exploration trail' }).getByRole('button', { exact: true, name: 'Page 1' });
+
+      await expectTapAreas([...travel, step], []);
+      expect((await toolbar.boundingBox())!.height).toBe(height);
+    }
+
+    await holdParser(page);
+    await page
+      .getByLabel('Open local PDF')
+      .setInputFiles({ ...notPdf, name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf' });
+    await expect(button('Cancel')).toBeVisible();
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+    await expectTapAreas([...travel, button('Cancel')], [button('Cancel opening PDF'), ...searchRow]);
+
+    await releaseParser(page);
+    await expect(page.getByRole('alert')).toContainText('no objects found');
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+    await expectTapAreas([...travel, button('Dismiss error')], [button('Close PDF'), ...searchRow]);
+
+    await button('Dismiss error').click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+
+    await page.getByRole('textbox', { name: 'Search document' }).fill('PDF');
+    await selectSearchScope(page, 'text');
+    await expect(button('Show search results')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expectTapAreas(travel, [...searchRow, button('Clear search'), button('Show search results')]);
+
+    // The public pages' header has its own close button.
+    await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    expect((await tapArea(button('Close PDF'))).side).toBeGreaterThanOrEqual(TAP_AREA);
+  });
+}
+
 test('shows an error and clears the loading state when a sample fails to load', async ({ page }) => {
   await page.route('**/samples/minimal.pdf', (route) => {
     return route.fulfill({ body: '', status: 404 });
@@ -1850,6 +1990,8 @@ test('shows an error and clears the loading state when a sample fails to load', 
   await page.reload();
   await expect(page.getByRole('alert').filter({ hasText: 'The sample could not be loaded. Try opening a local PDF.' })).toBeVisible();
   await expect(page).toHaveURL(/\/\?sample=minimal$/);
+  await page.setViewportSize({ height: 844, width: 320 });
+  expect((await tapArea(page.getByRole('button', { exact: true, name: 'Dismiss error' }))).side).toBeGreaterThanOrEqual(TAP_AREA);
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
 });

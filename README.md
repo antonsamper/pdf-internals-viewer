@@ -20,7 +20,7 @@ Questions and ideas: [Discussions](https://github.com/antonsamper/pdf-internals-
 
 ## Run locally
 
-Requires Node.js 22.22.1+ and pnpm 10.33.4 (pinned with its hash in `packageManager`).
+Requires Node.js 22.22.1+ and pnpm 10.34.10 (pinned with its hash in `packageManager`).
 
 ```sh
 pnpm install --frozen-lockfile
