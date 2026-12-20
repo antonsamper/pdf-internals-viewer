@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { PdfValue } from '../src/lib/pdf/types';
 
+import { ENCRYPT_TRAILER, encryptBody } from '../scripts/fixtures/encrypt-fixture.mjs';
 // The fixture generator is deliberately plain Node ESM, shared with sample generation.
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import {
@@ -36,6 +37,8 @@ import {
   sharedLengthPdf,
   packedLengthPdf,
   separateLengthsPdf,
+  kidGenerationsPdf,
+  sharedKidsGenerationsPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
@@ -972,6 +975,20 @@ const pdfiumWarnings = (document: Awaited<ReturnType<PdfInspector['open']>>) => 
   });
 };
 
+/** Reads of object stream 5 and of the node packed in it. */
+const packedKidReads = async (entries: number) => {
+  const { bytes, offsets } = kidGenerationsPdf({ entries, packed: true });
+
+  return countReads(bytes, offsets.get(5));
+};
+
+/** Reads of object 4, the `/Kids` array that every node shares. */
+const sharedKidsReads = async (nodes: number) => {
+  const { bytes, offsets } = sharedKidsGenerationsPdf(nodes);
+
+  return countReads(bytes, offsets.get(4));
+};
+
 describe('page tree', () => {
   it('keeps its limits equal to the parser adapter', () => {
     expect(PDFIUM_MAX_PAGE_DEPTH).toBe(inspectionPdfiumMaxPageLevel);
@@ -1100,6 +1117,92 @@ describe('page tree', () => {
       })
     ).toEqual(['Circular reference in page tree: 3 0', 'Circular reference in page tree: 2 0']);
     expect(pdfiumWarnings(document)).toEqual([]);
+  });
+
+  it.each([
+    ['a node that lists itself', {}],
+    ['a page', { kid: '<< /Type /Page /Parent 2 0 R >>' }],
+    ['an array', { kid: '[1 2 3]' }],
+    ['an object that does not parse', { kid: '[1 2 3 >>' }],
+  ])('reads an object listed with 200 generations as often as with 2: %s', async (_, options) => {
+    const reads = async (entries: number) => {
+      const { bytes, offsets } = kidGenerationsPdf({ entries, ...options });
+
+      return countReads(bytes, offsets.get(4));
+    };
+
+    const few = await reads(2);
+    const many = await reads(200);
+
+    expect(few.file).toBeGreaterThan(0);
+    expect(many.file).toBe(few.file);
+    expect(many.document.pages.at(-1)).toBe('3 0');
+  });
+
+  it('reads a node packed in an object stream as often for 200 generations as for 2', async () => {
+    const few = await packedKidReads(2);
+    const many = await packedKidReads(200);
+
+    expect(few.packed).toBeGreaterThan(0);
+    expect({ file: many.file, packed: many.packed }).toEqual({ file: few.file, packed: few.packed });
+    expect(many.document.pages).toEqual(['3 0']);
+  });
+
+  it('reads a /Kids array that nodes share as often for 200 generations as for 2', async () => {
+    const few = await sharedKidsReads(2);
+    const many = await sharedKidsReads(200);
+
+    expect(few.file).toBeGreaterThan(0);
+    expect(many.file).toBe(few.file);
+    expect(many.document.pages).toEqual(['3 0']);
+  });
+
+  it('lists the page after a node that lists itself with 2,000 generations, and warns about the node once', async () => {
+    // Walking each generation as a node of its own reaches the /Kids entry limit before the page.
+    const document = await new PdfInspector().open(kidGenerationsPdf({ entries: 2000 }).bytes);
+
+    expect(document.pages).toEqual(['3 0']);
+    expect(inspectionPageWalk().stopped).toBe(false);
+    expect(document.warnings).toEqual(['Generation mismatch for object 4: expected 1, got 0', 'Circular reference in page tree: 4 1']);
+  });
+
+  it.each([
+    ['before', '3 1 R 3 0 R', ['3 1', '3 0']],
+    ['after', '3 0 R 3 1 R', ['3 0', '3 1']],
+  ])('warns about a page reference with the wrong generation %s the right one', async (_, kids, pages) => {
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, `<< /Type /Pages /Kids [${kids}] /Count 2 >>`],
+      [3, '<< /Type /Page /Parent 2 0 R >>'],
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+
+    expect(document.pages).toEqual(pages);
+    expect(document.warnings).toEqual(['Generation mismatch for object 3: expected 1, got 0']);
+  });
+
+  it.each([
+    ['a page', '3 1 R 3 0 R', ['3 1', '3 0']],
+    ['a /Pages node', '4 1 R 4 0 R', ['3 0']],
+  ])('decrypts %s with its own generation when a reference with another comes first', async (_, kids, pages) => {
+    // The generation is part of an object's key, so the wrong one fails to decrypt the string.
+    const fixture = classicPdf(
+      [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${kids}] /Count 2 >>`],
+        [3, encryptBody(3, 0, '<< /Type /Page /Parent 2 0 R /Note (page) >>')],
+        [4, encryptBody(4, 0, '<< /Type /Pages /Parent 2 0 R /Kids [3 0 R] /Count 1 /Note (node) >>')],
+      ],
+      { trailer: ENCRYPT_TRAILER }
+    );
+
+    expect((await new PdfInspector().open(fixture.bytes)).pages).toEqual(pages);
+  });
+
+  it('keeps each page reference in the list when they differ only in generation, as PDFium does', async () => {
+    const document = await new PdfInspector().open(kidGenerationsPdf({ entries: 2, kid: '<< /Type /Page /Parent 2 0 R >>' }).bytes);
+
+    expect(document.pages).toEqual(['4 1', '4 2', '3 0']);
   });
 });
 

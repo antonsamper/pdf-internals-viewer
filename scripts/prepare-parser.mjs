@@ -1695,11 +1695,13 @@ for (const [shape, replacement] of [
     '\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
     '\t\t\t\t\t\tconst inspectionWarnings = this.warnings.length;\n\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
   ],
+  // The generation in each object's header, by number, for the page tree walk.
+  ['\t\tconst getObject = (ref) => {', '\t\tconst inspectionGenerations = new Map();\n\t\tconst getObject = (ref) => {'],
   // A recovery-mode parse can skip stray keywords and read into the next object, so its end is recorded only when
   // the object parsed without a warning. Any other object is parsed again strictly, which reports its error.
   [
     '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
-    '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tif (this.warnings.length === inspectionWarnings) inspectionObjectLocations.set(key, { objNum: result.objNum, genNum: result.genNum, end: result.end, rawData: obj.type === "stream" ? obj.data : undefined });\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
+    '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tinspectionGenerations.set(ref.objectNumber, result.genNum);\n\t\t\t\t\t\tif (this.warnings.length === inspectionWarnings) inspectionObjectLocations.set(key, { objNum: result.objNum, genNum: result.genNum, end: result.end, rawData: obj.type === "stream" ? obj.data : undefined });\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected object parser shape: ${shape.trim().slice(0, 40)}`); }
@@ -1785,8 +1787,10 @@ for (const [shape, replacement] of [
 // Upstream walks the page tree by recursion, which overflows the call stack on a /Kids chain a few thousand levels deep.
 // This walk keeps a stack of /Kids arrays, one per level, and visits pages in the same order. It reads at most
 // INSPECTION_MAX_PAGE_TREE_ENTRIES /Kids entries, as /Pages nodes that share one indirect /Kids array make the walk
-// quadratic, and warns once about each repeated reference or direct node. It also records where PDFium stops reading
-// the tree.
+// quadratic, and warns once about each repeated node or page reference. It also records where PDFium stops reading the tree.
+// The engine keeps objects by number and generation, so a reference with another generation reads the same object again, and
+// decrypts it with the wrong key in an encrypted file. The walk reads each object with its own generation instead, which
+// indexing has already done.
 const pageWalk = [
   '\t\t\tconst walkNode = (nodeOrRef, currentRef) => {',
   '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
@@ -1824,16 +1828,37 @@ const pageWalkReplacement = [
   '\t\t\tconst stack = [];',
   '\t\t\tconst repeated = new Set();',
   '\t\t\tconst visitedDirect = new Set();',
+  '\t\t\tconst mismatched = new Set();',
+  '\t\t\tconst reads = new Map();',
+  '\t\t\tconst readObject = (ref) => {',
+  '\t\t\t\tconst number = ref.objectNumber;',
+  '\t\t\t\tconst entry = xref.get(number);',
+  // The header and the xref entry can disagree, and each gives a key the object may be encrypted with.
+  '\t\t\t\tconst own = ref.generation === inspectionGenerations.get(number) ? ref : PdfRef.of(number, entry?.type === "uncompressed" ? entry.generation : 0);',
+  // The engine doesn't keep every failed read, such as one from a missing object stream.
+  '\t\t\t\tconst read = `${number} ${own.generation}`;',
+  '\t\t\t\tif (!reads.has(read)) reads.set(read, getObject(own));',
+  '\t\t\t\tconst generation = inspectionGenerations.get(number);',
+  '\t\t\t\tif (generation !== void 0 && generation !== ref.generation && !mismatched.has(number)) {',
+  '\t\t\t\t\tmismatched.add(number);',
+  '\t\t\t\t\tthis.warnings.push(`Generation mismatch for object ${number}: expected ${ref.generation}, got ${generation}`);',
+  '\t\t\t\t}',
+  '\t\t\t\treturn reads.get(read);',
+  '\t\t\t};',
   '\t\t\tconst walkNode = (nodeOrRef, currentRef, depth) => {',
   '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
   '\t\t\t\t\tconst key = `${nodeOrRef.objectNumber} ${nodeOrRef.generation}`;',
-  '\t\t\t\t\tif (visited.has(key)) {',
-  '\t\t\t\t\t\tif (!repeated.has(key)) this.warnings.push(`Circular reference in page tree: ${key}`);',
-  '\t\t\t\t\t\trepeated.add(key);',
+  '\t\t\t\t\tconst node = readObject(nodeOrRef);',
+  // A /Pages node has the same kids in any generation, so it's walked once. PDFium lists a page each time it's referenced, so
+  // a page listed with another generation stays in the list.
+  '\t\t\t\t\tconst visit = node instanceof PdfDict && node.getName("Type")?.value === "Pages" ? nodeOrRef.objectNumber : key;',
+  '\t\t\t\t\tif (visited.has(visit)) {',
+  '\t\t\t\t\t\tif (!repeated.has(visit)) this.warnings.push(`Circular reference in page tree: ${key}`);',
+  '\t\t\t\t\t\trepeated.add(visit);',
   '\t\t\t\t\t\treturn;',
   '\t\t\t\t\t}',
-  '\t\t\t\t\tvisited.add(key);',
-  '\t\t\t\t\twalkNode(getObject(nodeOrRef), nodeOrRef, depth);',
+  '\t\t\t\t\tvisited.add(visit);',
+  '\t\t\t\t\twalkNode(node, nodeOrRef, depth);',
   '\t\t\t\t\treturn;',
   '\t\t\t\t}',
   '\t\t\t\tif (!(nodeOrRef instanceof PdfDict)) return;',
@@ -1848,7 +1873,7 @@ const pageWalkReplacement = [
   '\t\t\t\t\t\treturn;',
   '\t\t\t\t\t}',
   '\t\t\t\t\tif (!currentRef) visitedDirect.add(nodeOrRef);',
-  '\t\t\t\t\tconst kids = nodeOrRef.getArray("Kids", getObject);',
+  '\t\t\t\t\tconst kids = nodeOrRef.getArray("Kids", readObject);',
   '\t\t\t\t\tif (!kids) return;',
   '\t\t\t\t\tif (depth >= INSPECTION_PDFIUM_MAX_PAGE_LEVEL && report.pdfiumPages === null) report.pdfiumPages = pages.length;',
   '\t\t\t\t\tstack.push({ kids, next: 0, depth: depth + 1 });',
