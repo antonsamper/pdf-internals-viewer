@@ -142,6 +142,16 @@ const focusRing = (element: Locator) => {
   });
 };
 
+/**
+ * By default, Tab in WebKit on macOS skips native buttons, while Option+Tab reaches them whatever the system's Keyboard
+ * navigation setting. Firefox doesn't move focus on Option+Tab, so every other case presses plain Tab.
+ */
+const tabToNextControl = async (page: Page) => {
+  const optionTab = process.platform === 'darwin' && test.info().project.use.browserName === 'webkit';
+
+  await page.keyboard.press(optionTab ? 'Alt+Tab' : 'Tab');
+};
+
 const samplePath = (name: string) => {
   return resolve('public/samples', name);
 };
@@ -7158,7 +7168,7 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await expect(inspector.getByRole('button', { name: /Show more items/ })).toHaveCount(0);
   // Focus lands just before the first item the click revealed, so Tab continues there rather than at the top.
   await expect(inspector.getByText('All 2,501 items shown')).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(inspector.getByTitle('Open object 2010 0 in the inspector')).toBeFocused();
 
   // Seven dangling references give seven warnings: one click shows them all.
@@ -7209,7 +7219,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await expect(resources.getByRole('button', { name: 'Show 50 more resources' })).toHaveCount(0);
   await expect(resources.getByRole('article')).toHaveCount(120);
   await expect(resources.getByRole('article').nth(100)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(resources.getByRole('article').nth(100).getByRole('button').first()).toBeFocused();
 
   await sections.getByRole('button', { name: /^Issues/ }).click();
@@ -7223,7 +7233,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await expect(issues.getByRole('button', { name: /^Show more/ })).toHaveCount(0);
   await expect(issueRows).toHaveCount(120);
   await expect(issueRows.nth(100)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(issueRows.nth(100).getByRole('button')).toBeFocused();
 
   await sections.getByRole('button', { name: /^Actions/ }).click();
@@ -7240,7 +7250,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
   await actionRows.nth(200).scrollIntoViewIfNeeded();
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('panel-list-focus.png') });
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(actionRows.nth(200).getByRole('button').first()).toBeFocused();
 });
 
@@ -7287,7 +7297,7 @@ test('keeps keyboard focus in the page tree after its last Show more click', asy
   await expect(tree.getByRole('button', { name: /^Show \d+ more pages$/ })).toHaveCount(0);
   await expect(pages).toHaveCount(52);
   await expect(pages.nth(50)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(tree.getByRole('button', { exact: true, name: 'Page 51 53 0 obj' })).toBeFocused();
 
   await tree.getByRole('button', { exact: true, name: 'Expand Page 52 54 0' }).click();
@@ -7302,7 +7312,7 @@ test('keeps keyboard focus in the page tree after its last Show more click', asy
   await entries.nth(50).scrollIntoViewIfNeeded();
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('page-tree-focus.png') });
-  await page.keyboard.press('Tab');
+  await tabToNextControl(page);
   await expect(tree.getByRole('button', { exact: true, name: 'Expand [50] 55 0' })).toBeFocused();
 });
 
