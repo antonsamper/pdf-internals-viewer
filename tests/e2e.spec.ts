@@ -2648,6 +2648,135 @@ test('keeps the bytes still under a held press while the hex status bar wraps', 
   await expect.poll(hiddenPixels).toBe(0);
 });
 
+/** Checks that the byte is still selected, named in the status bar and in view in rows of `columns` bytes. */
+const expectKeptByte = async (
+  { hex, hiddenPixels, status }: Awaited<ReturnType<typeof openStatusFixture>>,
+  offset: number,
+  columns: number
+) => {
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', `${columns}`);
+  await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', `Offset ${offset}, byte 17`);
+  await expect(status).toContainText(`17 end of transmission block at 0x${offset.toString(16).toUpperCase()}`);
+  await expect.poll(hiddenPixels).toBe(0);
+};
+
+for (const { narrow, wide } of [
+  { narrow: 1440, wide: 2000 },
+  // The status bar also wraps at these narrower widths, in the same resize.
+  { narrow: 1024, wide: 2000 },
+  { narrow: 320, wide: 800 },
+]) {
+  test(`keeps the selected byte when a resize between ${wide}px and ${narrow}px changes the bytes per row`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: wide });
+    const fixture = await openStatusFixture(page);
+    const { hex, inObject, outsideObjects, scrollToBottomRow, viewport } = fixture;
+    // On a small screen a click inside an object would switch to the Inspector.
+    const offset = wide > 900 ? inObject : outsideObjects;
+    const byte = hex.getByRole('button', { name: `Offset ${offset},` });
+
+    // From the bottom row, the first visible byte alone would leave the selected one out of view in shorter rows.
+    await (await scrollToBottomRow(offset)).click();
+    await expectKeptByte(fixture, offset, 16);
+
+    for (const [width, columns] of [
+      [narrow, 8],
+      [wide, 16],
+      [narrow, 8],
+    ]) {
+      await page.setViewportSize({ height: 700, width });
+      await expectKeptByte(fixture, offset, columns);
+      await expect(byte).toBeFocused();
+    }
+
+    // The arrow keys carry on from the byte and focus the grid, which then keeps the focus.
+    await page.keyboard.press('ArrowRight');
+    const next = hex.locator('button[data-cursor]');
+
+    await expect(next).toHaveAttribute('aria-label', new RegExp(`^Offset ${offset + 1},`));
+    await page.setViewportSize({ height: 700, width: wide });
+    await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '16');
+    await expect(next).toHaveAttribute('aria-label', new RegExp(`^Offset ${offset + 1},`));
+    await expect(viewport).toBeFocused();
+  });
+}
+
+test('keeps the selected byte when resizing the pane changes the bytes per row', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1720 });
+  const fixture = await openStatusFixture(page);
+  const { inObject, scrollToBottomRow } = fixture;
+  const divider = page.locator('[data-workspace="desktop"]').getByRole('separator').last();
+  const drag = async (distance: number) => {
+    const handle = (await divider.boundingBox())!;
+    const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + distance, y, { steps: 8 });
+    await page.mouse.up();
+  };
+
+  await (await scrollToBottomRow(inObject)).click();
+  await expectKeptByte(fixture, inObject, 8);
+
+  await drag(-200);
+  await expectKeptByte(fixture, inObject, 16);
+  await scrollToBottomRow(inObject);
+  await drag(200);
+  await expectKeptByte(fixture, inObject, 8);
+
+  await divider.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expectKeptByte(fixture, inObject, 16);
+  await scrollToBottomRow(inObject);
+  await page.keyboard.press('ArrowRight');
+  await expectKeptByte(fixture, inObject, 8);
+  await expect(divider).toBeFocused();
+});
+
+test('keeps the place in the file when the selected byte was scrolled away before the bytes per row change', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 2000 });
+  const { hex, inObject, scrollToBottomRow, status, viewport } = await openStatusFixture(page);
+
+  await (await scrollToBottomRow(inObject)).click();
+  await expect(status).toContainText('17 end of transmission block');
+
+  await viewport.evaluate((element) => {
+    element.scrollTop = 26 * 1000;
+  });
+
+  await expect(hex.getByRole('button', { name: 'Offset 16000,' })).toBeInViewport();
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '8');
+  await expect
+    .poll(() => {
+      return viewport.evaluate((element) => {
+        return element.scrollTop;
+      });
+    })
+    .toBe(26 * 2000);
+  await expect(status).toContainText('17 end of transmission block');
+});
+
+test('clears the selected byte for another object after the bytes per row change', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  const fixture = await openStatusFixture(page);
+  const { hex, inObject, scrollToBottomRow, status } = fixture;
+
+  await (await scrollToBottomRow(inObject)).click();
+  await page.setViewportSize({ height: 700, width: 2000 });
+  await expectKeptByte(fixture, inObject, 16);
+
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+  await expect(status).not.toContainText('end of transmission block');
+
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '8');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+  await expect(status).toContainText('Object 3 0');
+});
+
 test('keeps a clicked byte in place while selecting its containing object', async ({ page }) => {
   const data = 'x'.repeat(20000);
   const fixture = classicPdf([
