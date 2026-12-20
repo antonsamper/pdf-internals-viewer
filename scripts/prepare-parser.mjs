@@ -1522,6 +1522,31 @@ function inspectionRebuildScan(bytes, ranges, tracked, objectStream, limits) {
 function inspectionEncryptedObjectStreams(security) {
   return security?.isAuthenticated === true && security.shouldEncryptStream("ObjStm") && security.streamHandler?.algorithm !== "NONE";
 }
+/**
+ * The strict reads that resolve one document's /Length references, each made once: objects by file offset, and packed ones by
+ * object stream parser and index. A read that fails, or gives anything but a number or a stream, gives null. A failed decode
+ * isn't kept here: the stream keeps its own failures, except those that may not last.
+ */
+function inspectionLengthReads(scanner) {
+  const files = new Map();
+  const packed = new Map();
+  const once = (reads, key, read) => {
+    if (reads.has(key)) return reads.get(key);
+    let value = null;
+    try { value = read(); } catch {}
+    const kept = value instanceof PdfNumber || value instanceof PdfStream ? value : null;
+    reads.set(key, kept);
+    return kept;
+  };
+  return {
+    at: (offset) => once(files, offset, () => new IndirectObjectParser(scanner).parseObjectAt(offset).value),
+    packed(parser, index) {
+      if (!parser.isParsed) parser.stream.getDecodedData();
+      if (!packed.has(parser)) packed.set(parser, new Map());
+      return once(packed.get(parser), index, () => parser.getObject(index));
+    },
+  };
+}
 const inspectionObjectStreamCache = new WeakMap();
 /**
  * Parse a verified xref target using the engine, capturing original endobj. Pass progress to count the bytes the parser
@@ -1623,6 +1648,23 @@ for (const [spread, replacement] of [
   if (browserSource.split(spread).length !== 2) { throw new Error(`Unexpected parser shape: ${spread}`); }
 
   browserSource = browserSource.replace(spread, replacement);
+}
+
+// The engine keeps what a /Length reference leads to only when it's a number, and by number and generation. Anything else, such
+// as an object that doesn't parse, was read again for each stream that names it. The adapter keeps every strict read the
+// resolver makes by where it was read, so the generation in the reference doesn't matter.
+for (const [shape, replacement] of [
+  ['\t\tconst lengthResolver = (ref) => {', '\t\tconst inspectionReads = inspectionLengthReads(this.scanner);\n\t\tconst lengthResolver = (ref) => {'],
+  ['lengthObj = new IndirectObjectParser(this.scanner).parseObjectAt(entry.offset).value;', 'lengthObj = inspectionReads.at(entry.offset);'],
+  [
+    'const streamResult = new IndirectObjectParser(this.scanner).parseObjectAt(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamResult.value instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = new ObjectStreamParser(streamResult.value);',
+    'const streamValue = inspectionReads.at(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamValue instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = new ObjectStreamParser(streamValue);',
+  ],
+  ['lengthObj = objStreamParser.getObject(entry.indexInStream);', 'lengthObj = inspectionReads.packed(objStreamParser, entry.indexInStream);'],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected length resolver shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
 }
 
 // The viewer needs each object's end offset for its original bytes. The engine's own parse finds it and records it,

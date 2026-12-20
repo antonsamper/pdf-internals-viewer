@@ -157,6 +157,10 @@ jobs:
       - run: pnpm test
       - run: pnpm run build
       - run: pnpm run check:pages-assets
+      # Last of the checks, so a dependency update that only needs new notices
+      # still shows its other results. Every change to a dependency runs this job.
+      - name: Check package notices
+        run: pnpm run check:package-notices
       # The deploy job publishes this build instead of building again, so
       # production gets the files that passed these checks.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

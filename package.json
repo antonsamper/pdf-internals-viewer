@@ -33,6 +33,7 @@
     "deploy:check": "pnpm run build && pnpm run check:pages-assets",
     "preview:cloudflare": "wrangler pages dev dist --ip 127.0.0.1 --port 8787",
     "check:native-notices": "node scripts/check-native-notices.mjs",
+    "check:package-notices": "node scripts/check-package-notices.mjs",
     "check:pages-assets": "node scripts/check-pages-assets.mjs",
     "check:public-pages": "node scripts/check-public-pages.mjs",
     "prepare": "husky"
