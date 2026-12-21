@@ -262,6 +262,10 @@ describe('read-only PDF inspection', () => {
     ['/Predictor 12 /Columns 2.5', /Predictor \/Columns must be a positive integer, not 2\.5\./],
     ['/Predictor 12 /Columns 3 /Colors 0', /Predictor \/Colors must be a positive integer, not 0\./],
     ['/Predictor 2 /Columns 3 /BitsPerComponent 0.5', /Predictor \/BitsPerComponent must be a positive integer, not 0\.5\./],
+    ['/Predictor 2 /Columns 3 /BitsPerComponent 0', /Predictor \/BitsPerComponent must be a positive integer, not 0\./],
+    ['/Predictor 2 /Columns 3 /BitsPerComponent -3', /Predictor \/BitsPerComponent must be a positive integer, not -3\./],
+    ['/Predictor 2 /Columns 3 /BitsPerComponent /Eight', /\/DecodeParms \/BitsPerComponent must be a number, not a name\./],
+    ['/Predictor 2 /Columns 3 /BitsPerComponent 3 0 R', /\/DecodeParms \/BitsPerComponent is an indirect reference/],
     ['/Predictor 12 /Columns /Three', /\/DecodeParms \/Columns must be a number, not a name\./],
     ['/Predictor 12 /Columns 5 0 R', /\/DecodeParms \/Columns is an indirect reference, which decoding does not follow\./],
     ['/Predictor 12 /Columns 3 0 R', /\/DecodeParms \/Columns is an indirect reference, which decoding does not follow\./],
@@ -325,6 +329,7 @@ describe('read-only PDF inspection', () => {
     ['/Predictor 2 /Columns 2 /Colors 2', [0, 10, 20, 40, 2, 5, 7, 10]],
     ['/Predictor 12 /Columns 7', [10, 20, 30, 2, 5, 5, 5]],
     ['/Predictor 12 /Columns 1', [10, 30, 35, 5]],
+    ['/Predictor 12 /Columns 2 /BitsPerComponent 12', [10, 20, 30, 15, 25, 35]],
   ])('decodes predictor rows that fill the decoded data exactly (%s)', async (entries, bytes) => {
     const inspector = new PdfInspector();
 
@@ -355,6 +360,57 @@ describe('read-only PDF inspection', () => {
     expect(result.error).toBeUndefined();
     expect(result.warning).toBeUndefined();
     expect(Array.from(result.bytes)).toEqual(bytes);
+  });
+
+  it.each([
+    ['3', '/Columns 4 /BitsPerComponent 3'],
+    ['5', '/Columns 2 /BitsPerComponent 5'],
+    ['12', '/Columns 2 /Colors 2 /BitsPerComponent 12'],
+    ['32', '/Columns 1 /BitsPerComponent 32'],
+    ['9007199254740991', '/Columns 1 /BitsPerComponent 9007199254740991'],
+  ])('reports %s bits per component as unsupported by the TIFF predictor', async (bits, entries) => {
+    const inspector = new PdfInspector();
+
+    await inspector.open(predictorPdf('/Predictor 2 ' + entries).bytes);
+    const result = inspector.readStream('4 0', 'decoded');
+
+    expect(result.error).toBe(`The TIFF predictor doesn't support ${bits} bits per component: /BitsPerComponent must be 1, 2, 4, 8 or 16.`);
+    expect(result.bytes.length).toBe(0);
+    expect(inspector.readStream('4 0', 'decoded').error).toBe(result.error);
+    expect(inspector.readStream('4 0', 'raw').error).toBeUndefined();
+  });
+
+  it.each([
+    ['a cross-reference stream', { xref: { bitsPerComponent: 12, colors: 2, columns: 2 } }, ['5 0']],
+    ['an object stream', { objStm: { bitsPerComponent: 12, colors: 2, columns: 2 } }, ['4 0']],
+    [
+      'both streams',
+      { objStm: { bitsPerComponent: 3, columns: 8 }, xref: { bitsPerComponent: 12, colors: 2, columns: 2 } },
+      ['4 0', '5 0'],
+    ],
+  ])('still opens a file whose TIFF predictor has an unsupported sample size in %s', async (_, settings, ids) => {
+    const { bytes } = predictedStreamsPdf(settings);
+    // A cross-reference stream is read without its /Type too.
+    const untyped = new Uint8Array(Buffer.from(Buffer.from(bytes).toString('latin1').replace('/Type /XRef', '/Kind /XRef'), 'latin1'));
+
+    for (const file of [bytes, untyped]) {
+      const inspector = new PdfInspector();
+      const document = await inspector.open(file);
+
+      expect(document.warnings).toEqual([]);
+      expect(document.pages).toEqual(['3 0']);
+      expect(object(document, '1 0').provenance).toMatchObject({ containerId: '4 0', type: 'decoded' });
+
+      for (const id of ['4 0', '5 0']) {
+        const { error } = inspector.readStream(id, 'decoded');
+
+        if (ids.includes(id)) {
+          expect(error).toContain("The TIFF predictor doesn't support");
+        } else {
+          expect(error).toBeUndefined();
+        }
+      }
+    }
   });
 
   it('decodes the whole rows of a cut-off TIFF predictor stream under 8 bits per component', async () => {

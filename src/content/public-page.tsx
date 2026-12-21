@@ -638,9 +638,9 @@ const Limitations = function Limitations() {
         Supported inspector filters are Flate, ASCIIHex, ASCII85, and supported chains, under full or abbreviated names. Other filters
         retain raw inspection when available. Predictor settings in <code>/DecodeParms</code> must give <code>/Columns</code>,{' '}
         <code>/Colors</code> and <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded
-        view reports an error. A predictor row longer than the data is an error too. When the data ends partway through its last row, the
-        decoded view shows the whole rows and a note about the bytes left out. Preview uses an independent renderer with different
-        capabilities.
+        view reports an error. With the TIFF predictor, <code>/BitsPerComponent</code> must also be 1, 2, 4, 8 or 16. A predictor row longer
+        than the data is an error too. When the data ends partway through its last row, the decoded view shows the whole rows and a note
+        about the bytes left out. Preview uses an independent renderer with different capabilities.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
