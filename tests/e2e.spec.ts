@@ -29,6 +29,7 @@ import {
   LONG_NUMBER_DIGITS,
   longNumberPdf,
   longParentChainPdf,
+  minimalPdf,
   nestedContentsPdf,
   pageSizesPdf,
   pageTextSearchPdf,
@@ -1962,6 +1963,13 @@ const tapArea = (control: Locator) => {
   });
 };
 
+/** Nothing beside the element covers part of its width. */
+const expectWholeWidth = async (element: Locator) => {
+  const box = (await element.boundingBox())!;
+
+  expect.soft((await tapArea(element)).across, `${element}`).toBeGreaterThanOrEqual(Math.floor(box.width));
+};
+
 for (const width of [390, 320]) {
   test(`gives the toolbar and the close button 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
@@ -2047,8 +2055,10 @@ for (const width of [390, 320]) {
     await page.keyboard.press('Escape');
     await expectTapAreas(travel, [...searchRow, button('Clear search'), button('Show search results')]);
   });
+}
 
-  test(`gives the header's buttons 44px tap areas at ${width}px`, async ({ page }) => {
+for (const width of [800, 390, 320]) {
+  test(`gives the header's links and buttons 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
     const header = page.getByRole('banner');
     const button = (name: string) => {
@@ -2059,19 +2069,19 @@ for (const width of [390, 320]) {
     const menu = header.locator('summary');
     const theme = header.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
     const identity = header.getByRole('link', { exact: true, name: 'PDF Internals' });
-    const inspector = header.getByRole('link', { exact: true, name: 'Inspector →' });
+    const inspector = header.getByRole('link', { name: /inspector →$/i });
+    const sections = ['Overview', 'Guides', 'Examples'].map((name) => {
+      return header.getByRole('link', { exact: true, name });
+    });
     const filename = header.locator('[data-filename]');
+    // The section links collapse into the menu at 760px and below.
+    const collapsed = width <= 760;
+    const navigation = [inspector, ...(collapsed ? [menu] : sections)];
 
-    const expectTapAreas = async (controls: Locator[], neighbours: Locator[]) => {
+    const expectTapAreas = async (controls: Locator[]) => {
       for (const control of controls) {
         expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
-      }
-
-      // The areas leave what is beside them its whole width.
-      for (const neighbour of neighbours) {
-        const box = (await neighbour.boundingBox())!;
-
-        expect.soft((await tapArea(neighbour)).across, `${neighbour}`).toBeGreaterThanOrEqual(Math.floor(box.width));
+        await expectWholeWidth(control);
       }
 
       expect(
@@ -2081,7 +2091,7 @@ for (const width of [390, 320]) {
       ).toBe(true);
     };
 
-    await expectTapAreas([guide, button('Open PDF'), theme], [identity]);
+    await expectTapAreas([identity, guide, button('Open PDF'), theme]);
 
     await holdParser(page);
     await page.getByLabel('Open local PDF').setInputFiles({
@@ -2090,24 +2100,34 @@ for (const width of [390, 320]) {
       name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf',
     });
     await expect(button('Cancel opening PDF')).toBeVisible();
-    await expectTapAreas([guide, button('Cancel opening PDF'), theme], [identity, filename]);
+    await expectTapAreas([identity, guide, button('Cancel opening PDF'), theme]);
+    await expectWholeWidth(filename);
 
     await releaseParser(page);
     await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
-    await expectTapAreas([guide, button('Close PDF'), theme], [identity, filename]);
+    await expectTapAreas([identity, guide, button('Close PDF'), theme]);
+    await expectWholeWidth(filename);
 
     await guide.click();
-    await expect(menu).toBeVisible();
-    await expectTapAreas([menu, button('Close PDF'), theme], [identity, inspector]);
+    await expect(inspector).toBeVisible();
+    await expectTapAreas([identity, ...navigation, button('Close PDF'), theme]);
 
     // A public page opened directly scrolls the document and has no close button.
     await page.goto('/guide');
-    await expectTapAreas([menu, theme], [identity, inspector]);
+    await expectTapAreas([identity, ...navigation, theme]);
 
-    const box = (await menu.boundingBox())!;
+    if (collapsed) {
+      const box = (await menu.boundingBox())!;
 
-    await page.mouse.click(box.x - 4, box.y - 2);
-    await expect(header.locator('details')).toHaveAttribute('open', '');
+      await page.mouse.click(box.x - 4, box.y - 2);
+      await expect(header.locator('details')).toHaveAttribute('open', '');
+      await expectTapAreas(sections);
+    }
+
+    const box = (await inspector.boundingBox())!;
+
+    await page.mouse.click(box.x + box.width / 2, box.y - 2);
+    await expect(guide).toBeVisible();
   });
 }
 
@@ -2128,6 +2148,141 @@ test('shows an error and clears the loading state when a sample fails to load', 
   expect((await tapArea(page.getByRole('button', { exact: true, name: 'Dismiss error' }))).side).toBeGreaterThanOrEqual(TAP_AREA);
   await page.unrouteAll({ behavior: 'wait' });
   await openMinimal(page);
+});
+
+const SAMPLE_FAILED = 'The sample could not be loaded. Try opening a local PDF.';
+
+const expectFailedSample = async (page: Page, sample: string) => {
+  await expect(page.getByRole('alert')).toHaveText(SAMPLE_FAILED);
+  await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/\\?sample=${sample}$`));
+};
+
+for (const { from, open, sample } of [
+  {
+    from: 'a sample card',
+    open: (page: Page) => {
+      return page.getByRole('button', { name: /^A simple page/ }).click();
+    },
+    sample: 'minimal',
+  },
+  {
+    from: 'the invoice button',
+    open: (page: Page) => {
+      return page.getByRole('button', { name: 'Open invoice example' }).click();
+    },
+    sample: 'find-text-source',
+  },
+  {
+    from: 'a sample link',
+    open: (page: Page) => {
+      return page.goto('/?sample=compressed');
+    },
+    sample: 'compressed',
+  },
+]) {
+  test(`says a sample could not be loaded when the connection fails after opening it from ${from}`, async ({ page }) => {
+    await page.route('**/samples/*.pdf', (route) => {
+      return route.abort('connectionfailed');
+    });
+
+    await open(page);
+    await expectFailedSample(page, sample);
+  });
+}
+
+test('says a sample could not be loaded when the connection drops partway through the file', async ({ page }) => {
+  // A route can't fail once it has sent a response, so the page gets one whose body stops after the first bytes.
+  await page.evaluate(() => {
+    const nativeFetch = window.fetch;
+
+    window.fetch = (...args) => {
+      if (!String(args[0]).endsWith('/samples/minimal.pdf')) {
+        return nativeFetch(...args);
+      }
+
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          if (sent) {
+            controller.error(new TypeError('The connection was lost.'));
+          } else {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode('%PDF-1.7\n'));
+          }
+        },
+      });
+
+      return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/pdf' } }));
+    };
+  });
+
+  await page.getByRole('button', { name: /^A simple page/ }).click();
+  await expectFailedSample(page, 'minimal');
+});
+
+for (const { action, act, settled } of [
+  {
+    act: (page: Page) => {
+      return page.getByRole('button', { exact: true, name: 'Cancel' }).click();
+    },
+    action: 'cancelling it',
+    settled: (page: Page) => {
+      return expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
+    },
+  },
+  {
+    act: (page: Page) => {
+      return upload(page, 'resources.pdf');
+    },
+    action: 'choosing another file',
+    settled: (page: Page) => {
+      return expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+    },
+  },
+]) {
+  test(`shows no error when a sample download fails after ${action}`, async ({ page }) => {
+    let fail!: () => void;
+    const failed = new Promise<void>((done) => {
+      fail = done;
+    });
+
+    await page.route('**/samples/minimal.pdf', async (route) => {
+      await failed;
+      await route.abort('connectionfailed');
+    });
+
+    await page.getByRole('button', { name: /^A simple page/ }).click();
+    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
+    await act(page);
+    await settled(page);
+
+    const requestFailed = page.waitForEvent('requestfailed');
+
+    fail();
+    await requestFailed;
+
+    // Two frames give the page time to handle the failure and show an error, if it were going to.
+    await page.evaluate(() => {
+      return new Promise((done) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(done);
+        });
+      });
+    });
+
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await settled(page);
+  });
+}
+
+test('keeps the parser message when a downloaded sample is not a PDF', async ({ page }) => {
+  await page.route('**/samples/minimal.pdf', (route) => {
+    return route.fulfill({ body: 'not a PDF', contentType: 'application/pdf' });
+  });
+
+  await page.getByRole('button', { name: /^A simple page/ }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not recover PDF structure: no objects found');
 });
 
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
@@ -3693,6 +3848,46 @@ test('restores sections and exact byte selections through history', async ({ pag
   // A new visit from the middle replaces the abandoned forward branch.
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await expect(forward).toBeDisabled();
+});
+
+for (const { name, startXref, text } of [
+  { name: 'past the end of the file', startXref: 999_999, text: 'startxref → 0xF423F is outside the file. The last byte is at 0x25F.' },
+  { name: 'equal to the length of the file', startXref: 605, text: 'startxref → 0x25D is outside the file. The last byte is at 0x25C.' },
+  {
+    name: 'too large to show',
+    startXref: '9'.repeat(400),
+    text: 'The startxref offset is too large to show and is outside the file. The last byte is at 0x3E9.',
+  },
+]) {
+  test(`says a startxref offset ${name} is outside the file`, async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(minimalPdf({ startXref }).bytes),
+      mimeType: 'application/pdf',
+      name: 'startxref-outside.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+    await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+
+    await expect(page.getByText('outside the file')).toHaveText(text);
+    await expect(page.getByRole('button', { name: /startxref/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { exact: true, name: 'Bookmark' })).toHaveCount(0);
+  });
+}
+
+test('selects the last byte of the file when startxref points at it', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(minimalPdf({ startXref: 604 }).bytes),
+    mimeType: 'application/pdf',
+    name: 'startxref-last-byte.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' }).click();
+  await page.getByRole('button', { exact: true, name: 'startxref → 0x25C' }).click();
+
+  await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
+  await expect(page.locator('[data-hex-byte][data-selected]')).toHaveCount(1);
 });
 
 test('restores byte-search results and unknown-byte selections', async ({ page }) => {

@@ -1,6 +1,7 @@
 /** Original project-owned PDF fixtures, generated without third-party assets. */
 import { deflateSync } from 'node:zlib';
 import { deflate } from 'pako';
+/** `options.trailer` adds trailer entries, and `options.startXref` replaces the offset after `startxref` with any number or text. */
 export const classicPdf = (objects, options = {}) => {
     let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
     const offsets = new Map();
@@ -22,7 +23,7 @@ export const classicPdf = (objects, options = {}) => {
         table += offsets.has(id) ? `${String(offsets.get(id)).padStart(10, '0')} 00000 n \n` : '0000000000 00000 f \n';
     }
 
-    result = Buffer.concat([result, ascii(`${table}trailer\n<< /Size ${size} /Root 1 0 R ${options.trailer ?? ''} >>\nstartxref\n${xref}\n%%EOF\n`)]);
+    result = Buffer.concat([result, ascii(`${table}trailer\n<< /Size ${size} /Root 1 0 R ${options.trailer ?? ''} >>\nstartxref\n${options.startXref ?? xref}\n%%EOF\n`)]);
 
     return { bytes: new Uint8Array(result), offsets, ranges, size, xref };
 };
@@ -469,7 +470,7 @@ const baseObjects = () => { return [
     [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
 ]; };
 
-export const minimalPdf = () => { return classicPdf(baseObjects()); };
+export const minimalPdf = (options) => { return classicPdf(baseObjects(), options); };
 
 /** Names that plain JavaScript objects inherit, used as content-stream operators, dictionary keys, a resource name and a filter name. */
 export const INHERITED_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf'];

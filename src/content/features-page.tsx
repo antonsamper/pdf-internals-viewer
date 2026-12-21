@@ -95,9 +95,10 @@ const StructureSection = function StructureSection() {
         </dd>
         <dt>File structure</dt>
         <dd>
-          The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes. In a file whose
-          cross-references were rebuilt by scanning, the trailer is labelled as rebuilt, with a note on where each of its values comes from:
-          computed, from the catalogue recovery chose, or copied from a named trailer.
+          The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes. An offset
+          outside the file is reported instead, with nothing to select. In a file whose cross-references were rebuilt by scanning, the
+          trailer is labelled as rebuilt, with a note on where each of its values comes from: computed, from the catalogue recovery chose,
+          or copied from a named trailer.
         </dd>
         <dt>Exploration trail</dt>
         <dd>

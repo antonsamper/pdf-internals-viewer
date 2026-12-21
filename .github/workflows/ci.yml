@@ -9,10 +9,12 @@ permissions:
 # build with the same Node as the artefact that ships.
 env:
   NODE_VERSION: '22.23.5'
-# Serialize runs for each branch to prevent overlapping production uploads.
+# A run on main is never cancelled once it starts, so production uploads never
+# overlap. A newer push replaces a pending one, whose commits ship with the
+# newer run. A new push to a pull request cancels its older run.
 concurrency:
   group: checks-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   secrets:
     runs-on: ubuntu-latest
@@ -40,8 +42,12 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      reuse: ${{ steps.reuse.outputs.reuse }}
+      site_run: ${{ steps.reuse.outputs.site_run }}
+      site_artifact: ${{ steps.reuse.outputs.site_artifact }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,6 +95,78 @@ jobs:
           echo "::$token::"
           echo "Run code checks: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+      # A merge to main skips check and browsers and deploys the site artefact
+      # of a successful pull_request run that built the exact tree that was
+      # merged. The merged commit must have one parent, P, and the same tree as
+      # the head, H, of the pull request it came from, which must be in this
+      # repository, and P must be an ancestor of H.
+      # A pull_request run uses the workflow from the merge of H into the pull
+      # request's base, so a run against another base could upload anything.
+      # The pull request must never have changed its base, and no other pull
+      # request may contain H: commits/H/pulls misses closed pull requests
+      # whose branch is gone, so the commit search must find exactly this one.
+      # The run must be a successful pull_request run of this workflow from
+      # this repository for H on the pull request's branch, and have the
+      # tested-tree-<tree> artefact that check uploads, naming the merged tree.
+      # The site artefact must be unexpired with a SHA-256 digest, which the
+      # deploy job's download checks. Any miss, API error included, leaves
+      # reuse unset, so every check runs as before.
+      - name: Find the tested build of the merged pull request
+        id: reuse
+        if: github.event_name == 'push' && steps.diff.outputs.code != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          full() { echo "Running every check: $1."; exit 0; }
+          api() { gh api "repos/$GITHUB_REPOSITORY/$1" --jq "$2"; }
+          read -r _ parent extra <<< "$(git rev-list --parents -n 1 HEAD)"
+          { [[ $parent =~ ^[0-9a-f]{40}$ ]] && [ -z "$extra" ]; } || full "$GITHUB_SHA does not have exactly one parent"
+          tree=$(git rev-parse 'HEAD^{tree}') || full "the tree of $GITHUB_SHA is unknown"
+          pull=$(api "commits/$GITHUB_SHA/pulls" '[.[] | select(.merge_commit_sha == env.GITHUB_SHA
+            and .merged_at != null and .base.ref == "main" and .head.repo.full_name == env.GITHUB_REPOSITORY)]
+            | if length == 1 then "\(.[0].number) \(.[0].head.sha) \(.[0].head.ref)" else empty end') || pull=
+          read -r number head branch <<< "$pull"
+          { [[ $number =~ ^[0-9]+$ ]] && [[ $head =~ ^[0-9a-f]{40}$ ]] && [[ $branch =~ ^[A-Za-z0-9._/-]+$ ]]; } \
+            || full "no pull request from this repository merged $GITHUB_SHA"
+          echo "Pull request #$number, head $head on $branch"
+          events=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$number/timeline?per_page=100" --jq '.[] | .event // "none"') \
+            || full "the timeline of #$number is unavailable"
+          grep -qx merged <<< "$events" || full "the timeline of #$number has no merged event"
+          if grep -qE 'base_ref|base_change' <<< "$events"; then full "#$number changed or lost its base branch"; fi
+          others=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$head/pulls?per_page=100" --jq '.[].number') \
+            || full "the pull requests with $head are unavailable"
+          [ "$(sort -u <<< "$others")" = "$number" ] || full "$head belongs to pull requests other than #$number: $(tr '\n' ' ' <<< "$others")"
+          found=$(gh api -X GET search/issues -f q="repo:$GITHUB_REPOSITORY is:pr $head" -f per_page=100 \
+            --jq '"\(.incomplete_results) \(.total_count) \([.items[].number] | join(","))"') || found=
+          [ "$found" = "false 1 $number" ] || full "the commit search for $head did not find only #$number: ${found:-no result}"
+          [ "$(api "git/commits/$head" .tree.sha)" = "$tree" ] || full "the merged tree differs from the tree of $head"
+          [ "$(api "compare/$parent...$head" '"\(.status) \(.behind_by)"')" = 'ahead 0' ] || full "$head does not contain $parent"
+          export HEAD_SHA=$head HEAD_REF=$branch TREE=$tree
+          runs=$(api "actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head&per_page=100" '[.workflow_runs[]
+            | select(.event == "pull_request" and .conclusion == "success" and .head_sha == env.HEAD_SHA and .head_branch == env.HEAD_REF
+              and .head_repository.full_name == env.GITHUB_REPOSITORY and .path == ".github/workflows/ci.yml")]
+            | sort_by(.created_at) | reverse | .[].id') || runs=
+          artifact=
+          for run in $runs; do
+            [[ $run =~ ^[0-9]+$ ]] || continue
+            export RUN_ID=$run
+            artifact=$(api "actions/runs/$run/artifacts?per_page=100" '.artifacts
+              | map(select(.expired == false and (.workflow_run.id | tostring) == env.RUN_ID and .workflow_run.head_sha == env.HEAD_SHA))
+              | if any(.[]; .name == "tested-tree-" + env.TREE)
+                then map(select(.name == "site" and ((.digest // "") | test("^sha256:[0-9a-f]{64}$"))))
+                  | if length == 1 then .[0].id else empty end
+                else empty end') || artifact=
+            if [[ $artifact =~ ^[0-9]+$ ]]; then break; fi
+            echo "Run $run did not build tree $tree, or has no unexpired site artefact with a digest"
+            artifact=
+          done
+          [ -n "$artifact" ] || full "no successful pull request run for $head built tree $tree"
+          echo "Deploying artefact $artifact from run $run, which built tree $tree"
+          {
+            echo "reuse=true"
+            echo "site_run=$run"
+            echo "site_artifact=$artifact"
+          } >> "$GITHUB_OUTPUT"
       # The browsers job's container image must match the installed Playwright,
       # or Playwright cannot find the browsers the image ships. The image is
       # pinned by digest, so a Playwright upgrade fails here until the image
@@ -137,7 +215,7 @@ jobs:
       - run: pnpm run format:check
   check:
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: needs.changes.outputs.code != 'false' && needs.changes.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,9 +250,30 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+      # Names the tree of GitHub's merge of the pull request into its base,
+      # which this job checked out and built. GITHUB_SHA is that merge, so the
+      # record doesn't depend on what install or build leave in the checkout,
+      # and a merge to main reuses this run's site artefact only when main gets
+      # the same tree. See the changes job.
+      - name: Record the built tree
+        id: tree
+        if: github.event_name == 'pull_request'
+        run: |
+          tree=$(git rev-parse "$GITHUB_SHA^{tree}")
+          mkdir -p "$RUNNER_TEMP/tested-tree"
+          echo "$tree" > "$RUNNER_TEMP/tested-tree/tree"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
   browsers:
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: needs.changes.outputs.code != 'false' && needs.changes.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     # The image ships the browsers and their system packages, so jobs don't
     # depend on the Ubuntu package mirror. Firefox needs a user that owns HOME,
@@ -186,11 +285,21 @@ jobs:
       options: --user 1001 --ipc=host
     # A stalled image pull or test run fails the job instead of holding the branch queue.
     timeout-minutes: 20
+    # Firefox and WebKit take longest, so they get a third shard. Playwright
+    # gives each shard the same number of tests in file order, the first shards
+    # taking any remainder, so shard times differ with the tests they get.
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
-        shard: [1, 2]
+        include:
+          - { browser: chromium, shard: 1, shards: 2 }
+          - { browser: chromium, shard: 2, shards: 2 }
+          - { browser: firefox, shard: 1, shards: 3 }
+          - { browser: firefox, shard: 2, shards: 3 }
+          - { browser: firefox, shard: 3, shards: 3 }
+          - { browser: webkit, shard: 1, shards: 3 }
+          - { browser: webkit, shard: 2, shards: 3 }
+          - { browser: webkit, shard: 3, shards: 3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,10 +314,10 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      - run: pnpm run test:e2e --browser=${{ matrix.browser }} --shard=${{ matrix.shard }}/2
+      - run: pnpm run test:e2e --browser=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           PLAYWRIGHT_CLOUDFLARE: '1'
-      # Runs once per engine, not once per shard.
+      # Runs once per engine, on shard 1.
       - name: Verify parser in native development workers
         if: matrix.shard == 1
         run: pnpm run test:e2e --browser=${{ matrix.browser }} --grep 'follows page references|uploads and replaces|distinguishes compressed'
@@ -220,7 +329,8 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
   # The one required status check: it passes when every job above passed, or
-  # when check and browsers were skipped for a documentation-only change.
+  # when check and browsers were skipped for a documentation-only change or,
+  # on main, because the merged pull request's run already tested the tree.
   passed:
     name: Checks passed
     needs: [secrets, changes, format, check, browsers]
@@ -231,21 +341,31 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          # check and browsers may skip only when changes reported code=false.
-          # A missing or empty result counts as a code change.
-          failed=$(jq -r '.changes.outputs.code as $code | to_entries[]
+          # check and browsers may skip only when changes reported code=false
+          # or, on main, reuse=true. A missing or empty result counts as a code
+          # change that needs both.
+          failed=$(jq -r --arg event "$GITHUB_EVENT_NAME" '.changes.outputs as $out
+            | ($out.code == "false" or ($event == "push" and $out.reuse == "true")) as $may_skip
+            | to_entries[]
             | select(.value.result != "success")
-            | select(.value.result != "skipped" or $code != "false" or (.key != "check" and .key != "browsers"))
+            | select(.value.result != "skipped" or ($may_skip | not) or (.key != "check" and .key != "browsers"))
             | "\(.key): \(.value.result)"' <<< "$NEEDS")
           if [ -n "$failed" ]; then
             echo "::error::Required jobs did not pass: $(tr '\n' ' ' <<< "$failed")"
             exit 1
           fi
+  # Deploys when Checks passed did, except for a documentation-only change.
+  # !cancelled() lets it run when check and browsers skipped for reuse.
   deploy:
     name: Deploy production
-    needs: [secrets, format, check, browsers]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [changes, passed]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.passed.result == 'success' && needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 15
     # The environment allows only main, so no other branch can run this job
     # with environment secrets. See docs/HOSTING.md.
@@ -267,12 +387,24 @@ jobs:
       # Only Wrangler and the notice check need dependencies here. Skipping
       # install scripts means no package code runs before the publish step.
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: needs.changes.outputs.reuse != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: site
           path: dist/
+      # The artefact the changes job vetted, from the pull request's run. The
+      # download fails if its SHA-256 differs from the digest GitHub recorded.
+      - if: needs.changes.outputs.reuse == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.changes.outputs.site_artifact }}
+          run-id: ${{ needs.changes.outputs.site_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: dist/
       - name: Check the build that will ship
         run: |
+          test -f dist/index.html
           pnpm run check:pages-assets
           pnpm run check:native-notices --dist
       # The only step that receives the Cloudflare credentials.
