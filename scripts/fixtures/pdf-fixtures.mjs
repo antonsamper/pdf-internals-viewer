@@ -235,8 +235,30 @@ const pngRows = (data, columns, extra) => {
     return Buffer.concat([...rows, Buffer.alloc(extra, 32)]);
 };
 
-/** Flate-encodes `data` with PNG predictor rows of `settings.columns` bytes, or with the given /DecodeParms entries instead. */
+/**
+ * Flate-encodes `data` for /Predictor 2 with each byte stored as its difference from the byte one pixel before it in the row,
+ * which is how the engine reads any /BitsPerComponent other than 1, 2, 4 or 16. The last row is padded with spaces.
+ */
+const encodeTiffBytes = (data, { bitsPerComponent, colors = 1, columns }) => {
+    const rowSize = Math.floor((columns * colors * bitsPerComponent + 7) / 8);
+    const pixelSize = Math.floor((colors * bitsPerComponent + 7) / 8);
+    const padded = Buffer.concat([data, Buffer.alloc((rowSize - (data.length % rowSize)) % rowSize, 32)]);
+
+    return {
+        data: deflateSync(padded.map((byte, i) => { return i % rowSize < pixelSize ? byte : byte - padded[i - pixelSize]; })),
+        dict: `/Filter /FlateDecode /DecodeParms << /Predictor 2 /Columns ${columns} /Colors ${colors} /BitsPerComponent ${bitsPerComponent} >>`,
+    };
+};
+
+/**
+ * Flate-encodes `data` with PNG predictor rows of `settings.columns` bytes, or TIFF ones when `settings` gives
+ * `bitsPerComponent`. `parms` replaces the /DecodeParms entries of PNG rows.
+ */
 const encodePredicted = (data, settings, parms) => {
+    if (settings?.bitsPerComponent) {
+        return encodeTiffBytes(data, settings);
+    }
+
     const params = parms ?? (settings ? `/Predictor 12 /Columns ${settings.columns}` : '');
 
     return {
@@ -248,7 +270,7 @@ const encodePredicted = (data, settings, parms) => {
 /**
  * A page whose catalogue, page tree and page sit in an object stream (object 4), found through a cross-reference stream
  * (object 5). `objStm` and `xref` each take PNG predictor `/Columns` and an `extra` count of bytes left after the last
- * whole row. `xrefParms` replaces the cross-reference stream's /DecodeParms entries.
+ * whole row, or TIFF predictor `bitsPerComponent`, `columns` and `colors`. `xrefParms` replaces the cross-reference stream's /DecodeParms entries.
  */
 export const predictedStreamsPdf = ({ objStm, xref, xrefParms } = {}) => {
     const compressed = [

@@ -8,6 +8,7 @@ import {
   inspectionClearObjectLocations,
   inspectionPageWalk,
   inspectionRecoveryReport,
+  inspectionReadDecoded,
   inspectionResetDecodedCache,
   inspectionShortRowMessage,
   inspectionXRefConflictList,
@@ -479,7 +480,7 @@ export class PdfInspector {
     }
 
     if (mode === 'decoded') {
-      return object.getDecodedData();
+      return inspectionReadDecoded(object);
     }
 
     const raw = this.rawStreams.get(objectId);

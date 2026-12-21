@@ -1414,6 +1414,13 @@ for (const [label, name, bytes, message, chain] of [
     'FlateDecode',
   ],
   [
+    'an unsupported TIFF predictor sample size',
+    'three-bit-samples.pdf',
+    predictorPdf('/Predictor 2 /Columns 4 /BitsPerComponent 3').bytes,
+    "The TIFF predictor doesn't support 3 bits per component: /BitsPerComponent must be 1, 2, 4, 8 or 16.",
+    'FlateDecode',
+  ],
+  [
     'a filter chain past the limit',
     'long-chain.pdf',
     flateChainPdf(9).bytes,

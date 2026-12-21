@@ -85,6 +85,7 @@ function inspectionResetDecodedCache() {
   inspectionDecodedCache = new WeakMap();
   inspectionDecodeFailures = new WeakMap();
   inspectionShortRows = new WeakMap();
+  inspectionSampleErrors = new WeakMap();
   inspectionDecodedBytes = 0;
 }
 /** The locations belong to one document's indexing: clear them before parsing it and once its records are built. */
@@ -145,6 +146,24 @@ let inspectionShortRow;
 function inspectionShortRowMessage(stream) {
   return inspectionShortRows.get(stream);
 }
+/**
+ * Each stream with a TIFF predictor whose /BitsPerComponent the PDF format doesn't allow, with the error to show instead of its
+ * decoded bytes. The decode itself doesn't throw it: the parser reads cross-reference and object streams through the same
+ * code, and without their bytes a file that opens could lose its objects or not open at all.
+ */
+let inspectionSampleErrors = new WeakMap();
+/** The error for the decode in progress. In a filter chain, the first TIFF predictor with such a size sets it. */
+let inspectionSampleError;
+/** A stream's decoded bytes for display, search or export. The parser calls getDecodedData instead. */
+function inspectionReadDecoded(stream) {
+  try {
+    return stream.getDecodedData();
+  } finally {
+    const error = inspectionSampleErrors.get(stream);
+    // Thrown here it also replaces a later error of the same decode, such as a row length worked out from the size.
+    if (error) throw error;
+  }
+}
 PdfStream.prototype.getDecodedData = function() {
   const cached = inspectionDecodedCache.get(this);
   if (cached) return cached;
@@ -176,6 +195,9 @@ PdfStream.prototype.getDecodedData = function() {
     // A RangeError can come from memory pressure or the stack, so the same stream may decode later.
     if (!(error instanceof RangeError)) inspectionDecodeFailures.set(this, { error, total });
     throw error;
+  } finally {
+    if (inspectionSampleError) inspectionSampleErrors.set(this, inspectionSampleError);
+    inspectionSampleError = undefined;
   }
 };
 // The engine registers filters only under their full names. The PDF format defines the abbreviations for inline images, and
@@ -233,6 +255,8 @@ function inspectionPredictorRowBytes(length, params) {
   }
   return length - remainder;
 }
+/** The /BitsPerComponent values the PDF format allows. */
+const INSPECTION_SAMPLE_SIZES = [1, 2, 4, 8, 16];
 /** The top bit of every sample in a byte, by /BitsPerComponent. */
 const INSPECTION_SAMPLE_TOP_BITS = { 1: 0xff, 2: 0xaa, 4: 0x88 };
 /** Adds two bytes sample by sample, each sum modulo 2^bpc, so no carry crosses into the next sample. */
@@ -311,10 +335,14 @@ applyPredictor = function(data, params) {
       throw new Error('Predictor /' + key + ' must be a positive integer, not ' + value + '.');
     }
   }
+  const tiff = inspectionDecodeSetting(params, 'Predictor') === 2;
+  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
+  if (tiff && bpc !== undefined && !INSPECTION_SAMPLE_SIZES.includes(bpc)) {
+    inspectionSampleError ??= new Error("The TIFF predictor doesn't support " + bpc + ' bits per component: /BitsPerComponent must be 1, 2, 4, 8 or 16.');
+  }
   const whole = inspectionPredictorRowBytes(data.length, params);
   const rows = whole === data.length ? data : data.subarray(0, whole);
-  const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
-  if (inspectionDecodeSetting(params, 'Predictor') === 2 && (bpc === 1 || bpc === 2 || bpc === 4)) {
+  if (tiff && (bpc === 1 || bpc === 2 || bpc === 4)) {
     return inspectionDecodeTiffSubByte(rows, params);
   }
   return inspectionApplyPredictorOriginal(rows, params);
@@ -356,6 +384,7 @@ function inspectionResolveDecodeParms(stream, resolve) {
   inspectionDecodedCache.delete(stream);
   inspectionDecodeFailures.delete(stream);
   inspectionShortRows.delete(stream);
+  inspectionSampleErrors.delete(stream);
 }
 /** In-use table and /XRefStm entries that disagree in one section, for the latest parse. */
 const inspectionXRefConflicts = [];
@@ -1605,7 +1634,7 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   return { start, end, bytes: parser.decodedData.subarray(start, end), shifted, read: scanner.position - start };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionUncounted, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
+  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionUncounted, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel };
 `;
@@ -1924,6 +1953,7 @@ export class InspectionXRefParser { constructor(scanner:InspectionScanner); find
 export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
 export function inspectionShortRowMessage(stream:PdfStream):string|undefined;
+export function inspectionReadDecoded(stream:PdfStream):Uint8Array;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];
 export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other'; trailerKeys:{ key:'Encrypt'|'ID'|'Info'; offset:number; kind:'trailer'|'stream' }[] }
