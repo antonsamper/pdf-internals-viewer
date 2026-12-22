@@ -6,6 +6,7 @@ import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from '@/lib/pdf/engine-load';
 import { ENGINE_LOAD_TIMEOUT_MS, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
 import { pageTextSearchState, pageTextSourceList } from '@/lib/pdf/page-text';
+import { plural } from '@/lib/pdf/plural';
 import { byteSearchSnippet } from '@/lib/pdf/search-snippet';
 
 export type SearchResult = {
@@ -285,7 +286,7 @@ const searchDecoded = async ({ isCurrent, objects, readStream, term }: SearchReq
     }
   }
 
-  const partial = skipped ? `${skipped} stream(s) unsupported or incomplete. Results are partial.` : '';
+  const partial = skipped ? `${plural(skipped, 'stream')} unsupported or incomplete. Results are partial.` : '';
   const { found: shown, notice } = capResults(found);
 
   return { found: shown, message: [notice, partial].filter(Boolean).join(' ') };

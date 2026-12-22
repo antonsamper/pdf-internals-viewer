@@ -3,6 +3,7 @@ import type { ReaderEntries, RebuildEntry, XRefConflict, XRefEntry } from 'pdf-i
 import type { XRefConflicts } from './types';
 
 import { MAX_XREF_CONFLICT_WARNINGS } from './limits.ts';
+import { plural } from './plural.ts';
 
 /** The entries PDFium uses: the ones it keeps by its own rules, none when it rebuilds or can't open the file, or why that isn't known. */
 export type PdfiumEntryUse =
@@ -187,10 +188,11 @@ const pdfiumSummary = (conflicts: XRefConflict[], uses: ConflictUse[]): XRefConf
 /** Counts the conflicts past the warning limit, and those among them where PDFium uses another entry than the inspector. */
 const unlistedWarning = (conflicts: XRefConflict[], uses: ConflictUse[]) => {
   const pdfium = pdfiumSummary(conflicts, uses);
-  const differing = typeof pdfium === 'object' ? ` PDFium uses another entry for ${pdfium.count.toLocaleString('en-US')} of them.` : '';
+  const which = typeof pdfium === 'object' && (conflicts.length === 1 ? 'it' : `${pdfium.count.toLocaleString('en-US')} of them`);
+  const differing = which ? ` PDFium uses another entry for ${which}.` : '';
 
   return (
-    `Cross-reference conflicts not listed: ${conflicts.length.toLocaleString('en-US')} more object numbers have different objects ` +
+    `Cross-reference conflicts not listed: ${plural(conflicts.length, 'more object number has', 'more object numbers have')} different objects ` +
     `in the main cross-reference entries and the /XRefStm cross-reference stream. The main entries are used unless no object can start at their offset.${differing}`
   );
 };

@@ -183,6 +183,7 @@ describe('diagnostic classification', () => {
     ['Object 9 0: Unsupported inspection stream filter: /LZWDecode', 'limitation', 'Inspection limited', LIMITED],
     ['Object 9 0: Decoded stream exceeds the 32 MiB inspection limit', 'limitation', 'Inspection limited', LIMITED],
     ['Object 9 0: Document reached the 128 MiB total decoded-data limit', 'limitation', 'Inspection limited', LIMITED],
+    [omittedWarning(1, 'this object'), 'limitation', 'Inspection limited', LIMITED],
     [omittedWarning(11, 'this object'), 'limitation', 'Inspection limited', LIMITED],
     [
       'Properties are too large to transfer from the parser. This passes an inspection limit; Source still shows the object.',

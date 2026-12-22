@@ -257,7 +257,7 @@ describe('decoded stream search', () => {
     );
 
     expect(outcome?.found).toHaveLength(2);
-    expect(outcome?.message).toBe('1 stream(s) unsupported or incomplete. Results are partial.');
+    expect(outcome?.message).toBe('1 stream unsupported or incomplete. Results are partial.');
   });
 
   it('counts streams that could not be read', async () => {
@@ -269,7 +269,7 @@ describe('decoded stream search', () => {
     );
 
     expect(outcome?.found).toHaveLength(1);
-    expect(outcome?.message).toBe('2 stream(s) unsupported or incomplete. Results are partial.');
+    expect(outcome?.message).toBe('2 streams unsupported or incomplete. Results are partial.');
   });
 
   it('reports both the result limit and the partial results', async () => {
@@ -292,7 +292,7 @@ describe('decoded stream search', () => {
     );
 
     expect(outcome?.found).toHaveLength(500);
-    expect(outcome?.message).toBe(`${NOTICE} 1 stream(s) unsupported or incomplete. Results are partial.`);
+    expect(outcome?.message).toBe(`${NOTICE} 1 stream unsupported or incomplete. Results are partial.`);
   });
 
   it('stops reading streams once it has more matches than it shows', async () => {
