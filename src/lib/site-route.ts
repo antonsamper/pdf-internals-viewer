@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { SitePath } from './site-content';
 
@@ -105,6 +105,18 @@ const rememberHomeScroll = () => {
   }
 };
 
+/** The public page or home page showing, or the header's home link while a document covers the home page. */
+const shownPage = (path: SitePath) => {
+  return (
+    document.querySelector<HTMLElement>(path !== '/' ? '[data-reading-page]' : '[data-welcome]') ??
+    document.querySelector<HTMLElement>('[data-app-identity]')
+  );
+};
+
+const isControlFocused = () => {
+  return document.activeElement !== null && document.activeElement !== document.body;
+};
+
 // Keep the PDF workspace mounted while visiting public content.
 export const useSiteRoute = (initialPath: SitePath = '/') => {
   const goHome = () => {
@@ -135,6 +147,7 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
   };
 
   const [path, setPath] = useState<SitePath>(initialPath);
+  const shownPath = useRef(initialPath);
 
   useEffect(() => {
     const onPopState = () => {
@@ -151,11 +164,16 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
 
   useEffect(() => {
     updateMetadata(path);
-    const focusTarget =
-      document.querySelector<HTMLElement>(path !== '/' ? '[data-reading-page]' : '[data-welcome]') ??
-      document.querySelector<HTMLElement>('[data-app-identity]');
+    const focusTarget = shownPage(path);
+    const navigated = shownPath.current !== path;
 
-    focusTarget?.focus({ preventScroll: true });
+    shownPath.current = path;
+
+    // The prerendered page takes keyboard input before the app hydrates, so on first render focus may already be on a control
+    // the reader is using. A key press can also trigger the hydration, and moving focus then would lose that press.
+    if (navigated || !isControlFocused()) {
+      focusTarget?.focus({ preventScroll: true });
+    }
 
     const { homeScroll, ...state } = window.history.state ?? {};
 
