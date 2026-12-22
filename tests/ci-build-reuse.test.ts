@@ -42,6 +42,22 @@ const headPulls = `commits/${head}/pulls?per_page=100`;
 const branchPulls = `pulls?head=antonsamper:${branch}&per_page=100&state=all`;
 const search = `search/issues?per_page=100&q=repo:${repository} is:pr ${head}`;
 
+/** The key under which the fake `gh` finds the answer to a pull request's force-push query. */
+const forcePushes = (number: number) => {
+  return `graphql#${number}`;
+};
+
+const replaced = (oids: (null | string)[], hasNextPage = false) => {
+  const nodes = oids.map((oid) => {
+    return { beforeCommit: oid === null ? null : { oid } };
+  });
+
+  return { data: { repository: { pullRequest: { timelineItems: { nodes, pageInfo: { hasNextPage } } } } } };
+};
+
+const before = 'e'.repeat(40);
+const compareBefore = `compare/${head}...${before}`;
+
 const reusable = (): Responses => {
   return {
     [`actions/runs/7/artifacts?per_page=100`]: [
@@ -71,6 +87,8 @@ const reusable = (): Responses => {
     [branchPulls]: [[merged, closed, earlier]],
     [`compare/${parent}...${head}`]: [{ behind_by: 0, status: 'ahead' }],
     [`git/commits/${head}`]: [{ tree: { sha: tree } }],
+    [forcePushes(417)]: [replaced([])],
+    [forcePushes(441)]: [replaced([])],
     [headPulls]: [[merged]],
     [mergedPulls]: [[merged]],
     [search]: [{ incomplete_results: false, items: [{ number: 459 }], total_count: 1 }],
@@ -91,24 +109,28 @@ const stepScript = () => {
   return block.replaceAll(/^ {10}/gm, '');
 };
 
-// Answers `gh api` from responses.json. An unknown request, method or option fails, as an API error does.
+// Answers `gh api` from responses.json, where a GraphQL query's key is the pull request it asks about.
+// An unknown request, method or option fails, as an API error does.
 const fakeGh = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 const fields = [];
-let filter, path, paginate = false;
+let filter, number, path, paginate = false;
 if (args.shift() !== 'api') process.exit(2);
 while (args.length) {
   const arg = args.shift();
   if (arg === '--paginate') paginate = true;
   else if (arg === '-X') { if (args.shift() !== 'GET') process.exit(2); }
+  else if (arg === '-F' && /^number=\\d+$/.test(args[0])) number = args.shift().slice(7);
   else if (arg === '-f') fields.push(args.shift());
   else if (arg === '--jq') filter = args.shift();
   else if (path === undefined && !arg.startsWith('-')) path = arg;
   else process.exit(2);
 }
-const key = path.replace('repos/${repository}/', '') + (fields.length ? '?' + fields.sort().join('&') : '');
+const query = ['name=pdf-internals-viewer', 'owner=antonsamper'];
+if (path === 'graphql' && !query.every((field) => fields.includes(field))) process.exit(2);
+const key = path === 'graphql' ? 'graphql#' + number : path.replace('repos/${repository}/', '') + (fields.length ? '?' + fields.sort().join('&') : '');
 const pages = JSON.parse(readFileSync(process.env.RESPONSES, 'utf8'))[key] ?? [null];
 for (const page of paginate ? pages : pages.slice(0, 1)) {
   if (page === null) { console.error('gh: Server Error (HTTP 502)'); process.exit(1); }
@@ -185,7 +207,67 @@ describe.skipIf(process.env.STRYKER_MUTATOR_WORKER).each([[['-e']], [['--noprofi
       ).toContain('reuse=true');
     });
 
+    it.each(['diverged', 'behind'])('reuses the build when a commit force-pushed off another pull request is %s the head', (status) => {
+      expect(decide(options, { [compareBefore]: [{ behind_by: 4, status }], [forcePushes(441)]: [replaced([before])] })).toMatchObject({
+        output: 'reuse=true\nsite_run=7\nsite_artifact=71\n',
+        status: 0,
+      });
+    });
+
+    it('reuses the build when the branch has no other pull request', () => {
+      expect(decide(options, { [branchPulls]: [[merged]] }).output).toContain('reuse=true');
+    });
+
+    it('ignores force-pushes to the merged pull request', () => {
+      expect(
+        decide(options, { [compareBefore]: [{ behind_by: 0, status: 'ahead' }], [forcePushes(459)]: [replaced([before])] }).output
+      ).toContain('reuse=true');
+    });
+
     it.each<[string, Responses, string]>([
+      [
+        'another pull request had the head commit until a force-push',
+        {
+          [`compare/${head}...${head}`]: [{ behind_by: 0, status: 'identical' }],
+          [forcePushes(441)]: [replaced([head])],
+        },
+        `#441 contained ${head} before a force-push`,
+      ],
+      [
+        'another pull request had later commits on the head commit until its second force-push',
+        {
+          [`compare/${head}...${'f'.repeat(40)}`]: [{ behind_by: 4, status: 'diverged' }],
+          [compareBefore]: [{ behind_by: 0, status: 'ahead' }],
+          [forcePushes(441)]: [replaced(['f'.repeat(40), before])],
+        },
+        `#441 contained ${head} before a force-push`,
+      ],
+      ['the force-pushes fail', { [forcePushes(441)]: [null] }, 'the force-pushes to #441 are unavailable'],
+      [
+        'the force-pushes have no pull request',
+        { [forcePushes(441)]: [{ data: { repository: { pullRequest: null } } }] },
+        'the list of force-pushes to #441 is incomplete or malformed',
+      ],
+      [
+        'the force-pushes have more pages',
+        { [forcePushes(441)]: [replaced([], true)] },
+        'the list of force-pushes to #441 is incomplete or malformed',
+      ],
+      [
+        'a force-push has no replaced commit',
+        { [forcePushes(441)]: [replaced([null])] },
+        'the list of force-pushes to #441 is incomplete or malformed',
+      ],
+      [
+        'the replaced commit cannot be compared',
+        { [compareBefore]: [null], [forcePushes(441)]: [replaced([before])] },
+        `${before}, force-pushed off #441, can't be compared with ${head}`,
+      ],
+      [
+        'the comparison has no status',
+        { [compareBefore]: [{}], [forcePushes(441)]: [replaced([before])] },
+        `the comparison of ${head} with ${before} from #441 is malformed`,
+      ],
       [
         'a closed pull request into another branch has the same head, and only the branch list shows it',
         { [branchPulls]: [[forged, merged, closed, earlier]] },
