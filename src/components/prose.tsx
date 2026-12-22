@@ -1,11 +1,11 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 
 /*
  * Article typography for the public pages and the About page. Content is plain HTML, so `Prose` styles bare
  * elements from the wrapper. Elements with a `class` attribute style themselves and are skipped (`:not([class])`):
- * the lead paragraph, the action and source lines, and the About page's text button.
+ * the lead paragraph, the action and source lines, standalone links, and the About page's text button.
  */
 
 export const Prose = function Prose({ children, className }: { children: ReactNode; className?: string }) {
@@ -42,13 +42,23 @@ export const Lead = function Lead({ children }: { children: ReactNode }) {
   return <p className="mb-10 text-heading leading-[1.7] text-muted-foreground">{children}</p>;
 };
 
+/** A link outside a sentence. It has a box of its own, so the tap area stays centred on it when the text wraps. */
+export const StandaloneLink = function StandaloneLink({ className, ...props }: ComponentProps<'a'>) {
+  return <a className={cn('inline-block text-reference underline-offset-3 hover:underline narrow:tap-area', className)} {...props} />;
+};
+
+export const ArticleActionLink = function ArticleActionLink(props: ComponentProps<'a'>) {
+  return <StandaloneLink className="font-[550] underline" {...props} />;
+};
+
 export const ArticleActions = function ArticleActions({ children }: { children: ReactNode }) {
   return (
     <p
       className={cn(
         'my-6 flex flex-wrap gap-x-6 gap-y-3',
-        'text-reading leading-[1.85] text-muted-foreground',
-        '[&_a]:inline-block [&_a]:font-[550]'
+        // Leaves more than 44px from one wrapped row to the next, so their tap areas don't overlap.
+        'narrow:gap-y-5',
+        'text-reading leading-[1.85] text-muted-foreground'
       )}
     >
       {children}

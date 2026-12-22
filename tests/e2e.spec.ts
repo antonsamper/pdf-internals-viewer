@@ -1,4 +1,4 @@
-import type { FileChooser, Locator, Page, Route } from '@playwright/test';
+import type { FileChooser, Locator, Page, Request, Route } from '@playwright/test';
 
 import { test, expect } from '@playwright/test';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
@@ -1972,7 +1972,7 @@ const centre = (element: Locator) => {
   });
 };
 
-/** The pixels that reach a full-width row along its two middle lines, which is enough for a rectangle and quicker than `tapArea`. */
+/** The pixels that reach a row or a link along its two middle lines, which is enough for a rectangle and quicker than `tapArea`. */
 const rowTapArea = (row: Locator) => {
   return row.evaluate((element) => {
     const box = element.getBoundingClientRect();
@@ -2259,6 +2259,66 @@ for (const width of [800, 390, 320]) {
   });
 }
 
+for (const width of [800, 390, 320]) {
+  test(`gives standalone links in the content pages 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const main = page.getByRole('main');
+    const back = main.getByRole('link', { name: 'Back to the workspace' });
+    const breadcrumb = main.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link');
+    const related = main.getByRole('complementary', { name: 'Related reading' }).getByRole('link');
+
+    const expectTapAreas = async (links: Locator, count: number) => {
+      await expect(links).toHaveCount(count);
+
+      for (const link of await links.all()) {
+        await centre(link);
+        const { across, down } = await rowTapArea(link);
+        const { width: linkWidth } = (await link.boundingBox())!;
+
+        expect.soft(down, `${link}`).toBeGreaterThanOrEqual(TAP_AREA);
+        expect.soft(across, `${link}`).toBeGreaterThanOrEqual(Math.max(TAP_AREA, Math.floor(linkWidth)));
+      }
+    };
+
+    const expectExample = async () => {
+      await expectTapAreas(back, 1);
+      await expectTapAreas(breadcrumb, 2);
+      await expectTapAreas(main.getByRole('link', { name: /^(Open this example|Download sample PDF)$/ }), 2);
+      await expectTapAreas(related, 3);
+    };
+
+    await page.goto('/examples/broken-xref');
+    await expectExample();
+
+    // "Guide" is narrower than 44px, so its area grows towards the link beside it.
+    await page.goto('/guides/decode-pdf-streams');
+    await expectTapAreas(breadcrumb, 2);
+
+    // In the app shell, the page scrolls inside `main` instead of the document.
+    await page.goto('/');
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'About' }).click();
+    await expect(main.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
+    await expectTapAreas(back, 1);
+    await expectTapAreas(main.getByRole('link', { name: 'Read the limitations' }), 1);
+    await expectTapAreas(related, 3);
+
+    // Above the link's text, inside its tap area.
+    const guide = related.last();
+
+    await centre(guide);
+    const box = (await guide.boundingBox())!;
+
+    await page.mouse.click(box.x + box.width / 2, box.y - 6);
+    await expect(page).toHaveURL(/\/guide$/);
+    await expectTapAreas(breadcrumb, 1);
+    await expectTapAreas(main.getByRole('link', { name: /^(Explore A simple page|Download sample PDF)$/ }), 2);
+
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Examples' }).click();
+    await expect(page).toHaveURL(/\/examples$/);
+    await expectTapAreas(main.getByRole('heading', { level: 2 }).getByRole('link'), 10);
+  });
+}
+
 for (const { colorScheme, width } of [
   { colorScheme: 'light', width: 390 },
   { colorScheme: 'dark', width: 800 },
@@ -2413,11 +2473,11 @@ for (const { action, act, settled } of [
 
     await page.getByRole('button', { name: /^A simple page/ }).click();
     await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
-    await act(page);
-    await settled(page);
 
     const requestFailed = page.waitForEvent('requestfailed');
 
+    await act(page);
+    await settled(page);
     fail();
     await requestFailed;
 
@@ -2455,6 +2515,102 @@ const documentInspection = (page: Page) => {
 const documentToolbar = (page: Page) => {
   return page.getByRole('group', { exact: true, name: 'Document toolbar' });
 };
+
+/** Goes to the guide and back in place, so the browser's Back button leads from the home page to the guide. */
+const visitGuide = async (page: Page) => {
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await page
+    .getByRole('banner')
+    .getByRole('link', { name: /PDF Internals/ })
+    .click();
+  await expect(homePage(page)).toBeVisible();
+};
+
+const expectGuideOnly = async (page: Page) => {
+  await expect(page).toHaveURL(/\/guide$/);
+  await expect(page.locator('[data-reading-page]')).toBeFocused();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(Close PDF|Cancel opening PDF)$/ })).toHaveCount(0);
+};
+
+/** The home page with nothing open or opening, at an address that names no sample. */
+const expectEmptyHome = async (page: Page) => {
+  await expect(homePage(page)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+};
+
+for (const outcome of ['fails', 'finishes']) {
+  test(`stops opening a sample whose download ${outcome} after going back to the guide`, async ({ page }) => {
+    let settle!: () => void;
+    const held = new Promise<void>((done) => {
+      settle = done;
+    });
+
+    await page.route('**/samples/minimal.pdf', async (route) => {
+      await held;
+      await (outcome === 'fails' ? route.abort('connectionfailed') : route.continue());
+    });
+
+    await visitGuide(page);
+
+    // Leaving may end the request itself, so this starts listening before then.
+    const ended = new Promise<void>((done) => {
+      const listener = (request: Request) => {
+        if (request.url().endsWith('/samples/minimal.pdf')) {
+          done();
+        }
+      };
+
+      page.on('requestfailed', listener);
+      page.on('requestfinished', listener);
+    });
+
+    await page.getByRole('button', { name: /^A simple page/ }).click();
+    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/guide$/);
+    settle();
+    await ended;
+    await page.unrouteAll({ behavior: 'wait' });
+    await expectGuideOnly(page);
+
+    // Forward returns to the entry the sample was opened from, and Back twice to the first home page.
+    await page.goForward();
+    await expectEmptyHome(page);
+    await page.goBack();
+    await page.goBack();
+    await expectEmptyHome(page);
+    await openMinimal(page);
+  });
+}
+
+for (const { file, opens } of [
+  { file: 'a sample', opens: false },
+  { file: 'a local file', opens: true },
+]) {
+  test(`${opens ? 'keeps' : 'stops'} opening ${file} when the guide is opened while it is parsed`, async ({ page }) => {
+    await holdParser(page);
+    await (opens
+      ? page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'))
+      : page.getByRole('button', { name: /^A simple page/ }).click());
+    await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+    await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+    await expect(page).toHaveURL(/\/guide$/);
+    await releaseParser(page);
+
+    if (opens) {
+      await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    } else {
+      await expectGuideOnly(page);
+      await page.goBack();
+      await expectEmptyHome(page);
+    }
+  });
+}
 
 /** Presses a button from the keyboard, because clicking one in WebKit on macOS doesn't focus it. */
 const pressButton = async (button: Locator) => {
