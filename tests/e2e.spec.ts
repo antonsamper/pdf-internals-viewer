@@ -1,4 +1,4 @@
-import type { FileChooser, Locator, Page, Route } from '@playwright/test';
+import type { FileChooser, Locator, Page, Request, Route } from '@playwright/test';
 
 import { test, expect } from '@playwright/test';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
@@ -2481,11 +2481,11 @@ for (const { action, act, settled } of [
 
     await page.getByRole('button', { name: /^A simple page/ }).click();
     await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
-    await act(page);
-    await settled(page);
 
     const requestFailed = page.waitForEvent('requestfailed');
 
+    await act(page);
+    await settled(page);
     fail();
     await requestFailed;
 
@@ -2523,6 +2523,102 @@ const documentInspection = (page: Page) => {
 const documentToolbar = (page: Page) => {
   return page.getByRole('group', { exact: true, name: 'Document toolbar' });
 };
+
+/** Goes to the guide and back in place, so the browser's Back button leads from the home page to the guide. */
+const visitGuide = async (page: Page) => {
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await page
+    .getByRole('banner')
+    .getByRole('link', { name: /PDF Internals/ })
+    .click();
+  await expect(homePage(page)).toBeVisible();
+};
+
+const expectGuideOnly = async (page: Page) => {
+  await expect(page).toHaveURL(/\/guide$/);
+  await expect(page.locator('[data-reading-page]')).toBeFocused();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(Close PDF|Cancel opening PDF)$/ })).toHaveCount(0);
+};
+
+/** The home page with nothing open or opening, at an address that names no sample. */
+const expectEmptyHome = async (page: Page) => {
+  await expect(homePage(page)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+};
+
+for (const outcome of ['fails', 'finishes']) {
+  test(`stops opening a sample whose download ${outcome} after going back to the guide`, async ({ page }) => {
+    let settle!: () => void;
+    const held = new Promise<void>((done) => {
+      settle = done;
+    });
+
+    await page.route('**/samples/minimal.pdf', async (route) => {
+      await held;
+      await (outcome === 'fails' ? route.abort('connectionfailed') : route.continue());
+    });
+
+    await visitGuide(page);
+
+    // Leaving may end the request itself, so this starts listening before then.
+    const ended = new Promise<void>((done) => {
+      const listener = (request: Request) => {
+        if (request.url().endsWith('/samples/minimal.pdf')) {
+          done();
+        }
+      };
+
+      page.on('requestfailed', listener);
+      page.on('requestfinished', listener);
+    });
+
+    await page.getByRole('button', { name: /^A simple page/ }).click();
+    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/guide$/);
+    settle();
+    await ended;
+    await page.unrouteAll({ behavior: 'wait' });
+    await expectGuideOnly(page);
+
+    // Forward returns to the entry the sample was opened from, and Back twice to the first home page.
+    await page.goForward();
+    await expectEmptyHome(page);
+    await page.goBack();
+    await page.goBack();
+    await expectEmptyHome(page);
+    await openMinimal(page);
+  });
+}
+
+for (const { file, opens } of [
+  { file: 'a sample', opens: false },
+  { file: 'a local file', opens: true },
+]) {
+  test(`${opens ? 'keeps' : 'stops'} opening ${file} when the guide is opened while it is parsed`, async ({ page }) => {
+    await holdParser(page);
+    await (opens
+      ? page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'))
+      : page.getByRole('button', { name: /^A simple page/ }).click());
+    await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+    await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+    await expect(page).toHaveURL(/\/guide$/);
+    await releaseParser(page);
+
+    if (opens) {
+      await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    } else {
+      await expectGuideOnly(page);
+      await page.goBack();
+      await expectEmptyHome(page);
+    }
+  });
+}
 
 /** Presses a button from the keyboard, because clicking one in WebKit on macOS doesn't focus it. */
 const pressButton = async (button: Locator) => {
@@ -3012,6 +3108,8 @@ const inspectorOpeners: {
   heading: string;
   kind: string;
   sample: string;
+  /** The pressed button is still on the page afterwards. */
+  stays?: boolean;
   title?: string;
   show?: (page: Page) => Promise<void>;
 }[] = [
@@ -3038,6 +3136,7 @@ const inspectorOpeners: {
     show: (page) => {
       return openFirstPage(page).click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -3049,6 +3148,7 @@ const inspectorOpeners: {
     show: (page) => {
       return openFirstPage(page).click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -3097,6 +3197,7 @@ const inspectorOpeners: {
       await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
       await openReference(page, '2 0').click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -3222,13 +3323,93 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('leaves focus alone when an object is opened with the mouse, so Page Down scrolls it', async ({ page }) => {
+const scrollTopOf = (area: Locator) => {
+  return area.evaluate((element) => {
+    return element.scrollTop;
+  });
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`Page Down after a mouse click opens an object at ${width}px`, () => {
+    // Short enough that every object opened here has to scroll.
+    test.use({ viewport: { height: 360, width } });
+
+    for (const { control, heading, kind, sample, show, stays, title } of inspectorOpeners) {
+      // A title means the control opens a section, not an object.
+      if (stays || title) {
+        continue;
+      }
+
+      test(`scrolls it from ${kind}`, async ({ page }) => {
+        const inspector = documentInspection(page);
+
+        await page.goto(`/?sample=${sample}`);
+        await expect(openFirstPage(page)).toBeVisible();
+        await show?.(page);
+        await control(page).click();
+        await expect(inspector.getByRole('heading', { level: 1 })).toContainText(heading);
+
+        const panel = inspector.getByRole('tabpanel');
+
+        expect(await scrollTopOf(panel)).toBe(0);
+        await expect(panel).toHaveCSS('outline-style', 'none');
+        await page.keyboard.press('PageDown');
+        await expect
+          .poll(() => {
+            return scrollTopOf(panel);
+          })
+          .toBeGreaterThan(0);
+        // The panel can scroll while the pane clips all of it, which the reader wouldn't see.
+        await expect(panel).toBeInViewport();
+        // Chromium and WebKit can start showing focus on a key press.
+        await expect(panel).toHaveCSS('outline-style', 'none');
+      });
+    }
+
+    test('still outlines the tab when Tab returns to it', async ({ page }) => {
+      const panel = documentInspection(page).getByRole('tabpanel');
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await expect(panel).toBeFocused();
+      await tabToNextControl(page);
+      await expect(panel).not.toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(panel).toBeFocused();
+      await expect(panel).toHaveCSS('outline-style', 'solid');
+    });
+
+    test('scrolls the comparison when the click was there, because its button stays', async ({ page }) => {
+      const comparison = page.getByRole('region', { exact: true, name: 'Object comparison' });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await openReference(page, '2 0').click();
+      await documentInspection(page)
+        .getByRole('button', { name: /^3 0 obj · Page/ })
+        .click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+      const before = await scrollTopOf(comparison);
+
+      await page.keyboard.press('PageDown');
+      await expect
+        .poll(() => {
+          return scrollTopOf(comparison);
+        })
+        .toBeGreaterThan(before);
+      expect(await scrollTopOf(documentInspection(page).getByRole('tabpanel'))).toBe(0);
+    });
+  });
+}
+
+test('leaves focus alone when a clicked link stays on the page, so Page Down scrolls the object', async ({ page }) => {
   await page.setViewportSize({ height: 360, width: 1440 });
   await openMinimal(page);
   await openFirstPage(page).click();
   const inspector = documentInspection(page);
 
-  // This link's button is reused. Once a clicked button is removed, Page Down doesn't always scroll in Firefox.
+  // This link's button is reused for the opened object's own link.
   await inspector.getByRole('button', { name: /^Pages · 2 0 obj/ }).click();
   await expect(inspector.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
   await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveCount(0);

@@ -28,7 +28,7 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
-import { focusInspectorTitle } from './focus-targets';
+import { focusInspectorTitle, scrollOpenedObject } from './focus-targets';
 import { usePressFocus } from './use-press-focus';
 
 const PaneAction = ({ className, ...props }: ComponentProps<typeof Button>) => {
@@ -342,7 +342,7 @@ const overviewShown = ({ busy, preview, section, selected }: InspectorPaneProps)
 
 export const InspectorPane = (props: InspectorPaneProps) => {
   // Opening an object or section replaces the pressed control, or reuses it for another object. Changing tab keeps both.
-  const pressFocus = usePressFocus(`${props.section} ${props.selected?.id}`, focusInspectorTitle);
+  const pressFocus = usePressFocus(`${props.section} ${props.selected?.id}`, focusInspectorTitle, scrollOpenedObject);
 
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy} {...pressFocus}>
