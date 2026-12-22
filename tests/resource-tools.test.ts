@@ -240,6 +240,42 @@ describe('resource page context', () => {
     expect(result.incomplete).toBe(false);
   });
 
+  it('gives every number of a page listed more than once, in order', () => {
+    const font = object('font', { Type: name('Font') });
+    const first = object('first', { Resources: dictionary({ Font: dictionary({ F1: ref('font') }) }) });
+    const second = object('second', { Resources: dictionary({ Font: dictionary({ F1: ref('font') }) }) });
+    const result = resourcePageAccess(...pdf([font, first, second], [first, first, second, first]));
+
+    expect(result.pages.get('font')).toEqual([1, 2, 3, 4]);
+    expect(result.incomplete).toBe(false);
+  });
+
+  it('finds the resources of a page after one listed so often that its repeats use up the steps', () => {
+    const fonts = Array.from({ length: 20 }, (_, index) => {
+      return object(`font ${index}`, { Type: name('Font') });
+    });
+    const last = object('last', { Type: name('Font') });
+    const first = object('first', {
+      Resources: dictionary({
+        Font: dictionary(
+          Object.fromEntries(
+            fonts.map(({ id }) => {
+              return [id, ref(id)];
+            })
+          )
+        ),
+      }),
+    });
+    const second = object('second', { Resources: dictionary({ Font: dictionary({ F1: ref('last') }) }) });
+    const repeats = Array.from({ length: 60_000 }, () => {
+      return first;
+    });
+    const result = resourcePageAccess(...pdf([...fonts, last, first, second], [...repeats, second]));
+
+    expect(result.pages.get('last')).toEqual([60_001]);
+    expect(result.incomplete).toBe(true);
+  });
+
   it('gives every object in a reference cycle the resources of the whole cycle, whichever one a page reaches first', () => {
     const a = object('a', { Next: ref('b'), Type: name('Font') });
     const b = object('b', { Next: ref('a'), Type: name('Font') });

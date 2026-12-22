@@ -695,8 +695,8 @@ describe('object numbers that share an offset', () => {
     });
     const { document } = await opened(fixture.bytes);
 
-    expect(document.pages).toEqual(['3 0']);
-    expect(document.warnings).toEqual(['Circular reference in page tree: 3 0']);
+    expect(document.pages).toEqual(['3 0', '3 0']);
+    expect(document.warnings).toEqual(['Object 3 0: the page tree lists this page 2 times, as pages 1 and 2.']);
   });
 
   it('searches the keys of a shared value once', async () => {

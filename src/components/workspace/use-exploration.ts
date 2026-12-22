@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 
 import type { InspectorTab } from '@/components/object-inspector';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
+import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
-import { extendExplorationTrail, referencePathOwners } from '@/lib/pdf/exploration-trail';
+import { extendExplorationTrail, pageNumberOf, referencePathOwners } from '@/lib/pdf/exploration-trail';
+import { referencedPage } from '@/lib/pdf/page-listing';
 
 import type { Section, Selection } from './types';
 
@@ -63,10 +65,21 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
       ? selected.provenance.containerId
       : selected?.id;
 
-  const objectStep = (id: string): ExplorationStep => {
-    const pageIndex = document?.pages.indexOf(id) ?? -1;
+  /** A trail step for an object. A page listed more than once takes the number it has on `trail`. */
+  const objectStep = (id: string, trail?: Pick<ExplorationStep, 'id' | 'page'>[]): ExplorationStep => {
+    const page = pageNumberOf(id, document?.pages ?? [], trail);
 
-    return { id, label: pageIndex >= 0 ? `Page ${pageIndex + 1}` : `${id} obj` };
+    return page ? { id, label: `Page ${page}`, page } : { id, label: `${id} obj` };
+  };
+
+  /** The number a reference at `path` in `source` opens a page under. */
+  const pageOf = (id: string, source: ReferenceSource, path: string[] = []) => {
+    return referencedPage(id, source, path, {
+      objects: objectMap,
+      pages: document?.pages ?? [],
+      repeatedKids: document?.repeatedKids,
+      trail: selection.trail,
+    });
   };
 
   const visit = (next: Selection) => {
@@ -102,19 +115,28 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     }
 
     const source = selected ? objectStep(selected.id) : { id: null, label: section === 'structure' ? 'Trailer' : 'Document' };
+    const value = selected?.value ?? document!.trailer;
     const trail = extendExplorationTrail(
       selection.trail ?? [],
       source,
-      objectStep(id),
+      objectStep(id, [{ id, page: pageOf(id, { id: source.id, value }, referencePath) }]),
       referencePath,
-      referencePathOwners(selected?.value ?? document!.trailer, referencePath ?? [], objectMap, source.id)
+      referencePathOwners(value, referencePath ?? [], objectMap, source.id)
     );
 
     visit({ id, section, tab: 'properties', trail });
     setMobilePane('inspector');
   };
 
-  const navigate = (id: string | null, tab: InspectorTab = 'properties', nextSection: Section = section) => {
+  /** The object already open keeps its trail, unless it's a page opened under another number. */
+  const navigationTrail = (id: string, page?: number) => {
+    const samePage = page === undefined || page === objectStep(id, selection.trail).page;
+
+    return id === selected?.id && samePage && selection.trail ? selection.trail : [objectStep(id, [{ id, page }])];
+  };
+
+  /** `page` is the number to open a page under, for one the page tree lists more than once. */
+  const navigate = (id: string | null, tab: InspectorTab = 'properties', nextSection: Section = section, page?: number) => {
     if (id && !objectMap.has(id)) {
       setNotice(`Reference ${id} R has no available object in the current object set.`);
 
@@ -125,7 +147,7 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
       id,
       section: nextSection,
       tab,
-      trail: id ? (id === selected?.id ? (selection.trail ?? [objectStep(id)]) : [objectStep(id)]) : undefined,
+      trail: id ? navigationTrail(id, page) : undefined,
     });
     setMobilePane('inspector');
   };
@@ -185,6 +207,7 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     followReference,
     navigate,
     objectStep,
+    pageOf,
     rangeObject,
     reset: () => {
       setHistory(initialHistory());

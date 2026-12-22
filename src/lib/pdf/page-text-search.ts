@@ -110,6 +110,7 @@ const collectMatches = async (
   bounded: <T>(request: PromiseLike<T>) => Promise<T>
 ) => {
   const hits = new Map<number, PageTextHit>();
+  const found = new Set<string>();
   let cursor: string | undefined;
   let count = 0;
   let limited = false;
@@ -128,13 +129,24 @@ const collectMatches = async (
     );
 
     for (const match of batch.matches) {
+      const place = `${match.page.objectNumber} ${match.start}`;
+
       if (count === MAX_MATCHES) {
         limited = true;
         break;
       }
 
-      addMatch(hits, match, text);
       count++;
+
+      // The engine searches a page again each time the page tree lists it, and finds the same text. Those matches still count
+      // towards the limit, so a page listed many times can't keep the search going.
+      if (found.has(place)) {
+        continue;
+      }
+
+      found.add(place);
+
+      addMatch(hits, match, text);
     }
 
     cursor = batch.nextCursor ?? undefined;

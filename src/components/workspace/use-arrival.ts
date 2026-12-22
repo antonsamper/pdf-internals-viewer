@@ -1,5 +1,7 @@
 import type { PdfDocumentInfo } from '@/lib/pdf/types';
 
+import { pageNumberOf } from '@/lib/pdf/exploration-trail';
+
 import type { Section, Selection } from './types';
 import type { useSourceReveal } from './use-source-reveal';
 
@@ -22,10 +24,10 @@ export const useArrival = ({ document, reveal, setNotice, setObjectScroll, setPr
 
     setNotice(next.notice ?? null);
     setPreview(false);
-    const page = document?.pages.indexOf(next.id ?? '') ?? -1;
+    const page = pageNumberOf(next.id, document?.pages ?? [], next.trail);
 
-    if (page >= 0) {
-      setPreviewPage(page + 1);
+    if (page) {
+      setPreviewPage(page);
     }
   };
 };

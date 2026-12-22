@@ -119,13 +119,15 @@ function inspectionTruncatedCiphertext(stream) {
 let inspectionDecodeFailures = new WeakMap();
 /** /Kids entries one page tree walk reads. Each object is normally listed once, so only a crafted file reaches this. */
 const INSPECTION_MAX_PAGE_TREE_ENTRIES = 1000000;
+/** /Kids entries the walk reads again, in /Pages nodes or shared /Kids arrays it has read before. */
+const INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES = 100000;
 /** PDFium's kMaxPageLevel: it stops reading the page tree at a /Pages node with /Kids this many levels below the root. */
 const INSPECTION_PDFIUM_MAX_PAGE_LEVEL = 1024;
 /**
  * The last page tree walk: how many of its pages come before the point where PDFium stops reading the tree (null if it
- * doesn't), and whether the walk stopped at the entry limit.
+ * doesn't), whether it left out repeated nodes past their entry limit, and whether it stopped at the limit for all entries.
  */
-let inspectionPageWalkReport = { pdfiumPages: null, stopped: false };
+let inspectionPageWalkReport = { kidsEntries: [], kidsVisits: [], pdfiumPages: null, repeatsStopped: false, stopped: false };
 function inspectionPageWalk() {
   return inspectionPageWalkReport;
 }
@@ -1709,7 +1711,8 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
   XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
-  INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel };
+  INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel,
+  INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries };
 `;
 const fromEngine = createRequire(sourceFile);
 const lruEntry = fromEngine.resolve('lru-cache');
@@ -1921,8 +1924,12 @@ for (const [shape, replacement] of [
 
 // Upstream walks the page tree by recursion, which overflows the call stack on a /Kids chain a few thousand levels deep.
 // This walk keeps a stack of /Kids arrays, one per level, and visits pages in the same order. It reads at most
-// INSPECTION_MAX_PAGE_TREE_ENTRIES /Kids entries, as /Pages nodes that share one indirect /Kids array make the walk
-// quadratic, and warns once about each repeated node or page reference. It also records where PDFium stops reading the tree.
+// INSPECTION_MAX_PAGE_TREE_ENTRIES /Kids entries, and warns once about each node that contains itself. It also records where
+// PDFium stops reading the tree.
+// PDFium lists a page each time the tree leads to it, so the walk reads a /Pages node again each time it's listed, except
+// inside itself. Nodes that list others twice double the pages at each level, and nodes that share one indirect /Kids array
+// multiply them, so entries read again have their own, lower limit. Each node and array is still read in full once, so every page
+// is listed at least once.
 // The engine keeps objects by number and generation, so a reference with another generation reads the same object again, and
 // decrypts it with the wrong key in an encrypted file. The walk reads each object with its own generation instead, which
 // indexing has already done, and lists each page by it, so the page matches its indexed object.
@@ -1958,13 +1965,20 @@ const pageWalk = [
   '\t\t\treturn pages;',
 ].join('\n');
 const pageWalkReplacement = [
-  '\t\t\tconst report = { pdfiumPages: null, stopped: false };',
+  '\t\t\tconst report = { kidsEntries: [], kidsVisits: [], pdfiumPages: null, repeatsStopped: false, stopped: false };',
   '\t\t\tinspectionPageWalkReport = report;',
   '\t\t\tconst stack = [];',
-  '\t\t\tconst repeated = new Set();',
-  '\t\t\tconst visitedDirect = new Map();',
+  // Nodes by object number, or by dictionary for one written directly in /Kids, each with its owners.
+  '\t\t\tconst open = new Map();',
+  '\t\t\tconst read = new Map();',
+  '\t\t\tconst empty = new Map();',
+  '\t\t\tconst kidsRead = new Set();',
+  '\t\t\tconst looped = new Set();',
+  '\t\t\tconst targets = new Map();',
   '\t\t\tconst mismatched = new Set();',
   '\t\t\tconst reads = new Map();',
+  '\t\t\tconst has = (nodes, id, owner) => nodes.get(id)?.has(owner) ?? false;',
+  '\t\t\tconst add = (nodes, id, owner) => nodes.set(id, (nodes.get(id) ?? new Set()).add(owner));',
   // The inspector indexes an object by the generation in its xref entry, which is 0 for one in an object stream.
   '\t\t\tconst indexedRef = (number) => {',
   '\t\t\t\tconst entry = xref.get(number);',
@@ -1989,59 +2003,104 @@ const pageWalkReplacement = [
   '\t\t\t\t}',
   '\t\t\t\treturn reads.get(number);',
   '\t\t\t};',
-  '\t\t\tconst walkNode = (nodeOrRef, currentRef, depth, owner) => {',
-  '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
-  '\t\t\t\t\tconst key = `${nodeOrRef.objectNumber} ${nodeOrRef.generation}`;',
-  '\t\t\t\t\tconst node = readObject(nodeOrRef);',
-  // A /Pages node has the same kids in any generation, so it's walked once. PDFium lists a page each time it's referenced, so
-  // a page listed with another generation stays in the list.
-  '\t\t\t\t\tconst visit = node instanceof PdfDict && node.getName("Type")?.value === "Pages" ? nodeOrRef.objectNumber : key;',
-  '\t\t\t\t\tif (visited.has(visit)) {',
-  '\t\t\t\t\t\tif (!repeated.has(visit)) this.warnings.push(`Circular reference in page tree: ${key}`);',
-  '\t\t\t\t\t\trepeated.add(visit);',
-  '\t\t\t\t\t\treturn;',
-  '\t\t\t\t\t}',
-  '\t\t\t\t\tvisited.add(visit);',
-  '\t\t\t\t\twalkNode(node, nodeOrRef, depth);',
-  '\t\t\t\t\treturn;',
+  '\t\t\tconst warnLoop = (id, name) => {',
+  '\t\t\t\tif (!looped.has(id)) this.warnings.push("Circular reference in page tree: " + name);',
+  '\t\t\t\tlooped.add(id);',
+  '\t\t\t};',
+  // An object can hold only a reference to another. Each chain of them is followed once, to the object it ends at.
+  '\t\t\tconst targetOf = (first) => {',
+  '\t\t\t\tconst chain = [];',
+  '\t\t\t\tlet ref = first;',
+  '\t\t\t\tlet node = readObject(ref);',
+  '\t\t\t\twhile (node instanceof PdfRef && !targets.has(ref.objectNumber)) {',
+  '\t\t\t\t\ttargets.set(ref.objectNumber, null);',
+  '\t\t\t\t\tchain.push(ref.objectNumber);',
+  '\t\t\t\t\tref = node;',
+  '\t\t\t\t\tnode = readObject(ref);',
   '\t\t\t\t}',
-  '\t\t\t\tif (!(nodeOrRef instanceof PdfDict)) return;',
-  '\t\t\t\tconst type = nodeOrRef.getName("Type");',
-  '\t\t\t\tif (type?.value === "Page") {',
-  '\t\t\t\t\tif (currentRef) pages.push(indexedRef(currentRef.objectNumber));',
-  '\t\t\t\t} else if (type?.value === "Pages") {',
+  '\t\t\t\tconst target = node instanceof PdfRef ? targets.get(ref.objectNumber) : { node, ref };',
+  '\t\t\t\tif (!target) warnLoop(ref.objectNumber, `${ref.objectNumber} ${ref.generation}`);',
+  '\t\t\t\tfor (const number of chain) targets.set(number, target);',
+  '\t\t\t\treturn target;',
+  '\t\t\t};',
+  '\t\t\tconst walkNode = (kid, parent) => {',
+  '\t\t\t\tconst target = kid instanceof PdfRef ? targetOf(kid) : { node: kid };',
+  '\t\t\t\tif (!(target?.node instanceof PdfDict)) return;',
+  '\t\t\t\tconst { node, ref } = target;',
+  '\t\t\t\tconst type = node.getName("Type")?.value;',
+  '\t\t\t\tif (type === "Page" && ref) {',
+  '\t\t\t\t\tpages.push(indexedRef(ref.objectNumber));',
+  '\t\t\t\t\treport.kidsEntries.push(parent ? parent.holder : -1, parent ? parent.next - 1 : -1, parent ? parent.visit : -1);',
+  '\t\t\t\t}',
+  '\t\t\t\tif (type !== "Pages") return;',
   // A direct node can list itself through an indirect /Kids array, which returns the same dictionary each time. Object numbers
   // that share an offset share the dictionaries in it, so a direct node goes with the object it's written in.
-  '\t\t\t\t\tif (!currentRef && visitedDirect.get(nodeOrRef)?.has(owner)) {',
-  '\t\t\t\t\t\tif (!repeated.has(nodeOrRef)) this.warnings.push("Circular reference in page tree: a direct /Pages dictionary");',
-  '\t\t\t\t\t\trepeated.add(nodeOrRef);',
-  '\t\t\t\t\t\treturn;',
-  '\t\t\t\t\t}',
-  '\t\t\t\t\tif (!currentRef) visitedDirect.set(nodeOrRef, (visitedDirect.get(nodeOrRef) ?? new Set()).add(owner));',
-  '\t\t\t\t\tconst kids = nodeOrRef.getArray("Kids", readObject);',
-  '\t\t\t\t\tif (!kids) return;',
-  '\t\t\t\t\tif (depth >= INSPECTION_PDFIUM_MAX_PAGE_LEVEL && report.pdfiumPages === null) report.pdfiumPages = pages.length;',
-  '\t\t\t\t\tconst kidsRef = nodeOrRef.getRef("Kids");',
-  '\t\t\t\t\tstack.push({ kids, next: 0, depth: depth + 1, owner: kidsRef?.objectNumber ?? currentRef?.objectNumber ?? owner });',
+  '\t\t\t\tconst id = ref ? ref.objectNumber : node;',
+  '\t\t\t\tconst owner = ref ? void 0 : parent.owner;',
+  '\t\t\t\tif (has(open, id, owner)) {',
+  '\t\t\t\t\twarnLoop(id, ref ? `${ref.objectNumber} ${ref.generation}` : "a direct /Pages dictionary");',
+  '\t\t\t\t\tif (parent.id !== id || parent.nodeOwner !== owner) parent.inLoop = true;',
+  '\t\t\t\t\treturn;',
   '\t\t\t\t}',
+  '\t\t\t\tconst again = has(read, id, owner);',
+  '\t\t\t\tif (again && (report.repeatsStopped || has(empty, id, owner))) return;',
+  '\t\t\t\tadd(read, id, owner);',
+  '\t\t\t\tconst kids = node.getArray("Kids", readObject);',
+  '\t\t\t\tif (!kids) return;',
+  '\t\t\t\tif (stack.length >= INSPECTION_PDFIUM_MAX_PAGE_LEVEL && report.pdfiumPages === null) report.pdfiumPages = pages.length;',
+  '\t\t\t\tadd(open, id, owner);',
+  // Nodes can share one /Kids array, through a reference or an offset. Reading it through another node only repeats what the
+  // first one lists.
+  '\t\t\t\tconst repeated = again || kidsRead.has(kids);',
+  '\t\t\t\tkidsRead.add(kids);',
+  '\t\t\t\tconst kidsHolder = node.getRef("Kids")?.objectNumber ?? ref?.objectNumber;',
+  '\t\t\t\tstack.push({',
+  // The object whose value or /Kids is this array, or -1 when a direct node holds it.
+  '\t\t\t\t\tholder: kidsHolder ?? -1,',
+  '\t\t\t\t\tid,',
+  '\t\t\t\t\tinLoop: false,',
+  '\t\t\t\t\tkids,',
+  '\t\t\t\t\tnext: 0,',
+  '\t\t\t\t\tnodeOwner: owner,',
+  '\t\t\t\t\towner: kidsHolder ?? owner,',
+  '\t\t\t\t\tpagesBefore: pages.length,',
+  '\t\t\t\t\trepeated,',
+  '\t\t\t\t\tvisit: report.kidsVisits.length,',
+  '\t\t\t\t});',
+  '\t\t\t\treport.kidsVisits.push({ after: Infinity, before: pages.length });',
+  '\t\t\t};',
+  '\t\t\tconst leaveNode = () => {',
+  '\t\t\t\tconst level = stack.pop();',
+  '\t\t\t\treport.kidsVisits[level.visit].after = pages.length;',
+  '\t\t\t\tconst parent = stack[stack.length - 1];',
+  '\t\t\t\topen.get(level.id).delete(level.nodeOwner);',
+  // Inside a loop, a node can come out empty only because the walk is already inside one of its kids.
+  '\t\t\t\tif (level.inLoop && parent) parent.inLoop = true;',
+  '\t\t\t\tif (!level.inLoop && pages.length === level.pagesBefore) add(empty, level.id, level.nodeOwner);',
   '\t\t\t};',
   '\t\t\tconst catalog = getCatalog();',
   '\t\t\tif (!catalog) return pages;',
   '\t\t\tconst pagesRef = catalog.getRef("Pages");',
-  '\t\t\tif (pagesRef) walkNode(pagesRef, void 0, 0);',
+  '\t\t\tif (pagesRef) walkNode(pagesRef);',
   '\t\t\tlet entries = 0;',
+  '\t\t\tlet repeatedEntries = 0;',
   '\t\t\twhile (stack.length > 0) {',
   '\t\t\t\tconst level = stack[stack.length - 1];',
   '\t\t\t\tif (level.next >= level.kids.length) {',
-  '\t\t\t\t\tstack.pop();',
+  '\t\t\t\t\tleaveNode();',
   '\t\t\t\t\tcontinue;',
   '\t\t\t\t}',
-  '\t\t\t\tif (++entries > INSPECTION_MAX_PAGE_TREE_ENTRIES) {',
+  '\t\t\t\tif (level.repeated && ++repeatedEntries > INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES) {',
+  '\t\t\t\t\treport.repeatsStopped = true;',
+  '\t\t\t\t\tleaveNode();',
+  '\t\t\t\t\tcontinue;',
+  '\t\t\t\t}',
+  '\t\t\t\tif (!level.repeated && ++entries > INSPECTION_MAX_PAGE_TREE_ENTRIES) {',
   '\t\t\t\t\treport.stopped = true;',
   '\t\t\t\t\tbreak;',
   '\t\t\t\t}',
   '\t\t\t\tconst kid = level.kids.at(level.next++);',
-  '\t\t\t\tif (kid instanceof PdfRef || kid instanceof PdfDict) walkNode(kid, void 0, level.depth, level.owner);',
+  '\t\t\t\tif (kid instanceof PdfRef || kid instanceof PdfDict) walkNode(kid, level);',
   '\t\t\t}',
   '\t\t\treturn pages;',
 ].join('\n');
@@ -2089,8 +2148,9 @@ export const inspectionMaxRecoveryTrailers:number;
 export const inspectionMaxFilters:number;
 export function inspectionEncryptedObjectStreams(securityHandler:object|null):boolean;
 export function inspectionDecodeAttemptCount():number;
-export function inspectionPageWalk():{ pdfiumPages:number|null; stopped:boolean };
+export function inspectionPageWalk():{ kidsEntries:number[]; kidsVisits:{ after:number; before:number }[]; pdfiumPages:number|null; repeatsStopped:boolean; stopped:boolean };
 export const inspectionMaxPageTreeEntries:number;
+export const inspectionMaxRepeatedPageTreeEntries:number;
 export const inspectionPdfiumMaxPageLevel:number;
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null, progress?:{scanned:number}):{objNum:number;genNum:number;value:PdfObject;end?:number;stop?:number};

@@ -207,11 +207,37 @@ export const resourcePageAccess = (document: PdfDocumentInfo, objects: Map<strin
     }
   };
 
+  // Repeats of a page come last, so they can't use up the steps before every page has been read once.
+  const read = new Set<string>();
+  const repeats: number[] = [];
+
   document.pages.forEach((id, index) => {
-    readPage(id, index + 1);
+    if (read.has(id)) {
+      repeats.push(index);
+    } else {
+      read.add(id);
+      readPage(id, index + 1);
+    }
   });
 
-  return { incomplete, pages };
+  if (!repeats.length) {
+    return { incomplete, pages };
+  }
+
+  for (const index of repeats) {
+    readPage(document.pages[index], index + 1);
+  }
+
+  const sorted = [...pages].map(([ref, list]): [string, number[]] => {
+    return [
+      ref,
+      list.toSorted((a, b) => {
+        return a - b;
+      }),
+    ];
+  });
+
+  return { incomplete, pages: new Map(sorted) };
 };
 
 const semanticValue = (value: PdfValue): unknown => {

@@ -1,6 +1,8 @@
 import { PinOff } from 'lucide-react';
 import { useState } from 'react';
 
+import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
+import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { PdfObjectRecord } from '@/lib/pdf/types';
 
 import { ReferenceButton } from '@/components/inspector/reference-button';
@@ -24,19 +26,32 @@ const Location = function Location({ object }: { object: PdfObjectRecord }) {
   );
 };
 
+/** The object pinned for comparison, with the number it was opened under if it's a page. */
+export type Pin = Pick<ExplorationStep, 'page'> & { id: string };
+
 export const ObjectComparison = function ObjectComparison({
   pinned,
+  pinnedPage,
   current,
+  pageOf,
   onUnpin,
   onNavigate,
 }: {
   pinned: PdfObjectRecord;
+  pinnedPage: number | undefined;
   current?: PdfObjectRecord;
+  pageOf: (id: string, source: ReferenceSource, path: string[]) => number | undefined;
   onUnpin: () => void;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: string, page?: number) => void;
 }) {
   const [differencesOnly, setDifferencesOnly] = useState(false);
   const rows = current ? compareObjects(pinned, current) : [];
+  const openReference = (source: PdfObjectRecord, key: string) => {
+    return (id: string, path: string[] = []) => {
+      // A row holds a dictionary entry, or the whole value of an object that has none.
+      return onNavigate(id, pageOf(id, source, 'entries' in source.value ? [key, ...path] : path));
+    };
+  };
 
   return (
     <section aria-label="Object comparison" className="h-full min-w-0 overflow-auto border-t p-4">
@@ -52,7 +67,7 @@ export const ObjectComparison = function ObjectComparison({
           <p className="text-xs text-muted-foreground">Pinned</p>
           <ReferenceButton
             onClick={() => {
-              return onNavigate(pinned.id);
+              return onNavigate(pinned.id, pinnedPage);
             }}
           >
             {pinned.id} obj · {pinned.kind}
@@ -108,7 +123,7 @@ export const ObjectComparison = function ObjectComparison({
                         <div className="min-w-0 overflow-auto p-2">
                           <span className="mb-1 block text-xs text-muted-foreground min-w600:hidden">Pinned</span>
                           {row.left ? (
-                            <ValueView key={pinned.id} value={row.left} onNavigate={onNavigate} />
+                            <ValueView key={pinned.id} value={row.left} onNavigate={openReference(pinned, row.key)} />
                           ) : (
                             <span className="text-xs text-muted-foreground">Absent</span>
                           )}
@@ -116,7 +131,7 @@ export const ObjectComparison = function ObjectComparison({
                         <div className="min-w-0 overflow-auto p-2">
                           <span className="mb-1 block text-xs text-muted-foreground min-w600:hidden">Current</span>
                           {row.right ? (
-                            <ValueView key={current?.id} value={row.right} onNavigate={onNavigate} />
+                            <ValueView key={current?.id} value={row.right} onNavigate={openReference(current, row.key)} />
                           ) : (
                             <span className="text-xs text-muted-foreground">Absent</span>
                           )}

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ExplorationStep } from '../src/lib/pdf/exploration-trail';
 import type { ObjectMarkdownInput, StreamCopy } from '../src/lib/pdf/object-markdown';
 import type { PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
-import { compressedPdf, resourcesPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { compressedPdf, repeatedPagesPdf, resourcesPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { MAX_MARKDOWN_TEXT, MAX_MARKDOWN_VALUE } from '../src/lib/pdf/limits';
 import { objectRelationships, objectSummary } from '../src/lib/pdf/object-context';
@@ -21,7 +22,7 @@ const inspect = async (bytes: Uint8Array) => {
     })
   );
 
-  const markdown = (id: string, streams?: StreamCopy[]) => {
+  const markdown = (id: string, streams?: StreamCopy[], trail?: ExplorationStep[]) => {
     const object = objects.get(id)!;
     const relationships = objectRelationships(object, objects);
 
@@ -31,7 +32,8 @@ const inspect = async (bytes: Uint8Array) => {
       pages: document.pages,
       relationships,
       streams,
-      summary: objectSummary(object, document.pages, relationships.incoming, objects),
+      summary: objectSummary(object, document.pages, relationships.incoming, objects, trail),
+      trail,
     });
   };
 
@@ -187,6 +189,15 @@ describe('object markdown from a parsed file', () => {
 
     expect(markdown('3 0')).toContain('\n- Page: 1 of 1\n');
     expect(markdown('2 0')).not.toContain('- Page:');
+  });
+
+  it('gives a page listed more than once the number it was opened under', async () => {
+    const { markdown } = await inspect(repeatedPagesPdf({ count: 4, kids: '[4 0 R 3 0 R 3 0 R 5 0 R]' }).bytes);
+    const trail = [{ id: '3 0', label: 'Page 3', page: 3 }];
+
+    expect(markdown('3 0')).toContain('\n- Page: 2 of 4\n');
+    expect(markdown('3 0', undefined, trail)).toContain('\n- Page: 3 of 4\n');
+    expect(markdown('13 0', undefined, trail)).toContain('(`Page 3`)');
   });
 
   it('labels an object from an object stream as decoded, with its offset inside the container', async () => {

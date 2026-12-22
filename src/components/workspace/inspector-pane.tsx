@@ -3,9 +3,11 @@ import type { ComponentProps, ReactNode } from 'react';
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
 import { lazy, Suspense } from 'react';
 
+import type { Pin as PinnedObject } from '@/components/object-comparison';
 import type { PdfPreviewProps } from '@/components/pdf-preview';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { PdfIssue } from '@/lib/pdf/issues';
+import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
@@ -56,7 +58,7 @@ export interface InspectorPaneProps {
   notice: string | null;
   objectMap: Map<string, PdfObjectRecord>;
   overview: ReactNode;
-  pinnedId: string | null;
+  pin: PinnedObject | null;
   preview: boolean;
   previewPage: number;
   previewPassword: string | undefined;
@@ -69,8 +71,11 @@ export interface InspectorPaneProps {
   scrollPositionRef: ScrollPosition;
   section: Section;
   selected: PdfObjectRecord | undefined;
+  /** The number the selected object was opened under, if it's a page. */
+  selectedPage: number | undefined;
   extractImage: (id: string) => Promise<StreamResult>;
   extractStream: ExtractStream;
+  pageOf: (id: string, source: ReferenceSource, path: string[]) => number | undefined;
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
   onBookmark: () => void;
   onBrowseResources: () => void;
@@ -79,10 +84,10 @@ export interface InspectorPaneProps {
   onFilterChange: (filter: string) => void;
   onActionLimitChange: (limit: number) => void;
   onIssueLimitChange: (limit: number) => void;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: string, page?: number) => void;
   onOverview: () => void;
   onPageChange: (page: number) => void;
-  onPin: (id: string | null) => void;
+  onPin: (pin: PinnedObject | null) => void;
   onPreviewChange: (preview: boolean) => void;
   onResourceLimitChange: (limit: number) => void;
   onStructure: () => void;
@@ -112,14 +117,19 @@ const paneTitle = ({ busy, preview, section, selected }: Pick<InspectorPaneProps
 };
 
 /** Pins the selected object to compare it with the next one, or unpins it. */
-const PinAction = ({ pinnedId, selected, onPin }: Pick<InspectorPaneProps, 'pinnedId' | 'onPin'> & { selected: PdfObjectRecord }) => {
-  const pinned = pinnedId === selected.id;
+const PinAction = ({
+  pin,
+  selected,
+  selectedPage,
+  onPin,
+}: Pick<InspectorPaneProps, 'pin' | 'selectedPage' | 'onPin'> & { selected: PdfObjectRecord }) => {
+  const pinned = pin?.id === selected.id;
 
   return (
     <PaneAction
       variant={pinned ? 'secondary' : 'ghost'}
       onClick={() => {
-        return onPin(pinned ? null : selected.id);
+        return onPin(pinned ? null : { id: selected.id, page: selectedPage });
       }}
       aria-pressed={pinned}
     >
@@ -161,14 +171,14 @@ const PaneActions = (props: InspectorPaneProps) => {
           Bookmark
         </PaneAction>
       )}
-      {selected && <PinAction pinnedId={props.pinnedId} selected={selected} onPin={props.onPin} />}
+      {selected && <PinAction pin={props.pin} selected={selected} selectedPage={props.selectedPage} onPin={props.onPin} />}
       <PreviewAction {...props} />
     </div>
   );
 };
 
-const SelectedObjectView = ({ inspectorContent, objectMap, pinnedId, selected, onNavigate, onPin }: InspectorPaneProps) => {
-  const pinned = pinnedId ? objectMap.get(pinnedId) : undefined;
+const SelectedObjectView = ({ inspectorContent, objectMap, pageOf, pin, selected, onNavigate, onPin }: InspectorPaneProps) => {
+  const pinned = pin ? objectMap.get(pin.id) : undefined;
   const unpin = () => {
     return onPin(null);
   };
@@ -179,7 +189,14 @@ const SelectedObjectView = ({ inspectorContent, objectMap, pinnedId, selected, o
         <ResizablePanelGroup orientation="vertical">
           <ResizablePanel defaultSize="40%" minSize="20%">
             <PanelBoundary label="the comparison" resetKey={`${pinned.id} ${selected!.id}`} moveOn={{ label: 'Unpin', onClick: unpin }}>
-              <ObjectComparison pinned={pinned} current={selected!} onUnpin={unpin} onNavigate={onNavigate} />
+              <ObjectComparison
+                pinned={pinned}
+                pinnedPage={pin?.page}
+                current={selected!}
+                pageOf={pageOf}
+                onUnpin={unpin}
+                onNavigate={onNavigate}
+              />
             </PanelBoundary>
           </ResizablePanel>
           <ResizableHandle

@@ -74,7 +74,8 @@ interface TreeNodeProps {
   trail: ExplorationStep[];
   ancestors: string[];
   depth: number;
-  pageRoot?: boolean;
+  /** The page number, for a page at the top of the tree. */
+  page?: number;
 }
 
 /** The focus props `useRevealedItemFocus` gives the first node a Show more click revealed. */
@@ -86,6 +87,8 @@ interface NodeFocusProps {
 interface TreeContext {
   objects: Map<string, PdfObjectRecord>;
   selectedId: string | null;
+  /** The number the selected page was opened under. */
+  selectedPage: number | undefined;
   state: PageTreeState;
   onNavigate: (id: string, trail: ExplorationStep[]) => void;
   onShowMore: (key: string, limit: number) => void;
@@ -218,6 +221,7 @@ const NodeRow = ({
   expanded,
   label,
   object,
+  page,
   refId,
   selectTrail,
   tree,
@@ -226,12 +230,14 @@ const NodeRow = ({
   expanded: boolean;
   label: string;
   object: PdfObjectRecord | undefined;
+  page: number | undefined;
   refId: string | undefined;
   selectTrail: ExplorationStep[];
   tree: TreeContext;
   onToggle?: () => void;
 }) => {
-  const selected = !!refId && tree.selectedId === refId;
+  // A page listed more than once has a row for each number, and only the one that was opened is selected.
+  const selected = !!refId && tree.selectedId === refId && (page === undefined || page === tree.selectedPage);
 
   return (
     <div
@@ -328,7 +334,7 @@ const nodeDetails = ({ cycle, object, ref, resolved }: ReturnType<typeof resolve
 };
 
 const nodeModel = (node: TreeNodeProps, tree: TreeContext) => {
-  const pageRoot = node.pageRoot ?? false;
+  const pageRoot = node.page !== undefined;
   const resolved = resolveNode(node, tree.objects);
   const branches = resolved.cycle ? [] : nodeChildren(resolved.resolved, resolved.object, tree.objects, pageRoot);
   const bounded = node.depth >= 6 && branches.length > 0;
@@ -336,7 +342,7 @@ const nodeModel = (node: TreeNodeProps, tree: TreeContext) => {
 
   return {
     // A page starts a fresh trail, so its branches lead back to the page rather than to the page tree.
-    branchTrail: pageRoot ? [{ id: resolved.ref!, label: node.label }] : resolved.trail,
+    branchTrail: pageRoot ? [{ id: resolved.ref!, label: node.label, page: node.page }] : resolved.trail,
     branches,
     details: nodeDetails(resolved, bounded, pageRoot),
     emptyPage: pageRoot && !!resolved.object && !branches.length,
@@ -359,6 +365,7 @@ const PageTreeNode = ({ ref, tabIndex, tree, ...node }: TreeNodeProps & NodeFocu
         expanded={tree.state.expanded.has(node.nodeKey)}
         label={node.label}
         object={resolved.object}
+        page={node.page}
         refId={resolved.ref}
         selectTrail={branchTrail}
         tree={tree}
@@ -394,7 +401,7 @@ const pageNode = (id: string, index: number): TreeNodeProps => {
     label: `Page ${index + 1}`,
     nodeKey: `page-${index}`,
     owner: id,
-    pageRoot: true,
+    page: index + 1,
     path: [],
     trail: [],
     value: { ref: id, text: `${id} R`, type: 'reference' },
@@ -405,6 +412,7 @@ export const PageTree = ({
   document,
   objects,
   selectedId,
+  selectedPage,
   state,
   onStateChange,
   onNavigate,
@@ -412,6 +420,7 @@ export const PageTree = ({
   document: PdfDocumentInfo;
   objects: Map<string, PdfObjectRecord>;
   selectedId: string | null;
+  selectedPage: number | undefined;
   state: PageTreeState;
   onStateChange: (state: PageTreeState) => void;
   onNavigate: (id: string, trail: ExplorationStep[]) => void;
@@ -434,6 +443,7 @@ export const PageTree = ({
       onStateChange({ ...state, expanded });
     },
     selectedId,
+    selectedPage,
     state,
   };
   // Root pagination is cheap and does not affect expanded branches.

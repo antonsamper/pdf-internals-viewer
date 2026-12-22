@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
-import { minimalPdf, resourcesPdf, classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { minimalPdf, repeatedPagesPdf, resourcesPdf, classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 // @ts-expect-error shared JavaScript fixture generator
 import { wideKidsPdf } from '../scripts/fixtures/relationship-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
@@ -601,6 +601,28 @@ describe('object names', () => {
     expect(objectName('11 0', objects, document.pages)).toBe('Page 2');
     expect(objectName('1 0', objects, document.pages)).toBe('Catalog');
     expect(objectName('99 0', objects, document.pages)).toBe('Unavailable object');
+  });
+
+  it('names a page listed more than once by the number it was opened under, or its first', async () => {
+    const { document, objects } = await inspect(repeatedPagesPdf({ count: 4, kids: '[4 0 R 3 0 R 3 0 R 5 0 R]' }).bytes);
+    // The user came through Page 3 and then Page 4.
+    const trail = [
+      { id: '3 0', label: 'Page 3', page: 3 },
+      { id: '5 0', label: 'Page 4', page: 4 },
+    ];
+    const page = objects.get('3 0')!;
+
+    expect(objectName('3 0', objects, document.pages)).toBe('Page 2');
+    expect(objectName('3 0', objects, document.pages, trail)).toBe('Page 3');
+    expect(objectName('5 0', objects, document.pages, trail)).toBe('Page 4');
+    expect(objectSummary(page, document.pages, [], objects)).toMatch(/^Page 2 of 4\./);
+    expect(objectSummary(page, document.pages, [], objects, trail)).toMatch(/^Page 3 of 4\./);
+  });
+
+  it('names every number of the pages that draw a content stream', async () => {
+    const bytes = repeatedPagesPdf({ count: 4, kids: '[4 0 R 3 0 R 3 0 R 5 0 R]' }).bytes;
+
+    expect(await summaryOf(bytes, '13 0')).toMatch(/^A content stream referenced by Page 2, Page 3\./);
   });
 });
 

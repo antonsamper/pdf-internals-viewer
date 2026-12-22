@@ -49,7 +49,12 @@ const validTrail = function validTrail(trail: ExplorationStep[] | undefined): bo
     trail === undefined ||
     (Array.isArray(trail) &&
       trail.every((step) => {
-        return !!step && nullableString(step.id) && typeof step.label === 'string';
+        return (
+          !!step &&
+          nullableString(step.id) &&
+          typeof step.label === 'string' &&
+          (step.page === undefined || (Number.isSafeInteger(step.page) && step.page > 0))
+        );
       }))
   );
 };

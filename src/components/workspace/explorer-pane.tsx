@@ -14,6 +14,7 @@ import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { PageTree } from '@/components/page-tree';
 import { SessionBookmarks } from '@/components/session-bookmarks';
 import { Badge } from '@/components/ui/badge';
+import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { cn } from '@/lib/utils';
 
 import type { Section, Selection } from './types';
@@ -240,7 +241,7 @@ export const ExplorerPane = ({
   pageTreeState,
   resourceObjects,
   section,
-  selectedId,
+  selection,
   onChooseSection,
   onNavigate,
   onNoteBookmark,
@@ -262,7 +263,7 @@ export const ExplorerPane = ({
   pageTreeState: PageTreeState;
   resourceObjects: PdfObjectRecord[];
   section: Section;
-  selectedId: string | null;
+  selection: Selection;
   onChooseSection: (section: Section) => void;
   onNavigate: (id: string) => void;
   onNoteBookmark: (key: number, note: string) => void;
@@ -314,7 +315,8 @@ export const ExplorerPane = ({
         <PageTree
           document={document}
           objects={objectMap}
-          selectedId={selectedId}
+          selectedId={selection.id}
+          selectedPage={pageNumberOf(selection.id, document.pages, selection.trail)}
           state={pageTreeState}
           onStateChange={onPageTreeChange}
           onNavigate={onPageNavigate}
@@ -325,7 +327,7 @@ export const ExplorerPane = ({
           locked={document?.locked}
           objects={listedObjects}
           scrollTop={objectScroll}
-          selectedId={selectedId}
+          selectedId={selection.id}
           onNavigate={onNavigate}
           onScroll={onScroll}
         />

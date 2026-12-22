@@ -836,16 +836,33 @@ export const pageGenerationPdf = ({ reference, header = 0, entry = 0, body = '<<
     return fixture;
 };
 
+/**
+ * Pages 3, 4 and 5, which are 300, 400 and 500 points high and each name their object number, listed by the root as `kids`. PDFium
+ * reads `count` pages. `nodes` adds more `/Pages` nodes, from object 6 on.
+ */
+export const repeatedPagesPdf = ({ kids, count, nodes = [] }) => {
+    const text = (id) => { return `BT /F1 24 Tf 30 150 Td (Object ${id}) Tj ET`; };
+
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids ${kids} /Count ${count} >>`],
+        ...[3, 4, 5].map((id) => { return [id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 ${id}00] /Contents 1${id} 0 R /Resources << /Font << /F1 12 0 R >> >> >>`]; }),
+        ...nodes,
+        [12, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+        ...[3, 4, 5].map((id) => { return [10 + id, stream(text(id))]; }),
+    ]);
+};
+
 /** `nodes` `/Pages` nodes that share one `/Kids` array, object 4, each naming it with another generation. It lists page 3 `nodes` times. */
 export const sharedKidsGenerationsPdf = (nodes) => {
     const ids = Array.from({ length: nodes }, (_, index) => { return 10 + index; });
 
     return classicPdf([
         [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-        [2, `<< /Type /Pages /Kids [${ids.map((id) => { return `${id} 0 R`; }).join(' ')}] /Count 1 >>`],
+        [2, `<< /Type /Pages /Kids [${ids.map((id) => { return `${id} 0 R`; }).join(' ')}] /Count ${nodes * nodes} >>`],
         [3, '<< /Type /Page /Parent 10 0 R /MediaBox [0 0 612 792] >>'],
         [4, `[${'3 0 R '.repeat(nodes)}]`],
-        ...ids.map((id, index) => { return [id, `<< /Type /Pages /Parent 2 0 R /Count 1 /Kids 4 ${index + 1} R >>`]; }),
+        ...ids.map((id, index) => { return [id, `<< /Type /Pages /Parent 2 0 R /Count ${nodes} /Kids 4 ${index + 1} R >>`]; }),
     ]);
 };
 

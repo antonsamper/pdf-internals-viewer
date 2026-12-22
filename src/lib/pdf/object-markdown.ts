@@ -1,8 +1,10 @@
+import type { ExplorationStep } from './exploration-trail';
 import type { ObjectRelationship } from './object-context';
 import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from './types';
 
+import { pageNumberOf } from './exploration-trail.ts';
 import { MARKDOWN_HEX_BYTES, MAX_MARKDOWN_LISTED, MAX_MARKDOWN_TEXT, MAX_MARKDOWN_VALUE, MAX_MARKDOWN_WARNINGS } from './limits.ts';
-import { objectName } from './object-context.ts';
+import { objectName, referenceName } from './object-context.ts';
 import { plural } from './plural.ts';
 
 /** One stream read for the copy: its bytes, or why they couldn't be read. */
@@ -18,6 +20,9 @@ export interface ObjectMarkdownInput {
   relationships: { incoming: ObjectRelationship[]; outgoing: ObjectRelationship[]; incomplete: boolean };
   objects: Map<string, PdfObjectRecord>;
   pages: string[];
+  repeatedKids?: Int32Array;
+  /** Gives the number a page was opened under, if the page tree lists it more than once. */
+  trail?: ExplorationStep[];
   streams?: StreamCopy[];
 }
 
@@ -131,13 +136,13 @@ const filterText = (filters: string[]) => {
     : 'none';
 };
 
-const overview = ({ object, pages }: ObjectMarkdownInput) => {
-  const page = pages.indexOf(object.id);
+const overview = ({ object, pages, trail }: ObjectMarkdownInput) => {
+  const page = pageNumberOf(object.id, pages, trail);
   const lines = [
     `- Object: ${inlineCode(`${object.id} obj`)}`,
     `- Type: ${inlineCode(object.label)}`,
     `- Value: ${object.value.type}`,
-    ...(page >= 0 ? [`- Page: ${count(page + 1)} of ${count(pages.length)}`] : []),
+    ...(page ? [`- Page: ${count(page)} of ${count(pages.length)}`] : []),
     `- Source: ${sourceLine(object)}`,
   ];
 
@@ -186,7 +191,7 @@ const pathText = (path: string[], none: string) => {
 };
 
 const named = (id: string, suffix: 'R' | 'obj', input: ObjectMarkdownInput) => {
-  return `${inlineCode(`${id} ${suffix}`)} (${inlineCode(objectName(id, input.objects, input.pages))})`;
+  return `${inlineCode(`${id} ${suffix}`)} (${inlineCode(objectName(id, input.objects, input.pages, input.trail))})`;
 };
 
 /** Relationship lines from the paths, or from the bare ids when no path is available. */
@@ -209,7 +214,7 @@ const relationshipLines = (links: string[], ids: string[], suffix: 'R' | 'obj', 
 const relationships = (input: ObjectMarkdownInput) => {
   const { object, relationships: links } = input;
   const outgoing = links.outgoing.map((link) => {
-    return `- ${pathText(link.path, 'Direct reference')} → ${named(link.targetId, 'R', input)}`;
+    return `- ${pathText(link.path, 'Direct reference')} → ${inlineCode(`${link.targetId} R`)} (${inlineCode(referenceName(link, object, input))})`;
   });
   const incoming = links.incoming.map((link) => {
     return `- ${named(link.sourceId, 'obj', input)} via ${pathText(link.path, 'a direct reference')}`;

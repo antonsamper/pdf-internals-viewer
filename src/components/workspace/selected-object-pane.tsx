@@ -9,6 +9,7 @@ import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { ObjectInspector } from '@/components/object-inspector';
+import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { effectiveResources } from '@/lib/pdf/navigation';
 
 /** Inspector for the selected object, aware of the page the user came from. */
@@ -19,6 +20,7 @@ export const SelectedObjectPane = ({
   listExpansion,
   objectMap,
   pages,
+  repeatedKids,
   scrollPositionRef,
   selected,
   tab,
@@ -38,6 +40,7 @@ export const SelectedObjectPane = ({
   listExpansion: ListExpansion;
   objectMap: Map<string, PdfObjectRecord>;
   pages: string[] | undefined;
+  repeatedKids: Int32Array | undefined;
   scrollPositionRef: ScrollPosition;
   selected: PdfObjectRecord;
   tab: InspectorTab;
@@ -48,11 +51,9 @@ export const SelectedObjectPane = ({
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
   onFollowLink: (event: MouseEvent<HTMLElement>) => boolean;
   onFollowReference: (id: string, path?: string[]) => void;
-  onNavigate: (id: string, tab?: InspectorTab) => void;
+  onNavigate: (id: string, tab?: InspectorTab, section?: undefined, page?: number) => void;
   onTabChange: (tab: InspectorTab) => void;
 }) => {
-  const pageIds = new Set(pages);
-
   return (
     <ObjectInspector
       onFollowLink={onFollowLink}
@@ -65,18 +66,15 @@ export const SelectedObjectPane = ({
       onTabChange={onTabChange}
       onNavigate={onFollowReference}
       onInspect={(id) => {
-        return onNavigate(id);
+        return onNavigate(id, undefined, undefined, pageNumberOf(id, pages ?? [], trail));
       }}
       objects={objectMap}
       downloadIndex={downloadIndex}
       attachmentGaps={attachmentGaps}
       downloadsTruncated={downloadsTruncated}
       pages={pages}
-      contextPageId={
-        (trail ?? []).toReversed().find((step) => {
-          return step.id !== null && pageIds.has(step.id);
-        })?.id ?? undefined
-      }
+      repeatedKids={repeatedKids}
+      trail={trail}
       readStream={readStream}
       extractStream={extractStream}
       extractImage={extractImage}

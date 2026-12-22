@@ -20,7 +20,7 @@ import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 
 type ReadStream = (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
-type Navigate = (id: string) => void;
+type Navigate = (id: string, page?: number) => void;
 
 const plural = (count: number, word: string) => {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -236,7 +236,7 @@ const ActionLinks = ({ action, onNavigate }: { action: PdfAction; onNavigate: Na
       {action.target?.page && (
         <InspectButton
           onClick={() => {
-            return onNavigate(action.target!.page!.id);
+            return onNavigate(action.target!.page!.id, action.target!.page!.number);
           }}
         >
           Inspect page {action.target.page.number} ({action.target.page.id} obj)

@@ -27,10 +27,16 @@ export const MAX_FILTER_CHAIN = 8;
  */
 export const PDFIUM_MAX_PAGE_DEPTH = 1024;
 /**
- * /Kids entries one page tree walk reads. Each object is normally listed once, but /Pages nodes that share one /Kids array
- * make the walk quadratic. The parser adapter sets the same limit, and a test keeps them equal.
+ * /Kids entries one page tree walk reads for the first time. The parser adapter sets the same limit, and a test keeps them equal.
  */
 export const MAX_PAGE_TREE_ENTRIES = 1_000_000;
+/**
+ * /Kids entries the page tree walk reads again, in /Pages nodes or shared /Kids arrays it has read before. Nodes that list others
+ * twice double the pages at each level, so a small file can list millions. The parser adapter sets the same limit, and a test keeps them equal.
+ */
+export const MAX_REPEATED_PAGE_TREE_ENTRIES = 100_000;
+/** Repeated pages listed one by one as warnings. Past this, one warning counts the rest. */
+export const MAX_REPEATED_PAGE_WARNINGS = 100;
 export const OPERATION_TIMEOUT_MS = 15_000;
 /**
  * How long page-text search maps its matches to source bytes before it starts no new font or content stream. Pages left after
