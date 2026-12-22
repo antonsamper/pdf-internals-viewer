@@ -47,6 +47,16 @@ export const StandaloneLink = function StandaloneLink({ className, ...props }: C
   return <a className={cn('inline-block text-reference underline-offset-3 hover:underline narrow:tap-area', className)} {...props} />;
 };
 
+export const LinkListItem = function LinkListItem(props: ComponentProps<'a'>) {
+  return (
+    // Leaves more than 44px from one row to the next, so their tap areas don't overlap.
+    <li className="narrow:not-first:mt-5">
+      {/* Aligned to the top, because the list marker would otherwise sit beside the last line of a link that wraps. */}
+      <StandaloneLink className="narrow:align-top" {...props} />
+    </li>
+  );
+};
+
 export const ArticleActionLink = function ArticleActionLink(props: ComponentProps<'a'>) {
   return <StandaloneLink className="font-[550] underline" {...props} />;
 };
