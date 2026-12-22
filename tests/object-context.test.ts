@@ -273,6 +273,50 @@ describe('reference paths', () => {
     expect(pastLimit).toEqual({ incomplete: true, links: [] });
   });
 
+  it.each<PdfValue>([
+    num(1),
+    { text: '/Name', type: 'name', value: 'Name' },
+    { text: '(text)', type: 'string', value: 'text' },
+    { text: 'true', type: 'boolean', value: true },
+    { text: 'null', type: 'null' },
+    { text: 'raw', type: 'raw', value: 'raw' },
+  ])('stays complete with a $type below 32 levels, and lists the paths after it', (value) => {
+    const object = record(
+      '1 0',
+      dict([
+        ['Deep', nestInDictionaries(value, 32)],
+        ['A', reference('2 0')],
+      ])
+    );
+
+    expect(referencePaths(object)).toEqual({ incomplete: false, links: [{ path: ['/A'], sourceId: '1 0', targetId: '2 0' }] });
+  });
+
+  it.each([reference('2 0'), list([]), dict([])])('is incomplete with a $type below 32 levels', (value) => {
+    expect(referencePaths(record('1 0', nestInDictionaries(value, 32))).incomplete).toBe(false);
+    expect(referencePaths(record('1 0', nestInDictionaries(value, 33)))).toEqual({ incomplete: true, links: [] });
+  });
+
+  it.each([
+    ['1', false],
+    ['2 0 R', true],
+  ])('checks a stream dictionary with %s below 32 levels', async (value, incomplete) => {
+    const { objects } = await inspect(
+      classicPdf([
+        ...pageTree(0),
+        [3, `<< /Length 1 /Deep ${'['.repeat(32)}${value}${']'.repeat(32)} /Catalog 1 0 R >>\nstream\nx\nendstream`],
+      ]).bytes
+    );
+    const stream = objects.get('3 0')!;
+    const catalog = objectRelationships(objects.get('1 0')!, objects);
+    const link = { path: ['/Catalog'], sourceId: '3 0', targetId: '1 0' };
+
+    expect(stream.value.type).toBe('stream');
+    expect(referencePaths(stream)).toEqual({ incomplete, links: [link] });
+    expect(catalog.incoming).toContainEqual(link);
+    expect(catalog.incomplete).toBe(incomplete);
+  });
+
   it('walks 5,000 values and stops at the next one', () => {
     const fill = Array.from({ length: 4998 }, (_, i) => {
       return num(i);
@@ -405,6 +449,23 @@ describe('object relationships', () => {
 
     expect(relationships.incomplete).toBe(true);
     expect(relationships.incoming).toEqual([{ path: ['/A'], sourceId: '1 0', targetId: '9 0' }]);
+  });
+
+  it('stays complete when a referencing object only has a number below 32 levels', () => {
+    const target = record('9 0', dict([]), ['1 0']);
+    const source = record(
+      '1 0',
+      dict([
+        ['Deep', nestInDictionaries(num(1), 32)],
+        ['A', reference('9 0')],
+      ])
+    );
+
+    expect(objectRelationships(target, byId(target, source))).toEqual({
+      incoming: [{ path: ['/A'], sourceId: '1 0', targetId: '9 0' }],
+      incomplete: false,
+      outgoing: [],
+    });
   });
 
   it('inspects the first 200 referencing objects and says when there are more', () => {
