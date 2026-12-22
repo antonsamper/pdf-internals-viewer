@@ -1088,8 +1088,12 @@ export const HexView = ({
     const move = cursorMove(event, current, columns, bytes.length);
 
     if (move === 'select') {
-      selectByte(current);
       event.preventDefault();
+
+      // On a phone, holding Enter on a link to these bytes would otherwise open the object here and leave them again.
+      if (!event.repeat) {
+        selectByte(current);
+      }
 
       return;
     }

@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
 import { lazy, Suspense } from 'react';
@@ -85,7 +85,7 @@ export interface InspectorPaneProps {
   onActionLimitChange: (limit: number) => void;
   onIssueLimitChange: (limit: number) => void;
   onNavigate: (id: string, page?: number) => void;
-  onOverview: () => void;
+  onOverview: (event: MouseEvent) => void;
   onPageChange: (page: number) => void;
   onPin: (pin: PinnedObject | null) => void;
   onPreviewChange: (preview: boolean) => void;

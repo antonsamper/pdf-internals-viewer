@@ -14,9 +14,11 @@ import type { useDocumentSearch } from './use-document-search';
 import type { useExploration } from './use-exploration';
 import type { useResourceIndex } from './use-resource-index';
 
+import { focusInspectorTitle } from './focus-targets';
 import { InspectorPane } from './inspector-pane';
 import { OverviewPane } from './overview-pane';
 import { SelectedObjectPane } from './selected-object-pane';
+import { usePressFocus } from './use-press-focus';
 
 export const WorkspaceInspector = ({
   actionReport,
@@ -72,6 +74,8 @@ export const WorkspaceInspector = ({
   const { busy, bytes, document, filename } = loader;
   const { navigate, section, selected, selection, viewports } = exploration;
   const { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries, resourceObjects } = resources;
+  // The preview replaces the overview, and leaving a failed preview removes its button. The header's Preview button stays, so it keeps focus.
+  const previewFocus = usePressFocus(String(preview), focusInspectorTitle);
   const overview = (
     <OverviewPane
       actionReport={actionReport}
@@ -96,8 +100,9 @@ export const WorkspaceInspector = ({
       onFollowReference={exploration.followReference}
       onNavigate={navigate}
       onOpenFile={onOpenFile}
-      onPreview={() => {
-        return onPreviewChange(true);
+      onPreview={(event) => {
+        previewFocus.onClick(event);
+        onPreviewChange(true);
       }}
       onSelectRange={exploration.selectRange}
       onShowBytes={() => {
@@ -187,7 +192,8 @@ export const WorkspaceInspector = ({
       onNavigate={(id, page) => {
         return navigate(id, undefined, undefined, page);
       }}
-      onOverview={() => {
+      onOverview={(event) => {
+        previewFocus.onClick(event);
         onPreviewChange(false);
         navigate(null, 'properties', 'overview');
       }}

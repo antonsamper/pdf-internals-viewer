@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
 import { ArrowUpRight, FileCode2, Files, FolderOpen, Image, LockKeyhole } from 'lucide-react';
 import { useMemo } from 'react';
@@ -57,7 +57,7 @@ export interface OverviewPaneProps {
   onFollowReference: (id: string, path?: string[]) => void;
   onNavigate: (id: string, tab?: 'properties', section?: Section) => void;
   onOpenFile: () => void;
-  onPreview: () => void;
+  onPreview: (event: MouseEvent) => void;
   onSelectRange: (range: ByteRange) => void;
   onShowBytes: () => void;
   onUnlock: (password: string) => void;

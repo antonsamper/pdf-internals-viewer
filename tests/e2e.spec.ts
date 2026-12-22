@@ -3234,6 +3234,235 @@ test('leaves focus alone when an object is opened with the mouse, so Page Down s
   }).toPass();
 });
 
+const phonePane = (page: Page, name: string) => {
+  return page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button', { exact: true, name });
+};
+
+const hexViewport = (page: Page) => {
+  return page.locator('[data-hex-viewport]');
+};
+
+const startXrefLink = (page: Page) => {
+  return documentInspection(page).getByRole('button', { name: /^startxref →/ });
+};
+
+const savedBookmark = (page: Page) => {
+  return page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first();
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus after opening the page preview at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    const overviewPreview = (page: Page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' });
+    };
+
+    const previewToggle = (page: Page, name: 'Inspect' | 'Preview') => {
+      return documentInspection(page).getByRole('button', { exact: true, name });
+    };
+
+    for (const key of ['Enter', 'Space']) {
+      test(`moves to the Inspector's title when ${key} opens it from the overview`, async ({ page }) => {
+        await openMinimal(page);
+        await overviewPreview(page).focus();
+        await overviewPreview(page).press(key);
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Page preview');
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Page preview');
+        await tabToNextControl(page);
+        await expect(previewToggle(page, 'Inspect')).toBeFocused();
+      });
+    }
+
+    test("stays on the pane's Preview button, which turns it off again", async ({ page }) => {
+      await openMinimal(page);
+      await pressButton(previewToggle(page, 'Preview'));
+      await expect(previewToggle(page, 'Inspect')).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(previewToggle(page, 'Preview')).toBeFocused();
+      await expect(overviewPreview(page)).toBeVisible();
+    });
+
+    test("moves to the Inspector's title when a failed preview is closed", async ({ page }) => {
+      await page.route(/\/pdf-preview[^/]*\.js/, (route) => {
+        return route.abort();
+      });
+
+      await openMinimal(page);
+      await pressButton(overviewPreview(page));
+      await pressButton(documentInspection(page).getByRole('button', { exact: true, name: 'Show overview' }));
+      await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
+    });
+
+    test('is left alone by a mouse click', async ({ page }) => {
+      await openMinimal(page);
+      await overviewPreview(page).click();
+      await expect(previewToggle(page, 'Inspect')).toBeVisible();
+      await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveCount(0);
+    });
+  });
+}
+
+/** Each kind of control that replaces its own phone pane with another one. */
+const phonePaneOpeners: {
+  control: (page: Page) => Locator;
+  key?: string;
+  kind: string;
+  opens: 'bytes' | 'inspector';
+  sample?: string;
+  title?: string;
+  show: (page: Page) => Promise<void>;
+}[] = [
+  {
+    control: (page) => {
+      return page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' });
+    },
+    kind: 'an Explorer section',
+    opens: 'inspector',
+    show: (page) => {
+      return phonePane(page, 'Explorer').click();
+    },
+    title: 'File structure',
+  },
+  {
+    control: (page) => {
+      return page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ });
+    },
+    kind: 'an object in the Explorer',
+    opens: 'inspector',
+    show: (page) => {
+      return phonePane(page, 'Explorer').click();
+    },
+  },
+  {
+    control: (page) => {
+      return page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^Page 1/ });
+    },
+    kind: 'a page in the page tree',
+    opens: 'inspector',
+    show: (page) => {
+      return chooseSection(page, /^Pages/);
+    },
+  },
+  {
+    control: savedBookmark,
+    kind: 'an object bookmark',
+    opens: 'inspector',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await phonePane(page, 'Explorer').click();
+    },
+  },
+  {
+    control: savedBookmark,
+    kind: 'a byte range bookmark',
+    opens: 'bytes',
+    show: async (page) => {
+      await chooseSection(page, /^File structure/);
+      await startXrefLink(page).click();
+      await phonePane(page, 'Inspector').click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await phonePane(page, 'Explorer').click();
+    },
+  },
+  {
+    control: startXrefLink,
+    kind: 'the startxref link',
+    opens: 'bytes',
+    show: (page) => {
+      return chooseSection(page, /^File structure/);
+    },
+  },
+  ...['Enter', 'Space'].map((key) => {
+    return {
+      control: hexViewport,
+      key,
+      kind: `${key} on a byte`,
+      opens: 'inspector' as const,
+      // The first byte of this file's cross-reference stream, which is an object.
+      sample: 'compressed',
+      show: async (page: Page) => {
+        await chooseSection(page, /^File structure/);
+        await startXrefLink(page).click();
+      },
+    };
+  }),
+];
+
+test.describe('keyboard focus after opening another pane at 390px', () => {
+  test.use({ viewport: { height: 900, width: 390 } });
+
+  for (const { control, key = 'Enter', kind, opens, sample = 'minimal', show, title = 'Object inspector' } of phonePaneOpeners) {
+    test(`moves to the ${opens === 'bytes' ? 'bytes' : "Inspector's title"} from ${kind}`, async ({ page }) => {
+      await page.goto(`/?sample=${sample}`);
+      await expect(openFirstPage(page)).toBeVisible();
+      await show(page);
+      await control(page).focus();
+      await control(page).press(key);
+
+      if (opens === 'bytes') {
+        await expect(hexViewport(page)).toBeFocused();
+      } else {
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText(title);
+      }
+    });
+  }
+
+  test('moves to the bytes of a file that could not be inspected', async ({ page }) => {
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from('not a PDF'),
+      mimeType: 'application/pdf',
+      name: 'broken.pdf',
+    });
+    await pressButton(page.getByRole('button', { exact: true, name: 'Inspect original bytes' }));
+    await expect(hexViewport(page)).toBeFocused();
+  });
+
+  test('stays on the bytes while Enter is held down on a link to them', async ({ page }) => {
+    await page.goto('/?sample=compressed');
+    await expect(openFirstPage(page)).toBeVisible();
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).focus();
+    await page.keyboard.down('Enter');
+    await expect(hexViewport(page)).toBeFocused();
+    // A second `down` is a repeat, which would open the object at that byte and leave the bytes again.
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(hexViewport(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Object inspector');
+  });
+
+  test("stays on the pane's own button", async ({ page }) => {
+    await openMinimal(page);
+
+    for (const name of ['Explorer', 'Original bytes', 'Inspector']) {
+      await pressButton(phonePane(page, name));
+      await expect(phonePane(page, name)).toBeFocused();
+    }
+  });
+
+  test('is left alone by a mouse click', async ({ page }) => {
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await expect(startXrefLink(page)).toBeVisible();
+    await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveCount(0);
+    await startXrefLink(page).click();
+    await expect(hexViewport(page)).toBeVisible();
+    await expect(hexViewport(page)).not.toBeFocused();
+  });
+});
+
+test('keeps keyboard focus on a link to bytes that are already showing', async ({ page }) => {
+  await openMinimal(page);
+  await chooseSection(page, /^File structure/);
+  await pressButton(startXrefLink(page));
+  await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+  await expect(startXrefLink(page)).toBeFocused();
+});
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
