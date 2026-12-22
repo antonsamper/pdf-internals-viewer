@@ -1895,6 +1895,49 @@ const releaseParser = (page: Page) => {
   });
 };
 
+/**
+ * Holds the messages React schedules its work with from the moment the wrong-password error shows until
+ * `releaseReactWork`, so nothing React left for after that render has run yet.
+ */
+const holdReactWorkAfterPasswordError = (page: Page) => {
+  return page.evaluate(() => {
+    const send = MessagePort.prototype.postMessage;
+
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: Parameters<MessagePort['postMessage']>) {
+      if (document.documentElement.dataset.reactReleased || !document.querySelector('#pdf-password-error')) {
+        send.apply(this, args);
+      } else {
+        window.addEventListener(
+          'release-react',
+          () => {
+            send.apply(this, args);
+          },
+          { once: true }
+        );
+      }
+    };
+  });
+};
+
+const releaseReactWork = (page: Page) => {
+  return page.evaluate(() => {
+    document.documentElement.dataset.reactReleased = 'true';
+    window.dispatchEvent(new Event('release-react'));
+  });
+};
+
+/**
+ * Browsers take focus from a disabled control in a later frame, and a quick unlock can end before it. Undoing the change
+ * before any frame leaves the control focused the same way, every time.
+ */
+const keepFocusWhenDisabled = (control: Locator) => {
+  return control.evaluate((node) => {
+    new MutationObserver(() => {
+      node.removeAttribute('disabled');
+    }).observe(node, { attributeFilter: ['disabled'] });
+  });
+};
+
 const notPdf = { buffer: Buffer.alloc(5000, 'not a PDF '), mimeType: 'application/pdf', name: 'broken.pdf' };
 
 for (const { fails, width } of [
@@ -3144,14 +3187,7 @@ for (const width of [1440, 390]) {
       test(`returns to the field when the ${name} still has focus as unlocking ends`, async ({ page }) => {
         const password = await openLocked(page);
 
-        // Browsers take focus from a disabled control in a later frame, and a quick unlock can end before it. Undoing the
-        // change before any frame leaves the control focused the same way, every time.
-        await page.locator(control).evaluate((node) => {
-          new MutationObserver(() => {
-            node.removeAttribute('disabled');
-          }).observe(node, { attributeFilter: ['disabled'] });
-        });
-
+        await keepFocusWhenDisabled(page.locator(control));
         await password.fill('wrong');
         await pressButton(page.locator(control));
         await expect(page.getByRole('alert')).toContainText('That password did not unlock');
@@ -3162,6 +3198,23 @@ for (const width of [1440, 390]) {
         await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
       });
     }
+
+    test('keeps text typed as soon as the wrong-password error shows', async ({ page }) => {
+      const password = await openLocked(page);
+
+      await keepFocusWhenDisabled(password);
+      await holdReactWorkAfterPasswordError(page);
+      await password.fill('wrong');
+      await password.press('Enter');
+      await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+      await page.keyboard.type('sec');
+      await expect(password).toHaveValue('sec');
+      await releaseReactWork(page);
+      await page.keyboard.type('ret');
+      await expect(password).toHaveValue('secret');
+      await page.keyboard.press('Enter');
+      await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
+    });
 
     test('stays on a control focused while the PDF unlocks', async ({ page }) => {
       const password = await openLocked(page);
