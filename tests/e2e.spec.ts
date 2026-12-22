@@ -2688,6 +2688,81 @@ const openStatusFixture = async (page: Page) => {
   };
 };
 
+/** Waits until an element has stopped scrolling, and returns where it stopped. */
+const settledScrollTop = (element: Locator) => {
+  return element.evaluate((node) => {
+    return new Promise<number>((settle) => {
+      let top = node.scrollTop;
+      let since = performance.now();
+      let frames = 0;
+
+      const check = () => {
+        frames += 1;
+
+        if (node.scrollTop !== top) {
+          top = node.scrollTop;
+          since = performance.now();
+          frames = 0;
+        }
+
+        // A slow machine can go a long time between frames, so neither is enough alone.
+        if (frames >= 15 && performance.now() - since >= 300) {
+          settle(top);
+        } else {
+          requestAnimationFrame(check);
+        }
+      };
+
+      requestAnimationFrame(check);
+    });
+  });
+};
+
+for (const { direction, key } of [
+  { direction: 1, key: 'PageDown' },
+  { direction: -1, key: 'PageUp' },
+]) {
+  test(`keeps the selected byte in view when an arrow key follows ${key}`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: 1440 });
+    await page.goto('/');
+    const { hex, hiddenPixels, jump, viewport } = await openStatusFixture(page);
+    const cursor = hex.locator('button[data-cursor]');
+
+    // On its own the key scrolls most of a page and leaves the selection behind.
+    await jump(30_000);
+    const start = await settledScrollTop(viewport);
+
+    await page.keyboard.press(key);
+    await expect
+      .poll(async () => {
+        return ((await settledScrollTop(viewport)) - start) * direction;
+      })
+      .toBeGreaterThan(300);
+
+    // Back to back, so the arrow key arrives before the scroll has ended.
+    for (const arrow of ['ArrowDown', 'ArrowUp', 'ArrowRight']) {
+      await jump(30_000);
+      await settledScrollTop(viewport);
+      await page.keyboard.press(key);
+      await page.keyboard.press(arrow);
+      await expect(cursor).not.toHaveAttribute('aria-label', /^Offset 30000,/);
+      await settledScrollTop(viewport);
+      await expect.poll(hiddenPixels, `${key}, ${arrow}: hidden pixels`).toBe(0);
+    }
+
+    // The grid still scrolls away from the selected byte afterwards.
+    const held = await settledScrollTop(viewport);
+
+    await viewport.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect
+      .poll(async () => {
+        return (await settledScrollTop(viewport)) - held;
+      })
+      .toBeGreaterThan(1500);
+  });
+}
+
 /** Makes Copy report that the clipboard is unavailable, the longest message the hex status bar shows. */
 const failCopies = (page: Page) => {
   return page.addInitScript(() => {
