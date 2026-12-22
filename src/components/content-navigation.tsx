@@ -40,7 +40,13 @@ const SectionLinks = function SectionLinks({ menu, path, onFollowLink }: { menu:
         href={href}
         aria-current={path === href ? 'page' : undefined}
         className={cn(
-          menu && ['flex min-h-11 px-3', 'rounded-[4px]', 'hover:bg-muted hover:bg-clip-border', 'dark:hover:bg-muted'],
+          menu && [
+            'flex min-h-11 px-3',
+            'rounded-[4px]',
+            // The rows touch, so the next row's background would cover an outline outside the edge.
+            'hover:bg-muted hover:bg-clip-border focus-visible:-outline-offset-2',
+            'dark:hover:bg-muted',
+          ],
           active && 'underline',
           menu && active && 'bg-muted bg-clip-border'
         )}

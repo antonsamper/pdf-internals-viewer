@@ -104,7 +104,7 @@ const ringGaps = async (element: Locator) => {
     canvas.height = image.height;
     const context = canvas.getContext('2d', { willReadFrequently: true })!;
 
-    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ring');
+    context.fillStyle = getComputedStyle(node).getPropertyValue('--ring');
     context.fillRect(0, 0, 1, 1);
     const ring = context.getImageData(0, 0, 1, 1).data;
 
@@ -2055,6 +2055,46 @@ for (const width of [390, 320]) {
     await expect(button('Show search results')).toBeVisible();
     await page.keyboard.press('Escape');
     await expectTapAreas(travel, [...searchRow, button('Clear search'), button('Show search results')]);
+  });
+}
+
+for (const { colorScheme, width } of [
+  { colorScheme: 'light', width: 390 },
+  { colorScheme: 'dark', width: 760 },
+] as const) {
+  test(`shows the whole focus ring on every header menu link in ${colorScheme} mode at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ height: 844, width });
+
+    // One page in each section, then one that belongs to none of them.
+    for (const path of ['/about', '/guide', '/examples', '/privacy']) {
+      await page.goto(path);
+      const menu = page.getByRole('navigation', { exact: true, name: 'Main navigation' }).locator('details');
+      const links = ['Overview', 'Guides', 'Examples'].map((name) => {
+        return menu.getByRole('link', { exact: true, name });
+      });
+
+      await menu.locator('summary').focus();
+      await page.keyboard.press('Enter');
+
+      for (const [index, link] of links.entries()) {
+        await tabToNextControl(page);
+        await expect(link).toBeFocused();
+
+        // Hovering a row gives it the same background as the current section.
+        for (const hovered of [undefined, links[index + 1]]) {
+          await (hovered ? hovered.hover() : page.mouse.move(0, 800));
+          await expect
+            .poll(
+              () => {
+                return ringGaps(link);
+              },
+              `${path}, link ${index + 1}${hovered ? ', next link hovered' : ''}`
+            )
+            .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+        }
+      }
+    }
   });
 }
 
