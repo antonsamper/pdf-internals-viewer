@@ -1820,7 +1820,7 @@ for (const [shape, replacement] of [
 // quadratic, and warns once about each repeated node or page reference. It also records where PDFium stops reading the tree.
 // The engine keeps objects by number and generation, so a reference with another generation reads the same object again, and
 // decrypts it with the wrong key in an encrypted file. The walk reads each object with its own generation instead, which
-// indexing has already done.
+// indexing has already done, and lists each page by it, so the page matches its indexed object.
 const pageWalk = [
   '\t\t\tconst walkNode = (nodeOrRef, currentRef) => {',
   '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
@@ -1860,20 +1860,29 @@ const pageWalkReplacement = [
   '\t\t\tconst visitedDirect = new Set();',
   '\t\t\tconst mismatched = new Set();',
   '\t\t\tconst reads = new Map();',
+  // The inspector indexes an object by the generation in its xref entry, which is 0 for one in an object stream.
+  '\t\t\tconst indexedRef = (number) => {',
+  '\t\t\t\tconst entry = xref.get(number);',
+  '\t\t\t\treturn PdfRef.of(number, entry?.type === "uncompressed" ? entry.generation : 0);',
+  '\t\t\t};',
   '\t\t\tconst readObject = (ref) => {',
   '\t\t\t\tconst number = ref.objectNumber;',
-  '\t\t\t\tconst entry = xref.get(number);',
+  '\t\t\t\tif (!reads.has(number)) {',
+  '\t\t\t\t\tconst own = indexedRef(number);',
+  '\t\t\t\t\tlet object = getObject(own);',
+  '\t\t\t\t\tconst header = inspectionGenerations.get(number);',
   // The header and the xref entry can disagree, and each gives a key the object may be encrypted with.
-  '\t\t\t\tconst own = ref.generation === inspectionGenerations.get(number) ? ref : PdfRef.of(number, entry?.type === "uncompressed" ? entry.generation : 0);',
+  '\t\t\t\t\tif (object === null && header !== void 0 && header !== own.generation) object = getObject(PdfRef.of(number, header));',
   // The engine doesn't keep every failed read, such as one from a missing object stream.
-  '\t\t\t\tconst read = `${number} ${own.generation}`;',
-  '\t\t\t\tif (!reads.has(read)) reads.set(read, getObject(own));',
-  '\t\t\t\tconst generation = inspectionGenerations.get(number);',
+  '\t\t\t\t\treads.set(number, object);',
+  '\t\t\t\t}',
+  // An object in an object stream has no header, and its generation is 0.
+  '\t\t\t\tconst generation = inspectionGenerations.get(number) ?? (xref.get(number)?.type === "compressed" ? 0 : void 0);',
   '\t\t\t\tif (generation !== void 0 && generation !== ref.generation && !mismatched.has(number)) {',
   '\t\t\t\t\tmismatched.add(number);',
   '\t\t\t\t\tthis.warnings.push(`Generation mismatch for object ${number}: expected ${ref.generation}, got ${generation}`);',
   '\t\t\t\t}',
-  '\t\t\t\treturn reads.get(read);',
+  '\t\t\t\treturn reads.get(number);',
   '\t\t\t};',
   '\t\t\tconst walkNode = (nodeOrRef, currentRef, depth) => {',
   '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
@@ -1894,7 +1903,7 @@ const pageWalkReplacement = [
   '\t\t\t\tif (!(nodeOrRef instanceof PdfDict)) return;',
   '\t\t\t\tconst type = nodeOrRef.getName("Type");',
   '\t\t\t\tif (type?.value === "Page") {',
-  '\t\t\t\t\tif (currentRef) pages.push(currentRef);',
+  '\t\t\t\t\tif (currentRef) pages.push(indexedRef(currentRef.objectNumber));',
   '\t\t\t\t} else if (type?.value === "Pages") {',
   // A direct node can list itself through an indirect /Kids array, which returns the same dictionary each time.
   '\t\t\t\t\tif (!currentRef && visitedDirect.has(nodeOrRef)) {',

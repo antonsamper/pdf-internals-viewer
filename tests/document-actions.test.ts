@@ -203,6 +203,40 @@ describe('documentActions', () => {
     expect(report).toEqual({ actions: [], notes: [], total: 0 });
   });
 
+  it.each(['3 0', '3 1', '3 2'])('resolves a destination to a page whatever its generation: %s R', async (reference) => {
+    const report = await inspect(
+      classicPdf([
+        [1, `<< /Type /Catalog /Pages 2 0 R /OpenAction [${reference} R /Fit] >>`],
+        [2, '<< /Type /Pages /Kids [3 1 R] /Count 1 >>'],
+        [3, page()],
+      ]).bytes
+    );
+
+    expect(report.actions[0].target?.page).toEqual({ id: '3 0', number: 1 });
+    expect(report.actions[0].notes).toEqual([]);
+  });
+
+  it('lists the actions of a page the page tree names twice once, under its first number', async () => {
+    const report = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /OpenAction [3 0 R /Fit] >>'],
+        [2, '<< /Type /Pages /Kids [3 1 R 3 0 R] /Count 2 >>'],
+        [3, page('/AA << /O << /S /Named /N /NextPage >> >>')],
+      ]).bytes
+    );
+
+    expect(
+      report.actions.map((action) => {
+        return [action.trigger, action.context];
+      })
+    ).toEqual([
+      ['When the document opens', 'Document catalogue'],
+      ['When the page opens', 'Page 1'],
+    ]);
+    expect(report.actions[0].target?.page).toEqual({ id: '3 0', number: 1 });
+    expect(report.notes).toEqual([]);
+  });
+
   it('reads the opening-action sample as a single GoTo', async () => {
     const report = await inspect(new Uint8Array(readFileSync('public/samples/opening-action.pdf')));
 

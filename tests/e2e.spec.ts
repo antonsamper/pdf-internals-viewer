@@ -31,6 +31,7 @@ import {
   longParentChainPdf,
   minimalPdf,
   nestedContentsPdf,
+  pageGenerationPdf,
   pageSizesPdf,
   pageTextSearchPdf,
   predictorPdf,
@@ -4441,6 +4442,22 @@ test('keeps smaller object lists visible when history changes sections', async (
   await expect(page.getByRole('navigation', { name: 'Page relationships' })).toContainText('3 0 obj');
   await page.getByRole('button', { exact: true, name: 'Forward' }).click();
   await expect(page.locator('[data-object-list] button').first()).toContainText('1 0');
+});
+
+test('opens a page the page tree names with the wrong generation', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(pageGenerationPdf({ reference: 1 }).bytes),
+    mimeType: 'application/pdf',
+    name: 'page-generation.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('4 objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+  await page.getByRole('navigation', { name: 'Page relationships' }).getByRole('button', { exact: true, name: 'Page 1 3 0 obj' }).click();
+
+  await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
 
 test('renders a local EmbedPDF preview without external requests or runtime errors', async ({ page }) => {

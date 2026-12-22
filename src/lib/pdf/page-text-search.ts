@@ -184,10 +184,13 @@ export const searchPageText = async function searchPageText(
     onEngineReady?.();
     const document = await bounded(engine.open({ bytes: bytes.slice().buffer, kind: 'bytes' }, { password }));
     const listed = await bounded(document.pages.list());
+    // The page tree can list a page more than once. The later of two equal keys wins, so reversing keeps the first number.
     const pages = new Map(
-      listed.pages.map((page, index) => {
-        return [page.ref.objectNumber, index + 1];
-      })
+      listed.pages
+        .map((page, index): [number, number] => {
+          return [page.ref.objectNumber, index + 1];
+        })
+        .toReversed()
     );
     const { hits, limited } = await collectMatches(document, text, signal, bounded);
 
