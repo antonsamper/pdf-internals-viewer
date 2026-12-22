@@ -1,4 +1,4 @@
-import type { Locator, Page, Route } from '@playwright/test';
+import type { FileChooser, Locator, Page, Route } from '@playwright/test';
 
 import { test, expect } from '@playwright/test';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
@@ -2285,6 +2285,96 @@ test('keeps the parser message when a downloaded sample is not a PDF', async ({ 
   await page.getByRole('button', { name: /^A simple page/ }).click();
   await expect(page.getByRole('alert')).toContainText('Could not recover PDF structure: no objects found');
 });
+
+const homePage = (page: Page) => {
+  return page.locator('[data-welcome]');
+};
+
+const documentToolbar = (page: Page) => {
+  return page.getByRole('group', { exact: true, name: 'Document toolbar' });
+};
+
+/** Presses a button from the keyboard, because clicking one in WebKit on macOS doesn't focus it. */
+const pressButton = async (button: Locator) => {
+  await button.focus();
+  await button.press('Enter');
+};
+
+const chooseFile = async (button: Locator, file: Parameters<FileChooser['setFiles']>[0]) => {
+  const chooser = button.page().waitForEvent('filechooser');
+
+  await pressButton(button);
+  await (await chooser).setFiles(file);
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus after opening a PDF from the home page at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    test('moves to the toolbar when a sample opens, and back there when Cancel goes away', async ({ page }) => {
+      let release!: () => void;
+      const pending = new Promise<void>((done) => {
+        release = done;
+      });
+
+      await page.route('**/samples/minimal.pdf', async (route) => {
+        await pending;
+        await route.continue();
+      });
+
+      await pressButton(page.getByRole('button', { name: /^A simple page/ }));
+      await expect(documentToolbar(page)).toBeFocused();
+      await tabToNextControl(page);
+      await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeFocused();
+      release();
+      await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+      await expect(documentToolbar(page)).toBeFocused();
+    });
+
+    test('stays on the toolbar while a local file opens', async ({ page }) => {
+      await holdParser(page);
+      await chooseFile(page.getByRole('button', { exact: true, name: 'Open a PDF' }).first(), samplePath('minimal.pdf'));
+      await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+      await expect(documentToolbar(page)).toBeFocused();
+      await releaseParser(page);
+      await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+      await expect(documentToolbar(page)).toBeFocused();
+    });
+
+    test('is one Tab from the error when a local file is not a PDF', async ({ page }) => {
+      await chooseFile(page.getByRole('button', { exact: true, name: 'Open a PDF' }).first(), notPdf);
+      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await expect(documentToolbar(page)).toBeFocused();
+      await tabToNextControl(page);
+      await expect(page.getByRole('button', { exact: true, name: 'Dismiss error' })).toBeFocused();
+    });
+
+    test('returns to the home page when a sample fails to download or is cancelled', async ({ page }) => {
+      await page.route('**/samples/minimal.pdf', (route) => {
+        return route.abort('connectionfailed');
+      });
+
+      await pressButton(page.getByRole('button', { name: /^A simple page/ }));
+      await expectFailedSample(page, 'minimal');
+      await expect(homePage(page)).toBeFocused();
+
+      // Never answered, so the sample is still downloading when it's cancelled.
+      await page.route('**/samples/minimal.pdf', () => {
+        return undefined;
+      });
+
+      await pressButton(page.getByRole('button', { name: /^A simple page/ }));
+      await pressButton(page.getByRole('button', { exact: true, name: 'Cancel' }));
+      await expect(homePage(page)).toBeFocused();
+    });
+
+    test('stays on the header button that opened a local file', async ({ page }) => {
+      await chooseFile(page.getByRole('button', { exact: true, name: 'Open PDF' }), samplePath('minimal.pdf'));
+      await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+      await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toBeFocused();
+    });
+  });
+}
 
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({

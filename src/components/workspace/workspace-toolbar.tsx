@@ -123,11 +123,17 @@ export const WorkspaceToolbar = ({
 }) => {
   return (
     <div
+      role="group"
+      aria-label="Document toolbar"
       className={cn(
         'flex min-h-11.25 items-center justify-between',
         'gap-5 border-b px-3 py-1.5',
+        'focus:outline-none',
         'narrow:flex-wrap narrow:gap-0 narrow:px-2.5 narrow:pt-0 narrow:pb-2'
       )}
+      data-document-toolbar=""
+      // Takes focus when opening a PDF removes the focused control. It shows in every phone pane, and Cancel or Dismiss error is next.
+      tabIndex={-1}
     >
       <div className="flex min-w-0 flex-1 items-center gap-0.75 narrow:min-h-11 narrow:basis-full">
         <div className="flex gap-0.75 narrow:gap-4">
