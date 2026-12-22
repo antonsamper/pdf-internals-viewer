@@ -207,6 +207,40 @@ const skippedBy = (parsed: ParsedDocument, skipped: Set<number>) => {
 };
 
 /**
+ * Reads objects by number, each once, whatever generation the references give, as PDFium does. The engine keeps objects by number
+ * and generation, so references that differ only in generation would each give another copy of the object, and `hasPage` tells
+ * nodes apart by identity.
+ */
+const objectsByNumber = (parsed: ParsedDocument) => {
+  const objects = new Map<number, PdfObject | undefined>();
+
+  const read = (objectNumber: number) => {
+    const entry = parsed.xref.get(objectNumber);
+
+    if (!entry) {
+      return undefined;
+    }
+
+    const generation = generationOf(entry);
+    const object = parsed.getObject(PdfRef.of(objectNumber, generation));
+    const header = parsed.getHeaderGeneration(objectNumber);
+
+    // An encrypted object may be keyed on the generation in its header, and then the one in its entry fails to decrypt it.
+    return (
+      object ?? (header === undefined || header === generation ? undefined : parsed.getObject(PdfRef.of(objectNumber, header))) ?? undefined
+    );
+  };
+
+  return (objectNumber: number) => {
+    if (!objects.has(objectNumber)) {
+      objects.set(objectNumber, read(objectNumber));
+    }
+
+    return objects.get(objectNumber);
+  };
+};
+
+/**
  * Why PDFium rebuilds this file's cross-references when the inspector doesn't: PDFium's `TryInit` needs the catalogue and a
  * page count above zero, and the entries it skips leave it without one of them. A file that fails without those entries too is
  * left alone, as the inspector can't read it either.
@@ -222,8 +256,10 @@ const rebuildReason = (parsed: ParsedDocument, skips: (objectNumber: number) => 
     return 'root';
   }
 
+  const objectOf = objectsByNumber(parsed);
+
   const inspector: Resolve = (value) => {
-    return value?.type === 'ref' ? (parsed.getObject(value) ?? undefined) : value;
+    return value?.type === 'ref' ? objectOf(value.objectNumber) : value;
   };
 
   const pdfium: Resolve = (value) => {
