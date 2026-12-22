@@ -2428,6 +2428,120 @@ for (const width of [1440, 390]) {
   });
 }
 
+const searchPageText = async (page: Page, unmappedFont: boolean) => {
+  await cacheEngineAssets(page);
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(pageTextSearchPdf(false, unmappedFont).bytes),
+    mimeType: 'application/pdf',
+    name: 'page-text.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  const query = page.getByRole('textbox', { exact: true, name: 'Search document' });
+
+  await query.fill('Hello');
+  await query.press('Enter');
+  await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('1 page');
+  await page.keyboard.press('Escape');
+};
+
+const inspectorNotices: {
+  notice: string;
+  pane: 'bytes' | 'inspector';
+  title: string;
+  show: (page: Page, narrow: boolean) => Promise<void>;
+}[] = [
+  {
+    notice: 'PDF unlocked. Structure inspection is available',
+    pane: 'inspector',
+    show: async (page) => {
+      await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+      const password = page.getByLabel('PDF password', { exact: true });
+
+      await password.fill('secret');
+      await password.press('Enter');
+    },
+    title: 'Overview',
+  },
+  {
+    notice: 'Reference 9 0 R has no available object',
+    pane: 'inspector',
+    show: async (page) => {
+      const fixture = classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 9 0 R >>'],
+      ]);
+
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(fixture.bytes),
+        mimeType: 'application/pdf',
+        name: 'missing-contents.pdf',
+      });
+      await page.getByRole('button', { exact: true, name: 'First page' }).click();
+      await page.getByTitle('Open object 9 0 in the inspector').click();
+    },
+    title: 'Object inspector',
+  },
+  {
+    notice: 'Byte 0x0 has no known containing object',
+    pane: 'bytes',
+    show: async (page, narrow) => {
+      await openMinimal(page);
+      if (narrow) {
+        await page.getByRole('button', { exact: true, name: 'Original bytes' }).click();
+      }
+
+      await page.getByRole('button', { exact: true, name: 'Offset 0, byte 25' }).click();
+    },
+    title: 'Overview',
+  },
+  {
+    notice: 'Matching source text located',
+    pane: 'bytes',
+    show: (page) => {
+      return searchPageText(page, false);
+    },
+    title: 'Object inspector',
+  },
+  {
+    notice: 'Exact text bytes could not be mapped',
+    pane: 'bytes',
+    show: (page) => {
+      return searchPageText(page, true);
+    },
+    title: 'Object inspector',
+  },
+];
+
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus after dismissing an Inspector notice at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    for (const { notice, pane, title, show } of inspectorNotices) {
+      test(`moves to the Inspector's title from "${notice}"`, async ({ page }) => {
+        const narrow = width === 390;
+        const inspector = page.getByRole('main', { exact: true, name: 'Document inspection' });
+        const status = inspector.getByRole('status').filter({ hasText: notice });
+
+        await show(page, narrow);
+        // A phone shows one pane at a time, and these notices arrive with the bytes.
+        if (narrow && pane === 'bytes') {
+          await expect(inspector).toHaveCount(0);
+          await page.getByRole('button', { exact: true, name: 'Inspector' }).click();
+        }
+
+        await expect(status).toBeVisible();
+        await pressButton(status.getByRole('button', { exact: true, name: 'Dismiss notice' }));
+        await expect(status).toHaveCount(0);
+        await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveText(title);
+        await tabToNextControl(page);
+        await expect(inspector.getByRole('button').first()).toBeFocused();
+      });
+    }
+  });
+}
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
