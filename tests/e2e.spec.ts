@@ -2266,6 +2266,10 @@ for (const width of [800, 390, 320]) {
     const back = main.getByRole('link', { name: 'Back to the workspace' });
     const breadcrumb = main.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link');
     const related = main.getByRole('complementary', { name: 'Related reading' }).getByRole('link');
+    const guides = main
+      .getByRole('list')
+      .filter({ has: page.getByRole('link', { exact: true, name: 'Read and decode PDF streams' }) })
+      .getByRole('link');
 
     const expectTapAreas = async (links: Locator, count: number) => {
       await expect(links).toHaveCount(count);
@@ -2294,6 +2298,9 @@ for (const width of [800, 390, 320]) {
     await page.goto('/guides/decode-pdf-streams');
     await expectTapAreas(breadcrumb, 2);
 
+    await page.goto('/guide');
+    await expectTapAreas(guides, 6);
+
     // In the app shell, the page scrolls inside `main` instead of the document.
     await page.goto('/');
     await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'About' }).click();
@@ -2312,6 +2319,7 @@ for (const width of [800, 390, 320]) {
     await expect(page).toHaveURL(/\/guide$/);
     await expectTapAreas(breadcrumb, 1);
     await expectTapAreas(main.getByRole('link', { name: /^(Explore A simple page|Download sample PDF)$/ }), 2);
+    await expectTapAreas(guides, 6);
 
     await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Examples' }).click();
     await expect(page).toHaveURL(/\/examples$/);
