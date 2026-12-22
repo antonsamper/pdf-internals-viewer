@@ -13,7 +13,9 @@ import type { useDocumentSearch } from './use-document-search';
 
 import { DismissErrorButton } from './dismiss-error-button';
 import { ExplorationTrail } from './exploration-trail';
+import { focusToolbar } from './focus-targets';
 import { SearchForm } from './search-form';
+import { usePressFocus } from './use-press-focus';
 
 const OpeningProgress = ({ onCancel }: { onCancel: () => void }) => {
   return (
@@ -89,8 +91,21 @@ const TravelButton = ({
   label: string;
   onTravel: () => void;
 }) => {
+  // The last step back or forward disables its button. From the toolbar, the next Tab reaches the other one.
+  const pressFocus = usePressFocus(String(enabled), focusToolbar);
+
   return (
-    <Button variant="ghost" size="icon-sm" className="narrow:tap-area" aria-label={label} disabled={!enabled} onClick={onTravel}>
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="narrow:tap-area"
+      aria-label={label}
+      disabled={!enabled}
+      onClick={(event) => {
+        pressFocus.onClick(event);
+        onTravel();
+      }}
+    >
       {children}
     </Button>
   );
@@ -132,8 +147,8 @@ export const WorkspaceToolbar = ({
         'narrow:flex-wrap narrow:gap-0 narrow:px-2.5 narrow:pt-0 narrow:pb-2'
       )}
       data-document-toolbar=""
-      // Takes focus when opening a PDF or dismissing an error removes the focused control. It shows in every phone pane, and
-      // Cancel or Dismiss error is next while either is there.
+      // Takes focus when opening a PDF or dismissing an error removes the focused control, or the last step back or forward
+      // disables it. It shows in every phone pane, and Cancel or Dismiss error is next while either is there.
       tabIndex={-1}
     >
       <div className="flex min-w-0 flex-1 items-center gap-0.75 narrow:min-h-11 narrow:basis-full">

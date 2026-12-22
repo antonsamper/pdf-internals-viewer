@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react';
 
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
-import { lazy, Suspense, useRef } from 'react';
+import { lazy, Suspense } from 'react';
 
 import type { Pin as PinnedObject } from '@/components/object-comparison';
 import type { PdfPreviewProps } from '@/components/pdf-preview';
@@ -27,6 +27,9 @@ import { loadAppFile } from '@/lib/app-files';
 import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
+
+import { focusInspectorTitle } from './focus-targets';
+import { usePressFocus } from './use-press-focus';
 
 const PaneAction = ({ className, ...props }: ComponentProps<typeof Button>) => {
   return <Button variant="ghost" size="sm" className={cn('gap-1.25 text-caption font-medium', className)} {...props} />;
@@ -338,13 +341,14 @@ const overviewShown = ({ busy, preview, section, selected }: InspectorPaneProps)
 };
 
 export const InspectorPane = (props: InspectorPaneProps) => {
-  const titleRef = useRef<HTMLSpanElement>(null);
+  // Opening an object or section replaces the pressed control, or reuses it for another object. Changing tab keeps both.
+  const pressFocus = usePressFocus(`${props.section} ${props.selected?.id}`, focusInspectorTitle);
 
   return (
-    <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy}>
+    <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy} {...pressFocus}>
       <PaneHeading className="justify-between narrow:h-auto narrow:flex-wrap narrow:gap-1.5 narrow:py-1.5">
         {/* The title takes focus, not the pane: clicking text in a focusable pane would focus it and stop Page Down scrolling the view. */}
-        <span ref={titleRef} className="focus:outline-none" data-inspector-title="" tabIndex={-1}>
+        <span className="focus:outline-none" data-inspector-title="" tabIndex={-1}>
           {paneTitle(props)}
         </span>
         <PaneActions {...props} />
@@ -356,8 +360,8 @@ export const InspectorPane = (props: InspectorPaneProps) => {
             className="ml-auto bg-transparent"
             aria-label="Dismiss notice"
             onClick={() => {
-              // Focus moves here, not when the notice clears, because following a link clears it too and shouldn't move focus.
-              titleRef.current?.focus({ preventScroll: true });
+              // Focus moves here, not when the notice clears, because a pointer click on a link clears it too and shouldn't move focus.
+              focusInspectorTitle();
               props.onDismissNotice();
             }}
           >

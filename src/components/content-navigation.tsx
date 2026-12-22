@@ -119,9 +119,11 @@ const NavigationGroups = function NavigationGroups({
                   <li key={href}>
                     <a
                       className={cn(
-                        'block px-2.5 py-1.5 text-muted-foreground',
+                        'block narrow:flex narrow:min-h-11 narrow:items-center',
+                        'px-2.5 py-1.5 text-muted-foreground',
                         'rounded-[5px]',
-                        'hover:bg-muted',
+                        // The menu's rows are 2px apart, so an outline outside the edge would run into the next row.
+                        'hover:bg-muted narrow:focus-visible:-outline-offset-2',
                         'aria-[current=page]:bg-secondary aria-[current=page]:font-semibold aria-[current=page]:text-reference'
                       )}
                       href={href}
@@ -167,7 +169,7 @@ export const ContentNavigation = function ContentNavigation({
         <NavigationGroups path={path} onFollowLink={onFollowLink} />
       </aside>
       <details className="mb-7 hidden rounded-sm border border-border narrow:block">
-        <summary className="cursor-pointer px-4 py-3 text-body font-[550]">On this site</summary>
+        <summary className="min-h-11 cursor-pointer px-4 py-3 text-body font-[550]">On this site</summary>
         <NavigationGroups className="px-4 pt-1 pb-5" path={path} onFollowLink={onFollowLink} />
       </details>
     </>
