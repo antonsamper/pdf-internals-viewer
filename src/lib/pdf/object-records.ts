@@ -5,7 +5,9 @@ import {
   PdfRef,
   inspectionCompressedLocation,
   inspectionObjectLocation,
+  inspectionObjectStart,
   inspectionReadIndirect,
+  inspectionReadOnce,
   inspectionResolveDecodeParms,
   inspectionTruncatedCiphertext,
 } from 'pdf-internals-viewer/inspection';
@@ -13,8 +15,9 @@ import {
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
 import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
-import { MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_DOCUMENT_DANGLING_WARNINGS } from './limits.ts';
+import { MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_DOCUMENT_DANGLING_WARNINGS, MAX_SHARED_BACK_REFERENCES } from './limits.ts';
 import { lengthResolver } from './numbered-object.ts';
+import { plural } from './plural.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 
 type InUseEntry = Exclude<XRefEntry, { type: 'free' }>;
@@ -22,13 +25,27 @@ type UncompressedEntry = Extract<XRefEntry, { type: 'uncompressed' }>;
 type CompressedEntry = Extract<XRefEntry, { type: 'compressed' }>;
 export type IndexedEntry = [number, InUseEntry];
 
+/** The part of a record that depends only on the parsed object, so object numbers that share one share this too. */
+interface ObjectContent extends Pick<PdfObjectRecord, 'kind' | 'label' | 'references' | 'stream' | 'value'> {
+  /** Array items left out of the value. */
+  omitted: number;
+}
+
+type IndirectRead = ReturnType<typeof inspectionReadIndirect>;
+
 /** State shared by the steps that index the objects of one opened document. */
 export interface ObjectIndex {
   bytes: Uint8Array;
+  /** By what `contentKey` gives. */
+  contents: Map<object, ObjectContent>;
   encryptRef: EngineRef | undefined;
   objects: Map<string, PdfObject>;
+  /** Source text by the bytes of the packed object. */
+  packedText: Map<Uint8Array, string>;
   parsed: ParsedDocument;
   rawStreams: Map<string, Uint8Array>;
+  /** Objects read again for their source range, by where they start. */
+  reads: Map<number, { value: IndirectRead } | { error: unknown }>;
   streams: Map<string, PdfStream>;
   warnings: string[];
 }
@@ -139,7 +156,9 @@ const indirectLocation = (index: ObjectIndex, number: number, entry: Uncompresse
     return recorded;
   }
 
-  const result = inspectionReadIndirect(index.bytes, entry.offset, lengthResolver(index.parsed));
+  const result = inspectionReadOnce(index.reads, inspectionObjectStart(index.bytes, entry.offset), () => {
+    return inspectionReadIndirect(index.bytes, entry.offset, lengthResolver(index.parsed));
+  });
 
   return { ...result, rawData: isStream(result.value) ? result.value.data : undefined };
 };
@@ -169,6 +188,14 @@ const fileSource = (index: ObjectIndex, number: number, entry: UncompressedEntry
   };
 };
 
+const packedText = ({ packedText: texts }: ObjectIndex, bytes: Uint8Array) => {
+  const text = texts.get(bytes) ?? byteText(bytes.subarray(0, MAX_DISPLAY_BYTES));
+
+  texts.set(bytes, text);
+
+  return text;
+};
+
 const compressedSource = (index: ObjectIndex, number: number, entry: CompressedEntry): SourceLocation => {
   const containerId = entryId(entry.streamObjNum, index.parsed.xref.get(entry.streamObjNum));
   const stream = index.objects.get(containerId);
@@ -181,7 +208,7 @@ const compressedSource = (index: ObjectIndex, number: number, entry: CompressedE
 
   return {
     provenance: { containerId, range: { end: location.end, start: location.start }, type: 'decoded' },
-    source: byteText(location.bytes.subarray(0, MAX_DISPLAY_BYTES)),
+    source: packedText(index, location.bytes),
   };
 };
 
@@ -215,8 +242,8 @@ const objectLabel = (object: PdfObject) => {
 };
 
 // Raw stream bytes have a file range only when they are a view of the input.
-const streamRange = (original: Uint8Array | undefined, bytes: Uint8Array): ByteRange | undefined => {
-  if (!original || original.buffer !== bytes.buffer) {
+const streamRange = (original: Uint8Array, bytes: Uint8Array): ByteRange | undefined => {
+  if (original.buffer !== bytes.buffer) {
     return undefined;
   }
 
@@ -225,16 +252,13 @@ const streamRange = (original: Uint8Array | undefined, bytes: Uint8Array): ByteR
   return { end: start + original.byteLength, start };
 };
 
-const streamDetails = (object: PdfObject, original: Uint8Array | undefined, bytes: Uint8Array) => {
-  return isStream(object)
-    ? {
-        stream: {
-          filters: streamFilters(object),
-          length: original?.length ?? object.data.length,
-          range: streamRange(original, bytes),
-        },
-      }
-    : {};
+// Only the number in the object's header has the original bytes. The others share one set of details, as the filters can fill the file.
+const streamDetails = ({ stream }: ObjectContent, original: Uint8Array | undefined, bytes: Uint8Array) => {
+  if (!stream) {
+    return {};
+  }
+
+  return { stream: original ? { ...stream, length: original.length, range: streamRange(original, bytes) } : stream };
 };
 
 // The engine keeps the whole blocks and checks their padding, so a stream cut off mid-way fails to decrypt instead. The
@@ -251,6 +275,36 @@ const truncatedCiphertextWarning = (stream: PdfStream, bytes: number) => {
   return `${leftOut} The blocks before them decrypt with valid padding, so the left-out bytes are probably extra data after the encrypted stream, such as an end-of-line that /Length counts.`;
 };
 
+// The parser gives equal references and names one object, wherever they are in the file, and so for booleans and nulls.
+const INTERNED_TYPES = new Set(['bool', 'name', 'null', 'ref']);
+
+/** What only the object numbers that share an offset have in common. */
+const contentKey = ({ parsed }: ObjectIndex, object: PdfObject, [number, entry]: IndexedEntry) => {
+  return INTERNED_TYPES.has(object.type) ? parsed.getObjectRead(PdfRef.of(number, entryGeneration(entry))) : object;
+};
+
+const objectContent = (index: ObjectIndex, object: PdfObject, item: IndexedEntry) => {
+  const { contents } = index;
+  const key = contentKey(index, object, item);
+  const known = key && contents.get(key);
+
+  if (known) {
+    return known;
+  }
+
+  const references = new Set<string>();
+  const budget = valueBudget();
+  const value = valueTree(object, references, budget);
+  const stream = isStream(object) ? { filters: streamFilters(object), length: object.data.length, range: undefined } : undefined;
+  const content = { ...objectLabel(object), omitted: budget.omitted, references: [...references], stream, value };
+
+  if (key) {
+    contents.set(key, content);
+  }
+
+  return content;
+};
+
 const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | undefined => {
   const [number, entry] = item;
   const id = entryId(number, entry);
@@ -261,12 +315,11 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
   }
 
   const warnings: string[] = [];
-  const references = new Set<string>();
-  const budget = valueBudget();
-  const value = valueTree(object, references, budget);
+  const content = objectContent(index, object, item);
+  const { kind, label, omitted, references, value } = content;
 
-  if (budget.omitted) {
-    warnings.push(omittedWarning(budget.omitted, 'this object'));
+  if (omitted) {
+    warnings.push(omittedWarning(omitted, 'this object'));
   }
 
   const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
@@ -279,13 +332,14 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
   return {
     generation: entryGeneration(entry),
     id,
-    ...objectLabel(object),
+    kind,
+    label,
     objectNumber: number,
     provenance,
     referencedBy: [],
-    references: [...references],
+    references,
     source,
-    ...streamDetails(object, index.rawStreams.get(id), index.bytes),
+    ...streamDetails(content, index.rawStreams.get(id), index.bytes),
     value,
     warnings,
   };
@@ -330,21 +384,14 @@ const linkContainerRange = (record: PdfObjectRecord, records: Map<string, PdfObj
 
 // An array can list millions of missing references, and a file can spread them over thousands of objects,
 // so only the first ones get a warning each and every object counts the rest in one warning.
-const linkReferences = (record: PdfObjectRecord, records: Map<string, PdfObjectRecord>, listed: { count: number }) => {
-  let dangling = 0;
-  let unlisted = 0;
+const warnDangling = (record: PdfObjectRecord, dangling: string[], listed: { count: number }) => {
+  const shown = Math.min(dangling.length, MAX_DANGLING_WARNINGS, MAX_DOCUMENT_DANGLING_WARNINGS - listed.count);
+  const unlisted = dangling.length - shown;
 
-  for (const id of record.references) {
-    const target = records.get(id);
+  listed.count += shown;
 
-    if (target) {
-      target.referencedBy.push(record.id);
-    } else if (++dangling <= MAX_DANGLING_WARNINGS && listed.count < MAX_DOCUMENT_DANGLING_WARNINGS) {
-      listed.count++;
-      record.warnings.push(`Dangling or unresolved reference: ${id} R`);
-    } else {
-      unlisted++;
-    }
+  for (const id of dangling.slice(0, shown)) {
+    record.warnings.push(`Dangling or unresolved reference: ${id} R`);
   }
 
   if (unlisted) {
@@ -356,12 +403,118 @@ const linkReferences = (record: PdfObjectRecord, records: Map<string, PdfObjectR
   }
 };
 
+/** Records with one references list, which is every record whose object number shares an offset. */
+interface ReferenceGroup {
+  dangling: string[];
+  /** Places of the records in the index. */
+  members: number[];
+}
+
+/** Groups the records by references list, and gives the groups that refer to each indexed object. */
+const referenceGroups = (list: PdfObjectRecord[], records: Map<string, PdfObjectRecord>) => {
+  const groups = new Map<string[], ReferenceGroup>();
+  const sources = new Map<string, ReferenceGroup[]>();
+
+  for (const [place, { references }] of list.entries()) {
+    const known = groups.get(references);
+
+    if (known) {
+      known.members.push(place);
+      continue;
+    }
+
+    const group: ReferenceGroup = { dangling: [], members: [place] };
+
+    groups.set(references, group);
+
+    for (const id of references) {
+      if (!records.has(id)) {
+        group.dangling.push(id);
+      } else if (!sources.get(id)?.push(group)) {
+        sources.set(id, [group]);
+      }
+    }
+  }
+
+  return { groups, sources };
+};
+
+const ascending = (a: number, b: number) => {
+  return a - b;
+};
+
+/** Lists the records that refer to an object, in index order, within what is left for numbers that share an offset. */
+const backReferences = (groups: ReferenceGroup[], list: PdfObjectRecord[], budget: { remaining: number }) => {
+  const repeated = groups.reduce((total, { members }) => {
+    return total + members.length - 1;
+  }, 0);
+  const omitted = repeated > budget.remaining ? repeated : 0;
+
+  budget.remaining -= repeated - omitted;
+
+  const places = groups.flatMap(({ members }) => {
+    return omitted ? members.slice(0, 1) : members;
+  });
+
+  return {
+    ids: places.toSorted(ascending).map((place) => {
+      return list[place].id;
+    }),
+    omitted,
+  };
+};
+
+/** A short key for a list of groups. Two lists can have the same key, so compare the groups too. */
+const groupsKey = (groups: ReferenceGroup[]) => {
+  let first = 0;
+  let second = 0;
+
+  for (const { members } of groups) {
+    first = Math.imul(first ^ members[0], 0x01000193);
+    second = Math.imul(second + members[0], 0x5bd1e995) + 1;
+  }
+
+  return `${groups.length} ${first} ${second}`;
+};
+
+const isSameList = (a: ReferenceGroup[], b: ReferenceGroup[]) => {
+  return (
+    a.length === b.length &&
+    a.every((group, index) => {
+      return group === b[index];
+    })
+  );
+};
+
 /** Fills in back-references, dangling-reference warnings and container ranges. */
 export const linkRecords = (records: Map<string, PdfObjectRecord>) => {
+  const list = [...records.values()];
+  const { groups, sources } = referenceGroups(list, records);
   const listed = { count: 0 };
+  const budget = { remaining: MAX_SHARED_BACK_REFERENCES };
+  // Objects that the same groups refer to share one list. An object that refers to thousands of others gives them all the same one.
+  const known = new Map<string, ReturnType<typeof backReferences> & { from: ReferenceGroup[] }>();
 
-  for (const record of records.values()) {
+  for (const record of list) {
+    const from = sources.get(record.id);
+
     linkContainerRange(record, records);
-    linkReferences(record, records, listed);
+    warnDangling(record, groups.get(record.references)?.dangling ?? [], listed);
+
+    if (from) {
+      const key = groupsKey(from);
+      const shared = known.get(key);
+      const { ids, omitted } = shared && isSameList(shared.from, from) ? shared : backReferences(from, list, budget);
+
+      known.set(key, { from, ids, omitted });
+      record.referencedBy = ids;
+
+      if (omitted) {
+        record.warnings.push(
+          `Referenced by leaves out ${plural(omitted, 'object that shares', 'objects that share')} an offset with one it lists, past the ` +
+            `inspection limit of ${MAX_SHARED_BACK_REFERENCES.toLocaleString('en-US')} such entries in all.`
+        );
+      }
+    }
   }
 };

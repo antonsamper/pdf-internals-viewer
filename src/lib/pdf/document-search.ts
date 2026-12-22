@@ -222,11 +222,35 @@ const searchObjects = ({ objects, scope, term }: SearchRequest): SearchOutcome =
     return value.type === 'array' && value.items.some(hasKey);
   };
 
+  // Objects that share an offset share one value, so it's searched once.
+  const searched = new Map<PdfValue, boolean>();
+  const objectHasKey = (value: PdfValue) => {
+    const matches = searched.get(value) ?? hasKey(value);
+
+    searched.set(value, matches);
+
+    return matches;
+  };
+
+  // They share a label and kind too, which can be as long as the file.
+  const names = new Map<PdfValue, { kind: string; label: string; matches: boolean; start: string }>();
+  const objectNamed = ({ id, kind, label, value }: PdfObjectRecord) => {
+    let name = names.get(value);
+
+    if (name?.kind !== kind || name.label !== label) {
+      const text = `${label} ${kind}`.toLowerCase();
+
+      name = { kind, label, matches: text.includes(needle), start: text.slice(0, needle.length) };
+      names.set(value, name);
+    }
+
+    return name.matches || `${id} ${id} r ${name.start}`.includes(needle);
+  };
+
   const found: SearchResult[] = [];
 
   for (const object of objects) {
-    const matches =
-      scope === 'keys' ? hasKey(object.value) : `${object.id} ${object.id} R ${object.label} ${object.kind}`.toLowerCase().includes(needle);
+    const matches = scope === 'keys' ? objectHasKey(object.value) : objectNamed(object);
 
     if (!matches) {
       continue;

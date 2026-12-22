@@ -26,7 +26,8 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
-import { focusInspectorTitle, usePressFocus } from './use-press-focus';
+import { focusInspectorTitle } from './focus-targets';
+import { usePressFocus } from './use-press-focus';
 
 const PaneAction = ({ className, ...props }: ComponentProps<typeof Button>) => {
   return <Button variant="ghost" size="sm" className={cn('gap-1.25 text-caption font-medium', className)} {...props} />;

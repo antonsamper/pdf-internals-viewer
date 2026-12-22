@@ -58,6 +58,11 @@ export const MAX_DOWNLOAD_ENTRIES = 2 * MAX_OBJECTS;
 /** Dangling-reference warnings listed for one object, and for the whole document. Past either, the object gets one warning that counts the rest. */
 export const MAX_DANGLING_WARNINGS = 1000;
 export const MAX_DOCUMENT_DANGLING_WARNINGS = 10_000;
+/**
+ * "Referenced by" entries added for object numbers that share another's offset. Such numbers share one list where they can. Past
+ * this, a list that differs names only the first number at each offset, and the object gets a warning that counts the rest.
+ */
+export const MAX_SHARED_BACK_REFERENCES = 1_000_000;
 /** Cross-reference conflicts listed one by one as warnings. Past this, one warning counts the rest. */
 export const MAX_XREF_CONFLICT_WARNINGS = 100;
 /** "N G obj" headers the PDFium rebuild check reads. Past this, it says the check is incomplete. */
@@ -86,3 +91,6 @@ export const MAX_RENDER_PIXELS = 8192 * 8192;
  * Firefox and WebKit, and a 1000 × 100,000 one fails in Chromium and Firefox. Covers a metre-long receipt at 200% (2000 × 24,978).
  */
 export const MAX_RENDER_SIDE = 30_000;
+
+/** V8 hashes longer text by its length alone, so a map with thousands of such keys compares each with all the others. */
+export const MAX_HASHED_TEXT = 16_383;

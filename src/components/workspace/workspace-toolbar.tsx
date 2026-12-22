@@ -13,8 +13,9 @@ import type { useDocumentSearch } from './use-document-search';
 
 import { DismissErrorButton } from './dismiss-error-button';
 import { ExplorationTrail } from './exploration-trail';
+import { focusToolbar } from './focus-targets';
 import { SearchForm } from './search-form';
-import { focusToolbar, usePressFocus } from './use-press-focus';
+import { usePressFocus } from './use-press-focus';
 
 const OpeningProgress = ({ onCancel }: { onCancel: () => void }) => {
   return (

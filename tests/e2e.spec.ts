@@ -104,7 +104,7 @@ const ringGaps = async (element: Locator) => {
     canvas.height = image.height;
     const context = canvas.getContext('2d', { willReadFrequently: true })!;
 
-    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ring');
+    context.fillStyle = getComputedStyle(node).getPropertyValue('--ring');
     context.fillRect(0, 0, 1, 1);
     const ring = context.getImageData(0, 0, 1, 1).data;
 
@@ -2058,6 +2058,46 @@ for (const width of [390, 320]) {
   });
 }
 
+for (const { colorScheme, width } of [
+  { colorScheme: 'light', width: 390 },
+  { colorScheme: 'dark', width: 760 },
+] as const) {
+  test(`shows the whole focus ring on every header menu link in ${colorScheme} mode at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ height: 844, width });
+
+    // One page in each section, then one that belongs to none of them.
+    for (const path of ['/about', '/guide', '/examples', '/privacy']) {
+      await page.goto(path);
+      const menu = page.getByRole('navigation', { exact: true, name: 'Main navigation' }).locator('details');
+      const links = ['Overview', 'Guides', 'Examples'].map((name) => {
+        return menu.getByRole('link', { exact: true, name });
+      });
+
+      await menu.locator('summary').focus();
+      await page.keyboard.press('Enter');
+
+      for (const [index, link] of links.entries()) {
+        await tabToNextControl(page);
+        await expect(link).toBeFocused();
+
+        // Hovering a row gives it the same background as the current section.
+        for (const hovered of [undefined, links[index + 1]]) {
+          await (hovered ? hovered.hover() : page.mouse.move(0, 800));
+          await expect
+            .poll(
+              () => {
+                return ringGaps(link);
+              },
+              `${path}, link ${index + 1}${hovered ? ', next link hovered' : ''}`
+            )
+            .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+        }
+      }
+    }
+  });
+}
+
 for (const width of [800, 390, 320]) {
   test(`gives the header's links and buttons 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
@@ -2288,6 +2328,10 @@ test('keeps the parser message when a downloaded sample is not a PDF', async ({ 
 
 const homePage = (page: Page) => {
   return page.locator('[data-welcome]');
+};
+
+const documentInspection = (page: Page) => {
+  return page.getByRole('main', { exact: true, name: 'Document inspection' });
 };
 
 const documentToolbar = (page: Page) => {
@@ -2654,6 +2698,32 @@ for (const width of [1440, 390]) {
       });
     }
 
+    for (const { control, name } of [
+      { control: '#pdf-password', name: 'field' },
+      { control: 'form[aria-label="Unlock PDF"] button', name: 'button' },
+    ]) {
+      test(`returns to the field when the ${name} still has focus as unlocking ends`, async ({ page }) => {
+        const password = await openLocked(page);
+
+        // Browsers take focus from a disabled control in a later frame, and a quick unlock can end before it. Undoing the
+        // change before any frame leaves the control focused the same way, every time.
+        await page.locator(control).evaluate((node) => {
+          new MutationObserver(() => {
+            node.removeAttribute('disabled');
+          }).observe(node, { attributeFilter: ['disabled'] });
+        });
+
+        await password.fill('wrong');
+        await pressButton(page.locator(control));
+        await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+        await expect(password).toBeFocused();
+        await page.keyboard.type('secret');
+        await expect(password).toHaveValue('secret');
+        await page.keyboard.press('Enter');
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
+      });
+    }
+
     test('stays on a control focused while the PDF unlocks', async ({ page }) => {
       const password = await openLocked(page);
       const close = page.getByRole('button', { exact: true, name: 'Close PDF' });
@@ -2707,9 +2777,30 @@ for (const width of [1440, 390]) {
   });
 }
 
-const documentInspection = (page: Page) => {
-  return page.getByRole('main', { exact: true, name: 'Document inspection' });
-};
+for (const { colorScheme, red, violet } of [
+  { colorScheme: 'light', red: 'rgb(186, 37, 50)', violet: 'rgb(105, 53, 172)' },
+  { colorScheme: 'dark', red: 'rgb(255, 142, 148)', violet: 'rgb(197, 160, 245)' },
+] as const) {
+  test(`shows keyboard focus and the error on the password field after a wrong password in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+    const password = page.getByLabel('PDF password', { exact: true });
+
+    await password.fill('wrong');
+    await password.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+    await expect(password).toBeFocused();
+    // Red and violet are about equally light, so focus needs an outline of its own, not a change of colour.
+    await expect(password).toHaveCSS('outline-style', 'solid');
+    await expect(password).toHaveCSS('outline-width', '2px');
+    await expect(password).toHaveCSS('outline-offset', '2px');
+    await expect(password).toHaveCSS('outline-color', violet);
+    await expect(password).toHaveCSS('border-top-color', red);
+    await tabToNextControl(page);
+    await expect(password).not.toBeFocused();
+    await expect(password).toHaveCSS('outline-style', 'none');
+  });
+}
 
 const openReference = (page: Page, id: string) => {
   return documentInspection(page).getByTitle(`Open object ${id} in the inspector`).first();

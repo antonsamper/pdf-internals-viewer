@@ -31,12 +31,3 @@ export const usePressFocus = (shown: string, moveFocus: () => void) => {
     },
   };
 };
-
-/** The Inspector's title takes focus because it is there for every object and section. */
-export const focusInspectorTitle = () => {
-  document.querySelector<HTMLElement>('[data-inspector-title]')?.focus({ preventScroll: true });
-};
-
-export const focusToolbar = () => {
-  document.querySelector<HTMLElement>('[data-document-toolbar]')?.focus({ preventScroll: true });
-};

@@ -7,8 +7,9 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
+import { focusInspectorTitle } from './focus-targets';
 import { uniqueKeys } from './keys';
-import { focusInspectorTitle, usePressFocus } from './use-press-focus';
+import { usePressFocus } from './use-press-focus';
 
 const SECTION_LABELS: Partial<Record<Section, string>> = {
   actions: 'Actions',

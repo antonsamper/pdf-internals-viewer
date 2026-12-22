@@ -116,8 +116,8 @@ const UnlockForm = ({ unlockError, unlocking, onUnlock }: Pick<OverviewPaneProps
         onUnlock(password);
       }}
     >
-      <div className="min-w-0 flex-1 space-y-1">
-        <label htmlFor="pdf-password" className="text-xs font-medium">
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <label htmlFor="pdf-password" className="block text-xs font-medium">
           PDF password
         </label>
         <Input
