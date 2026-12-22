@@ -1,12 +1,17 @@
 import { useEffect } from 'react';
 
+import { inspectorTitle } from './focus-targets';
+
 /** The toolbar, the public page or the home page. Only one of them is on the page at a time. */
 const shownView = () => {
   return document.querySelector<HTMLElement>('[data-document-toolbar], [data-reading-page], [data-welcome]');
 };
 
-const recoverFocus = (target = shownView()) => {
-  if (document.activeElement && document.activeElement !== document.body) {
+/** Leaves focus alone if a control has it, unless that control is in `disabledForm`. */
+const recoverFocus = (target = shownView(), disabledForm?: HTMLFormElement | null) => {
+  const focused = document.activeElement;
+
+  if (focused && focused !== document.body && !disabledForm?.contains(focused)) {
     return;
   }
 
@@ -51,9 +56,10 @@ export const useOpeningFocus = ({
   useEffect(() => {
     if (!unlocking) {
       // The field is gone once the PDF unlocks, and a phone may be showing another pane than the Inspector.
-      recoverFocus(
-        document.querySelector<HTMLElement>('#pdf-password') ?? document.querySelector<HTMLElement>('[data-inspector-title]') ?? undefined
-      );
+      const field = document.querySelector<HTMLInputElement>('#pdf-password');
+
+      // Browsers take focus from a disabled control in a later frame, so a quick unlock can end with it still in the form.
+      recoverFocus(field ?? inspectorTitle() ?? undefined, field?.form);
     }
   }, [unlocking]);
 };
