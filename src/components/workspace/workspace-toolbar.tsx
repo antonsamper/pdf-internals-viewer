@@ -132,7 +132,8 @@ export const WorkspaceToolbar = ({
         'narrow:flex-wrap narrow:gap-0 narrow:px-2.5 narrow:pt-0 narrow:pb-2'
       )}
       data-document-toolbar=""
-      // Takes focus when opening a PDF removes the focused control. It shows in every phone pane, and Cancel or Dismiss error is next.
+      // Takes focus when opening a PDF or dismissing an error removes the focused control. It shows in every phone pane, and
+      // Cancel or Dismiss error is next while either is there.
       tabIndex={-1}
     >
       <div className="flex min-w-0 flex-1 items-center gap-0.75 narrow:min-h-11 narrow:basis-full">
