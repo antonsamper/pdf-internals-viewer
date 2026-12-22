@@ -2608,6 +2608,105 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus after submitting a PDF password at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    const openLocked = async (page: Page) => {
+      await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+      const password = page.getByLabel('PDF password', { exact: true });
+
+      await expect(password).toBeVisible();
+
+      return password;
+    };
+
+    for (const { submit, via } of [
+      {
+        submit: (page: Page) => {
+          return page.keyboard.press('Enter');
+        },
+        via: 'the field',
+      },
+      {
+        submit: (page: Page) => {
+          return pressButton(page.getByRole('button', { exact: true, name: 'Unlock PDF' }));
+        },
+        via: 'the button',
+      },
+    ]) {
+      test(`returns to the field after a wrong one, then moves to the Inspector's title, from ${via}`, async ({ page }) => {
+        const inspector = page.getByRole('main', { exact: true, name: 'Document inspection' });
+        const password = await openLocked(page);
+
+        await password.focus();
+        await page.keyboard.type('wrong');
+        await submit(page);
+        await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+        await expect(password).toBeFocused();
+        // Typed without clearing the field first, so this unlocks only if it replaces the wrong password.
+        await page.keyboard.type('secret');
+        await submit(page);
+        await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+        await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveText('Overview');
+        await tabToNextControl(page);
+        await expect(inspector.getByRole('button').first()).toBeFocused();
+      });
+    }
+
+    test('stays on a control focused while the PDF unlocks', async ({ page }) => {
+      const password = await openLocked(page);
+      const close = page.getByRole('button', { exact: true, name: 'Close PDF' });
+
+      await holdParser(page);
+      await password.fill('secret');
+      await password.press('Enter');
+      await expect(page.getByRole('button', { exact: true, name: 'Unlocking…' })).toBeDisabled();
+      await close.focus();
+      await releaseParser(page);
+      await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+      await expect(close).toBeFocused();
+    });
+
+    test('moves to the toolbar when another PDF opens while one unlocks', async ({ page }) => {
+      const password = await openLocked(page);
+
+      await holdParser(page);
+      await password.fill('secret');
+      await password.press('Enter');
+      await expect(page.getByRole('button', { exact: true, name: 'Unlocking…' })).toBeDisabled();
+      await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+      await expect(documentToolbar(page)).toBeFocused();
+      await releaseParser(page);
+      await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+      await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+      await expect(documentToolbar(page)).toBeFocused();
+    });
+
+    if (width === 390) {
+      test('moves to the toolbar when another pane is showing', async ({ page }) => {
+        const password = await openLocked(page);
+        const pane = page.getByRole('button', { exact: true, name: 'Original bytes' });
+
+        await holdParser(page);
+        await password.fill('secret');
+        await password.press('Enter');
+        await pane.click();
+        await expect(password).toHaveCount(0);
+
+        // WebKit on macOS doesn't focus a clicked button, so every engine starts from there.
+        await pane.evaluate((button) => {
+          button.blur();
+        });
+
+        await releaseParser(page);
+        await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+        await expect(documentToolbar(page)).toBeFocused();
+      });
+    }
+  });
+}
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
