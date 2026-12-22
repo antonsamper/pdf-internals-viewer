@@ -3,6 +3,9 @@ import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 
+import { focusPhonePane } from './focus-targets';
+import { usePressFocus } from './use-press-focus';
+
 const PANES = ['explorer', 'inspector', 'bytes'] as const;
 
 /** Three resizable panes on wide screens, one switchable pane on narrow ones. */
@@ -21,6 +24,9 @@ export const WorkspaceLayout = ({
   narrow: boolean;
   onMobilePane: (pane: string) => void;
 }) => {
+  // A control in one pane can open another, which removes the pane it was in. The buttons above the panes stay.
+  const pressFocus = usePressFocus(mobilePane, focusPhonePane);
+
   return narrow ? (
     <>
       <nav className="flex gap-1.25 border-b px-3 py-1.25" aria-label="Workspace pane">
@@ -39,7 +45,7 @@ export const WorkspaceLayout = ({
           );
         })}
       </nav>
-      <div className="min-h-0 flex-1 [&>*]:h-full" data-workspace="mobile">
+      <div className="min-h-0 flex-1 [&>*]:h-full" data-workspace="mobile" {...pressFocus}>
         {mobilePane === 'explorer' ? explorer : mobilePane === 'bytes' ? bytes : inspector}
       </div>
     </>

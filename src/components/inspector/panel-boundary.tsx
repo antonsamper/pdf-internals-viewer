@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 
 import { TriangleAlert } from 'lucide-react';
 import { Component } from 'react';
@@ -14,7 +14,7 @@ interface PanelBoundaryProps {
   /** A change here, such as another object or section, clears the failure so the new content gets a fresh try. */
   resetKey: string;
   /** Somewhere else to go when trying again fails, such as another tab. */
-  moveOn?: { label: string; onClick: () => void };
+  moveOn?: { label: string; onClick: (event: MouseEvent) => void };
   /** Set inside a body that already scrolls and has padding, such as a tab panel. */
   inline?: boolean;
 }
