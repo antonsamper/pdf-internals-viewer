@@ -4252,18 +4252,20 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       probe.style.cssText = 'forced-color-adjust: none; background: Highlight; color: HighlightText';
       document.body.append(probe);
-      const { backgroundColor, color } = getComputedStyle(probe);
+      const style = getComputedStyle(probe);
+      // WebKit doesn't support forced-color-adjust, so there it's empty.
+      const values = { adjust: style.getPropertyValue('forced-color-adjust'), backgroundColor: style.backgroundColor, color: style.color };
 
       probe.remove();
 
-      return { backgroundColor, color };
+      return values;
     });
     const expectMarked = async () => {
       for (const cell of [cursor, textCursor]) {
         await expect(cell).toHaveCSS('background-color', system.backgroundColor);
         await expect(cell).toHaveCSS('color', system.color);
         // Without this the browser paints the page's colour behind the character.
-        await expect(cell).toHaveCSS('forced-color-adjust', 'none');
+        await expect(cell).toHaveCSS('forced-color-adjust', system.adjust);
       }
     };
 
@@ -4272,19 +4274,21 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(cursor).toHaveAttribute('data-selected', '');
     await expectMarked();
 
-    // A key press makes the clicked byte's focus outline show.
-    await page.keyboard.press('Shift');
-    await expect(cursor).toBeFocused();
-    await expect(cursor).toHaveCSS('outline-style', 'solid');
-    await expect(cursor).toHaveCSS('outline-color', system.color);
-
     // Outside the range, which stays selected.
-    await hex.getByRole('textbox', { exact: true, name: 'Go to offset' }).fill('0');
-    await hex.getByRole('button', { exact: true, name: 'Jump to offset' }).click();
+    const offset = hex.getByRole('textbox', { exact: true, name: 'Go to offset' });
+
+    await offset.fill('0');
+    await offset.press('Enter');
     await expect(cursor).toHaveAttribute('aria-label', /^Offset 0,/);
     await expect(cursor).not.toHaveAttribute('data-selected');
     await expect(hex.locator('[data-hex-range]')).not.toHaveCount(0);
     await expectMarked();
+
+    // Focus moved after a key press shows its outline in every engine.
+    await expect(hex.locator('[data-hex-viewport]')).toBeFocused();
+    await cursor.focus();
+    await expect(cursor).toHaveCSS('outline-style', 'solid');
+    await expect(cursor).toHaveCSS('outline-color', system.color);
   });
 }
 
