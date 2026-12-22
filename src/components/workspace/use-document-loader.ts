@@ -7,7 +7,7 @@ import type { SitePath } from '@/lib/site-content';
 import { PdfWorkerClient } from '@/lib/pdf/client';
 import { diagnosticIssue, documentIssues } from '@/lib/pdf/issues';
 import { MAX_INPUT_BYTES } from '@/lib/pdf/limits';
-import { saslPrep } from '@/lib/pdf/saslprep';
+import { preparePassword } from '@/lib/pdf/prepared-password';
 import { ALL_SAMPLES } from '@/lib/site-content';
 import { replaceSampleParam } from '@/lib/site-route';
 
@@ -23,9 +23,10 @@ interface LoaderDeps {
   setNotice: (notice: string | null) => void;
 }
 
-// PDFium doesn't apply SASLprep, so the preview and page text search get the form of the password that unlocked the file.
+// PDFium doesn't apply SASLprep or compose accents, so the preview and page text search get the form of the password that
+// unlocked the file.
 const unlockingPassword = (document: PdfDocumentInfo, password: string) => {
-  return document.preparedPassword ? (saslPrep(password) ?? password) : password;
+  return document.preparedPassword ? (preparePassword(password, document.preparedPassword) ?? password) : password;
 };
 
 // The browser's own text for a dropped connection differs between browsers and doesn't say what to do next.
