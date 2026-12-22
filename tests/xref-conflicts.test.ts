@@ -784,6 +784,9 @@ describe('xrefConflictReport', () => {
       keepsTable
     ).warnings.at(-1);
 
+    expect(warning).toBe(
+      'Cross-reference conflicts not listed: 1 more object number has different objects in the main cross-reference entries and the /XRefStm cross-reference stream. The main entries are used unless no object can start at their offset.'
+    );
     expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'Conflicting cross-reference entries' });
   });
 
@@ -840,6 +843,20 @@ describe('xrefConflictReport', () => {
 
     expect(report.warnings.at(-1)).toContain('unless no object can start at their offset. PDFium uses another entry for 2 of them.');
     expect(report.summary?.pdfium).toEqual({ count: 2, ids: ['102 2', '103 2'] });
+  });
+
+  it('says PDFium uses another entry for the only unlisted conflict', () => {
+    const conflicts = Array.from({ length: MAX_XREF_CONFLICT_WARNINGS + 1 }, (_, index) => {
+      return conflict(index + 1);
+    });
+    const report = xrefConflictReport(
+      conflicts,
+      keeps((number) => {
+        return number > MAX_XREF_CONFLICT_WARNINGS ? 'stream' : 'table';
+      })
+    );
+
+    expect(report.warnings.at(-1)).toContain('unless no object can start at their offset. PDFium uses another entry for it.');
   });
 
   it('says the check is incomplete for a locked file', () => {

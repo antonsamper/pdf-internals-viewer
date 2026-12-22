@@ -580,6 +580,19 @@ describe('pdfiumRebuildReport', () => {
     expect(report.summary?.ids).toHaveLength(MAX_XREF_CONFLICT_WARNINGS);
   });
 
+  it('uses the singular for one unlisted difference', () => {
+    const warning = pdfiumRebuildReport({
+      differences: Array.from({ length: MAX_XREF_CONFLICT_WARNINGS + 1 }, (_, index) => {
+        return difference(index + 1);
+      }),
+      limited: [],
+      reason: 'root',
+    }).warnings.at(-1);
+
+    expect(warning).toBe('PDFium rebuild: 1 more object number that PDFium reads differently is not listed.');
+    expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'PDFium reads a different object' });
+  });
+
   it('says when the check stopped at a limit, in Issues and in Actions', () => {
     const report = pdfiumRebuildReport({ differences: [], limited: ['headers'], reason: 'root' });
     const notes = documentActions(

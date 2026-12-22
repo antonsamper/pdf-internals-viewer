@@ -656,6 +656,9 @@ describe('object summaries', () => {
     expect(await summaryOf(sharedContentPdf(5, '3 0 R'), '3 0')).toMatch(
       /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5\. Its decoded bytes/
     );
+    expect(await summaryOf(sharedContentPdf(6, '3 0 R'), '3 0')).toMatch(
+      /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5 and 1 more page\. /
+    );
     expect(await summaryOf(sharedContentPdf(7, '3 0 R'), '3 0')).toMatch(
       /^A content stream referenced by Page 1, Page 2, Page 3, Page 4, Page 5 and 2 more pages\. /
     );

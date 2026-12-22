@@ -1,6 +1,7 @@
 import type { PdfObjectRecord, PdfValue } from './types';
 
 import { hasSubtype, property } from './navigation';
+import { plural } from './plural';
 
 /** Paths listed in each direction, and referencing objects read for the incoming ones. */
 const MAX_PATHS = 200;
@@ -193,12 +194,14 @@ const streamSummary = function streamSummary(object: PdfObjectRecord, pages: str
     return a - b;
   });
 
+  const more = unique.length > 5 ? ` and ${plural(unique.length - 5, 'more page')}` : '';
+
   return `A content stream referenced by ${unique
     .slice(0, 5)
     .map((n) => {
       return `Page ${n}`;
     })
-    .join(', ')}${unique.length > 5 ? ` and ${unique.length - 5} more pages` : ''}. Its decoded bytes contain page drawing instructions.`;
+    .join(', ')}${more}. Its decoded bytes contain page drawing instructions.`;
 };
 
 const referencedSummary = function referencedSummary(

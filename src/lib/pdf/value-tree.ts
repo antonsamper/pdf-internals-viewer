@@ -4,6 +4,7 @@ import type { PdfValue } from './types';
 
 import { byteText, refId } from './engine-objects.ts';
 import { MAX_ARRAY_ITEMS, MAX_DISPLAY_BYTES, MAX_NESTING_DEPTH, MAX_OBJECT_VALUES, MIN_ARRAY_ITEMS, NESTING_LIMIT_TEXT } from './limits.ts';
+import { plural } from './plural.ts';
 
 const MAX_STRING_PREVIEW = 4096;
 
@@ -115,20 +116,20 @@ const collectReferences = (object: PdfObject, references: Set<string>, depth: nu
 
 /** "1 item" or "3,000 items". */
 export const itemCount = (count: number) => {
-  return `${count.toLocaleString('en-US')} item${count === 1 ? '' : 's'}`;
+  return plural(count, 'item');
 };
 
 /** "1 more item" or "3 more items", for an array that was cut short. */
 export const moreItems = (count: number) => {
-  return `${count.toLocaleString('en-US')} more item${count === 1 ? '' : 's'}`;
+  return plural(count, 'more item');
 };
 
 /** The warning for a value whose arrays were cut short. It names the limit, so the Issues list shows it as an inspection limit. */
 export const omittedWarning = (omitted: number, subject: string) => {
   return (
-    `Properties leave out ${omitted.toLocaleString('en-US')} array items of ${subject}, past the inspection limit ` +
+    `Properties leave out ${plural(omitted, 'array item')} of ${subject}, past the inspection limit ` +
     `of ${MAX_ARRAY_ITEMS.toLocaleString('en-US')} items per array and ${MAX_OBJECT_VALUES.toLocaleString('en-US')} values per object. ` +
-    'References in them are still indexed.'
+    `References in ${omitted === 1 ? 'it' : 'them'} are still indexed.`
   );
 };
 

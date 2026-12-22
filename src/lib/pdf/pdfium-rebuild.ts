@@ -39,6 +39,7 @@ import {
   startsWithNumber,
   valueKind,
 } from './numbered-object.ts';
+import { plural } from './plural.ts';
 import { entryText } from './xref-conflicts.ts';
 
 /** Why PDFium reads objects the inspector doesn't. */
@@ -1960,7 +1961,9 @@ const differenceWarning = (check: RebuildCheck, difference: Difference) => {
 const summaryWarnings = (check: RebuildCheck, unlisted: number) => {
   return [
     ...(unlisted
-      ? [`PDFium rebuild: ${unlisted.toLocaleString('en-US')} more object numbers that PDFium reads differently are not listed.`]
+      ? [
+          `PDFium rebuild: ${plural(unlisted, 'more object number that PDFium reads differently is', 'more object numbers that PDFium reads differently are')} not listed.`,
+        ]
       : []),
     ...(check.root
       ? [

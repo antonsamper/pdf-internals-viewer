@@ -3,6 +3,7 @@ import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from './types
 
 import { MARKDOWN_HEX_BYTES, MAX_MARKDOWN_LISTED, MAX_MARKDOWN_TEXT, MAX_MARKDOWN_VALUE, MAX_MARKDOWN_WARNINGS } from './limits.ts';
 import { objectName } from './object-context.ts';
+import { plural } from './plural.ts';
 
 /** One stream read for the copy: its bytes, or why they couldn't be read. */
 export interface StreamCopy {
@@ -25,10 +26,6 @@ const BINARY_SHARE = 0.1;
 
 const count = (value: number) => {
   return value.toLocaleString('en-US');
-};
-
-const plural = (value: number, word: string, words = `${word}s`) => {
-  return `${count(value)} ${value === 1 ? word : words}`;
 };
 
 // C0 controls other than tab, line feed and carriage return, DEL, and the C1 controls a Latin-1 byte 0x80 to 0x9F becomes.
