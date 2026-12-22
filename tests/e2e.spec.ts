@@ -2944,6 +2944,8 @@ const inspectorOpeners: {
   heading: string;
   kind: string;
   sample: string;
+  /** The pressed button is still on the page afterwards. */
+  stays?: boolean;
   title?: string;
   show?: (page: Page) => Promise<void>;
 }[] = [
@@ -2970,6 +2972,7 @@ const inspectorOpeners: {
     show: (page) => {
       return openFirstPage(page).click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -2981,6 +2984,7 @@ const inspectorOpeners: {
     show: (page) => {
       return openFirstPage(page).click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -3029,6 +3033,7 @@ const inspectorOpeners: {
       await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
       await openReference(page, '2 0').click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -3154,13 +3159,93 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('leaves focus alone when an object is opened with the mouse, so Page Down scrolls it', async ({ page }) => {
+const scrollTopOf = (area: Locator) => {
+  return area.evaluate((element) => {
+    return element.scrollTop;
+  });
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`Page Down after a mouse click opens an object at ${width}px`, () => {
+    // Short enough that every object opened here has to scroll.
+    test.use({ viewport: { height: 360, width } });
+
+    for (const { control, heading, kind, sample, show, stays, title } of inspectorOpeners) {
+      // A title means the control opens a section, not an object.
+      if (stays || title) {
+        continue;
+      }
+
+      test(`scrolls it from ${kind}`, async ({ page }) => {
+        const inspector = documentInspection(page);
+
+        await page.goto(`/?sample=${sample}`);
+        await expect(openFirstPage(page)).toBeVisible();
+        await show?.(page);
+        await control(page).click();
+        await expect(inspector.getByRole('heading', { level: 1 })).toContainText(heading);
+
+        const panel = inspector.getByRole('tabpanel');
+
+        expect(await scrollTopOf(panel)).toBe(0);
+        await expect(panel).toHaveCSS('outline-style', 'none');
+        await page.keyboard.press('PageDown');
+        await expect
+          .poll(() => {
+            return scrollTopOf(panel);
+          })
+          .toBeGreaterThan(0);
+        // The panel can scroll while the pane clips all of it, which the reader wouldn't see.
+        await expect(panel).toBeInViewport();
+        // Chromium and WebKit can start showing focus on a key press.
+        await expect(panel).toHaveCSS('outline-style', 'none');
+      });
+    }
+
+    test('still outlines the tab when Tab returns to it', async ({ page }) => {
+      const panel = documentInspection(page).getByRole('tabpanel');
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await expect(panel).toBeFocused();
+      await tabToNextControl(page);
+      await expect(panel).not.toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(panel).toBeFocused();
+      await expect(panel).toHaveCSS('outline-style', 'solid');
+    });
+
+    test('scrolls the comparison when the click was there, because its button stays', async ({ page }) => {
+      const comparison = page.getByRole('region', { exact: true, name: 'Object comparison' });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await openReference(page, '2 0').click();
+      await documentInspection(page)
+        .getByRole('button', { name: /^3 0 obj · Page/ })
+        .click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+      const before = await scrollTopOf(comparison);
+
+      await page.keyboard.press('PageDown');
+      await expect
+        .poll(() => {
+          return scrollTopOf(comparison);
+        })
+        .toBeGreaterThan(before);
+      expect(await scrollTopOf(documentInspection(page).getByRole('tabpanel'))).toBe(0);
+    });
+  });
+}
+
+test('leaves focus alone when a clicked link stays on the page, so Page Down scrolls the object', async ({ page }) => {
   await page.setViewportSize({ height: 360, width: 1440 });
   await openMinimal(page);
   await openFirstPage(page).click();
   const inspector = documentInspection(page);
 
-  // This link's button is reused. Once a clicked button is removed, Page Down doesn't always scroll in Firefox.
+  // This link's button is reused for the opened object's own link.
   await inspector.getByRole('button', { name: /^Pages · 2 0 obj/ }).click();
   await expect(inspector.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
   await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveCount(0);

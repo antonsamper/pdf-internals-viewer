@@ -50,6 +50,8 @@ const TabsContent = function TabsContent({ className, ...props }: TabsPrimitive.
       className={cn(
         'relative flex-1 text-sm',
         'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        // Set while the panel has focus only so that Page Down scrolls it.
+        'data-scroll-target:focus-visible:outline-none',
         className
       )}
       {...props}
