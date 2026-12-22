@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ExtractStream, PdfDocumentInfo } from '@/lib/pdf/types';
@@ -56,6 +56,10 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
   const [observedIssues, setObservedIssues] = useState<PdfIssue[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Counts the files the reader has opened. It tells one opening from the next when both show the same message. */
+  const [opening, countOpening] = useReducer((count: number) => {
+    return count + 1;
+  }, 0);
   const [inspectionError, setInspectionError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
@@ -140,7 +144,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     return client.current.readStream(id, 'decoded', 'image');
   }, []);
 
-  const open = async (file: File, sampleId?: string) => {
+  const openFile = async (file: File, sampleId?: string) => {
     goHome();
     closeAll();
     replaceSampleParam(sampleId);
@@ -204,6 +208,12 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     }
   };
 
+  const open = (file: File) => {
+    countOpening();
+
+    return openFile(file);
+  };
+
   const unlock = async (password: string) => {
     if (unlocking) {
       return;
@@ -249,6 +259,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
       return item.file === file;
     })?.id;
 
+    countOpening();
     closeAll();
     // Name the sample while it downloads, and after a failed download, so a reload tries it again.
     replaceSampleParam(id);
@@ -265,7 +276,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
         return;
       }
 
-      await open(new File([data], file, { type: 'application/pdf' }), id);
+      await openFile(new File([data], file, { type: 'application/pdf' }), id);
     } catch (reason) {
       if (token === requestId.current) {
         setError(reason instanceof Error ? reason.message : 'Could not open sample.');
@@ -305,6 +316,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     issueSeverity,
     issues,
     open,
+    opening,
     previewPassword,
     readStream,
     sample,

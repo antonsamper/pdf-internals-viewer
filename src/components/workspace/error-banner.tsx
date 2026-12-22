@@ -4,7 +4,7 @@ import { DismissErrorButton } from './dismiss-error-button';
 
 export const ErrorBanner = ({ message, onDismiss }: { message: string; onDismiss: () => void }) => {
   return (
-    <Notice className="items-center justify-between" role="alert">
+    <Notice className="items-center justify-between">
       <span>{message}</span>
       <DismissErrorButton onDismiss={onDismiss} />
     </Notice>

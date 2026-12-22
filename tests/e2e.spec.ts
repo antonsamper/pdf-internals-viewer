@@ -1822,6 +1822,11 @@ test('renders pdf syntax, references, bytes and code in the monospace token', as
   await expect(decoded.locator('code, pre').first()).toHaveCSS('font-family', monospace);
 });
 
+/** What the Inspector shows while a PDF opens. */
+const openingView = (page: Page) => {
+  return page.getByRole('region', { exact: true, name: 'Opening PDF' });
+};
+
 test('shows a prominent loading state and allows cancelling a slow open', async ({ page }) => {
   let release!: () => void;
   const pending = new Promise<void>((done) => {
@@ -1834,7 +1839,7 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   });
 
   await page.getByRole('button', { name: /^A simple page/ }).click();
-  const loading = page.getByRole('status', { exact: true, name: 'Opening PDF' });
+  const loading = openingView(page);
 
   await expect(loading).toBeVisible();
   await expect(loading).toContainText('Larger documents can take a few seconds.');
@@ -2365,7 +2370,7 @@ test('shows an error and clears the loading state when a sample fails to load', 
 
   await page.getByRole('button', { name: /^A simple page/ }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'The sample could not be loaded. Try opening a local PDF.' })).toBeVisible();
-  await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
+  await expect(openingView(page)).toHaveCount(0);
   // The URL keeps naming the failed sample so a reload tries it again.
   await expect(page).toHaveURL(/\/\?sample=minimal$/);
   await page.reload();
@@ -2381,7 +2386,7 @@ const SAMPLE_FAILED = 'The sample could not be loaded. Try opening a local PDF.'
 
 const expectFailedSample = async (page: Page, sample: string) => {
   await expect(page.getByRole('alert')).toHaveText(SAMPLE_FAILED);
-  await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
+  await expect(openingView(page)).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/\\?sample=${sample}$`));
 };
 
@@ -2480,7 +2485,7 @@ for (const { action, act, settled } of [
     });
 
     await page.getByRole('button', { name: /^A simple page/ }).click();
-    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
+    await expect(openingView(page)).toBeVisible();
 
     const requestFailed = page.waitForEvent('requestfailed');
 
@@ -2511,6 +2516,158 @@ test('keeps the parser message when a downloaded sample is not a PDF', async ({ 
   await page.getByRole('button', { name: /^A simple page/ }).click();
   await expect(page.getByRole('alert')).toContainText('Could not recover PDF structure: no objects found');
 });
+
+/**
+ * Records text added to the page's live regions from now on, and live regions added with text already in them. The returned
+ * function counts the announcements that contain some text. It shows what a screen reader is given, not what one reads out.
+ */
+const recordAnnouncements = async (page: Page) => {
+  await page.evaluate(() => {
+    const live = '[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])';
+    const target = window as typeof window & { announcements: string[] };
+
+    target.announcements = [];
+
+    /** The live region that gained text, if any, and those that were added. */
+    const changedRegions = ({ addedNodes, target: node, type }: MutationRecord) => {
+      const added = [...addedNodes].filter((item) => {
+        return item instanceof Element;
+      });
+      const inserted = added.flatMap((element) => {
+        return [element, ...element.querySelectorAll('*')].filter((item) => {
+          return item.matches(live);
+        });
+      });
+      const element = node instanceof Element ? node : node.parentElement;
+      const around = type === 'characterData' || addedNodes.length ? element?.closest(live) : null;
+
+      return around ? [around, ...inserted] : inserted;
+    };
+
+    new MutationObserver((mutations) => {
+      const texts = [...new Set(mutations.flatMap(changedRegions))].map((region) => {
+        return region.isConnected ? region.textContent : '';
+      });
+
+      target.announcements.push(...texts.filter(Boolean));
+    }).observe(document.body, { characterData: true, childList: true, subtree: true });
+  });
+
+  return (text: string) => {
+    return page.evaluate((expected) => {
+      return (window as typeof window & { announcements: string[] }).announcements.filter((announcement) => {
+        return announcement.includes(expected);
+      }).length;
+    }, text);
+  };
+};
+
+const PHONE_PANES = ['Explorer', 'Inspector', 'Original bytes'];
+
+const showPhonePane = (page: Page, pane: string) => {
+  return page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button', { exact: true, name: pane }).click();
+};
+
+for (const { pane, width } of [
+  { pane: null, width: 1440 },
+  ...PHONE_PANES.map((name) => {
+    return { pane: name, width: 900 };
+  }),
+  ...PHONE_PANES.map((name) => {
+    return { pane: name, width: 390 };
+  }),
+]) {
+  test(`announces once that a PDF is opening ${pane ? `while ${pane} is showing` : 'in the wide layout'} at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height: 844, width });
+    await openMinimal(page);
+
+    if (pane) {
+      await showPhonePane(page, pane);
+    }
+
+    const announced = await recordAnnouncements(page);
+    const cancel = page.getByRole('button', { exact: true, name: 'Cancel' });
+
+    await holdParser(page);
+    await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+    await expect(cancel).toBeVisible();
+    expect(await announced('Opening PDF')).toBe(1);
+
+    if (pane) {
+      for (const other of [...PHONE_PANES, pane]) {
+        await showPhonePane(page, other);
+      }
+    }
+
+    await releaseParser(page);
+    await expect(cancel).toHaveCount(0);
+    expect(await announced('Opening PDF')).toBe(1);
+  });
+}
+
+test('announces a sample once while it downloads and is read', async ({ page }) => {
+  const announced = await recordAnnouncements(page);
+
+  await openMinimal(page);
+  expect(await announced('Opening PDF')).toBe(1);
+});
+
+test('announces a PDF opened while another is still opening', async ({ page }) => {
+  await openMinimal(page);
+  const announced = await recordAnnouncements(page);
+
+  await holdParser(page);
+
+  for (const [index, name] of ['resources.pdf', 'compressed.pdf'].entries()) {
+    await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
+    await expect(page.locator('[data-filename]')).toContainText(name);
+    expect(await announced('Opening PDF')).toBe(index + 1);
+  }
+});
+
+test('announces an opening error once while moving between the workspace and public pages', async ({ page }) => {
+  const announced = await recordAnnouncements(page);
+  const dismiss = page.getByRole('button', { exact: true, name: 'Dismiss error' });
+
+  await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+  await expect(documentToolbar(page)).toContainText('no objects found');
+  expect(await announced('no objects found')).toBe(1);
+
+  for (const { name, path } of [
+    { name: 'Limitations', path: '/limitations' },
+    { name: 'User guide', path: '/guide' },
+  ]) {
+    await page.getByRole('link', { exact: true, name }).first().click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(dismiss).toBeVisible();
+    await page.goBack();
+    await expect(documentToolbar(page)).toContainText('no objects found');
+  }
+
+  expect(await announced('no objects found')).toBe(1);
+  expect(await announced('Opening PDF')).toBe(1);
+});
+
+for (const { error, file, shownIn } of [
+  { error: 'This file is empty.', file: { ...notPdf, buffer: Buffer.alloc(0) }, shownIn: 'on the home page' },
+  { error: 'no objects found', file: notPdf, shownIn: 'in the workspace' },
+]) {
+  test(`announces a new error with the same text as the last ${shownIn}`, async ({ page }) => {
+    const announced = await recordAnnouncements(page);
+
+    for (const count of [1, 2]) {
+      await page.getByLabel('Open local PDF').setInputFiles(file);
+      await expect
+        .poll(() => {
+          return announced(error);
+        })
+        .toBe(count);
+      await expect(page.getByRole('alert')).toContainText(error);
+    }
+  });
+}
 
 const homePage = (page: Page) => {
   return page.locator('[data-welcome]');
@@ -2576,7 +2733,7 @@ for (const outcome of ['fails', 'finishes']) {
     });
 
     await page.getByRole('button', { name: /^A simple page/ }).click();
-    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
+    await expect(openingView(page)).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/guide$/);
     settle();

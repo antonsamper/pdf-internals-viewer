@@ -32,7 +32,6 @@ const OpeningProgress = ({ onCancel }: { onCancel: () => void }) => {
 const OpeningError = ({ message, onDismiss }: { message: string; onDismiss: () => void }) => {
   return (
     <div
-      role="alert"
       className={cn(
         'flex h-8 min-w-0 flex-1 items-center gap-2',
         'ml-2 pr-px pl-2.5 text-detail leading-tight',
