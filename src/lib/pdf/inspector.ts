@@ -394,10 +394,13 @@ export class PdfInspector {
     // After delivery the worker needs just streams for subsequent byte requests.
     const index: ObjectIndex = {
       bytes,
+      contents: new Map(),
       encryptRef: parsed.trailer.getRef('Encrypt'),
       objects: new Map(),
+      packedText: new Map(),
       parsed,
       rawStreams: this.rawStreams,
+      reads: new Map(),
       streams: this.streams,
       warnings,
     };

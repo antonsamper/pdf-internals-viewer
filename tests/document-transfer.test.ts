@@ -49,6 +49,20 @@ const transferred = (document: PdfDocumentInfo) => {
   return receiver.finish();
 };
 
+it('keeps a long text in its own field when other fields and records have the same one', async () => {
+  const long = 'A'.repeat(5000);
+  const document = await new PdfInspector().open(compressedPdf().bytes);
+  const [first, second, third, ...rest] = document.objects;
+  const objects = [
+    { ...first, source: long, warnings: ['short', long] },
+    { ...second, kind: long, label: long, value: first.value, warnings: [`${long}B`, long] },
+    { ...third, kind: long, label: `${long} · B`, source: long, value: first.value, warnings: [`${long}B`, 'short'] },
+    ...rest,
+  ];
+
+  expect(transferred({ ...document, objects }).objects).toEqual(objects);
+});
+
 it.each([embeddedFilesPdf, compressedPdf, actionsPdf])(
   'preserves complete records, source provenance and shared indexes through independently cloned batches',
   async (fixture) => {
@@ -123,6 +137,56 @@ it('sends whether the download list was cut', async () => {
   expect(indexes?.downloadsTruncated).toBe(true);
 });
 
+it('stops reading the file specifications of one object once their rows fill the download list', async () => {
+  downloadLimit.rows = 40;
+  const { objects } = await new PdfInspector().open(attachmentScanPdf('named').bytes);
+  const stream = objects.find((object) => {
+    return object.id === '10 0';
+  })!;
+  const streams = Array.from({ length: 20 }, (_, index) => {
+    return { ...stream, id: `${100 + index} 0`, objectNumber: 100 + index };
+  });
+  const files: PdfValue = {
+    entries: streams.map(({ id }, index) => {
+      return { key: `K${index}`, value: { ref: id, text: `${id} R`, type: 'reference' } };
+    }),
+    text: '<<>>',
+    type: 'dictionary',
+  };
+  const namesRead = new Set<number>();
+  const specifications = Array.from({ length: 50 }, (_, index): PdfValue => {
+    const name: PdfValue = {
+      text: '(name)',
+      type: 'string',
+      get value() {
+        namesRead.add(index);
+
+        return `name-${index}`;
+      },
+    };
+
+    return {
+      entries: [
+        { key: 'F', value: name },
+        { key: 'EF', value: files },
+      ],
+      text: '<<>>',
+      type: 'dictionary',
+    };
+  });
+  const holder = { ...stream, id: '200 0', objectNumber: 200, value: { items: specifications, text: '[]', type: 'array' } as PdfValue };
+  const scan = attachmentScan(
+    new Map(
+      [holder, ...streams].map((object) => {
+        return [object.id, object];
+      })
+    )
+  );
+
+  expect(scan.truncated).toBe(true);
+  expect(namesRead.size).toBe(3);
+});
+
 it('builds the actions report in the sender and leaves it empty while the document is locked', async () => {
   const document = await new PdfInspector().open(actionsPdf().bytes);
   const report = transferred(document).indexes?.actions;
@@ -145,7 +209,7 @@ it('splits large documents without losing object identity, special numbers or Un
       objectNumber: i + 1,
       referencedBy: [],
       references: [],
-      source: '字🙂 é /UnknownKey\n'.repeat(300),
+      source: `${i} ${'字🙂 é /UnknownKey\n'.repeat(300)}`,
       value: {
         text: String(i),
         type: 'number' as const,

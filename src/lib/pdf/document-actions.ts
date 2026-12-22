@@ -1,7 +1,9 @@
+import type { SeenValues } from './seen-values';
 import type { PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
 import { property } from './navigation';
 import { recoveredCatalogFallback } from './recovered-catalog';
+import { seenValues } from './seen-values';
 
 /** The mark on an action that runs a script, whatever its `/S` type. */
 export const RUNS_SCRIPT = 'Runs a script';
@@ -833,23 +835,31 @@ interface TreeItem {
   value: PdfValue;
   /** How many levels below a root the item sits. */
   depth: number;
+  /** The object the item is written in, which can be an indirect array. */
+  owner?: string;
   /** The nearest object that holds the item, so a direct dictionary still has an object to inspect. A visitor gets the item's own object when it has one. */
   holderId?: string;
 }
-type Visit = (value: PdfValue, id: string | undefined, place: string, item: TreeItem) => PdfValue[];
+/** The items of an array, and the object they're written in. */
+interface Children {
+  items: PdfValue[];
+  owner?: string;
+}
+type Visit = (value: PdfValue, id: string | undefined, place: string, item: TreeItem) => Children;
 
 /** Visits a dictionary and places its children one level down, under its own object or its nearest one above. */
 const visitChildren = (value: PdfValue, id: string | undefined, item: TreeItem, visit: Visit): TreeItem[] => {
   const base = id ?? item.place;
   const holderId = id ?? item.holderId;
+  const { items, owner = id ?? item.owner } = visit(value, id, base, { ...item, holderId });
 
-  return visit(value, id, base, { ...item, holderId }).map((child, index) => {
-    return { depth: item.depth + 1, holderId, place: `${base}/${index}`, value: child };
+  return items.map((child, index) => {
+    return { depth: item.depth + 1, holderId, owner, place: `${base}/${index}`, value: child };
   });
 };
 
 /** Visits one tree item and returns its children, or none when it repeats or isn't a dictionary. */
-const visitItem = (walk: Walk, tree: Tree, seen: Set<PdfValue>, item: TreeItem, visit: Visit): TreeItem[] => {
+const visitItem = (walk: Walk, tree: Tree, seen: SeenValues, item: TreeItem, visit: Visit): TreeItem[] => {
   if (!spend(walk)) {
     return [];
   }
@@ -857,18 +867,13 @@ const visitItem = (walk: Walk, tree: Tree, seen: Set<PdfValue>, item: TreeItem, 
   const { place, value } = item;
   const resolved = resolve(value, walk.objects);
 
-  // Parsed values are shared, so one dictionary reached twice, directly or through a reference, is the same object.
-  if (resolved.value && seen.has(resolved.value)) {
+  if (resolved.value && seen.add(resolved.value, resolved.id ?? item.owner)) {
     addNote(
       walk,
       `${tree.label}: ${resolved.id ? `${resolved.id} obj` : 'a dictionary'} is reached more than once, so the walk stops there.`
     );
 
     return [];
-  }
-
-  if (resolved.value) {
-    seen.add(resolved.value);
   }
 
   if (!resolved.value || !isDictionary(resolved.value)) {
@@ -890,12 +895,12 @@ const FIELDS_TREE: Tree = { label: 'Form fields', source: 'fields' };
 const OUTLINE_TREE: Tree = { label: 'Outline', source: 'outline' };
 
 /** Depth-first walk of a linked tree, guarding against cycles and very large trees. */
-const walkTree = (walk: Walk, roots: PdfValue[], tree: Tree, visit: Visit, holderId?: string) => {
+const walkTree = (walk: Walk, { items, owner }: Children, tree: Tree, visit: Visit, holderId: string) => {
   const { label } = tree;
-  const seen = new Set<PdfValue>();
-  const stack = roots
+  const seen = seenValues();
+  const stack = items
     .map((value, index): TreeItem => {
-      return { depth: 0, holderId, place: `${label}[${index}]`, value };
+      return { depth: 0, holderId, owner: owner ?? holderId, place: `${label}[${index}]`, value };
     })
     .toReversed();
 
@@ -912,7 +917,7 @@ const walkTree = (walk: Walk, roots: PdfValue[], tree: Tree, visit: Visit, holde
   }
 };
 
-const fieldItems = (walk: Walk, value: PdfValue | undefined, label: string) => {
+const fieldItems = (walk: Walk, value: PdfValue | undefined, label: string): Children => {
   const resolved = resolve(value, walk.objects);
   const omitted = omittedNote(resolved.value, label);
 
@@ -924,7 +929,7 @@ const fieldItems = (walk: Walk, value: PdfValue | undefined, label: string) => {
     addPartialNote(walk, 'fields:omitted', omitted);
   }
 
-  return resolved.value?.type === 'array' ? resolved.value.items : [];
+  return { items: resolved.value?.type === 'array' ? resolved.value.items : [], owner: resolved.id };
 };
 
 /** A source's entry in the catalogue as a dictionary, noting an entry that is there but couldn't be read. */
@@ -935,7 +940,7 @@ const sourceRoot = (walk: Walk, catalog: PdfObjectRecord, key: string, source: N
     addPartialNote(walk, `${source}:root`, `${label}: the catalogue's /${key} could not be read. ${resolved.note}`);
   }
 
-  return resolved.value && isDictionary(resolved.value) ? resolved.value : undefined;
+  return resolved.value && isDictionary(resolved.value) ? { id: resolved.id ?? catalog.id, value: resolved.value } : undefined;
 };
 
 const addFields = (walk: Walk, catalog: PdfObjectRecord) => {
@@ -945,13 +950,15 @@ const addFields = (walk: Walk, catalog: PdfObjectRecord) => {
     return;
   }
 
-  walkTree(walk, fieldItems(walk, property(form, 'Fields'), 'Form fields: /Fields'), FIELDS_TREE, (value, id, place) => {
+  const visit: Visit = (value, id, place) => {
     const name = fieldName(value, walk.objects);
 
     addWidgetLike(walk, value, id, place, name ? `Form field (${name})` : 'Form field');
 
     return fieldItems(walk, property(value, 'Kids'), `Form fields: /Kids in ${id ?? place}`);
-  });
+  };
+
+  walkTree(walk, fieldItems(walk, property(form.value, 'Fields'), 'Form fields: /Fields'), FIELDS_TREE, visit, form.id);
 };
 
 const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
@@ -961,9 +968,8 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
     return;
   }
 
-  const first = property(outlines, 'First');
-
-  walkTree(walk, first ? [first] : [], OUTLINE_TREE, (value, id, place) => {
+  const first = property(outlines.value, 'First');
+  const visit: Visit = (value, id, place) => {
     const title = shortLabel(resolvedText(property(value, 'Title'), walk.objects));
     const origin = {
       context: title ? `Outline item (${title})` : 'Outline item',
@@ -975,10 +981,14 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
     addDirectDestination(walk, value, origin, place);
 
     // An outline item's /Next is its next sibling, not an action chain.
-    return [property(value, 'First'), property(value, 'Next')].filter((child): child is PdfValue => {
-      return !!child;
-    });
-  });
+    return {
+      items: [property(value, 'First'), property(value, 'Next')].filter((child): child is PdfValue => {
+        return !!child;
+      }),
+    };
+  };
+
+  walkTree(walk, { items: first ? [first] : [] }, OUTLINE_TREE, visit, outlines.id);
 };
 
 const SCRIPTS_LABEL = 'Document-level scripts';
@@ -1017,7 +1027,7 @@ const nodeArray = (walk: Walk, node: PdfValue, key: string, label: string, { lab
     addPartialNote(walk, `${source}:omitted`, omitted);
   }
 
-  return { complete: !omitted, items: resolved.value.items };
+  return { complete: !omitted, items: resolved.value.items, owner: resolved.id };
 };
 
 /**
@@ -1083,16 +1093,16 @@ const visitScriptNode = (walk: Walk, node: PdfValue, id: string | undefined, pla
   }
 
   addScripts(walk, nodeArray(walk, node, 'Names', label, SCRIPTS_TREE).items, place, holderId, label);
-  const kids = nodeArray(walk, node, 'Kids', label, SCRIPTS_TREE).items;
+  const kids = nodeArray(walk, node, 'Kids', label, SCRIPTS_TREE);
 
-  if (kids.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
+  if (kids.items.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
     addPartialNote(
       walk,
       'scripts:depth',
       `${SCRIPTS_LABEL}: the tree is more than ${MAX_NAME_TREE_DEPTH} levels deep, so the /Kids of ${label} are not listed.`
     );
 
-    return [];
+    return { items: [] };
   }
 
   return kids;
@@ -1122,7 +1132,7 @@ const addDocumentScripts = (walk: Walk, catalog: PdfObjectRecord) => {
 
   walkTree(
     walk,
-    [tree],
+    { items: [tree] },
     SCRIPTS_TREE,
     (node, id, place, item) => {
       return visitScriptNode(walk, node, id, place, item);
@@ -1138,6 +1148,8 @@ interface DestinationResult {
 interface DestinationNode {
   value: PdfValue;
   depth: number;
+  /** The object the node is written in. */
+  owner?: string;
 }
 
 /** The parser decodes `#xx` escapes in a name as UTF-8, so bytes that aren't UTF-8 all become this character. */
@@ -1183,35 +1195,81 @@ const stringKey = (value: Extract<PdfValue, { type: 'string' }>) => {
   return value.bytes ?? value.value;
 };
 
-/** A leaf's `/Names` array holds key and destination pairs. Keys must be strings. */
-const addDestinationPairs = (walk: Walk, index: DestinationIndex, items: PdfValue[], label: string) => {
+/** A key in a `/Names` array that isn't added to the index. */
+type PairNote = 'long' | 'repeat' | 'type';
+
+const notePair = (walk: Walk, note: PairNote, label: string) => {
+  const names = `${DESTINATIONS_LABEL}: /Names in ${label}`;
+
+  if (note === 'long') {
+    addPartialNote(walk, 'destinations:length', `${names} has a key longer than ${MAX_NAME_LENGTH} characters. It is skipped.`);
+  } else {
+    addNote(
+      walk,
+      note === 'type'
+        ? `${names} has a key that is not a string. It is skipped.`
+        : `${names} repeats a key listed earlier. The first entry is used.`
+    );
+  }
+};
+
+/** Adds a pair to the index, or returns why it can't. */
+const addDestinationPair = (index: DestinationIndex, key: PdfValue | undefined, destination: PdfValue): PairNote | undefined => {
+  if (key?.type !== 'string') {
+    index.complete = false;
+
+    return 'type';
+  }
+
+  if (key.value.length > MAX_NAME_LENGTH) {
+    index.complete = false;
+
+    return 'long';
+  }
+
+  if (index.tree.has(stringKey(key))) {
+    return 'repeat';
+  }
+
+  index.tree.set(stringKey(key), destination);
+};
+
+/**
+ * A leaf's `/Names` array holds key and destination pairs. Keys must be strings. Nodes that share an offset share the array, and
+ * reading it again would only find keys it added, so for a later node its notes are kept.
+ */
+const addDestinationPairs = (walk: Walk, index: DestinationIndex, pairs: DestinationWalk['pairs'], items: PdfValue[], label: string) => {
   if (items.length % 2) {
     addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has an odd number of items. The last key has no destination and is skipped.`);
   }
 
-  for (let item = 0; item + 1 < items.length; item += 2) {
-    const key = resolve(items[item], walk.objects).value;
+  const known = pairs.get(items);
 
-    if (key?.type !== 'string') {
-      index.complete = false;
-      addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} has a key that is not a string. It is skipped.`);
-    } else if (key.value.length > MAX_NAME_LENGTH) {
-      index.complete = false;
-      addPartialNote(
-        walk,
-        'destinations:length',
-        `${DESTINATIONS_LABEL}: /Names in ${label} has a key longer than ${MAX_NAME_LENGTH} characters. It is skipped.`
-      );
-    } else if (index.tree.has(stringKey(key))) {
-      addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} repeats a key listed earlier. The first entry is used.`);
-    } else {
-      index.tree.set(stringKey(key), items[item + 1]);
+  if (known) {
+    for (const note of known) {
+      notePair(walk, note, label);
+    }
+
+    return;
+  }
+
+  const later = new Set<PairNote>();
+
+  pairs.set(items, later);
+
+  for (let item = 0; item + 1 < items.length; item += 2) {
+    const note = addDestinationPair(index, resolve(items[item], walk.objects).value, items[item + 1]);
+
+    later.add(note ?? 'repeat');
+
+    if (note) {
+      notePair(walk, note, label);
     }
   }
 };
 
 /** A tree node to read, or nothing when it isn't a dictionary or was already read. */
-const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, seen: Set<object>) => {
+const destinationNode = (walk: Walk, index: DestinationIndex, { owner, value }: DestinationNode, seen: SeenValues) => {
   const node = resolve(value, walk.objects);
 
   if (!node.value || !isDictionary(node.value)) {
@@ -1221,7 +1279,7 @@ const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, s
     return undefined;
   }
 
-  if (seen.has(node.value)) {
+  if (seen.add(node.value, node.id ?? owner)) {
     addNote(
       walk,
       `${DESTINATIONS_LABEL}: ${node.id ? `${node.id} obj` : 'a tree node'} is reached more than once, so the walk stops there.`
@@ -1230,17 +1288,15 @@ const destinationNode = (walk: Walk, index: DestinationIndex, value: PdfValue, s
     return undefined;
   }
 
-  seen.add(node.value);
-
-  return { id: node.id, value: node.value };
+  return { id: node.id, owner: node.id ?? owner, value: node.value };
 };
 
 /** One node of the `/Names /Dests` tree: its pairs, then its `/Kids` unless the tree is too deep. */
-const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, value }: DestinationNode, seen: Set<object>) => {
-  const node = destinationNode(walk, index, value, seen);
+const visitDestinationNode = (walk: Walk, index: DestinationIndex, item: DestinationNode, { pairs, seen }: DestinationWalk): Children => {
+  const node = destinationNode(walk, index, item, seen);
 
   if (!node) {
-    return [];
+    return { items: [] };
   }
 
   const label = node.id ? `${node.id} obj` : 'a tree node written inline';
@@ -1250,14 +1306,13 @@ const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, valu
   index.complete &&= names.complete && kids.complete;
 
   // Many nodes can share one /Names array. Reading it once keeps a small file from costing billions of lookups.
-  if (seen.has(names.items)) {
+  if (seen.add(names.items, names.owner ?? node.owner)) {
     addNote(walk, `${DESTINATIONS_LABEL}: /Names in ${label} is an array already read, so it is skipped.`);
   } else {
-    seen.add(names.items);
-    addDestinationPairs(walk, index, names.items, label);
+    addDestinationPairs(walk, index, pairs, names.items, label);
   }
 
-  if (kids.items.length && depth + 1 >= MAX_NAME_TREE_DEPTH) {
+  if (kids.items.length && item.depth + 1 >= MAX_NAME_TREE_DEPTH) {
     index.complete = false;
     addPartialNote(
       walk,
@@ -1265,25 +1320,63 @@ const visitDestinationNode = (walk: Walk, index: DestinationIndex, { depth, valu
       `${DESTINATIONS_LABEL}: the tree is more than ${MAX_NAME_TREE_DEPTH} levels deep, so the /Kids of ${label} are not read.`
     );
 
-    return [];
+    return { items: [] };
   }
 
-  return kids.items;
+  return { items: kids.items, owner: kids.owner ?? node.owner };
+};
+
+/** What the destination walk has read or queued. */
+interface DestinationWalk {
+  /** Nodes and /Names arrays. */
+  seen: SeenValues;
+  /** What there is to note about each /Names array when another node that shares it is read. */
+  pairs: Map<PdfValue[], Set<PairNote>>;
+  queuedIds: Set<string>;
+  queuedInline: SeenValues;
+  /** /Kids arrays queued once, or twice with only the kids written inline in them. */
+  kids: Map<PdfValue[], PdfValue[] | undefined>;
+}
+
+/**
+ * The kids in an array that can still add a node or a note. Nodes that share an offset share the array, and from its third
+ * reading on, each of its references is queued and noted already.
+ */
+const kidsToQueue = ({ kids: read }: DestinationWalk, kids: PdfValue[]) => {
+  const inline = read.get(kids);
+
+  if (!inline && read.has(kids)) {
+    read.set(
+      kids,
+      kids.filter(({ type }) => {
+        return type !== 'reference';
+      })
+    );
+  } else if (!inline) {
+    read.set(kids, undefined);
+  }
+
+  return inline ?? kids;
 };
 
 /** Pushes kids in reverse so the first is read first. A kid already queued is noted and skipped. */
-const queueKids = (walk: Walk, stack: DestinationNode[], queued: Set<unknown>, kids: PdfValue[], depth: number) => {
+const queueKids = (walk: Walk, state: DestinationWalk, stack: DestinationNode[], { items, owner }: Children, depth: number) => {
+  const kids = kidsToQueue(state, items);
+
   for (let kid = kids.length - 1; kid >= 0; kid--) {
     const value = kids[kid];
-    const identity = value.type === 'reference' ? value.ref : value;
+    const isReference = value.type === 'reference';
 
-    if (queued.has(identity)) {
-      const node = value.type === 'reference' ? `${value.ref} obj` : 'a tree node';
+    if (isReference ? state.queuedIds.has(value.ref) : state.queuedInline.add(value, owner)) {
+      const node = isReference ? `${value.ref} obj` : 'a tree node';
 
       addNote(walk, `${DESTINATIONS_LABEL}: ${node} is listed in /Kids more than once, so it is read once.`);
     } else {
-      queued.add(identity);
-      stack.push({ depth, value });
+      if (isReference) {
+        state.queuedIds.add(value.ref);
+      }
+
+      stack.push({ depth, owner, value });
     }
   }
 };
@@ -1294,7 +1387,8 @@ const queueKids = (walk: Walk, stack: DestinationNode[], queued: Set<unknown>, k
  */
 const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfObjectRecord) => {
   const entry = property(catalog.value, 'Names');
-  const names = resolve(entry, walk.objects).value;
+  const resolvedNames = resolve(entry, walk.objects);
+  const names = resolvedNames.value;
 
   // The script walk notes a /Names that can't be read.
   if (entry && (!names || !isDictionary(names))) {
@@ -1304,10 +1398,15 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
   }
 
   const tree = names && property(names, 'Dests');
-  const stack: DestinationNode[] = tree ? [{ depth: 0, value: tree }] : [];
-  const seen = new Set<object>();
+  const stack: DestinationNode[] = tree ? [{ depth: 0, owner: resolvedNames.id ?? catalog.id, value: tree }] : [];
   // A reference listed many times is queued once, so repeats can't use up the node budget.
-  const queued = new Set<unknown>();
+  const state: DestinationWalk = {
+    kids: new Map(),
+    pairs: new Map(),
+    queuedIds: new Set(),
+    queuedInline: seenValues(),
+    seen: seenValues(),
+  };
 
   for (let visits = 0; stack.length; visits++) {
     if (visits + stack.length > MAX_WALK) {
@@ -1322,7 +1421,7 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
 
     const item = stack.pop()!;
 
-    queueKids(walk, stack, queued, visitDestinationNode(walk, index, item, seen), item.depth + 1);
+    queueKids(walk, state, stack, visitDestinationNode(walk, index, item, state), item.depth + 1);
   }
 };
 

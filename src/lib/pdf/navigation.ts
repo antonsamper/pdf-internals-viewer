@@ -1,13 +1,19 @@
 import type { PdfObjectRecord, PdfValue } from './types';
-export const property = function property(value: PdfValue, key: string): PdfValue | undefined {
-  return value.type === 'dictionary' || value.type === 'stream'
-    ? value.entries.find((entry) => {
-        return entry.key.replace(/^\//, '') === key;
-      })?.value
-    : undefined;
+
+import { MAX_HASHED_TEXT } from './limits.ts';
+
+const MAX_KEYS_TO_SEARCH = 64;
+const keyIndexes = new WeakMap<PdfValue, Map<string, PdfValue>>();
+
+const entryName = (entry: { key: string }) => {
+  return entry.key.replace(/^\//, '');
 };
 
-const keyIndexes = new WeakMap<PdfValue, Map<string, PdfValue>>();
+const searchEntries = (entries: { key: string; value: PdfValue }[], key: string) => {
+  return entries.find((entry) => {
+    return entryName(entry) === key;
+  })?.value;
+};
 
 /**
  * `property` through a key index built on the first lookup in each dictionary. For keys that come from the document, such as
@@ -18,14 +24,18 @@ export const indexedProperty = function indexedProperty(value: PdfValue, key: st
     return undefined;
   }
 
+  if (key.length > MAX_HASHED_TEXT) {
+    return searchEntries(value.entries, key);
+  }
+
   let index = keyIndexes.get(value);
 
   if (!index) {
     index = new Map();
     for (const entry of value.entries) {
-      const name = entry.key.replace(/^\//, '');
+      const name = entryName(entry);
 
-      if (!index.has(name)) {
+      if (name.length <= MAX_HASHED_TEXT && !index.has(name)) {
         index.set(name, entry.value);
       }
     }
@@ -34,6 +44,18 @@ export const indexedProperty = function indexedProperty(value: PdfValue, key: st
   }
 
   return index.get(key);
+};
+
+/**
+ * A dictionary's value for a key. The first entry with the key wins. Objects that share an offset share one dictionary, and each
+ * is searched for the same keys, so a large dictionary goes through its key index.
+ */
+export const property = function property(value: PdfValue, key: string): PdfValue | undefined {
+  if (value.type !== 'dictionary' && value.type !== 'stream') {
+    return undefined;
+  }
+
+  return value.entries.length > MAX_KEYS_TO_SEARCH ? indexedProperty(value, key) : searchEntries(value.entries, key);
 };
 
 export interface ResourceScope {

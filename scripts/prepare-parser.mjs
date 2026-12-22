@@ -352,6 +352,8 @@ applyPredictor = function(data, params) {
  * or array of dictionaries, so an indirect one would decode without its predictor settings.
  */
 const inspectionResolvedParms = new WeakMap();
+/** Streams whose parameters were looked up. Object numbers that share an offset share the stream, which can have as many filters. */
+const inspectionParmsRead = new WeakSet();
 const inspectionBuildFilterSpecsOriginal = PdfStream.prototype.buildFilterSpecs;
 PdfStream.prototype.buildFilterSpecs = function(filterEntry) {
   const specs = inspectionBuildFilterSpecsOriginal.call(this, filterEntry);
@@ -363,6 +365,8 @@ PdfStream.prototype.buildFilterSpecs = function(filterEntry) {
  * Only one entry per filter is read, so a large array shared by many streams costs each stream its filter count.
  */
 function inspectionResolveDecodeParms(stream, resolve) {
+  if (inspectionParmsRead.has(stream)) return;
+  inspectionParmsRead.add(stream);
   // The engine may already have parsed objects out of these, so resolving now would make their values depend on object numbering.
   const type = stream.get('Type');
   if (type?.type === 'name' && (type.value === 'ObjStm' || type.value === 'XRef')) return;
@@ -564,10 +568,31 @@ function inspectionReadAsPdfium(xrefParser, offset, section, message) {
     if (decodedBefore !== undefined) inspectionDecodedBytes = decodedBefore;
   }
 }
+/**
+ * Where runs of whitespace end, for positions a step apart, by the bytes they're in. Many offsets can point into one long run, and
+ * each then reads it only up to the next of these positions.
+ */
+const inspectionSpaceEnds = new WeakMap();
+const INSPECTION_SPACE_STEP = 1024;
 /** Where an object's syntax starts: an offset may point at whitespace before it. */
 function inspectionObjectStart(bytes, offset) {
+  const passed = [];
+  let ends;
   let at = offset;
-  while (at < bytes.length && [0, 9, 10, 12, 13, 32].includes(bytes[at])) at++;
+  while (at < bytes.length && [0, 9, 10, 12, 13, 32].includes(bytes[at])) {
+    if (at % INSPECTION_SPACE_STEP === 0) {
+      if (!inspectionSpaceEnds.has(bytes)) inspectionSpaceEnds.set(bytes, new Map());
+      ends = inspectionSpaceEnds.get(bytes);
+      const end = ends.get(at);
+      if (end !== undefined) {
+        at = end;
+        break;
+      }
+      passed.push(at);
+    }
+    at++;
+  }
+  for (const position of passed) ends.set(position, at);
   return at;
 }
 function inspectionSameXRefEntry(a, b, bytes) {
@@ -1552,7 +1577,7 @@ function inspectionEncryptedObjectStreams(security) {
   return security?.isAuthenticated === true && security.shouldEncryptStream("ObjStm") && security.streamHandler?.algorithm !== "NONE";
 }
 /**
- * The strict reads that resolve one document's /Length references, each made once: objects by file offset, and packed ones by
+ * The strict reads that resolve one document's /Length references, each made once: objects by where they start, and packed ones by
  * object stream parser and index. A read that fails, or gives anything but a number or a stream, gives null. A failed decode
  * isn't kept here: the stream keeps its own failures, except those that may not last.
  */
@@ -1568,15 +1593,59 @@ function inspectionLengthReads(scanner) {
     return kept;
   };
   return {
-    at: (offset) => once(files, offset, () => new IndirectObjectParser(scanner).parseObjectAt(offset).value),
+    at: (offset) => once(files, inspectionObjectStart(scanner.bytes, offset), () => new IndirectObjectParser(scanner).parseObjectAt(offset).value),
     packed(parser, index) {
       if (!parser.isParsed) parser.stream.getDecodedData();
       if (!packed.has(parser)) packed.set(parser, new Map());
-      return once(packed.get(parser), index, () => parser.getObject(index));
+      return once(packed.get(parser), index, () => inspectionPackedObject(parser, index)?.object);
     },
   };
 }
 const inspectionObjectStreamCache = new WeakMap();
+/**
+ * What read gives for a key, kept with the reads made before it. Many object numbers can share one offset, and a read that fails
+ * costs as much as one that works, so its error is kept too.
+ */
+function inspectionReadOnce(reads, key, read) {
+  let kept = reads.get(key);
+  if (!kept) {
+    try { kept = { value: read() }; } catch (error) { kept = { error }; }
+    reads.set(key, kept);
+  }
+  if ('error' in kept) throw kept.error;
+  return kept.value;
+}
+/** The read of the object at an index of an object stream. Entries that give one offset share the read. */
+function inspectionPackedObject(parser, index) {
+  parser.parse();
+  const entry = parser.index[index];
+  if (!entry) return null;
+  parser.inspectionObjects ??= new Map();
+  return inspectionReadOnce(parser.inspectionObjects, entry.offset, () => ({ object: parser.getObject(index) }));
+}
+/**
+ * Bytes of encrypted objects decrypted for numbers that differ from the one in the object's header. The key depends on the
+ * number, so each gets its own copy.
+ */
+const INSPECTION_MAX_DECRYPTED_COPIES = 8 * 1024 * 1024;
+/** Decrypts an object read at an offset for one of the numbers that share it. The number in its header always gets the object. */
+function inspectionDecryptShared(shared, copied, ref, decrypt) {
+  const { objNum, value } = shared.result;
+  // Without a string or stream to decrypt, the object is the same for every number.
+  if (shared.differs === false) return value;
+  if (shared.differs && objNum !== ref.objectNumber) {
+    // A copy that isn't made leaves the rest of the limit to smaller objects.
+    if (copied.bytes + shared.read > INSPECTION_MAX_DECRYPTED_COPIES) {
+      throw new Error('Encrypted objects that share an offset pass the inspection limit of 8 MiB in all.');
+    }
+    copied.bytes += shared.read;
+  }
+  // Decrypting can fail part of the way through, which costs the same for the next number.
+  shared.differs = true;
+  const decrypted = decrypt(value);
+  shared.differs = decrypted !== value;
+  return decrypted;
+}
 /**
  * Parse a verified xref target using the engine, capturing original endobj. Pass progress to count the bytes the parser
  * goes over, also when it throws, and to read malformed syntax as leniently as the document parser does. The parser's two
@@ -1621,20 +1690,24 @@ function inspectionCompressedLocation(stream, index, objectNumber) {
   const entry = parser.index[index];
   if (!entry || entry.objNum !== objectNumber) throw new Error('Object stream index does not match xref');
   const start = parser.first + entry.offset;
-  const scanner = new Scanner(parser.decodedData);
-  scanner.moveTo(start);
-  const objectParser = new ObjectParser(new TokenReader(scanner));
-  objectParser.parseObject();
-  // Exclude trailing whitespace from the object's byte interval.
-  let end = objectParser.buf1?.position ?? scanner.position;
-  while (end > start && [0, 9, 10, 12, 13, 32].includes(parser.decodedData[end - 1])) end--;
+  parser.inspectionLocations ??= new Map();
+  const location = inspectionReadOnce(parser.inspectionLocations, start, () => {
+    const scanner = new Scanner(parser.decodedData);
+    scanner.moveTo(start);
+    const objectParser = new ObjectParser(new TokenReader(scanner));
+    objectParser.parseObject();
+    // Exclude trailing whitespace from the object's byte interval.
+    let end = objectParser.buf1?.position ?? scanner.position;
+    while (end > start && [0, 9, 10, 12, 13, 32].includes(parser.decodedData[end - 1])) end--;
+    return { start, end, bytes: parser.decodedData.subarray(start, end), read: scanner.position - start };
+  });
   // PDFium leaves object number 0 out of the index, so it finds every object after one at a lower index.
   parser.inspectionZero ??= parser.index.findIndex((item) => item.objNum === 0);
   const shifted = parser.inspectionZero >= 0 && parser.inspectionZero < index;
-  return { start, end, bytes: parser.decodedData.subarray(start, end), shifted, read: scanner.position - start };
+  return { ...location, shifted };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionReadIndirect, inspectionUncounted, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel };
 `;
@@ -1692,13 +1765,15 @@ for (const [spread, replacement] of [
 // as an object that doesn't parse, was read again for each stream that names it. The adapter keeps every strict read the
 // resolver makes by where it was read, so the generation in the reference doesn't matter.
 for (const [shape, replacement] of [
-  ['\t\tconst lengthResolver = (ref) => {', '\t\tconst inspectionReads = inspectionLengthReads(this.scanner);\n\t\tconst lengthResolver = (ref) => {'],
+  ['\t\tconst lengthResolver = (ref) => {', '\t\tconst inspectionReads = inspectionLengthReads(this.scanner);\n\t\tconst inspectionParsers = new Map();\n\t\tconst lengthResolver = (ref) => {'],
   ['lengthObj = new IndirectObjectParser(this.scanner).parseObjectAt(entry.offset).value;', 'lengthObj = inspectionReads.at(entry.offset);'],
   [
     'const streamResult = new IndirectObjectParser(this.scanner).parseObjectAt(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamResult.value instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = new ObjectStreamParser(streamResult.value);',
-    'const streamValue = inspectionReads.at(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamValue instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = new ObjectStreamParser(streamValue);',
+    'const streamValue = inspectionReads.at(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamValue instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = inspectionReadOnce(inspectionParsers, streamValue, () => new ObjectStreamParser(streamValue));',
   ],
   ['lengthObj = objStreamParser.getObject(entry.indexInStream);', 'lengthObj = inspectionReads.packed(objStreamParser, entry.indexInStream);'],
+  // Container numbers that share an offset share a stream, so they share its parser too. The two reads never give the same stream object.
+  ['streamParser = new ObjectStreamParser(streamObj, recoveryOptions);', 'streamParser = inspectionReadOnce(inspectionParsers, streamObj, () => new ObjectStreamParser(streamObj, recoveryOptions));'],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected length resolver shape: ${shape.trim().slice(0, 40)}`); }
 
@@ -1722,19 +1797,49 @@ for (const [shape, replacement] of [
   ['\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue\n\t\t};', '\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue,\n\t\t\tend,\n\t\t\tstop\n\t\t};'],
   [
     '\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
-    '\t\t\t\t\t\tconst inspectionWarnings = this.warnings.length;\n\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
+    '\t\t\t\t\t\tconst inspectionStart = inspectionObjectStart(this.scanner.bytes, entry.offset);\n\t\t\t\t\t\tconst shared = inspectionReadOnce(inspectionOffsets, inspectionStart, () => {\n\t\t\t\t\t\t\tconst warnings = this.warnings.length;\n\t\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);\n\t\t\t\t\t\t\treturn { result, clean: this.warnings.length === warnings, read: this.scanner.position - inspectionStart };\n\t\t\t\t\t\t});\n\t\t\t\t\t\tconst { result } = shared;',
   ],
-  // The generation in each object's header, by number, for the walks of the page tree.
-  ['\t\tconst getObject = (ref) => {', '\t\tconst inspectionGenerations = new Map();\n\t\tconst getObject = (ref) => {'],
-  ['\t\t\tgetObject,\n\t\t\tgetCatalog,', '\t\t\tgetObject,\n\t\t\tgetHeaderGeneration: (objectNumber) => inspectionGenerations.get(objectNumber),\n\t\t\tgetCatalog,'],
+  // The generation in each object's header, by number, for the walks of the page tree, and the read each object came from, which
+  // object numbers that share an offset share.
+  ['\t\tconst getObject = (ref) => {', '\t\tconst inspectionGenerations = new Map();\n\t\tconst inspectionOffsets = new Map();\n\t\tconst inspectionObjectReads = new Map();\n\t\tconst inspectionCopied = { bytes: 0 };\n\t\tconst getObject = (ref) => {'],
+  ['\t\t\tgetObject,\n\t\t\tgetCatalog,', '\t\t\tgetObject,\n\t\t\tgetHeaderGeneration: (objectNumber) => inspectionGenerations.get(objectNumber),\n\t\t\tgetObjectRead: (ref) => inspectionObjectReads.get(`${ref.objectNumber} ${ref.generation}`),\n\t\t\tgetCatalog,'],
   // A recovery-mode parse can skip stray keywords and read into the next object, so its end is recorded only when
   // the object parsed without a warning. Any other object is parsed again strictly, which reports its error.
   [
     '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
-    '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tinspectionGenerations.set(ref.objectNumber, result.genNum);\n\t\t\t\t\t\tif (this.warnings.length === inspectionWarnings) inspectionObjectLocations.set(key, { objNum: result.objNum, genNum: result.genNum, end: result.end, rawData: obj.type === "stream" ? obj.data : undefined });\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
+    '\t\t\t\t\t\tobj = result.value;\n\t\t\t\t\t\tinspectionGenerations.set(ref.objectNumber, result.genNum);\n\t\t\t\t\t\tinspectionObjectReads.set(key, shared);\n\t\t\t\t\t\tif (shared.clean && result.genNum === ref.generation) inspectionObjectLocations.set(key, { objNum: result.objNum, genNum: result.genNum, end: result.end, rawData: obj.type === "stream" ? obj.data : undefined });\n\t\t\t\t\t\tif (securityHandler?.isAuthenticated)',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected object parser shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
+// Object numbers that share an offset share the object read there, in the file and in an object stream. The engine read it again
+// for each number, and copied every array and dictionary it decrypted, so a small file could need more memory than there is.
+for (const [shape, replacement] of [
+  ['obj = streamParser.getObject(entry.indexInStream);', 'const inspectionPacked = inspectionPackedObject(streamParser, entry.indexInStream);\n\t\t\t\t\t\tobj = inspectionPacked?.object ?? null;\n\t\t\t\t\t\tinspectionObjectReads.set(key, inspectionPacked);'],
+  [
+    'if (securityHandler?.isAuthenticated) obj = decryptObject(obj, ref.objectNumber, ref.generation);',
+    'if (securityHandler?.isAuthenticated) obj = inspectionDecryptShared(shared, inspectionCopied, ref, (value) => decryptObject(value, ref.objectNumber, ref.generation));',
+  ],
+  // The Identity crypt filter gives the same bytes back.
+  [
+    'if (obj instanceof PdfString) return new PdfString(securityHandler.decryptString(obj.bytes, objNum, genNum), obj.format);',
+    'if (obj instanceof PdfString) {\n\t\t\t\t\tconst bytes = securityHandler.decryptString(obj.bytes, objNum, genNum);\n\t\t\t\t\treturn bytes === obj.bytes ? obj : new PdfString(bytes, obj.format);\n\t\t\t\t}',
+  ],
+  [
+    '\t\t\t\t\t\tif (decryptedValue !== value) newStream.set(key.value, decryptedValue);\n\t\t\t\t\t}\n\t\t\t\t\treturn newStream;',
+    '\t\t\t\t\t\tif (decryptedValue !== value) {\n\t\t\t\t\t\t\tinspectionSame = false;\n\t\t\t\t\t\t\tnewStream.set(key.value, decryptedValue);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t\treturn inspectionSame ? obj : newStream;',
+  ],
+  ['objNum, genNum);\n\t\t\t\t\tfor (const [key, value] of obj) {\n\t\t\t\t\t\tconst decryptedValue', 'objNum, genNum);\n\t\t\t\t\tlet inspectionSame = newStream.data === obj.data;\n\t\t\t\t\tfor (const [key, value] of obj) {\n\t\t\t\t\t\tconst decryptedValue'],
+  ['\t\t\t\t\treturn new PdfArray(decryptedItems);', '\t\t\t\t\treturn decryptedItems.every((item, i) => item === obj.at(i)) ? obj : new PdfArray(decryptedItems);'],
+  [
+    '\t\t\t\t\tfor (const [key, value] of obj) decryptedDict.set(key.value, decryptObject(value, objNum, genNum));\n\t\t\t\t\treturn decryptedDict;',
+    '\t\t\t\t\tlet inspectionSame = true;\n\t\t\t\t\tfor (const [key, value] of obj) {\n\t\t\t\t\t\tconst decryptedValue = decryptObject(value, objNum, genNum);\n\t\t\t\t\t\tif (decryptedValue !== value) inspectionSame = false;\n\t\t\t\t\t\tdecryptedDict.set(key.value, decryptedValue);\n\t\t\t\t\t}\n\t\t\t\t\treturn inspectionSame ? obj : decryptedDict;',
+  ],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected shared object shape: ${shape.trim().slice(0, 40)}`); }
 
   browserSource = browserSource.replace(shape, replacement);
 }
@@ -1857,7 +1962,7 @@ const pageWalkReplacement = [
   '\t\t\tinspectionPageWalkReport = report;',
   '\t\t\tconst stack = [];',
   '\t\t\tconst repeated = new Set();',
-  '\t\t\tconst visitedDirect = new Set();',
+  '\t\t\tconst visitedDirect = new Map();',
   '\t\t\tconst mismatched = new Set();',
   '\t\t\tconst reads = new Map();',
   // The inspector indexes an object by the generation in its xref entry, which is 0 for one in an object stream.
@@ -1884,7 +1989,7 @@ const pageWalkReplacement = [
   '\t\t\t\t}',
   '\t\t\t\treturn reads.get(number);',
   '\t\t\t};',
-  '\t\t\tconst walkNode = (nodeOrRef, currentRef, depth) => {',
+  '\t\t\tconst walkNode = (nodeOrRef, currentRef, depth, owner) => {',
   '\t\t\t\tif (nodeOrRef instanceof PdfRef) {',
   '\t\t\t\t\tconst key = `${nodeOrRef.objectNumber} ${nodeOrRef.generation}`;',
   '\t\t\t\t\tconst node = readObject(nodeOrRef);',
@@ -1905,17 +2010,19 @@ const pageWalkReplacement = [
   '\t\t\t\tif (type?.value === "Page") {',
   '\t\t\t\t\tif (currentRef) pages.push(indexedRef(currentRef.objectNumber));',
   '\t\t\t\t} else if (type?.value === "Pages") {',
-  // A direct node can list itself through an indirect /Kids array, which returns the same dictionary each time.
-  '\t\t\t\t\tif (!currentRef && visitedDirect.has(nodeOrRef)) {',
+  // A direct node can list itself through an indirect /Kids array, which returns the same dictionary each time. Object numbers
+  // that share an offset share the dictionaries in it, so a direct node goes with the object it's written in.
+  '\t\t\t\t\tif (!currentRef && visitedDirect.get(nodeOrRef)?.has(owner)) {',
   '\t\t\t\t\t\tif (!repeated.has(nodeOrRef)) this.warnings.push("Circular reference in page tree: a direct /Pages dictionary");',
   '\t\t\t\t\t\trepeated.add(nodeOrRef);',
   '\t\t\t\t\t\treturn;',
   '\t\t\t\t\t}',
-  '\t\t\t\t\tif (!currentRef) visitedDirect.add(nodeOrRef);',
+  '\t\t\t\t\tif (!currentRef) visitedDirect.set(nodeOrRef, (visitedDirect.get(nodeOrRef) ?? new Set()).add(owner));',
   '\t\t\t\t\tconst kids = nodeOrRef.getArray("Kids", readObject);',
   '\t\t\t\t\tif (!kids) return;',
   '\t\t\t\t\tif (depth >= INSPECTION_PDFIUM_MAX_PAGE_LEVEL && report.pdfiumPages === null) report.pdfiumPages = pages.length;',
-  '\t\t\t\t\tstack.push({ kids, next: 0, depth: depth + 1 });',
+  '\t\t\t\t\tconst kidsRef = nodeOrRef.getRef("Kids");',
+  '\t\t\t\t\tstack.push({ kids, next: 0, depth: depth + 1, owner: kidsRef?.objectNumber ?? currentRef?.objectNumber ?? owner });',
   '\t\t\t\t}',
   '\t\t\t};',
   '\t\t\tconst catalog = getCatalog();',
@@ -1934,7 +2041,7 @@ const pageWalkReplacement = [
   '\t\t\t\t\tbreak;',
   '\t\t\t\t}',
   '\t\t\t\tconst kid = level.kids.at(level.next++);',
-  '\t\t\t\tif (kid instanceof PdfRef || kid instanceof PdfDict) walkNode(kid, void 0, level.depth);',
+  '\t\t\t\tif (kid instanceof PdfRef || kid instanceof PdfDict) walkNode(kid, void 0, level.depth, level.owner);',
   '\t\t\t}',
   '\t\t\treturn pages;',
 ].join('\n');
@@ -1956,7 +2063,7 @@ await writeFile(new URL('libpdf-inspection.mjs', out), relocated.replace(/\/\/# 
 await writeFile(new URL('libpdf-inspection.d.mts', out), `
 import type { PdfDict, PdfObject, PdfRef, PdfStream } from '@libpdf/core';
 export type XRefEntry = { type:'free'; generation:number; nextFree:number } | { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
-export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
+export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):object|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
 export class InspectionScanner { constructor(bytes:Uint8Array); position:number }
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
@@ -1987,6 +2094,8 @@ export const inspectionMaxPageTreeEntries:number;
 export const inspectionPdfiumMaxPageLevel:number;
 export function inspectionClearObjectLocations():void;
 export function inspectionReadIndirect(bytes:Uint8Array, offset:number, lengthResolver?:(ref:PdfRef)=>number|null, progress?:{scanned:number}):{objNum:number;genNum:number;value:PdfObject;end?:number;stop?:number};
+export function inspectionObjectStart(bytes:Uint8Array, offset:number):number;
+export function inspectionReadOnce<K, V>(reads:Map<K,{ value:V }|{ error:unknown }>, key:K, read:()=>V):V;
 export function inspectionUncounted<T>(read:()=>T):T;
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number):{start:number;end:number;bytes:Uint8Array;shifted:boolean;read:number};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;

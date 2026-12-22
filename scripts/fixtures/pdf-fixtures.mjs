@@ -1,7 +1,23 @@
 /** Original project-owned PDF fixtures, generated without third-party assets. */
 import { deflateSync } from 'node:zlib';
 import { deflate } from 'pako';
-/** `options.trailer` adds trailer entries, and `options.startXref` replaces the offset after `startxref` with any number or text. */
+const xrefTable = (offsets, sameOffset = new Map()) => {
+    const size = Math.max(...offsets.keys(), ...sameOffset.keys()) + 1;
+    let table = `xref\n0 ${size}\n0000000000 65535 f \n`;
+
+    for (let id = 1; id < size; id++) {
+        const offset = offsets.get(sameOffset.get(id) ?? id);
+
+        table += offset === undefined ? '0000000000 00000 f \n' : `${String(offset).padStart(10, '0')} 00000 n \n`;
+    }
+
+    return { size, table };
+};
+
+/**
+ * `options.trailer` adds trailer entries, and `options.startXref` replaces the offset after `startxref` with any number or text.
+ * `options.sameOffset` maps object numbers to the object whose offset the xref table gives them.
+ */
 export const classicPdf = (objects, options = {}) => {
     let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
     const offsets = new Map();
@@ -16,12 +32,7 @@ export const classicPdf = (objects, options = {}) => {
     }
 
     const xref = result.length;
-    const size = Math.max(...offsets.keys()) + 1;
-    let table = `xref\n0 ${size}\n0000000000 65535 f \n`;
-
-    for (let id = 1; id < size; id++) {
-        table += offsets.has(id) ? `${String(offsets.get(id)).padStart(10, '0')} 00000 n \n` : '0000000000 00000 f \n';
-    }
+    const { size, table } = xrefTable(offsets, options.sameOffset);
 
     result = Buffer.concat([result, ascii(`${table}trailer\n<< /Size ${size} /Root 1 0 R ${options.trailer ?? ''} >>\nstartxref\n${options.startXref ?? xref}\n%%EOF\n`)]);
 
@@ -836,4 +847,77 @@ export const sharedKidsGenerationsPdf = (nodes) => {
         [4, `[${'3 0 R '.repeat(nodes)}]`],
         ...ids.map((id, index) => { return [id, `<< /Type /Pages /Parent 2 0 R /Count 1 /Kids 4 ${index + 1} R >>`]; }),
     ]);
+};
+
+/**
+ * A one-page file where `count` object numbers from 10 have the offset of object 10, by default an array of references to all
+ * of them. `value` replaces the array, `extra` adds objects numbered after the shared ones and `catalogue` adds catalogue entries.
+ */
+export const sharedOffsetPdf = (count, { catalogue = '', extra = [], trailer = '', value } = {}) => {
+    const numbers = Array.from({ length: count }, (_, i) => { return 10 + i; });
+    const content = value ?? `[${numbers.map((number) => { return `${number} 0 R`; }).join(' ')}]`;
+    const sameOffset = new Map(numbers.slice(1).map((number) => { return [number, 10]; }));
+    const { bytes, offsets } = classicPdf([[1, `<< /Type /Catalog /Pages 2 0 R ${catalogue} >>`], ...baseObjects().slice(1), [10, content], ...extra], { sameOffset, trailer });
+
+    return { bytes, offset: offsets.get(10) };
+};
+
+/** A one-page file with the given objects, where the object numbers in `sameOffset` have the offsets of the objects it maps them to. */
+export const sameOffsetPdf = ({ catalogue = '', objects, pages = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', sameOffset, trailer }) => {
+    return classicPdf([
+        [1, `<< /Type /Catalog /Pages 2 0 R ${catalogue} >>`],
+        [2, pages],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+        ...objects,
+    ], { sameOffset: new Map(sameOffset), trailer });
+};
+
+/** A `sharedOffsetPdf` where each of the `count` object numbers has its own offset in one run of whitespace before object 10. */
+export const spacedOffsetsPdf = (count, { spaces = count, ...options } = {}) => {
+    const { bytes, offset } = sharedOffsetPdf(count, options);
+    const text = Buffer.from(bytes).toString('latin1');
+    const xref = text.lastIndexOf('xref\n0 ');
+    const entry = `${String(offset).padStart(10, '0')} 00000 n`;
+    let next = offset;
+    const table = text.slice(xref).replaceAll(entry, () => { return `${String(next++).padStart(10, '0')} 00000 n`; });
+
+    return { bytes: new Uint8Array(ascii(`${text.slice(0, offset)}${' '.repeat(spaces)}${text.slice(offset, xref)}${table.replace(/startxref\n\d+/, `startxref\n${xref + spaces}`)}`)) };
+};
+
+/** Replaces the xref table of a `classicPdf` file with an xref stream. `rowOf` gives the type and two fields of each number from 10. */
+const withXrefStream = ({ bytes, offsets, xref }, count, rowOf) => {
+    const rows = Buffer.concat(Array.from({ length: 10 + count }, (_, id) => {
+        const row = Buffer.alloc(7);
+        const [type, second, third] = id >= 10 ? rowOf(id - 10) : offsets.has(id) ? [1, offsets.get(id), 0] : [0, 0, 0];
+
+        row.writeUInt8(type, 0);
+        row.writeUInt32BE(second, 1);
+        row.writeUInt16BE(third, 5);
+
+        return row;
+    }));
+    const section = Buffer.concat([ascii('7 0 obj\n'), stream(rows, `/Type /XRef /W [1 4 2] /Size ${10 + count} /Root 1 0 R`), ascii(`\nendobj\nstartxref\n${xref}\n%%EOF\n`)]);
+
+    return { bytes: new Uint8Array(Buffer.concat([Buffer.from(bytes.subarray(0, xref)), section])) };
+};
+
+/** A one-page file whose object stream gives `count` object numbers from 10 the offset of one `value`, by default an array of references to all of them. */
+export const sharedPackedOffsetPdf = (count, value) => {
+    const numbers = Array.from({ length: count }, (_, i) => { return 10 + i; });
+    const index = numbers.map((number) => { return `${number} 0 `; }).join('');
+    const packed = stream(`${index}${value ?? `[${numbers.map((number) => { return `${number} 0 R`; }).join(' ')}]`}`, `/Type /ObjStm /N ${count} /First ${index.length}`);
+
+    return withXrefStream(classicPdf([...baseObjects(), [6, packed]]), count, (i) => { return [2, 6, i]; });
+};
+
+/**
+ * A one-page file where `count` object numbers from 10 share the offset of one object stream. It packs as many objects, and the
+ * cross-references give each through another of those numbers.
+ */
+export const sharedContainerPdf = (count) => {
+    const index = Array.from({ length: count }, (_, i) => { return `${10 + count + i} ${2 * i} `; }).join('');
+    const packed = stream(`${index}${'1 '.repeat(count)}`, `/Type /ObjStm /N ${count} /First ${index.length}`);
+    const file = classicPdf([...baseObjects(), [10, packed]]);
+
+    return withXrefStream(file, 2 * count, (i) => { return i < count ? [1, file.offsets.get(10), 0] : [2, 10 + i - count, i - count]; });
 };

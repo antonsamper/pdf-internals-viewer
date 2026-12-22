@@ -382,8 +382,15 @@ const inUse = (parsed: ParsedDocument) => {
 const trackedNumbers = (used: Map<number, UsedEntry>, records: PdfObjectRecord[]) => {
   const tracked = new Set(used.keys());
 
-  for (const record of records) {
-    for (const id of record.references) {
+  // Objects that share an offset share one list.
+  const lists = new Set(
+    records.map((record) => {
+      return record.references;
+    })
+  );
+
+  for (const references of lists) {
+    for (const id of references) {
       tracked.add(Number.parseInt(id, 10));
     }
   }
