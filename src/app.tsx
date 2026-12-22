@@ -20,6 +20,7 @@ import { useDocumentLoader } from '@/components/workspace/use-document-loader';
 import { useDocumentSearch } from '@/components/workspace/use-document-search';
 import { useExploration } from '@/components/workspace/use-exploration';
 import { useFileDrop } from '@/components/workspace/use-file-drop';
+import { useOpeningFocus } from '@/components/workspace/use-opening-focus';
 import { useResourceIndex } from '@/components/workspace/use-resource-index';
 import { useSourceReveal } from '@/components/workspace/use-source-reveal';
 import { useInitialSample, useWorkspaceShortcuts } from '@/components/workspace/use-workspace-shortcuts';
@@ -184,6 +185,8 @@ const PdfWorkspace = ({
   const hasWorkspace = bytes.length > 0 || busy;
   // The toolbar shows the error itself. The home page and public pages have no toolbar, so they get a banner.
   const toolbarShown = hasWorkspace && path === '/';
+
+  useOpeningFocus({ busy, hasWorkspace });
 
   useWorkspaceShortcuts(openFile, search.inputRef, search.setOpen);
 
