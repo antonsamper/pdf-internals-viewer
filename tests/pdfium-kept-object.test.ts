@@ -1883,6 +1883,155 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
     });
   });
 
+  describe.each([
+    ['an unencrypted file', false],
+    ['an encrypted file', true],
+  ])('when PDFium also finds no page without the /XRefStm entries it skips, in %s', (_, encrypt) => {
+    const PAGES_REBUILD = "Without the /XRefStm entries it skips, PDFium can't find any page";
+    const LETTER = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>';
+    const newest = (generation: number): [string, number, string] => {
+      return ['catalogue', 1, `<< /Type /Catalog /Pages 2 ${generation} R >>`];
+    };
+
+    // PDFium skips the oldest section's /XRefStm stream, the only one to list page 5. The string in object 2 decrypts only with
+    // the object's own generation.
+    const oldest = (body: string) => {
+      return {
+        objects: [
+          ['kept', 1, body, 1],
+          ['tree', 2, '<< /Type /Pages /Kids [5 0 R] /Note (tree) >>', 1],
+          ['page', 5, LETTER],
+        ],
+        stream: { id: 11, keys: '/Size 60 /W [1 4 2]', rows: { 5: 'page' } },
+        table: { 1: 'kept', 2: 'tree' },
+      };
+    };
+
+    const open = async (sections: object[], tail = '') => {
+      const { bytes, offsets } = xrefSectionsPdf({ encrypt, sections, tail }) as { bytes: Uint8Array; offsets: Record<string, number> };
+
+      return { document: await new PdfInspector().open(bytes, 'no-page.pdf'), offsets };
+    };
+
+    it.each([
+      ['its own generation', 1],
+      ['another generation', 0],
+    ])('says PDFium cannot open the file when the catalogue names the page tree with %s', async (_case, generation) => {
+      const { document, offsets } = await open([oldest('42'), { objects: [newest(generation)], table: { 1: 'catalogue' } }]);
+
+      expect(document.pdfiumRebuild).toEqual({
+        catalogue: '1 0',
+        count: 0,
+        ids: [],
+        reason: 'generation-root',
+        unusableCatalogue: 'certain',
+      });
+      expect(document.warnings.join(' ')).toContain(
+        `Object 1 0: PDFium can't open the file. ${HIGHER}, at offset ${offsets.kept}, generation 1. ${NOT_A_DICTIONARY}`
+      );
+      expect(document.warnings.join(' ')).not.toContain(PAGES_REBUILD);
+    });
+
+    it('names the catalogue the last trailer gives, which PDFium then reads', async () => {
+      // PDFium's scan reads object 9 as it is written, so an encrypted file gives the same result.
+      const { document } = await open(
+        [oldest('42'), { objects: [newest(1)], table: { 1: 'catalogue' } }],
+        otherCatalogue('<< /Type /Catalog /Pages 2 1 R >>')
+      );
+
+      expect(document.pdfiumRebuild).toMatchObject({ reason: 'unusable-root', root: '9 0' });
+    });
+
+    // PDFium rebuilds these files whichever copy of the catalogue it keeps, and opens the one whose last trailer names object 9.
+    describe('when the /Prev chain loops, so the inspector cannot tell which entries PDFium keeps', () => {
+      const looped = async (tail = '') => {
+        const sections = (prev: string) => {
+          const { objects, table, ...rest } = oldest('42');
+
+          return [
+            { ...rest, objects: [...objects, ['uri', 4, uri]], prev, table: { ...table, 4: 'uri' } },
+            { objects: [newest(1)], table: { 1: 'catalogue' } },
+          ];
+        };
+
+        const last = `4 5 obj\n${script}\nendobj\n${tail}`;
+        const { bytes } = xrefSectionsPdf({ encrypt, sections: sections('1111') }) as { bytes: Uint8Array };
+        const [, start] = /startxref\n(\d+)\n%%EOF\n$/.exec(Buffer.from(bytes).toString('latin1')) ?? [];
+
+        return open(sections(start.padStart(4, '0')), last);
+      };
+
+      it('says PDFium may not open the file, and still lists what the rebuild reads', async () => {
+        const { document } = await looped();
+
+        expect(document.pdfiumRebuild).toMatchObject({
+          count: 1,
+          ids: ['4 0'],
+          limited: true,
+          reason: 'generation-root',
+          unusableCatalogue: 'possible',
+        });
+      });
+
+      it('still names the catalogue the last trailer gives', async () => {
+        const { document } = await looped(otherCatalogue('<< /Type /Catalog /Pages 2 1 R >>'));
+
+        expect(document.pdfiumRebuild).toMatchObject({ ids: ['1 0', '4 0'], limited: true, reason: 'unusable-root', root: '9 0' });
+        expect(document.pdfiumRebuild).not.toHaveProperty('unusableCatalogue');
+      });
+    });
+
+    it('says how the rebuild reads other objects when PDFium may not open the file', async () => {
+      const { objects, table, ...rest } = oldest('42');
+      const { document } = await open(
+        [
+          { ...rest, objects: [...objects, ['packed', 6, [[4, uri]]], ['first', 8, '(first)']], table: { ...table, 6: 'packed' } },
+          {
+            objects: [newest(1), ['second', 8, '(second)']],
+            stream: { id: 12, keys: '/Size 60 /W [1 4 2]', rows: { 4: 'packed.4', 8: 'second' } },
+            table: { 1: 'catalogue', 8: 'first' },
+          },
+        ],
+        `6 5 obj\n<< /Type /ObjStm /N 1 /First 4 /Length 8 >>\nstream\n4 0 null\nendstream\nendobj\n${otherCatalogue(USABLE)}${trailer('1 0 R')}`
+      );
+
+      expect(document.pdfiumRebuild).toMatchObject({ limited: true, unusableCatalogue: 'possible' });
+      // The scan reads no object streams in an encrypted file, as PDFium rebuilds before it decrypts.
+      expect(
+        document.warnings.find((warning) => {
+          return warning.startsWith('Object 4 0: PDFium reads');
+        })
+      ).toContain(
+        encrypt ? 'keeps the entry it read before, index 0 of object stream 6' : 'takes the last copy, at index 0 of object stream 6'
+      );
+      expect(document.xrefConflicts?.pdfium).toBe('rebuilt');
+    });
+
+    it('says so when PDFium skips the entry for the catalogue and keeps one the inspector cannot parse', async () => {
+      const { document } = await open([
+        {
+          objects: [newest(0), ['tree', 2, letterTree], ['page', 5, LETTER]],
+          stream: { id: 11, keys: '/Size 60 /W [1 4 2]', rows: { 1: 'catalogue' } },
+          table: { 2: 'tree', 5: 'page' },
+        },
+        { objects: [['kept', 1, '42']], stream: { id: 12, keys: '/W [1 4 2]', rows: { 1: 'kept' } } },
+      ]);
+
+      expect(document.pdfiumRebuild).toMatchObject({ reason: 'unparsed-root', unusableCatalogue: 'certain' });
+    });
+
+    it.each([
+      ['a dictionary without /Pages', '<< /Type /Catalog >>'],
+      ['a dictionary that leads to the same page tree', '<< /Type /Catalog /Pages 2 1 R /Lang (en) >>'],
+    ])('still reports the rebuild when the copy is %s', async (_case, body) => {
+      const { document } = await open([oldest(body), { objects: [newest(1)], table: { 1: 'catalogue' } }]);
+
+      expect(document.pdfiumRebuild).toMatchObject({ reason: 'pages' });
+      expect(document.pdfiumRebuild).not.toHaveProperty('unusableCatalogue');
+      expect(document.warnings.join(' ')).toContain(PAGES_REBUILD);
+    });
+  });
+
   describe('when the inspector cannot tell whether PDFium rebuilds the cross-references', () => {
     const REBUILD_UNKNOWN = 'is incomplete, because the inspector cannot tell whether PDFium rebuilds the cross-references.';
 
