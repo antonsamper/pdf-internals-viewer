@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ExtractStream, PdfDocumentInfo } from '@/lib/pdf/types';
+import type { SitePath } from '@/lib/site-content';
 
 import { PdfWorkerClient } from '@/lib/pdf/client';
 import { diagnosticIssue, documentIssues } from '@/lib/pdf/issues';
@@ -11,12 +12,14 @@ import { ALL_SAMPLES } from '@/lib/site-content';
 import { replaceSampleParam } from '@/lib/site-route';
 
 import { EMPTY } from './types';
+import { useSampleNavigation } from './use-sample-navigation';
 
 interface LoaderDeps {
   /** Reset every other part of the workspace; the loader resets its own state itself. */
   closeAll: () => void;
   goHome: () => void;
   loadBookmarks: (original: Uint8Array<ArrayBuffer>, isCurrent: () => boolean) => Promise<boolean>;
+  path: SitePath;
   setNotice: (notice: string | null) => void;
 }
 
@@ -26,9 +29,9 @@ const unlockingPassword = (document: PdfDocumentInfo, password: string) => {
 };
 
 // The browser's own text for a dropped connection differs between browsers and doesn't say what to do next.
-const downloadSample = async (file: string) => {
+const downloadSample = async (file: string, signal: AbortSignal) => {
   try {
-    const response = await fetch(`${import.meta.env.BASE_URL}samples/${file}`);
+    const response = await fetch(`${import.meta.env.BASE_URL}samples/${file}`, { signal });
 
     if (!response.ok) {
       throw new Error(`The server returned status ${response.status}.`);
@@ -41,9 +44,12 @@ const downloadSample = async (file: string) => {
 };
 
 /** Opening, unlocking and reading from one PDF through a parser worker. */
-export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }: LoaderDeps) => {
+export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNotice }: LoaderDeps) => {
   const client = useRef<PdfWorkerClient | null>(null);
   const requestId = useRef(0);
+  const sampleDownload = useRef<AbortController | null>(null);
+  /** The request that opens a sample, from its download until it is parsed. */
+  const sampleRequestId = useRef<number | null>(null);
   const [bytes, setBytes] = useState(EMPTY);
   const [filename, setFilename] = useState('');
   const [document, setDocument] = useState<PdfDocumentInfo | null>(null);
@@ -69,12 +75,14 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
 
   useEffect(() => {
     return () => {
+      sampleDownload.current?.abort();
       client.current?.dispose();
     };
   }, []);
 
   const closeDocument = useCallback(() => {
     requestId.current++;
+    sampleDownload.current?.abort();
     client.current?.dispose();
     client.current = null;
     setBytes(EMPTY);
@@ -137,6 +145,10 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
     closeAll();
     replaceSampleParam(sampleId);
     const token = requestId.current;
+
+    if (sampleId) {
+      sampleRequestId.current = token;
+    }
 
     if (file.size > MAX_INPUT_BYTES) {
       setError('This file exceeds the current 64 MiB limit. Choose a smaller PDF.');
@@ -241,10 +253,13 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
     // Name the sample while it downloads, and after a failed download, so a reload tries it again.
     replaceSampleParam(id);
     const token = requestId.current;
+    const download = new AbortController();
 
+    sampleDownload.current = download;
+    sampleRequestId.current = token;
     setBusy(true);
     try {
-      const data = await downloadSample(file);
+      const data = await downloadSample(file, download.signal);
 
       if (token !== requestId.current) {
         return;
@@ -263,10 +278,24 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
     }
   };
 
+  /** Cancels a sample that is still opening. A local file and an open document are left alone. */
+  const cancelSample = () => {
+    if (busy && sampleRequestId.current === requestId.current) {
+      closeAll();
+    }
+  };
+
+  const dismissError = () => {
+    setError(null);
+  };
+
+  useSampleNavigation({ cancelSample, empty: !bytes.length && !busy && !error, path });
+
   return {
     busy,
     bytes,
     closeDocument,
+    dismissError,
     document,
     error,
     extractImage,
@@ -279,7 +308,6 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, setNotice }
     previewPassword,
     readStream,
     sample,
-    setError,
     unlock,
     unlockError,
     unlocking,
