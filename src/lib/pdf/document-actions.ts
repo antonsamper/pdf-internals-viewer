@@ -130,8 +130,8 @@ interface Walk {
   unread: string[];
   /** Set when one action, or the rest of its `/Next` chain, was cut short or couldn't be read. Only its own row notes it. */
   cut: boolean;
-  /** Page object ids and their 1-based numbers. */
-  pageNumbers: Map<string, number>;
+  /** The listed pages by object number. */
+  pagesByObject: Map<string, PdfDestinationPage>;
   catalog?: PdfObjectRecord;
   /** Built on the first named destination, so a document without one never reads the trees. */
   destinations?: DestinationIndex;
@@ -813,13 +813,18 @@ const addPage = (walk: Walk, id: string, pageNumber: number) => {
   addAnnotations(walk, page, pageNumber);
 };
 
-const addPages = (walk: Walk, pages: string[]) => {
-  if (!pages.length) {
+const addPages = (walk: Walk) => {
+  if (!walk.pagesByObject.size) {
     addPartialNote(walk, 'pages:none', 'No pages were read from the page tree, so page and annotation actions are not listed. See Issues.');
   }
 
-  for (let index = 0; index < pages.length && !isFull(walk); index++) {
-    addPage(walk, pages[index], index + 1);
+  // A page listed more than once has the same actions each time, so it's read once, under its first number.
+  for (const { id, number } of walk.pagesByObject.values()) {
+    if (isFull(walk)) {
+      break;
+    }
+
+    addPage(walk, id, number);
   }
 };
 
@@ -1336,6 +1341,10 @@ const destinationIndex = (walk: Walk) => {
   return walk.destinations;
 };
 
+const objectNumberOf = (id: string) => {
+  return id.split(' ')[0];
+};
+
 /** The page an explicit destination array starts with. */
 const explicitPage = (walk: Walk, items: PdfValue[]): DestinationResult => {
   const [first] = items;
@@ -1348,11 +1357,9 @@ const explicitPage = (walk: Walk, items: PdfValue[]): DestinationResult => {
     };
   }
 
-  const number = walk.pageNumbers.get(first.ref);
+  const page = walk.pagesByObject.get(objectNumberOf(first.ref));
 
-  return number
-    ? { page: { id: first.ref, number } }
-    : { note: `The destination's page ${first.ref} R is not one of the pages read from the page tree.` };
+  return page ? { page } : { note: `The destination's page ${first.ref} R is not one of the pages read from the page tree.` };
 };
 
 /** The page of a named destination's value: a destination array, or a dictionary whose `/D` holds one. */
@@ -1526,7 +1533,7 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
 
   // The catalogue's script tree can fill the list on its own, so later sources are named in a note instead of vanishing.
   if (!isUnread(walk, 'pages with their annotations', document.pages.length > 0)) {
-    addPages(walk, document.pages);
+    addPages(walk);
   }
 
   if (!catalog) {
@@ -1546,9 +1553,7 @@ const NUMBER_LIST = new Intl.ListFormat('en-GB');
 
 /** Object numbers as a short list, such as "1, 5 and 3 more". */
 const numberList = (ids: string[], count: number) => {
-  const shown = ids.slice(0, 5).map((id) => {
-    return id.split(' ')[0];
-  });
+  const shown = ids.slice(0, 5).map(objectNumberOf);
   const more = count - shown.length;
 
   return NUMBER_LIST.format(more ? [...shown, `${more.toLocaleString('en-US')} more`] : shown);
@@ -1779,13 +1784,22 @@ const reportNotes = (walk: Walk) => {
   return notes;
 };
 
-/** 1-based page numbers by page id. */
-const pageNumbers = (pages: string[]) => {
-  return new Map(
-    pages.map((id, index) => {
-      return [id, index + 1];
-    })
-  );
+/**
+ * The listed pages by object number, as PDFium ignores a reference's generation. A page listed more than once keeps its first
+ * number.
+ */
+const pagesByObject = (pages: string[]) => {
+  const listed = new Map<string, PdfDestinationPage>();
+
+  pages.forEach((id, index) => {
+    const objectNumber = objectNumberOf(id);
+
+    if (!listed.has(objectNumber)) {
+      listed.set(objectNumber, { id, number: index + 1 });
+    }
+  });
+
+  return listed;
 };
 
 /**
@@ -1802,7 +1816,7 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     noted: new Set(),
     notes: [],
     objects,
-    pageNumbers: pageNumbers(document.pages),
+    pagesByObject: pagesByObject(document.pages),
     partial: [],
     partialKeys: new Set(),
     rows: new Map(),

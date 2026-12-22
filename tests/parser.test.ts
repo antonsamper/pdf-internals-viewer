@@ -38,6 +38,7 @@ import {
   packedLengthPdf,
   separateLengthsPdf,
   kidGenerationsPdf,
+  pageGenerationPdf,
   sharedKidsGenerationsPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
@@ -52,6 +53,7 @@ import {
   MAX_PAGE_TREE_ENTRIES,
   PDFIUM_MAX_PAGE_DEPTH,
 } from '../src/lib/pdf/limits';
+import { pageRotationSummary } from '../src/lib/pdf/page-rotation';
 import { countReads } from './count-reads';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
@@ -1181,6 +1183,14 @@ describe('page tree', () => {
     expect(many.document.pages).toEqual(['3 0']);
   });
 
+  it('warns about a page packed in an object stream and named with the wrong generation', async () => {
+    const { bytes } = kidGenerationsPdf({ entries: 1, kid: '<< /Type /Page /Parent 2 0 R >>', packed: true });
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.pages).toEqual(['4 0', '3 0']);
+    expect(document.warnings).toEqual(['Generation mismatch for object 4: expected 1, got 0']);
+  });
+
   it('reads a /Kids array that nodes share as often for 200 generations as for 2', async () => {
     const few = await sharedKidsReads(2);
     const many = await sharedKidsReads(200);
@@ -1200,9 +1210,9 @@ describe('page tree', () => {
   });
 
   it.each([
-    ['before', '3 1 R 3 0 R', ['3 1', '3 0']],
-    ['after', '3 0 R 3 1 R', ['3 0', '3 1']],
-  ])('warns about a page reference with the wrong generation %s the right one', async (_, kids, pages) => {
+    ['before', '3 1 R 3 0 R'],
+    ['after', '3 0 R 3 1 R'],
+  ])('warns about a page reference with the wrong generation %s the right one', async (_, kids) => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
       [2, `<< /Type /Pages /Kids [${kids}] /Count 2 >>`],
@@ -1210,12 +1220,55 @@ describe('page tree', () => {
     ]);
     const document = await new PdfInspector().open(fixture.bytes);
 
-    expect(document.pages).toEqual(pages);
+    expect(document.pages).toEqual(['3 0', '3 0']);
     expect(document.warnings).toEqual(['Generation mismatch for object 3: expected 1, got 0']);
   });
 
+  it('lists a page named with the wrong generation as the object it leads to', async () => {
+    const document = await new PdfInspector().open(pageGenerationPdf({ reference: 1 }).bytes);
+    const objects = new Map(
+      document.objects.map((item) => {
+        return [item.id, item];
+      })
+    );
+
+    expect(document.pages).toEqual(['3 0', '4 0']);
+    expect(objects.get('3 0')?.kind).toBe('Page');
+    expect(pageRotationSummary(document.pages, objects)).toBe('0°');
+    expect(document.warnings).toEqual(['Generation mismatch for object 3: expected 1, got 0']);
+  });
+
+  it.each(
+    [
+      { entry: 0, header: 1 },
+      { entry: 1, header: 0 },
+    ].flatMap((generations) => {
+      return [generations.entry, generations.header].flatMap((key) => {
+        return [0, 1, 2].map((reference) => {
+          return { ...generations, key, reference };
+        });
+      });
+    })
+  )(
+    'lists an encrypted page with header generation $header, entry generation $entry and key generation $key, named as 3 $reference R',
+    async ({ entry, header, key, reference }) => {
+      // The wrong key fails to decrypt the string. PDFium lists both pages in every one of these files.
+      const body = encryptBody(3, key, '<< /Type /Page /Parent 2 0 R /Note (page) >>');
+      const document = await new PdfInspector().open(pageGenerationPdf({ body, entry, header, reference, trailer: ENCRYPT_TRAILER }).bytes);
+
+      expect(document.pages).toEqual([`3 ${entry}`, '4 0']);
+      expect(document.warnings).toContain(`Generation mismatch for object 3: expected ${entry}, got ${header}`);
+      // An object encrypted with its header's generation isn't indexed, so its page is listed but can't be opened.
+      expect(
+        document.objects.some(({ id }) => {
+          return id === `3 ${entry}`;
+        })
+      ).toBe(key === entry);
+    }
+  );
+
   it.each([
-    ['a page', '3 1 R 3 0 R', ['3 1', '3 0']],
+    ['a page', '3 1 R 3 0 R', ['3 0', '3 0']],
     ['a /Pages node', '4 1 R 4 0 R', ['3 0']],
   ])('decrypts %s with its own generation when a reference with another comes first', async (_, kids, pages) => {
     // The generation is part of an object's key, so the wrong one fails to decrypt the string.
@@ -1235,7 +1288,7 @@ describe('page tree', () => {
   it('keeps each page reference in the list when they differ only in generation, as PDFium does', async () => {
     const document = await new PdfInspector().open(kidGenerationsPdf({ entries: 2, kid: '<< /Type /Page /Parent 2 0 R >>' }).bytes);
 
-    expect(document.pages).toEqual(['4 1', '4 2', '3 0']);
+    expect(document.pages).toEqual(['4 0', '4 0', '3 0']);
   });
 });
 

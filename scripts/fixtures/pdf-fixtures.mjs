@@ -806,6 +806,25 @@ export const kidGenerationsPdf = ({ entries, kid, packed = false }) => {
         : classicPdf([...objects, [4, value]]);
 };
 
+/**
+ * Pages 3 and 4, where the page tree lists page 3 as `3 <reference> R`, its header gives generation `header` and its xref entry
+ * `entry`. Generations are single digits. `body` replaces page 3's dictionary, and `trailer` adds to the trailer.
+ */
+export const pageGenerationPdf = ({ reference, header = 0, entry = 0, body = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>', trailer }) => {
+    const fixture = classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, `<< /Type /Pages /Kids [3 ${reference} R 4 0 R] /Count 2 >>`],
+        [3, body],
+        [4, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ], { trailer });
+    const row = fixture.xref + 'xref\n0 5\n'.length + 3 * 20;
+
+    fixture.bytes[fixture.offsets.get(3) + '3 '.length] = 0x30 + header;
+    fixture.bytes[row + '0000000000 0000'.length] = 0x30 + entry;
+
+    return fixture;
+};
+
 /** `nodes` `/Pages` nodes that share one `/Kids` array, object 4, each naming it with another generation. It lists page 3 `nodes` times. */
 export const sharedKidsGenerationsPdf = (nodes) => {
     const ids = Array.from({ length: nodes }, (_, index) => { return 10 + index; });

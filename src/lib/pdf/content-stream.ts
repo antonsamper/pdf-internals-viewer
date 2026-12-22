@@ -360,12 +360,16 @@ export const resourceContexts = function resourceContexts(
 
   const drawing = pagesDrawing(object.id, pages, objects);
   const scopeOf = resourceScopes(objects);
+  const listed = new Set<string>();
   const contexts = pages.flatMap((id, index) => {
     const page = objects.get(id);
 
-    if (!page || !drawing[index]) {
+    // A page listed more than once has the same resources each time, so it's offered once.
+    if (!page || !drawing[index] || listed.has(id)) {
       return [];
     }
+
+    listed.add(id);
 
     return [
       {
