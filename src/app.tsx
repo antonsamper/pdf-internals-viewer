@@ -186,7 +186,7 @@ const PdfWorkspace = ({
   // The toolbar shows the error itself. The home page and public pages have no toolbar, so they get a banner.
   const toolbarShown = hasWorkspace && path === '/';
 
-  useOpeningFocus({ busy, hasWorkspace });
+  useOpeningFocus({ busy, error: loader.error, hasWorkspace });
 
   useWorkspaceShortcuts(openFile, search.inputRef, search.setOpen);
 
