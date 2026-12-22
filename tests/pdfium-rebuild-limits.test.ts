@@ -136,4 +136,35 @@ describe('the PDFium rebuild check limit', () => {
       'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 older entries with a higher generation, or 32 MiB of the objects they lead to, so other objects that PDFium reads through such entries may not be listed.'
     );
   });
+
+  it('still says it left out older entries when PDFium rebuilds and may not open the file', async () => {
+    const { bytes } = xrefSectionsPdf({
+      sections: [
+        {
+          objects: [
+            ['kept', 1, '42', 1],
+            ['tree', 2, '<< /Type /Pages /Kids [3 0 R] >>'],
+            OBJECTS[2],
+            ['old20', 20, '(old)', 1],
+            ['old21', 21, '(old)', 1],
+          ],
+          stream: { id: 11, keys: '/Size 60 /W [1 4 2]', rows: { 3: 'page' } },
+          table: { 1: 'kept', 2: 'tree', 20: 'old20', 21: 'old21' },
+        },
+        {
+          objects: [
+            ['catalogue', 1, CATALOGUE],
+            ['new20', 20, '(new)'],
+            ['new21', 21, '(new)'],
+          ],
+          table: { 1: 'catalogue', 20: 'new20', 21: 'new21' },
+        },
+      ],
+      tail: 'trailer\n<< /Root 9 0 R >>\ntrailer\n<< /Root 1 0 R >>\n',
+    });
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.pdfiumRebuild).toMatchObject({ limited: true, unusableCatalogue: 'possible' });
+    expect(document.warnings.join(' ')).toContain('older entries with a higher generation');
+  });
 });
