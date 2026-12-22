@@ -4240,6 +4240,58 @@ test('validates hex offsets and supports keyboard byte navigation', async ({ pag
   ).toBeVisible();
 });
 
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`marks the selected byte in the hex view with forced colours on in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, forcedColors: 'active' });
+    await openMinimal(page);
+    const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+    const cursor = hex.locator('button[data-cursor]');
+    const textCursor = hex.locator('[data-hex-text][data-cursor]');
+    const system = await page.evaluate(() => {
+      const probe = document.createElement('span');
+
+      probe.style.cssText = 'forced-color-adjust: none; background: Highlight; color: HighlightText';
+      document.body.append(probe);
+      const style = getComputedStyle(probe);
+      // WebKit doesn't support forced-color-adjust, so there it's empty.
+      const values = { adjust: style.getPropertyValue('forced-color-adjust'), backgroundColor: style.backgroundColor, color: style.color };
+
+      probe.remove();
+
+      return values;
+    });
+    const expectMarked = async () => {
+      for (const cell of [cursor, textCursor]) {
+        await expect(cell).toHaveCSS('background-color', system.backgroundColor);
+        await expect(cell).toHaveCSS('color', system.color);
+        // Without this the browser paints the page's colour behind the character.
+        await expect(cell).toHaveCSS('forced-color-adjust', system.adjust);
+      }
+    };
+
+    // Inside the range of the object around the clicked byte.
+    await hex.getByRole('button', { name: /^Offset 20,/ }).click();
+    await expect(cursor).toHaveAttribute('data-selected', '');
+    await expectMarked();
+
+    // Outside the range, which stays selected.
+    const offset = hex.getByRole('textbox', { exact: true, name: 'Go to offset' });
+
+    await offset.fill('0');
+    await offset.press('Enter');
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 0,/);
+    await expect(cursor).not.toHaveAttribute('data-selected');
+    await expect(hex.locator('[data-hex-range]')).not.toHaveCount(0);
+    await expectMarked();
+
+    // Focus moved after a key press shows its outline in every engine.
+    await expect(hex.locator('[data-hex-viewport]')).toBeFocused();
+    await cursor.focus();
+    await expect(cursor).toHaveCSS('outline-style', 'solid');
+    await expect(cursor).toHaveCSS('outline-color', system.color);
+  });
+}
+
 test('marks the selected byte and outlines its object in the hex view', async ({ page }) => {
   const stream = 'q Q\t(.)\r\n'.repeat(400);
   const fixture = classicPdf([
@@ -7243,6 +7295,19 @@ test('unlocks and previews an AES-128 PDF keyed on an accented password in Latin
 
   // The file is keyed on the Latin-1 bytes of "café", not the UTF-8 bytes the browser gives the typed text.
   await password.fill('caf\u00e9');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-128-latin1.pdf, page 1/ })).toBeVisible();
+});
+
+test('unlocks and previews an AES-128 PDF with a password whose accent is decomposed', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-latin1.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on the Latin-1 bytes of "café". The combining accent has no Latin-1 byte until it is composed.
+  await password.fill('cafe\u0301');
   await password.press('Enter');
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
