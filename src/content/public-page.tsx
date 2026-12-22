@@ -3,7 +3,7 @@ import type { ComponentType, MouseEvent } from 'react';
 import type { SitePage, SitePath } from '@/lib/site-content';
 
 import { ContentHeaderLinks } from '@/components/content-navigation';
-import { ArticleActionLink, ArticleActions, ArticleSource, ComparisonTable, Lead, StandaloneLink } from '@/components/prose';
+import { ArticleActionLink, ArticleActions, ArticleSource, ComparisonTable, Lead, LinkListItem, StandaloneLink } from '@/components/prose';
 import { BackToWorkspace, ReadingPage } from '@/components/reading-page';
 import { SiteHeader } from '@/components/site-header';
 import { SiteLinks } from '@/components/site-links';
@@ -87,24 +87,12 @@ const Guide = function Guide() {
       </p>
       <h2>What would you like to do?</h2>
       <ul>
-        <li>
-          <a href="/guides/inspect-pdf-objects">Understand objects and references such as 3 0 R</a>
-        </li>
-        <li>
-          <a href="/guides/decode-pdf-streams">Read and decode PDF streams</a>
-        </li>
-        <li>
-          <a href="/guides/find-pdf-fonts-images">Find fonts and images</a>
-        </li>
-        <li>
-          <a href="/guides/find-pdf-attachments">Find and extract attachments</a>
-        </li>
-        <li>
-          <a href="/guides/search-bookmark-compare">Search, bookmark, and compare objects</a>
-        </li>
-        <li>
-          <a href="/guides/investigate-suspicious-features">Investigate suspicious features</a>
-        </li>
+        <LinkListItem href="/guides/inspect-pdf-objects">Understand objects and references such as 3 0 R</LinkListItem>
+        <LinkListItem href="/guides/decode-pdf-streams">Read and decode PDF streams</LinkListItem>
+        <LinkListItem href="/guides/find-pdf-fonts-images">Find fonts and images</LinkListItem>
+        <LinkListItem href="/guides/find-pdf-attachments">Find and extract attachments</LinkListItem>
+        <LinkListItem href="/guides/search-bookmark-compare">Search, bookmark, and compare objects</LinkListItem>
+        <LinkListItem href="/guides/investigate-suspicious-features">Investigate suspicious features</LinkListItem>
       </ul>
       <h2>Find your way around the workspace</h2>
       <p>
