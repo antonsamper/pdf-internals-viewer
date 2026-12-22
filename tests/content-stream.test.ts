@@ -329,6 +329,17 @@ describe('content resource provenance', () => {
     expect(resourceContexts(stream, map, pages, pageB.id)[0].id).toBe(pageB.id);
   });
 
+  it('offers a page listed more than once as one context, under its first number', () => {
+    expect(
+      resourceContexts(stream, map, [pageA.id, pageA.id, pageB.id]).map((context) => {
+        return [context.id, context.label];
+      })
+    ).toEqual([
+      [pageA.id, 'Page 1 resources'],
+      [pageB.id, 'Page 3 resources'],
+    ]);
+  });
+
   it('uses form-owned resources and never guesses missing nested invocation resources from a page', () => {
     const form = record(
       '11 0',
@@ -505,19 +516,20 @@ describe('pages that draw a content stream', () => {
   const pages = [pageA.id, pageB.id, pageC.id, pageD.id, pageB.id];
 
   it('lists the same pages as before for shared, repeated and cyclic /Contents graphs', () => {
-    expect(contextIds(first.id, objects, pages)).toEqual(['1 0', '2 0', '3 0', '2 0']);
-    expect(contextIds(second.id, objects, pages)).toEqual(['2 0', '3 0', '2 0']);
-    expect(contextIds(cycle.id, objects, pages)).toEqual(['2 0', '3 0', '2 0']);
+    expect(contextIds(first.id, objects, pages)).toEqual(['1 0', '2 0', '3 0']);
+    expect(contextIds(second.id, objects, pages)).toEqual(['2 0', '3 0']);
+    expect(contextIds(cycle.id, objects, pages)).toEqual(['2 0', '3 0']);
 
     for (const id of [first.id, second.id, shared.id, nested.id, cycle.id, '99 0']) {
-      expect(contextIds(id, objects, pages), id).toEqual(legacyIds(id, objects, pages));
+      // `pages` lists 2 0 twice, and a page is offered once.
+      expect(contextIds(id, objects, pages), id).toEqual([...new Set(legacyIds(id, objects, pages))]);
     }
 
     expect(
       resourceContexts(first, objects, pages, pageC.id).map((context) => {
         return context.id;
       })
-    ).toEqual(['3 0', '1 0', '2 0', '2 0']);
+    ).toEqual(['3 0', '1 0', '2 0']);
   });
 
   it('lists the same pages as before for generated /Contents graphs', () => {

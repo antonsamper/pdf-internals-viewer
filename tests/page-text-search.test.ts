@@ -306,6 +306,26 @@ describe('page text search results', () => {
     );
   });
 
+  it('gives a page the page tree lists more than once its first number', async () => {
+    const document = {
+      ...documentReturning(),
+      pages: {
+        list: async () => {
+          return {
+            pages: [3, 3, 4].map((objectNumber) => {
+              return { ref: { objectNumber } };
+            }),
+          };
+        },
+      },
+    };
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(document);
+    const result = await search();
+
+    expect(Object.fromEntries(result.pages)).toEqual({ 3: 1, 4: 3 });
+  });
+
   it('asks the engine for snippets of the exact term, and never for more matches than it can show', async () => {
     const document = documentWith(1000, 300);
 
