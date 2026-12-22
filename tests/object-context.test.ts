@@ -4,6 +4,8 @@ import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
 import { minimalPdf, resourcesPdf, classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+// @ts-expect-error shared JavaScript fixture generator
+import { wideKidsPdf } from '../scripts/fixtures/relationship-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { objectName, objectRelationships, objectSummary, referencePaths } from '../src/lib/pdf/object-context';
 const inspect = async function inspect(bytes: Uint8Array) {
@@ -89,14 +91,14 @@ const pageTree = function pageTree(count: number, page = '<< /Type /Page /Parent
   ];
 };
 
-/** Only the last of `count` referencing objects links to the target. */
+/** Each of `count` referencing objects links to the target once. */
 const relationshipsWithReferrers = function relationshipsWithReferrers(count: number) {
   const ids = Array.from({ length: count }, (_, i) => {
     return `${i + 1} 0`;
   });
   const target = record('999 0', dict([]), ids);
-  const sources = ids.map((id, i) => {
-    return record(id, dict([['A', reference(i === count - 1 ? '999 0' : '998 0')]]));
+  const sources = ids.map((id) => {
+    return record(id, dict([['A', reference('999 0')]]));
   });
 
   return objectRelationships(target, byId(target, ...sources));
@@ -271,6 +273,50 @@ describe('reference paths', () => {
     expect(pastLimit).toEqual({ incomplete: true, links: [] });
   });
 
+  it.each<PdfValue>([
+    num(1),
+    { text: '/Name', type: 'name', value: 'Name' },
+    { text: '(text)', type: 'string', value: 'text' },
+    { text: 'true', type: 'boolean', value: true },
+    { text: 'null', type: 'null' },
+    { text: 'raw', type: 'raw', value: 'raw' },
+  ])('stays complete with a $type below 32 levels, and lists the paths after it', (value) => {
+    const object = record(
+      '1 0',
+      dict([
+        ['Deep', nestInDictionaries(value, 32)],
+        ['A', reference('2 0')],
+      ])
+    );
+
+    expect(referencePaths(object)).toEqual({ incomplete: false, links: [{ path: ['/A'], sourceId: '1 0', targetId: '2 0' }] });
+  });
+
+  it.each([reference('2 0'), list([]), dict([])])('is incomplete with a $type below 32 levels', (value) => {
+    expect(referencePaths(record('1 0', nestInDictionaries(value, 32))).incomplete).toBe(false);
+    expect(referencePaths(record('1 0', nestInDictionaries(value, 33)))).toEqual({ incomplete: true, links: [] });
+  });
+
+  it.each([
+    ['1', false],
+    ['2 0 R', true],
+  ])('checks a stream dictionary with %s below 32 levels', async (value, incomplete) => {
+    const { objects } = await inspect(
+      classicPdf([
+        ...pageTree(0),
+        [3, `<< /Length 1 /Deep ${'['.repeat(32)}${value}${']'.repeat(32)} /Catalog 1 0 R >>\nstream\nx\nendstream`],
+      ]).bytes
+    );
+    const stream = objects.get('3 0')!;
+    const catalog = objectRelationships(objects.get('1 0')!, objects);
+    const link = { path: ['/Catalog'], sourceId: '3 0', targetId: '1 0' };
+
+    expect(stream.value.type).toBe('stream');
+    expect(referencePaths(stream)).toEqual({ incomplete, links: [link] });
+    expect(catalog.incoming).toContainEqual(link);
+    expect(catalog.incomplete).toBe(incomplete);
+  });
+
   it('walks 5,000 values and stops at the next one', () => {
     const fill = Array.from({ length: 4998 }, (_, i) => {
       return num(i);
@@ -405,13 +451,31 @@ describe('object relationships', () => {
     expect(relationships.incoming).toEqual([{ path: ['/A'], sourceId: '1 0', targetId: '9 0' }]);
   });
 
-  it('inspects the first 200 referencing objects and says when there are more', () => {
-    expect(relationshipsWithReferrers(200)).toEqual({
-      incoming: [{ path: ['/A'], sourceId: '200 0', targetId: '999 0' }],
+  it('stays complete when a referencing object only has a number below 32 levels', () => {
+    const target = record('9 0', dict([]), ['1 0']);
+    const source = record(
+      '1 0',
+      dict([
+        ['Deep', nestInDictionaries(num(1), 32)],
+        ['A', reference('9 0')],
+      ])
+    );
+
+    expect(objectRelationships(target, byId(target, source))).toEqual({
+      incoming: [{ path: ['/A'], sourceId: '1 0', targetId: '9 0' }],
       incomplete: false,
       outgoing: [],
     });
-    expect(relationshipsWithReferrers(201)).toEqual({ incoming: [], incomplete: true, outgoing: [] });
+  });
+
+  it('inspects the first 200 referencing objects and says when there are more', () => {
+    const all = relationshipsWithReferrers(200);
+    const cut = relationshipsWithReferrers(201);
+
+    expect(all.incomplete).toBe(false);
+    expect(all.incoming).toHaveLength(200);
+    expect(cut.incomplete).toBe(true);
+    expect(cut.incoming).toEqual(all.incoming);
   });
 
   it('keeps the first 200 incoming paths across referencing objects', () => {
@@ -447,22 +511,85 @@ describe('object relationships', () => {
     expect(fromOneObject.incoming).toHaveLength(200);
   });
 
-  it('marks a 201st incoming path as incomplete, even from a later object', () => {
+  it('marks a 201st incoming path from a later object as incomplete', () => {
     const paths = Array.from({ length: 200 }, () => {
       return reference('9 0');
     });
-    const target = record('9 0', dict([]), ['1 0', '2 0', '3 0']);
-    const full = record('1 0', list(paths));
-    const unrelated = record('2 0', dict([['A', reference('8 0')]]));
-    const extra = record('3 0', dict([['A', reference('9 0')]]));
-    const dropped = objectRelationships(target, byId(target, full, unrelated, extra));
-    const onlyUnrelated = objectRelationships(record('9 0', dict([]), ['1 0', '2 0']), byId(target, full, unrelated));
+    const target = record('9 0', dict([]), ['1 0', '2 0']);
+    const extra = record('2 0', dict([['A', reference('9 0')]]));
+    const { incoming, incomplete } = objectRelationships(target, byId(target, record('1 0', list(paths)), extra));
 
-    expect(dropped.incomplete).toBe(true);
-    expect(dropped.incoming).toHaveLength(200);
-    expect(dropped.incoming.at(-1)).toEqual({ path: ['[199]'], sourceId: '1 0', targetId: '9 0' });
-    expect(onlyUnrelated.incomplete).toBe(false);
-    expect(onlyUnrelated.incoming).toHaveLength(200);
+    expect(incomplete).toBe(true);
+    expect(incoming).toHaveLength(200);
+    expect(incoming.at(-1)).toEqual({ path: ['[199]'], sourceId: '1 0', targetId: '9 0' });
+  });
+});
+
+const pageOf = async function pageOf(kids: number, page: number, repeated: number[] = []) {
+  const { objects } = await inspect(wideKidsPdf(kids, { repeated }).bytes);
+
+  return objectRelationships(objects.get(`${10 + page} 0`)!, objects);
+};
+
+const kid = function kid(index: number, page = index) {
+  return { path: ['/Kids', `[${index}]`], sourceId: '2 0', targetId: `${10 + page} 0` };
+};
+
+describe('incoming paths from an object with many references', () => {
+  it('lists the path of every page under a node with 201 kids as complete', async () => {
+    const first = await pageOf(201, 0);
+    const last = await pageOf(201, 200);
+
+    expect(first.incoming).toEqual([kid(0)]);
+    expect(first.incomplete).toBe(false);
+    expect(last.incoming).toEqual([kid(200)]);
+    expect(last.incomplete).toBe(false);
+  });
+
+  it('lists a page again when the node repeats it after 200 other kids', async () => {
+    const { incoming, incomplete } = await pageOf(300, 5, [5]);
+
+    expect(incoming).toEqual([kid(5), kid(300, 5)]);
+    expect(incomplete).toBe(false);
+  });
+
+  it('marks a page with a 201st path as incomplete', async () => {
+    const full = await pageOf(250, 0, Array<number>(199).fill(0));
+    const extra = await pageOf(250, 0, Array<number>(200).fill(0));
+
+    expect(full.incoming).toHaveLength(200);
+    expect(full.incomplete).toBe(false);
+    expect(extra.incoming).toHaveLength(200);
+    expect(extra.incomplete).toBe(true);
+  });
+
+  it('marks a page as incomplete when the node holds more than 5,000 values', async () => {
+    // The node, /Type and /Kids are the first three values.
+    const read = await pageOf(5000, 4996);
+    const unread = await pageOf(5000, 4997);
+
+    expect(read.incoming).toEqual([kid(4996)]);
+    expect(read.incomplete).toBe(true);
+    expect(unread).toMatchObject({ incoming: [], incomplete: true });
+  });
+
+  it('marks the result incomplete when a referencing object lost its properties', () => {
+    const text = 'Properties are too large to transfer from the parser.';
+    const target = record('9 0', dict([]), ['1 0', '2 0']);
+    const objects = byId(target, record('1 0', dict([['A', reference('9 0')]])), record('2 0', { text, type: 'raw', value: text }));
+    const { incoming, incomplete } = objectRelationships(target, objects);
+
+    expect(incoming).toEqual([{ path: ['/A'], sourceId: '1 0', targetId: '9 0' }]);
+    expect(incomplete).toBe(true);
+  });
+
+  it('still marks the object itself when it holds more than 200 references', async () => {
+    const { objects } = await inspect(wideKidsPdf(1, { annotations: 201 }).bytes);
+    const page = objectRelationships(objects.get('10 0')!, objects);
+
+    expect(page.incoming).toEqual([kid(0)]);
+    expect(page.outgoing).toHaveLength(200);
+    expect(page.incomplete).toBe(true);
   });
 });
 

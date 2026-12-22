@@ -1,93 +1,117 @@
 import type { PdfObjectRecord, PdfValue } from './types';
 
 import { hasSubtype, property } from './navigation';
-/** Walk only the stored value, never follow references into the document graph. */
-export const referencePaths = function referencePaths(object: PdfObjectRecord) {
-  // A full list is only incomplete once a further reference turns up, so other values after the 200th path are still walked.
+
+/** Paths listed in each direction, and referencing objects read for the incoming ones. */
+const MAX_PATHS = 200;
+const MAX_PATH_DEPTH = 32;
+
+/**
+ * Walk only the stored value, never follow references into the document graph. With `targetId`, only references to that object are
+ * listed and count towards `limit`.
+ */
+export const referencePaths = function referencePaths(
+  object: PdfObjectRecord,
+  { limit = MAX_PATHS, targetId }: { limit?: number; targetId?: string } = {}
+) {
+  // A full list is only incomplete once a further reference turns up, so other values after the last path are still walked.
   const exhausted = () => {
-    return remaining <= 0 || (incomplete && links.length >= 200);
+    return remaining <= 0 || (incomplete && links.length >= limit);
   };
 
-  const walk = function walk(value: PdfValue, path: string[], depth: number) {
-    if (--remaining < 0 || depth > 32) {
+  const addLink = function addLink(ref: string) {
+    if (links.length >= limit) {
+      incomplete = true;
+    } else {
+      links.push({ path: path.map(pathSegment), sourceId: object.id, targetId: ref });
+    }
+  };
+
+  const walk = function walk(value: PdfValue) {
+    if (--remaining < 0 || (path.length > MAX_PATH_DEPTH && canHoldReference(value))) {
       incomplete = true;
 
       return;
     }
 
-    if (value.type === 'reference') {
-      if (links.length >= 200) {
-        incomplete = true;
-      } else {
-        links.push({ path, sourceId: object.id, targetId: value.ref });
-      }
-    } else {
-      walkChildren(value, path, depth);
+    if (value.type !== 'reference') {
+      walkChildren(value);
+    } else if (targetId === undefined || value.ref === targetId) {
+      addLink(value.ref);
     }
   };
 
-  const walkChildren = function walkChildren(value: PdfValue, path: string[], depth: number) {
+  /** Returns false once the walk has to stop. */
+  const walkChild = function walkChild(key: string | number, value: PdfValue) {
+    if (exhausted()) {
+      incomplete = true;
+
+      return false;
+    }
+
+    path.push(key);
+    walk(value);
+    path.pop();
+
+    return true;
+  };
+
+  const walkChildren = function walkChildren(value: PdfValue) {
     if (value.type === 'array') {
       for (let i = 0; i < value.items.length; i++) {
-        if (exhausted()) {
-          incomplete = true;
+        if (!walkChild(i, value.items[i])) {
           break;
         }
-
-        walk(value.items[i], [...path, `[${i}]`], depth + 1);
       }
     } else if (value.type === 'dictionary' || value.type === 'stream') {
       for (const entry of value.entries) {
-        if (exhausted()) {
-          incomplete = true;
+        if (!walkChild(entry.key, entry.value)) {
           break;
         }
-
-        walk(entry.value, [...path, `/${entry.key}`], depth + 1);
       }
     }
   };
 
   const links: ObjectRelationship[] = [];
+  // Shared by the whole walk and copied only into a link, because most values read for one target aren't references to it.
+  const path: (string | number)[] = [];
   let remaining = 5000;
   let incomplete = false;
 
-  walk(object.value, [], 0);
+  walk(object.value);
 
   return { incomplete, links };
+};
+
+const canHoldReference = (value: PdfValue) => {
+  return value.type === 'reference' || value.type === 'array' || value.type === 'dictionary' || value.type === 'stream';
+};
+
+const pathSegment = (key: string | number) => {
+  return typeof key === 'number' ? `[${key}]` : `/${key}`;
 };
 
 export const objectRelationships = function objectRelationships(object: PdfObjectRecord, objects: Map<string, PdfObjectRecord>) {
   const outgoing = referencePaths(object);
   const incoming: ObjectRelationship[] = [];
-  let incomplete = outgoing.incomplete || object.referencedBy.length > 200;
+  let incomplete = outgoing.incomplete || object.referencedBy.length > MAX_PATHS;
 
-  for (const id of object.referencedBy.slice(0, 200)) {
-    const source = objects.get(id);
-
-    if (!source) {
+  for (const id of object.referencedBy.slice(0, MAX_PATHS)) {
+    // Each of these objects holds a path, so one left after the list is full means a path is missing.
+    if (incoming.length >= MAX_PATHS) {
       incomplete = true;
-      continue;
-    }
-
-    const result = referencePaths(source);
-
-    incomplete ||= result.incomplete;
-    for (const link of result.links) {
-      if (link.targetId === object.id) {
-        if (incoming.length >= 200) {
-          incomplete = true;
-          break;
-        }
-
-        incoming.push(link);
-      }
-    }
-
-    // A full list is only incomplete once a further path turns up, so keep walking until one does.
-    if (incomplete && incoming.length >= 200) {
       break;
     }
+
+    const source = objects.get(id);
+    const result = source && referencePaths(source, { limit: MAX_PATHS - incoming.length, targetId: object.id });
+
+    // For the same reason, finding no path means the reference is in a part that wasn't read or kept.
+    if (!result?.links.length || result.incomplete) {
+      incomplete = true;
+    }
+
+    incoming.push(...(result?.links ?? []));
   }
 
   return { incoming, incomplete, outgoing: outgoing.links };
