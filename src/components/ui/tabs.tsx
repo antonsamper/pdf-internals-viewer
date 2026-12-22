@@ -43,7 +43,18 @@ const TabsTrigger = function TabsTrigger({ className, ...props }: TabsPrimitive.
 };
 
 const TabsContent = function TabsContent({ className, ...props }: TabsPrimitive.Panel.Props) {
-  return <TabsPrimitive.Panel data-slot="tabs-content" className={cn('flex-1 text-sm outline-none', className)} {...props} />;
+  return (
+    <TabsPrimitive.Panel
+      data-slot="tabs-content"
+      // Positioned, the panel paints after the tab list, so the active tab's underline doesn't cover its focus outline.
+      className={cn(
+        'relative flex-1 text-sm',
+        'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        className
+      )}
+      {...props}
+    />
+  );
 };
 
 export { Tabs, TabsList, TabsTrigger, TabsContent };
