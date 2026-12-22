@@ -1,7 +1,9 @@
+import type { SeenValues } from './seen-values';
 import type { PdfObjectRecord, PdfValue } from './types';
 
 import { MAX_DOWNLOAD_ENTRIES, NESTING_LIMIT_TEXT } from './limits';
 import { property } from './navigation';
+import { seenValues } from './seen-values';
 
 /**
  * Values and depth the first attachment scan reads in one object. An object it cuts short is searched again, flat.
@@ -9,6 +11,14 @@ import { property } from './navigation';
  */
 const SCAN_VALUES = 5000;
 const SCAN_DEPTH = 32;
+/** Values one font's walk reads: the font, its descriptor and its descendants. */
+const MAX_FONT_VALUES = 32;
+
+/** A value in a font's walk, and the object it's written in. */
+interface FontValue {
+  owner: string;
+  value: PdfValue;
+}
 
 /** Loops, not `/^[.\s]+|[.\s]+$/g`: its trailing half backtracks quadratically when a long run of spaces is followed by another character. */
 const trimDotsAndSpaces = (value: string) => {
@@ -154,25 +164,37 @@ const storedNameCopy = (value: string) => {
 /** Embedded files and fonts by the object that holds them and by their stream, and the objects where attachments may be missing. */
 export const attachmentScan = (objects: Map<string, PdfObjectRecord>): AttachmentScan => {
   const index = new Map<string, EmbeddedDownload[]>();
-  const resolve = (value: PdfValue | undefined): PdfValue | undefined => {
+  /** What a value leads to, and the object that is, when references lead there. */
+  const locate = (value: PdfValue | undefined): { id?: string; value?: PdfValue } => {
     const seen = new Set<string>();
+    let id: string | undefined;
 
     while (value?.type === 'reference') {
       if (seen.has(value.ref) || seen.size >= 16) {
-        return undefined;
+        return {};
       }
 
       seen.add(value.ref);
+      id = value.ref;
       value = objects.get(value.ref)?.value;
     }
 
-    return value;
+    return { id, value };
+  };
+
+  const resolve = (value: PdfValue | undefined) => {
+    return locate(value).value;
+  };
+
+  /** The name or string a value leads to, unless it's empty. */
+  const named = (value: PdfValue | undefined) => {
+    const resolved = resolve(value);
+
+    return (resolved?.type === 'name' || resolved?.type === 'string') && resolved.value ? resolved : undefined;
   };
 
   const text = (value: PdfValue | undefined) => {
-    const resolved = resolve(value);
-
-    return resolved?.type === 'name' || resolved?.type === 'string' ? resolved.value : undefined;
+    return named(value)?.value;
   };
 
   // Keys of each list's rows, with each row's place in its list, and the lists with an attachment row, so a duplicate check doesn't scan a list. A file can name one stream
@@ -182,9 +204,13 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
   let rows = 0;
   let truncated = false;
 
+  // The filename goes last: a kind or object id can't contain a colon, so no two rows share a key.
+  const rowKey = (asset: EmbeddedDownload) => {
+    return `${asset.kind}:${asset.streamId}:${asset.filename}`;
+  };
+
   const add = (id: string, asset: EmbeddedDownload) => {
-    // The filename goes last: a kind or object id can't contain a colon, so no two rows share a key.
-    const key = `${asset.kind}:${asset.streamId}:${asset.filename}`;
+    const key = rowKey(asset);
     const keys = listed.get(id) ?? new Map<string, number>();
     const list = index.get(id) ?? [];
     const kept = keys.get(key);
@@ -247,31 +273,48 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
       }
     }
 
-    return streams.values();
+    return [...streams.values()];
   };
 
-  const addFileSpecification = (ownerId: string | undefined, value: PdfValue) => {
+  // Many objects can share one name, which can be as long as the file. The key isn't its text, which can pass
+  // `MAX_HASHED_TEXT`.
+  const cleanNames = new Map<StoredName, string>();
+  const cleanFilename = (name: StoredName | undefined, fallback: string) => {
+    if (!name) {
+      return fallback;
+    }
+
+    const clean = cleanNames.get(name) ?? downloadFilename(name.value, '');
+
+    cleanNames.set(name, clean);
+
+    return clean || fallback;
+  };
+
+  /** The rows a file specification adds. */
+  const fileSpecificationRows = (value: PdfValue): EmbeddedDownload[] => {
     const ef = resolve(property(value, 'EF'));
 
     // A full index adds no more rows, so the filename work is skipped.
     if (truncated || ef?.type !== 'dictionary') {
-      return;
+      return [];
     }
 
-    const stored = text(property(value, 'UF')) || text(property(value, 'F'));
+    const name = named(property(value, 'UF')) ?? named(property(value, 'F'));
+    const stored = name?.value;
 
-    for (const stream of embeddedStreams(ef)) {
-      const filename = downloadFilename(stored ?? '', `attachment-${stream.id.replace(/ /g, '-')}.bin`);
+    return embeddedStreams(ef).map((stream) => {
+      const filename = cleanFilename(name, `attachment-${stream.id.replace(/ /g, '-')}.bin`);
 
-      addAsset(ownerId, {
+      return {
         filename,
         kind: 'attachment',
         // A missing or empty name gets a generated one, which has no stored name to show.
         ...(stored && stored !== filename ? { storedName: storedNameCopy(stored) } : {}),
         streamId: stream.id,
         subset: false,
-      });
-    }
+      };
+    });
   };
 
   // /EF dictionaries the second scan has read. Many file specifications can share one, and a repeat can't add a row.
@@ -281,7 +324,10 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
 
     if (ef && !rescanned.has(ef)) {
       rescanned.add(ef);
-      addFileSpecification(undefined, value);
+
+      for (const asset of fileSpecificationRows(value)) {
+        addAsset(undefined, asset);
+      }
     }
   };
 
@@ -289,7 +335,7 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
    * Reads every value of an object the first scan cut short, with a stack instead of recursion, so no depth limit applies.
    * Returns whether the parser left part of the object out, where a file specification could still be hidden.
    */
-  const rescanAttachments = (value: PdfValue) => {
+  const readInFull = (value: PdfValue) => {
     const stack = [value];
     let partial = false;
 
@@ -313,7 +359,17 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
     return partial;
   };
 
-  const addFontFiles = (ownerId: string, value: PdfValue, name: string | undefined) => {
+  // Objects that share an offset share one value, and a repeat can't add a row.
+  const inFull = new Map<PdfValue, boolean>();
+  const rescanAttachments = (value: PdfValue) => {
+    const partial = inFull.get(value) ?? readInFull(value);
+
+    inFull.set(value, partial);
+
+    return partial;
+  };
+
+  const addFontFiles = (ownerId: string, value: PdfValue, name: StoredName | undefined) => {
     if (truncated) {
       return;
     }
@@ -334,28 +390,112 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
       const extension = fontExtension(key, text(property(stream.value, 'Subtype')));
 
       addAsset(ownerId, {
-        filename: `${downloadFilename(name ?? '', `font-${stream.id.replace(/ /g, '-')}`)}.${extension}`,
+        filename: `${cleanFilename(name, `font-${stream.id.replace(/ /g, '-')}`)}.${extension}`,
         kind: 'font',
         streamId: stream.id,
-        subset: /^[A-Z]{6}\+/.test(name ?? ''),
+        subset: /^[A-Z]{6}\+/.test(name?.value ?? ''),
       });
     }
   };
 
-  const cut: PdfObjectRecord[] = [];
+  // The descendants of each /DescendantFonts array that a walk can reach. Fonts that share an offset share the array.
+  const descendants = new Map<PdfValue, { id?: string; value: PdfValue }[]>();
 
-  for (const object of objects.values()) {
-    // Direct file specifications may live inside name trees, annotations, or /AF arrays.
+  const readDescendants = (items: PdfValue[]) => {
+    const seen = seenValues();
+    const found: { id?: string; value: PdfValue }[] = [];
+
+    for (const item of items) {
+      const { id, value } = locate(item);
+
+      if (value && !seen.add(value, id)) {
+        found.push({ id, value });
+      }
+
+      // The walk skips those it has read already, at most as many as it reads, and stops once it has read that many.
+      if (found.length >= 2 * MAX_FONT_VALUES) {
+        break;
+      }
+    }
+
+    return found;
+  };
+
+  /** A font's descriptor, then its descendant fonts. */
+  const fontParts = ({ owner, value }: FontValue): FontValue[] => {
+    const descriptor = locate(property(value, 'FontDescriptor'));
+    const list = locate(property(value, 'DescendantFonts'));
+    const parts = descriptor.value ? [{ owner: descriptor.id ?? owner, value: descriptor.value }] : [];
+
+    if (list.value?.type !== 'array') {
+      return parts;
+    }
+
+    const fonts = descendants.get(list.value) ?? readDescendants(list.value.items);
+
+    descendants.set(list.value, fonts);
+
+    return [
+      ...parts,
+      ...fonts.map((font) => {
+        return { owner: font.id ?? list.id ?? owner, value: font.value };
+      }),
+    ];
+  };
+
+  /** Lists the font files a font leads to, through its descriptor and descendant fonts, under an object. */
+  const walkFont = (object: PdfObjectRecord, font: FontValue, fontName: StoredName | undefined, seen: SeenValues) => {
+    if (seen.size() >= MAX_FONT_VALUES || seen.add(font.value, font.owner)) {
+      return;
+    }
+
+    const name = named(property(font.value, 'FontName')) ?? named(property(font.value, 'BaseFont')) ?? fontName;
+
+    addFontFiles(object.id, font.value, name);
+
+    for (const part of fontParts(font)) {
+      walkFont(object, part, name, seen);
+    }
+  };
+
+  const cut: PdfObjectRecord[] = [];
+  const readFirstValues = (root: PdfValue): FirstValues => {
+    const files: EmbeddedDownload[][] = [];
+    // Whether each row has a stored name. As in `add`, a repeat matters only when it brings the first one.
+    const storedNames = new Map<string, boolean>();
     let remaining = SCAN_VALUES;
     let cutShort = false;
-    const scanAttachments = (value: PdfValue, depth: number) => {
+
+    const addFiles = (value: PdfValue) => {
+      // Listing the rows read so far fills the index, so it takes none after them.
+      if (storedNames.size > MAX_DOWNLOAD_ENTRIES) {
+        return;
+      }
+
+      const added = fileSpecificationRows(value).filter((asset) => {
+        const key = rowKey(asset);
+        const known = storedNames.get(key);
+        const adds = known === undefined || (!known && asset.storedName !== undefined);
+
+        storedNames.set(key, known || asset.storedName !== undefined);
+
+        return adds;
+      });
+
+      if (added.length) {
+        files.push(added);
+      }
+    };
+
+    // Direct file specifications may live inside name trees, annotations, or /AF arrays.
+    const visit = (value: PdfValue, depth: number) => {
       if (remaining-- <= 0 || depth > SCAN_DEPTH) {
         cutShort = true;
 
         return;
       }
 
-      addFileSpecification(object.id, value);
+      addFiles(value);
       if (value.type === 'array') {
         for (const child of value.items) {
           if (remaining <= 0) {
@@ -363,7 +503,7 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
             break;
           }
 
-          scanAttachments(child, depth + 1);
+          visit(child, depth + 1);
         }
       } else if (value.type === 'dictionary' || value.type === 'stream') {
         for (const entry of value.entries) {
@@ -372,38 +512,49 @@ export const attachmentScan = (objects: Map<string, PdfObjectRecord>): Attachmen
             break;
           }
 
-          scanAttachments(entry.value, depth + 1);
+          visit(entry.value, depth + 1);
         }
       }
     };
 
-    scanAttachments(object.value, 0);
-    if (cutShort) {
+    visit(root, 0);
+
+    return { cutShort, files };
+  };
+
+  // Objects that share an offset share one value, so it's read once.
+  const firstValues = new Map<PdfValue, FirstValues>();
+
+  /** Lists the attachments in an object's first values under it, and returns whether it stopped before the last one. */
+  const scanAttachments = (object: PdfObjectRecord) => {
+    const { cutShort, files } = firstValues.get(object.value) ?? readFirstValues(object.value);
+
+    firstValues.set(object.value, { cutShort, files });
+
+    for (const file of files) {
+      if (truncated) {
+        break;
+      }
+
+      for (const asset of file) {
+        addAsset(object.id, asset);
+      }
+    }
+
+    return cutShort;
+  };
+
+  for (const object of objects.values()) {
+    if (scanAttachments(object)) {
       cut.push(object);
     }
 
-    const walkFont = (input: PdfValue | undefined, fontName: string | undefined, seen: Set<PdfValue>) => {
-      const value = resolve(input);
+    // The object can be only a reference to the font.
+    const { id: owner = object.id, value } = locate(object.value);
 
-      if (!value || seen.has(value) || seen.size >= 32) {
-        return;
-      }
-
-      seen.add(value);
-      const name = text(property(value, 'FontName')) || text(property(value, 'BaseFont')) || fontName;
-
-      addFontFiles(object.id, value, name);
-      walkFont(property(value, 'FontDescriptor'), name, seen);
-      const descendants = resolve(property(value, 'DescendantFonts'));
-
-      if (descendants?.type === 'array') {
-        for (const child of descendants.items) {
-          walkFont(child, name, seen);
-        }
-      }
-    };
-
-    walkFont(object.value, undefined, new Set());
+    if (value) {
+      walkFont(object, { owner, value }, undefined, seenValues());
+    }
   }
 
   // After every first scan, so a file specification found there keeps its owner.
@@ -460,6 +611,12 @@ export interface EmbeddedDownload {
   storedName?: string;
   kind: 'attachment' | 'font';
   subset: boolean;
+}
+type StoredName = Extract<PdfValue, { type: 'name' | 'string' }>;
+/** What an object's first values hold: the rows of each file specification, and whether the scan stopped before the last value. */
+interface FirstValues {
+  cutShort: boolean;
+  files: EmbeddedDownload[][];
 }
 export interface AttachmentScan {
   downloads: Map<string, EmbeddedDownload[]>;

@@ -718,6 +718,11 @@ const Limitations = function Limitations() {
         some page-resource links may be missing.
       </p>
       <p>
+        A damaged or crafted file can point many object numbers at one offset. The inspector lists an object for each number. In an
+        encrypted file it stops after decrypting 8 MiB of repeats, and a very long “Referenced by” list can leave some of those objects out.
+        Issues says when either happens.
+      </p>
+      <p>
         If a view fails on part of a file, it shows the error in its place with a Try again button, and usually a way to another view. The
         rest of the workspace keeps working. The error is logged only to your browser’s console. If PDF Internals was updated after you
         opened the page, a view that loads on first use, such as the page preview, asks you to reload instead. A sample opens again after

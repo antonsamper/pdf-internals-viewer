@@ -13,7 +13,12 @@ const KEY = Buffer.from('60488105264d679816f4781ee9874d86', 'hex');
 const md5 = (...parts) => { return createHash('md5').update(Buffer.concat(parts)).digest(); };
 
 /** The trailer entries that make a reader decrypt the file. */
-export const ENCRYPT_TRAILER = `/Encrypt << /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /O <${OWNER}> /U <${USER}> /CF << /StdCF << /CFM /AESV2 /AuthEvent /DocOpen /Length 16 >> >> /StmF /StdCF /StrF /StdCF >> /ID [<${ID}> <${ID}>]`;
+const encryptTrailer = (strings) => { return `/Encrypt << /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /O <${OWNER}> /U <${USER}> /CF << /StdCF << /CFM /AESV2 /AuthEvent /DocOpen /Length 16 >> >> /StmF /StdCF /StrF /${strings} >> /ID [<${ID}> <${ID}>]`; };
+
+export const ENCRYPT_TRAILER = encryptTrailer('StdCF');
+
+/** As above, but strings are stored as they are. */
+export const PLAIN_STRINGS_TRAILER = encryptTrailer('Identity');
 
 const aes = (number, generation, data) => {
     const salt = Buffer.alloc(5);
