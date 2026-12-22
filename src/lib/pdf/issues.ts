@@ -189,24 +189,41 @@ export const documentIssues = function documentIssues(document: PdfDocumentInfo)
       return object.id;
     })
   );
-  const issues = new Map<string, PdfIssue>();
+  const issues: PdfIssue[] = [];
+  const listed = new Map<string | undefined, Set<string>>();
+  // Object numbers that share an offset can share a warning as long as the file, so each long text is classified once.
+  const classified: PdfIssue[] = [];
+  const classify = (evidence: string, longText: number | undefined) => {
+    return longText === undefined ? diagnosticIssue(evidence) : (classified[longText] ??= diagnosticIssue(evidence));
+  };
+
+  const addIssue = (evidence: string, objectId?: string, longText?: number) => {
+    const texts = listed.get(objectId) ?? new Set();
+
+    if (texts.has(evidence)) {
+      return;
+    }
+
+    // The id leaves the evidence out, as every issue has its own copy of it.
+    issues.push({ ...classify(evidence, longText), id: JSON.stringify([objectId ?? null, texts.size]), objectId });
+    listed.set(objectId, texts.add(evidence));
+  };
 
   for (const evidence of document.warnings) {
     const id = /^Object (\d+ \d+)(?::| )/.exec(evidence)?.[1];
-    const issue = diagnosticIssue(evidence, id && available.has(id) ? id : undefined);
 
-    issues.set(issue.id, issue);
+    addIssue(evidence, id && available.has(id) ? id : undefined);
   }
 
   for (const object of document.objects) {
-    for (const evidence of object.warnings) {
-      const issue = diagnosticIssue(evidence, object.id);
+    const longTexts = document.indexes?.longWarnings?.get(object.id);
 
-      issues.set(issue.id, issue);
+    for (const [index, evidence] of object.warnings.entries()) {
+      addIssue(evidence, object.id, longTexts?.[index]);
     }
   }
 
-  return [...issues.values()];
+  return issues;
 };
 
 export const issueSummary = function issueSummary(issues: PdfIssue[]): string {
