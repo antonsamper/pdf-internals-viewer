@@ -103,8 +103,11 @@ jobs:
       # A pull_request run uses the workflow from the merge of H into the pull
       # request's base, so a run against another base could upload anything.
       # The pull request must never have changed its base, and no other pull
-      # request may contain H: commits/H/pulls misses closed pull requests
-      # whose branch is gone, so the commit search must find exactly this one.
+      # request may contain H. commits/H/pulls misses pull requests closed
+      # without merging, so two more lookups must find exactly this one: the
+      # commit search, and the list of every pull request from its branch with
+      # H as the head. That list is filtered on H because branch names are
+      # reused.
       # The run must be a successful pull_request run of this workflow from
       # this repository for H on the pull request's branch, and have the
       # tested-tree-<tree> artefact that check uploads, naming the merged tree.
@@ -136,6 +139,12 @@ jobs:
           others=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$head/pulls?per_page=100" --jq '.[].number') \
             || full "the pull requests with $head are unavailable"
           [ "$(sort -u <<< "$others")" = "$number" ] || full "$head belongs to pull requests other than #$number: $(tr '\n' ' ' <<< "$others")"
+          listed=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all -f head="$GITHUB_REPOSITORY_OWNER:$branch" \
+            -f per_page=100 --jq '.[] | "\(.number) \(.head.sha)"') || full "the pull requests from $branch are unavailable"
+          if grep -qvE '^[0-9]+ [0-9a-f]{40}$' <<< "$listed"; then full "the list of pull requests from $branch is empty or malformed"; fi
+          same=$(grep " $head$" <<< "$listed" | sort -u) || same=
+          [ "$same" = "$number $head" ] \
+            || full "the pull requests from $branch with head $head are not only #$number: $(cut -d ' ' -f 1 <<< "$same" | tr '\n' ' ')"
           found=$(gh api -X GET search/issues -f q="repo:$GITHUB_REPOSITORY is:pr $head" -f per_page=100 \
             --jq '"\(.incomplete_results) \(.total_count) \([.items[].number] | join(","))"') || found=
           [ "$found" = "false 1 $number" ] || full "the commit search for $head did not find only #$number: ${found:-no result}"
