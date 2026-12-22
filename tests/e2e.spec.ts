@@ -2376,6 +2376,72 @@ for (const width of [1440, 390]) {
   });
 }
 
+/**
+ * Reloads the home page with React's scheduled work held back until the returned function runs it, as a busy browser can.
+ * React schedules through a message port, so until then the page is as it was prerendered, with the app's listeners attached.
+ */
+const holdHydration = async (page: Page) => {
+  await page.addInitScript(() => {
+    const target = window as typeof window & { runHeldTasks: () => void };
+    const post = MessagePort.prototype.postMessage;
+    const held: (() => void)[] = [];
+
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...message: unknown[]) {
+      held.push(() => {
+        Reflect.apply(post, this, message);
+      });
+    };
+
+    target.runHeldTasks = () => {
+      MessagePort.prototype.postMessage = post;
+
+      held.forEach((run) => {
+        run();
+      });
+    };
+  });
+
+  await page.goto('/');
+
+  return () => {
+    return page.evaluate(() => {
+      (window as typeof window & { runHeldTasks: () => void }).runHeldTasks();
+    });
+  };
+};
+
+test('opens a sample when its button is pressed before the home page hydrates', async ({ page }) => {
+  const hydrate = await holdHydration(page);
+
+  // The key press makes React hydrate at once, between the browser's keydown and the click that follows it.
+  await pressButton(page.getByRole('button', { name: /^A simple page/ }));
+  await hydrate();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await expect(documentToolbar(page)).toBeFocused();
+});
+
+test('keeps focus on a home page button while the page hydrates', async ({ page }) => {
+  const hydrate = await holdHydration(page);
+  const sample = page.getByRole('button', { name: /^A simple page/ });
+
+  await sample.focus();
+
+  // The app takes this off the history entry just after it would move focus, which shows that it has hydrated.
+  await page.evaluate(() => {
+    window.history.replaceState({ homeScroll: 0 }, '');
+  });
+
+  await hydrate();
+  await expect
+    .poll(() => {
+      return page.evaluate(() => {
+        return 'homeScroll' in window.history.state;
+      });
+    })
+    .toBe(false);
+  await expect(sample).toBeFocused();
+});
+
 const dismissError = async (page: Page) => {
   await pressButton(page.getByRole('button', { exact: true, name: 'Dismiss error' }));
   await expect(page.getByRole('alert')).toHaveCount(0);
