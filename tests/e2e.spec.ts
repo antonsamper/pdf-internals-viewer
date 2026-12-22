@@ -1964,6 +1964,34 @@ const tapArea = (control: Locator) => {
   });
 };
 
+/** Hit-testing only sees the viewport, and the middle of it is clear of the sticky header. */
+const centre = (element: Locator) => {
+  return element.evaluate((node) => {
+    node.scrollIntoView({ behavior: 'instant', block: 'center' });
+  });
+};
+
+/** The pixels that reach a full-width row along its two middle lines, which is enough for a rectangle and quicker than `tapArea`. */
+const rowTapArea = (row: Locator) => {
+  return row.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const reached = (length: number, point: (offset: number) => [number, number]) => {
+      return Array.from({ length: Math.ceil(length) + 60 }, (_pixel, index) => {
+        return element.contains(document.elementFromPoint(...point(index - 30)));
+      }).filter(Boolean).length;
+    };
+
+    return {
+      across: reached(box.width, (offset) => {
+        return [Math.floor(box.left) + offset, box.top + box.height / 2];
+      }),
+      down: reached(box.height, (offset) => {
+        return [box.left + box.width / 2, Math.floor(box.top) + offset];
+      }),
+    };
+  });
+};
+
 /** Nothing beside the element covers part of its width. */
 const expectWholeWidth = async (element: Locator) => {
   const box = (await element.boundingBox())!;
@@ -2169,6 +2197,95 @@ for (const width of [800, 390, 320]) {
 
     await page.mouse.click(box.x + box.width / 2, box.y - 2);
     await expect(guide).toBeVisible();
+  });
+}
+
+for (const width of [800, 390, 320]) {
+  test(`gives the content menu's and the footer's links 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const menu = page.getByRole('main').locator('details', { hasText: 'On this site' });
+    const menuLinks = menu.getByRole('link');
+    const footerLinks = page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link');
+
+    const expectFooterTapAreas = async () => {
+      await expect(footerLinks).toHaveCount(6);
+
+      for (const link of await footerLinks.all()) {
+        await centre(link);
+        expect.soft((await tapArea(link)).side, `${link}`).toBeGreaterThanOrEqual(TAP_AREA);
+        await expectWholeWidth(link);
+      }
+
+      expect(
+        await page.evaluate(() => {
+          return document.documentElement.scrollWidth <= innerWidth;
+        })
+      ).toBe(true);
+    };
+
+    const expectReadingPage = async () => {
+      await menu.locator('summary').click();
+      await expect(menuLinks.first()).toBeVisible();
+
+      for (const link of await menuLinks.all()) {
+        await centre(link);
+        const { across, down } = await rowTapArea(link);
+
+        expect.soft(down, `${link}`).toBeGreaterThanOrEqual(TAP_AREA);
+        expect.soft(across, `${link}`).toBeGreaterThanOrEqual(Math.floor((await link.boundingBox())!.width));
+      }
+
+      await expectFooterTapAreas();
+    };
+
+    await page.goto('/404.html');
+    await expectFooterTapAreas();
+
+    await page.goto('/');
+    await expectFooterTapAreas();
+
+    // Above the link's text, inside its tap area.
+    const guide = footerLinks.filter({ hasText: 'Guide' });
+    const box = (await guide.boundingBox())!;
+
+    await page.mouse.click(box.x + box.width / 2, box.y - 8);
+    await expect(page).toHaveURL(/\/guide$/);
+    await expectReadingPage();
+
+    // A public page opened directly scrolls the document instead.
+    await page.goto('/guide');
+    await expectReadingPage();
+  });
+}
+
+for (const { colorScheme, width } of [
+  { colorScheme: 'light', width: 390 },
+  { colorScheme: 'dark', width: 800 },
+] as const) {
+  test(`shows the whole focus ring on every content menu link in ${colorScheme} mode at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ height: 844, width });
+    await page.goto('/guides/decode-pdf-streams');
+    const menu = page.getByRole('main').locator('details', { hasText: 'On this site' });
+
+    await menu.locator('summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(menu.getByRole('link').first()).toBeVisible();
+    const links = await menu.getByRole('link').all();
+
+    for (const [index, link] of links.entries()) {
+      await tabToNextControl(page);
+      await expect(link).toBeFocused();
+      await links[index + 1]?.hover();
+      await expect
+        .poll(
+          () => {
+            return ringGaps(link);
+          },
+          `link ${index + 1}`
+        )
+        .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+    }
   });
 }
 
