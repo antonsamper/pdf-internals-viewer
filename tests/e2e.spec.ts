@@ -2707,6 +2707,31 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const { colorScheme, red, violet } of [
+  { colorScheme: 'light', red: 'rgb(186, 37, 50)', violet: 'rgb(105, 53, 172)' },
+  { colorScheme: 'dark', red: 'rgb(255, 142, 148)', violet: 'rgb(197, 160, 245)' },
+] as const) {
+  test(`shows keyboard focus and the error on the password field after a wrong password in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+    const password = page.getByLabel('PDF password', { exact: true });
+
+    await password.fill('wrong');
+    await password.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+    await expect(password).toBeFocused();
+    // Red and violet are about equally light, so focus needs an outline of its own, not a change of colour.
+    await expect(password).toHaveCSS('outline-style', 'solid');
+    await expect(password).toHaveCSS('outline-width', '2px');
+    await expect(password).toHaveCSS('outline-offset', '2px');
+    await expect(password).toHaveCSS('outline-color', violet);
+    await expect(password).toHaveCSS('border-top-color', red);
+    await tabToNextControl(page);
+    await expect(password).not.toBeFocused();
+    await expect(password).toHaveCSS('outline-style', 'none');
+  });
+}
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
