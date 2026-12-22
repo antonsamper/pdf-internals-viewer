@@ -6,10 +6,15 @@ import type { PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/typ
 
 // @ts-expect-error shared JavaScript fixture generator
 import { compressedPdf, repeatedPagesPdf, resourcesPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+// @ts-expect-error shared JavaScript fixture generator
+import { wideKidsPdf } from '../scripts/fixtures/relationship-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { MAX_MARKDOWN_TEXT, MAX_MARKDOWN_VALUE } from '../src/lib/pdf/limits';
 import { objectRelationships, objectSummary } from '../src/lib/pdf/object-context';
 import { codeBlock, inlineCode, objectMarkdown, plainText } from '../src/lib/pdf/object-markdown';
+
+const INCOMPLETE_NOTE =
+  'Some relationship details may be missing. Inspection checks at most 200 paths per direction, 200 incoming objects, 5,000 values per object, and 32 nested levels. Object counts above describe the indexed references.';
 
 const FOOTER = '_Copied from PDF Internals. Offsets count from the start of the file unless marked as decoded._';
 
@@ -315,10 +320,17 @@ describe('object markdown sections', () => {
   });
 
   it('notes when relationship details may be missing', () => {
-    const note = 'Some relationship details may be missing. Inspection checks at most 200 paths per direction and 200 incoming objects.';
+    expect(markdownOf(record(), { relationships: { ...NO_LINKS, incomplete: true } })).toContain(`\n\n${INCOMPLETE_NOTE}\n\n`);
+    expect(markdownOf(record())).not.toContain('Some relationship details may be missing.');
+  });
 
-    expect(markdownOf(record(), { relationships: { ...NO_LINKS, incomplete: true } })).toContain(`\n\n${note}\n\n`);
-    expect(markdownOf(record())).not.toContain(note);
+  it('names the value limit when a page is under a node with more than 5,000 values', async () => {
+    const { markdown } = await inspect(wideKidsPdf(5000).bytes);
+
+    // The walk stops before the last page, so its path is missing because of the value limit alone.
+    expect(section(markdown('5009 0'), 'Referenced by (1 object)')).toBe(
+      `- \`2 0 obj\` (\`Pages\`), path unavailable\n\n${INCOMPLETE_NOTE}`
+    );
   });
 
   it('describes a direct reference without a path', () => {
