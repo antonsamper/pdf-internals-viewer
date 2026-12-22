@@ -4,7 +4,7 @@ import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from './types
 
 import { pageNumberOf } from './exploration-trail.ts';
 import { MARKDOWN_HEX_BYTES, MAX_MARKDOWN_LISTED, MAX_MARKDOWN_TEXT, MAX_MARKDOWN_VALUE, MAX_MARKDOWN_WARNINGS } from './limits.ts';
-import { objectName, referenceName } from './object-context.ts';
+import { INCOMPLETE_RELATIONSHIPS_NOTE, objectName, referenceName } from './object-context.ts';
 import { plural } from './plural.ts';
 
 /** One stream read for the copy: its bytes, or why they couldn't be read. */
@@ -225,9 +225,7 @@ const relationships = (input: ObjectMarkdownInput) => {
     relationshipLines(outgoing, object.references, 'R', input, 'No outgoing references.').join('\n'),
     `## Referenced by (${plural(object.referencedBy.length, 'object')})`,
     relationshipLines(incoming, object.referencedBy, 'obj', input, 'No incoming references in the indexed object set.').join('\n'),
-    ...(links.incomplete
-      ? ['Some relationship details may be missing. Inspection checks at most 200 paths per direction and 200 incoming objects.']
-      : []),
+    ...(links.incomplete ? [INCOMPLETE_RELATIONSHIPS_NOTE] : []),
   ];
 };
 
