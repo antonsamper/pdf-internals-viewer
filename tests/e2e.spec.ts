@@ -1972,7 +1972,7 @@ const centre = (element: Locator) => {
   });
 };
 
-/** The pixels that reach a full-width row along its two middle lines, which is enough for a rectangle and quicker than `tapArea`. */
+/** The pixels that reach a row or a link along its two middle lines, which is enough for a rectangle and quicker than `tapArea`. */
 const rowTapArea = (row: Locator) => {
   return row.evaluate((element) => {
     const box = element.getBoundingClientRect();
@@ -2256,6 +2256,66 @@ for (const width of [800, 390, 320]) {
     // A public page opened directly scrolls the document instead.
     await page.goto('/guide');
     await expectReadingPage();
+  });
+}
+
+for (const width of [800, 390, 320]) {
+  test(`gives standalone links in the content pages 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const main = page.getByRole('main');
+    const back = main.getByRole('link', { name: 'Back to the workspace' });
+    const breadcrumb = main.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link');
+    const related = main.getByRole('complementary', { name: 'Related reading' }).getByRole('link');
+
+    const expectTapAreas = async (links: Locator, count: number) => {
+      await expect(links).toHaveCount(count);
+
+      for (const link of await links.all()) {
+        await centre(link);
+        const { across, down } = await rowTapArea(link);
+        const { width: linkWidth } = (await link.boundingBox())!;
+
+        expect.soft(down, `${link}`).toBeGreaterThanOrEqual(TAP_AREA);
+        expect.soft(across, `${link}`).toBeGreaterThanOrEqual(Math.max(TAP_AREA, Math.floor(linkWidth)));
+      }
+    };
+
+    const expectExample = async () => {
+      await expectTapAreas(back, 1);
+      await expectTapAreas(breadcrumb, 2);
+      await expectTapAreas(main.getByRole('link', { name: /^(Open this example|Download sample PDF)$/ }), 2);
+      await expectTapAreas(related, 3);
+    };
+
+    await page.goto('/examples/broken-xref');
+    await expectExample();
+
+    // "Guide" is narrower than 44px, so its area grows towards the link beside it.
+    await page.goto('/guides/decode-pdf-streams');
+    await expectTapAreas(breadcrumb, 2);
+
+    // In the app shell, the page scrolls inside `main` instead of the document.
+    await page.goto('/');
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'About' }).click();
+    await expect(main.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
+    await expectTapAreas(back, 1);
+    await expectTapAreas(main.getByRole('link', { name: 'Read the limitations' }), 1);
+    await expectTapAreas(related, 3);
+
+    // Above the link's text, inside its tap area.
+    const guide = related.last();
+
+    await centre(guide);
+    const box = (await guide.boundingBox())!;
+
+    await page.mouse.click(box.x + box.width / 2, box.y - 6);
+    await expect(page).toHaveURL(/\/guide$/);
+    await expectTapAreas(breadcrumb, 1);
+    await expectTapAreas(main.getByRole('link', { name: /^(Explore A simple page|Download sample PDF)$/ }), 2);
+
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Examples' }).click();
+    await expect(page).toHaveURL(/\/examples$/);
+    await expectTapAreas(main.getByRole('heading', { level: 2 }).getByRole('link'), 10);
   });
 }
 

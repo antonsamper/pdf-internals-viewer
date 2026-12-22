@@ -1,12 +1,12 @@
-import { ArticleActions, ExamplePreview, Lead } from '@/components/prose';
+import { ArticleActionLink, ArticleActions, ExamplePreview, Lead, StandaloneLink } from '@/components/prose';
 import { SITE_PAGES } from '@/lib/site-content';
 export const ExampleActions = function ExampleActions({ sample }: { sample: string }) {
   return (
     <ArticleActions>
-      <a href={`/?sample=${sample}`}>Open this example</a>
-      <a href={`/samples/${sample}.pdf`} download>
+      <ArticleActionLink href={`/?sample=${sample}`}>Open this example</ArticleActionLink>
+      <ArticleActionLink href={`/samples/${sample}.pdf`} download>
         Download sample PDF
-      </a>
+      </ArticleActionLink>
     </ArticleActions>
   );
 };
@@ -19,14 +19,14 @@ export const Examples = function Examples() {
         PDF. Each walkthrough includes an original sample PDF you can open in the inspector or download.
       </Lead>
       <h2>
-        <a href="/examples/large-pdf">Why is this one-page PDF so large?</a>
+        <StandaloneLink href="/examples/large-pdf">Why is this one-page PDF so large?</StandaloneLink>
       </h2>
       <p>
         A one-page invoice takes over 4 MB because of a small image. Check how many pixels it stores and how much space it occupies on the
         page.
       </p>
       <h2>
-        <a href="/examples/incorrect-text">Why does copied PDF text differ from the page?</a>
+        <StandaloneLink href="/examples/incorrect-text">Why does copied PDF text differ from the page?</StandaloneLink>
       </h2>
       <p>
         The invoice shows £1,250.00, but a text extractor returns £9,250.00. Follow the content stream to its font and find the incorrect
@@ -38,7 +38,7 @@ export const Examples = function Examples() {
         return (
           <section key={page.path}>
             <h2>
-              <a href={page.path}>{page.heading}</a>
+              <StandaloneLink href={page.path}>{page.heading}</StandaloneLink>
             </h2>
             <p>{page.description}</p>
           </section>
