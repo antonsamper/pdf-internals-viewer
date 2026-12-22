@@ -4,6 +4,7 @@ import { Menu, X } from 'lucide-react';
 
 import type { SitePath } from '@/lib/site-content';
 
+import { StandaloneLink } from '@/components/prose';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { CONTENT_GROUPS, contentType, relatedPages } from '@/lib/site-navigation';
 import { cn } from '@/lib/utils';
@@ -194,13 +195,9 @@ export const RelatedContent = function RelatedContent({
           return (
             <li className="my-4" key={page.path}>
               <span className="block text-detail leading-[inherit] text-muted-foreground">{contentType(page.path)}</span>
-              <a
-                className="text-reading leading-[inherit] text-reference underline-offset-3 hover:underline"
-                href={page.path}
-                onClick={onFollowLink}
-              >
+              <StandaloneLink className="text-reading leading-[inherit]" href={page.path} onClick={onFollowLink}>
                 {page.heading}
-              </a>
+              </StandaloneLink>
             </li>
           );
         })}
