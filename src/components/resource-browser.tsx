@@ -53,6 +53,14 @@ const AttachmentNotes = ({
   );
 };
 
+const MorePages = ({ count }: { count: number }) => {
+  return (
+    <span className="text-muted-foreground">
+      and {count} more {count === 1 ? 'page' : 'pages'}
+    </span>
+  );
+};
+
 export const ResourceBrowser = function ResourceBrowser({
   scrollPositionRef,
   limit,
@@ -255,7 +263,7 @@ export const ResourceBrowser = function ResourceBrowser({
                           </ReferenceButton>
                         );
                       })}
-                      {pages.length > 30 && <span className="text-muted-foreground">and {pages.length - 30} more pages</span>}
+                      {pages.length > 30 && <MorePages count={pages.length - 30} />}
                     </>
                   ) : (
                     <span className="text-muted-foreground">No page found in the indexed resource paths.</span>

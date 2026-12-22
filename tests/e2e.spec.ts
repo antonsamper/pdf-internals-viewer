@@ -4545,6 +4545,30 @@ test('copies an object as markdown under the permissions policy', async ({ brows
   await expect(inspector.getByText('Clipboard unavailable')).toHaveCount(0);
 });
 
+test('names one copied byte in the singular and several in the plural', async ({ page }) => {
+  await openMinimal(page);
+
+  // Not every engine lets a test write to the clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } });
+  });
+
+  const status = page.locator('[data-hex-status]');
+  const copy = page.getByRole('button', { exact: true, name: 'Copy selected bytes as hexadecimal' });
+
+  await page.getByRole('textbox', { exact: true, name: 'Go to offset' }).fill('0');
+  await page.getByRole('button', { exact: true, name: 'Jump to offset' }).click();
+  await copy.click();
+  await expect(status).toContainText('Copied 1 byte as hexadecimal.');
+  await selectSearchScope(page, 'hex');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('25 50 44 46');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await page.getByRole('region', { exact: true, name: 'Search results' }).getByRole('button', { name: /0x0/ }).click();
+  await expect(status).toContainText('4 bytes selected');
+  await copy.click();
+  await expect(status).toContainText('Copied 4 bytes as hexadecimal.');
+});
+
 test('copies an object as markdown without a network request', async ({ page }) => {
   await upload(page, 'resources.pdf');
 

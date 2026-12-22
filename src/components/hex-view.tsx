@@ -8,6 +8,7 @@ import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { HexStatus } from '@/components/hex-status';
 import { Button } from '@/components/ui/button';
+import { byteLabel } from '@/lib/file-size';
 import { byteGlyph, groupGap, hexByte, isPrintable, joinRanges, rangePath, selectedColumns, splitOffset } from '@/lib/hex-selection';
 import { cn } from '@/lib/utils';
 
@@ -1076,7 +1077,7 @@ export const HexView = ({
     try {
       await navigator.clipboard.writeText(hexText(bytes, ranges, selectionStart, selectionEnd));
       setCopying(true);
-      setMessage(`Copied ${selectedLength.toLocaleString()} bytes as hexadecimal.`);
+      setMessage(`Copied ${byteLabel(selectedLength)} as hexadecimal.`);
       clearTimeout(copyTimer.current);
 
       copyTimer.current = setTimeout(() => {

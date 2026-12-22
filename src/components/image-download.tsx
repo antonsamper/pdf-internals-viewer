@@ -7,7 +7,7 @@ import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 
 import { Warning } from '@/components/inspector/warning';
 import { Button } from '@/components/ui/button';
-import { fileSize } from '@/lib/file-size';
+import { byteLabel, fileSize } from '@/lib/file-size';
 import { buildImageFile, ImageCanvasError, imageThumbnail, queueImageWork } from '@/lib/image-export';
 import { imageDownloadPlan } from '@/lib/pdf/image-download';
 import { saveFile } from '@/lib/save-file';
@@ -73,7 +73,7 @@ const DownloadSize = ({ failed, object, size }: { failed: boolean; object: PdfOb
     <div
       className="my-2.5 text-detail leading-[1.6] text-muted-foreground tabular-nums"
       data-image-file-size
-      title={size !== undefined ? `${size.toLocaleString()} bytes` : undefined}
+      title={size !== undefined ? byteLabel(size) : undefined}
     >
       {text}
       {object.stream && <span> · In PDF: {fileSize(object.stream.length)}</span>}
