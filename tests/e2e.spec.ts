@@ -2779,6 +2779,99 @@ const openStatusFixture = async (page: Page) => {
   };
 };
 
+/** Holds animation frames back until the returned function runs them, as a busy browser can while it still takes input. */
+const holdFrames = async (page: Page) => {
+  const frames = await page.evaluateHandle(() => {
+    const requestFrame = window.requestAnimationFrame;
+    const cancelFrame = window.cancelAnimationFrame;
+    const held = new Map<number, FrameRequestCallback>();
+    let id = 0;
+
+    // Negative, so a held frame is never mistaken for one of the browser's own.
+    window.requestAnimationFrame = (callback) => {
+      id -= 1;
+      held.set(id, callback);
+
+      return id;
+    };
+
+    window.cancelAnimationFrame = (frame) => {
+      if (!held.delete(frame)) {
+        cancelFrame.call(window, frame);
+      }
+    };
+
+    return () => {
+      window.requestAnimationFrame = requestFrame;
+
+      return new Promise<void>((done) => {
+        requestFrame((time) => {
+          held.forEach((callback) => {
+            callback(time);
+          });
+
+          // Two more frames let what the callbacks changed reach the page.
+          requestFrame(() => {
+            requestFrame(() => {
+              done();
+            });
+          });
+        });
+      });
+    };
+  });
+
+  return () => {
+    return frames.evaluate((release) => {
+      return release();
+    });
+  };
+};
+
+type StatusFixture = Awaited<ReturnType<typeof openStatusFixture>>;
+
+for (const { action, offset, select } of [
+  {
+    action: 'a jump',
+    offset: 30_000,
+    select: (_page: Page, { jump }: StatusFixture) => {
+      return jump(30_000);
+    },
+  },
+  {
+    action: 'an arrow key',
+    offset: 1,
+    select: (_page: Page, { viewport }: StatusFixture) => {
+      return viewport.press('ArrowRight');
+    },
+  },
+  {
+    action: 'a click inside the selected object',
+    offset: 400,
+    select: async (page: Page, { hex, status }: StatusFixture) => {
+      await page.getByRole('button', { name: '4 0 Stream' }).click();
+      await expect(status).toContainText('Object 4 0');
+      await hex.getByRole('button', { name: 'Offset 400,' }).click();
+    },
+  },
+]) {
+  test(`keeps the byte selected by ${action} when animation frames run late`, async ({ page }) => {
+    await page.goto('/');
+    const runFrames = await holdFrames(page);
+    const fixture = await openStatusFixture(page);
+    const cursor = fixture.hex.locator('button[data-cursor]');
+    const label = new RegExp(`^Offset ${offset},`);
+
+    await select(page, fixture);
+    await expect(cursor).toHaveAttribute('aria-label', label);
+    const status = await fixture.status.innerText();
+
+    await runFrames();
+    await expect(cursor).toHaveAttribute('aria-label', label);
+    await expect(fixture.status).toHaveText(status, { useInnerText: true });
+  });
+}
+
 /** Waits until an element has stopped scrolling, and returns where it stopped. */
 const settledScrollTop = (element: Locator) => {
   return element.evaluate((node) => {
