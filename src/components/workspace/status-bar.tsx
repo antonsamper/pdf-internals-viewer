@@ -4,7 +4,16 @@ import { Check, ShieldCheck } from 'lucide-react';
 
 import type { PdfDocumentInfo } from '@/lib/pdf/types';
 
+import { byteLabel } from '@/lib/file-size';
 import { cn } from '@/lib/utils';
+
+const documentStatus = (document: PdfDocumentInfo, objectCount: number) => {
+  if (document.locked) {
+    return 'Locked document';
+  }
+
+  return document.recovered ? 'Recovered structure' : `${objectCount} ${objectCount === 1 ? 'object' : 'objects'} indexed`;
+};
 
 export const StatusBar = ({
   busy,
@@ -50,13 +59,13 @@ export const StatusBar = ({
         ) : document ? (
           <>
             <Check size={12} />
-            {document.locked ? 'Locked document' : document.recovered ? 'Recovered structure' : `${objectCount} objects indexed`}
+            {documentStatus(document, objectCount)}
           </>
         ) : (
           'Read-only PDF exploration'
         )}
         <span className="mx-1.25 h-2.5 w-px bg-border narrow:hidden" />
-        {byteCount ? `${byteCount.toLocaleString()} bytes` : 'No file open'}
+        {byteCount ? byteLabel(byteCount) : 'No file open'}
       </span>
     </footer>
   );

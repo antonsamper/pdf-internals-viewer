@@ -6,6 +6,7 @@ import type { PdfObjectRecord } from '@/lib/pdf/types';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { ValueView } from '@/components/value-view';
+import { byteLabel } from '@/lib/file-size';
 import { compareObjects } from '@/lib/pdf/resource-tools';
 import { cn } from '@/lib/utils';
 
@@ -15,7 +16,7 @@ const Location = function Location({ object }: { object: PdfObjectRecord }) {
   return (
     <p className="mt-1 text-xs text-muted-foreground">
       {source.type === 'file'
-        ? `Original file · 0x${source.range.start.toString(16)} · ${source.range.end - source.range.start} bytes`
+        ? `Original file · 0x${source.range.start.toString(16)} · ${byteLabel(source.range.end - source.range.start)}`
         : source.type === 'decoded'
           ? `Decoded container ${source.containerId} · offset ${source.range.start}`
           : `Source unknown · ${source.reason}`}

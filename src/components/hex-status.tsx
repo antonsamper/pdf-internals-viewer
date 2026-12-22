@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { ByteRange } from '@/lib/pdf/types';
 
+import { byteLabel } from '@/lib/file-size';
 import { byteName, hexByte } from '@/lib/hex-selection';
 import { cn } from '@/lib/utils';
 
@@ -33,7 +34,7 @@ const RangePart = ({
   selectedLength: number;
 }) => {
   const swatch = 'border border-byte-range-outline bg-byte-range';
-  const size = `${selectedLength.toLocaleString()} byte${selectedLength === 1 ? '' : 's'}`;
+  const size = byteLabel(selectedLength);
 
   if (ranges.length > 1) {
     return <StatusPart swatch={swatch} label={`${size} selected`} value={`in ${ranges.length} ranges`} />;
@@ -89,7 +90,7 @@ export const HexStatus = ({
         />
       )}
       {hasRange && <RangePart formatOffset={formatOffset} rangeObject={rangeObject} ranges={ranges} selectedLength={selectedLength} />}
-      {cursor === null && !hasRange && <span>{bytes.length.toLocaleString()} bytes · offsets are zero-based</span>}
+      {cursor === null && !hasRange && <span>{byteLabel(bytes.length)} · offsets are zero-based</span>}
       {message && <span>{message}</span>}
     </div>
   );
