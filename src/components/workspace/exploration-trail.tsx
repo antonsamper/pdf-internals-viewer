@@ -7,7 +7,9 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
+import { focusInspectorTitle } from './focus-targets';
 import { uniqueKeys } from './keys';
+import { usePressFocus } from './use-press-focus';
 
 const SECTION_LABELS: Partial<Record<Section, string>> = {
   actions: 'Actions',
@@ -29,6 +31,8 @@ export const ExplorationTrail = ({
   const keys = uniqueKeys(steps, (step) => {
     return step.id ?? 'root';
   });
+  // Choosing a step drops the ones after it and turns its button into text.
+  const pressFocus = usePressFocus(String(steps.length), focusInspectorTitle);
   const fallback = SECTION_LABELS[section] ?? 'Document overview';
 
   return (
@@ -40,6 +44,7 @@ export const ExplorationTrail = ({
         'max-w360:[&>span:not(:last-child)]:hidden'
       )}
       aria-label="Exploration trail"
+      {...pressFocus}
     >
       {steps.length ? undefined : fallback}
       {steps.map((step, index) => {

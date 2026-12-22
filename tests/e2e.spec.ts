@@ -2330,6 +2330,10 @@ const homePage = (page: Page) => {
   return page.locator('[data-welcome]');
 };
 
+const documentInspection = (page: Page) => {
+  return page.getByRole('main', { exact: true, name: 'Document inspection' });
+};
+
 const documentToolbar = (page: Page) => {
   return page.getByRole('group', { exact: true, name: 'Document toolbar' });
 };
@@ -2694,6 +2698,32 @@ for (const width of [1440, 390]) {
       });
     }
 
+    for (const { control, name } of [
+      { control: '#pdf-password', name: 'field' },
+      { control: 'form[aria-label="Unlock PDF"] button', name: 'button' },
+    ]) {
+      test(`returns to the field when the ${name} still has focus as unlocking ends`, async ({ page }) => {
+        const password = await openLocked(page);
+
+        // Browsers take focus from a disabled control in a later frame, and a quick unlock can end before it. Undoing the
+        // change before any frame leaves the control focused the same way, every time.
+        await page.locator(control).evaluate((node) => {
+          new MutationObserver(() => {
+            node.removeAttribute('disabled');
+          }).observe(node, { attributeFilter: ['disabled'] });
+        });
+
+        await password.fill('wrong');
+        await pressButton(page.locator(control));
+        await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+        await expect(password).toBeFocused();
+        await page.keyboard.type('secret');
+        await expect(password).toHaveValue('secret');
+        await page.keyboard.press('Enter');
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
+      });
+    }
+
     test('stays on a control focused while the PDF unlocks', async ({ page }) => {
       const password = await openLocked(page);
       const close = page.getByRole('button', { exact: true, name: 'Close PDF' });
@@ -2771,6 +2801,260 @@ for (const { colorScheme, red, violet } of [
     await expect(password).toHaveCSS('outline-style', 'none');
   });
 }
+
+const openReference = (page: Page, id: string) => {
+  return documentInspection(page).getByTitle(`Open object ${id} in the inspector`).first();
+};
+
+const openFirstPage = (page: Page) => {
+  return documentInspection(page).getByRole('button', { exact: true, name: 'First page' });
+};
+
+const chooseSection = async (page: Page, name: RegExp) => {
+  const explorer = page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button', { exact: true, name: 'Explorer' });
+
+  if (page.viewportSize()!.width < 901) {
+    await explorer.click();
+  }
+
+  await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { name }).click();
+};
+
+/** Each kind of Inspector control that opens an object or section, and what it opens. */
+const inspectorOpeners: {
+  control: (page: Page) => Locator;
+  heading: string;
+  kind: string;
+  sample: string;
+  title?: string;
+  show?: (page: Page) => Promise<void>;
+}[] = [
+  { control: openFirstPage, heading: '3 0 obj', kind: 'an overview button', sample: 'minimal' },
+  {
+    control: (page) => {
+      return openReference(page, '2 0');
+    },
+    heading: '2 0 obj',
+    kind: 'a reference in a value',
+    sample: 'minimal',
+    show: (page) => {
+      return openFirstPage(page).click();
+    },
+  },
+  {
+    // The opened object has a link in the same place, so the pressed button stays on the page with another object's name.
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { name: /^\/Parent ?Pages/ });
+    },
+    heading: '2 0 obj',
+    kind: 'a References link',
+    sample: 'minimal',
+    show: (page) => {
+      return openFirstPage(page).click();
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { name: /^Pages · 2 0 obj/ });
+    },
+    heading: '2 0 obj',
+    kind: 'a Referenced by link',
+    sample: 'minimal',
+    show: (page) => {
+      return openFirstPage(page).click();
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('paragraph').filter({ hasText: 'Inherited from' }).getByRole('button');
+    },
+    heading: '2 0 obj',
+    kind: 'the source of inherited resources',
+    sample: 'inherited-resources',
+    show: (page) => {
+      return openFirstPage(page).click();
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).locator('[data-provenance]').getByRole('button');
+    },
+    heading: '6 0 obj',
+    kind: 'the object stream holding an object',
+    sample: 'compressed',
+    show: (page) => {
+      return openFirstPage(page).click();
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'Inspect /F1 resource' }).first();
+    },
+    heading: '5 0 obj',
+    kind: 'a resource name in a content stream',
+    sample: 'minimal',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await openReference(page, '4 0').click();
+      await documentInspection(page).getByRole('tab', { exact: true, name: 'Decoded' }).click();
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { name: /^3 0 obj · Page/ });
+    },
+    heading: '3 0 obj',
+    kind: 'a pinned object',
+    sample: 'minimal',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await openReference(page, '2 0').click();
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'Inspect holder 1 0 obj' });
+    },
+    heading: '1 0 obj',
+    kind: 'an action',
+    sample: 'opening-action',
+    show: (page) => {
+      return chooseSection(page, /^Actions/);
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'Inspect 1 0 obj' });
+    },
+    heading: '1 0 obj',
+    kind: 'an issue',
+    sample: 'broken-xref',
+    show: (page) => {
+      return chooseSection(page, /^Issues/);
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: '6 0 obj' });
+    },
+    heading: '6 0 obj',
+    kind: 'a resource',
+    sample: 'resources',
+    show: (page) => {
+      return chooseSection(page, /^Resources/);
+    },
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'View issues and coverage' });
+    },
+    heading: 'Issues',
+    kind: 'a link to a section',
+    sample: 'minimal',
+    title: 'Issues',
+  },
+];
+
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus after opening an object at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    for (const { control, heading, kind, sample, show, title = 'Object inspector' } of inspectorOpeners) {
+      test(`moves to the Inspector's title from ${kind}`, async ({ page }) => {
+        const inspector = documentInspection(page);
+
+        await page.goto(`/?sample=${sample}`);
+        await expect(openFirstPage(page)).toBeVisible();
+        await show?.(page);
+        await pressButton(control(page));
+        await expect(inspector.getByRole('heading', { level: 1 })).toContainText(heading);
+        await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveText(title);
+        await tabToNextControl(page);
+        await expect(inspector.getByRole('button').first()).toBeFocused();
+      });
+    }
+
+    test('moves on from trail steps and from Back and Forward when they run out', async ({ page }) => {
+      const toolbar = documentToolbar(page);
+      const back = toolbar.getByRole('button', { exact: true, name: 'Back' });
+      const forward = toolbar.getByRole('button', { exact: true, name: 'Forward' });
+      const heading = documentInspection(page).getByRole('heading', { level: 1 });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await openReference(page, '2 0').click();
+      await pressButton(toolbar.getByRole('button', { exact: true, name: 'Page 1' }));
+      await expect(heading).toContainText('3 0 obj');
+      await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Object inspector');
+
+      await pressButton(back);
+      await expect(heading).toContainText('2 0 obj');
+      await expect(back).toBeFocused();
+      await back.press('Enter');
+      await expect(heading).toContainText('3 0 obj');
+      await back.press('Enter');
+      await expect(back).toBeDisabled();
+      await expect(toolbar).toBeFocused();
+      await tabToNextControl(page);
+      await expect(forward).toBeFocused();
+
+      await forward.press('Enter');
+      await forward.press('Enter');
+      await expect(forward).toBeFocused();
+      await forward.press('Enter');
+      await expect(forward).toBeDisabled();
+      await expect(toolbar).toBeFocused();
+    });
+
+    test('stays on a control that opens nothing', async ({ page }) => {
+      const fixture = classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 9 0 R >>'],
+      ]);
+
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(fixture.bytes),
+        mimeType: 'application/pdf',
+        name: 'missing-contents.pdf',
+      });
+      await openFirstPage(page).click();
+      const missing = openReference(page, '9 0');
+      const source = documentInspection(page).getByRole('tab', { exact: true, name: 'Source' });
+
+      await pressButton(missing);
+      await expect(
+        documentInspection(page).getByRole('status').filter({ hasText: 'Reference 9 0 R has no available object' })
+      ).toBeVisible();
+      await expect(missing).toBeFocused();
+
+      await pressButton(source);
+      await expect(source).toHaveAttribute('aria-selected', 'true');
+      await expect(source).toBeFocused();
+    });
+  });
+}
+
+test('leaves focus alone when an object is opened with the mouse, so Page Down scrolls it', async ({ page }) => {
+  await page.setViewportSize({ height: 360, width: 1440 });
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  const inspector = documentInspection(page);
+
+  // This link's button is reused. Once a clicked button is removed, Page Down doesn't always scroll in Firefox.
+  await inspector.getByRole('button', { name: /^Pages · 2 0 obj/ }).click();
+  await expect(inspector.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
+  await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveCount(0);
+  await expect(async () => {
+    await page.keyboard.press('PageDown');
+    expect(
+      await inspector.getByRole('tabpanel').evaluate((panel) => {
+        return panel.scrollTop;
+      })
+    ).toBeGreaterThan(0);
+  }).toPass();
+});
 
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
