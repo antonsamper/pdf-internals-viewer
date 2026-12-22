@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react';
 
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 
 import type { PdfPreviewProps } from '@/components/pdf-preview';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
@@ -321,16 +321,29 @@ const overviewShown = ({ busy, preview, section, selected }: InspectorPaneProps)
 };
 
 export const InspectorPane = (props: InspectorPaneProps) => {
+  const titleRef = useRef<HTMLSpanElement>(null);
+
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy}>
       <PaneHeading className="justify-between narrow:h-auto narrow:flex-wrap narrow:gap-1.5 narrow:py-1.5">
-        <span>{paneTitle(props)}</span>
+        {/* The title takes focus, not the pane: clicking text in a focusable pane would focus it and stop Page Down scrolling the view. */}
+        <span ref={titleRef} className="focus:outline-none" tabIndex={-1}>
+          {paneTitle(props)}
+        </span>
         <PaneActions {...props} />
       </PaneHeading>
       {props.notice && (
         <Notice role="status">
           <span>{props.notice}</span>
-          <button className="ml-auto bg-transparent" aria-label="Dismiss notice" onClick={props.onDismissNotice}>
+          <button
+            className="ml-auto bg-transparent"
+            aria-label="Dismiss notice"
+            onClick={() => {
+              // Focus moves here, not when the notice clears, because following a link clears it too and shouldn't move focus.
+              titleRef.current?.focus({ preventScroll: true });
+              props.onDismissNotice();
+            }}
+          >
             <X size={14} />
           </button>
         </Notice>
