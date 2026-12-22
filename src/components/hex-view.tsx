@@ -581,7 +581,9 @@ const HexFocusRing = () => {
       className={cn(
         'pointer-events-none absolute inset-0',
         'rounded-[4px] -outline-offset-2',
-        'peer-focus-visible:outline-2 peer-focus-visible:outline-ring'
+        'peer-focus-visible:outline-2 peer-focus-visible:outline-ring',
+        // Set while the bytes have focus only so that Page Down scrolls them.
+        'peer-data-scroll-target:outline-none'
       )}
       data-hex-focus-ring=""
       aria-hidden="true"

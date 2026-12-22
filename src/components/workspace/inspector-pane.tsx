@@ -89,6 +89,8 @@ export interface InspectorPaneProps {
   onPageChange: (page: number) => void;
   onPin: (pin: PinnedObject | null) => void;
   onPreviewChange: (preview: boolean) => void;
+  /** Runs once the preview's code has loaded and its scroll area is on the page. */
+  onPreviewShow: () => void;
   onResourceLimitChange: (limit: number) => void;
   onStructure: () => void;
 }
@@ -235,7 +237,7 @@ const LoadingView = () => {
   );
 };
 
-const PreviewView = ({ bytes, filename, previewPage, previewPassword, previewSearch, onPageChange }: InspectorPaneProps) => {
+const PreviewView = ({ bytes, filename, previewPage, previewPassword, previewSearch, onPageChange, onPreviewShow }: InspectorPaneProps) => {
   return (
     <Suspense fallback={<LoadingMessage>Loading EmbedPDF…</LoadingMessage>}>
       <PdfPreview
@@ -244,6 +246,7 @@ const PreviewView = ({ bytes, filename, previewPage, previewPassword, previewSea
         password={previewPassword}
         pageNumber={previewPage}
         onPageChange={onPageChange}
+        onShow={onPreviewShow}
         search={previewSearch}
       />
     </Suspense>

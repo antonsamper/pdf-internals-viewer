@@ -1,5 +1,7 @@
 import type { ComponentProps } from 'react';
 
+import { useEffect, useRef } from 'react';
+
 import type { Pin } from '@/components/object-comparison';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { TextSource } from '@/lib/pdf/page-text';
@@ -14,7 +16,7 @@ import type { useDocumentSearch } from './use-document-search';
 import type { useExploration } from './use-exploration';
 import type { useResourceIndex } from './use-resource-index';
 
-import { focusInspectorTitle } from './focus-targets';
+import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
 import { InspectorPane } from './inspector-pane';
 import { OverviewPane } from './overview-pane';
 import { SelectedObjectPane } from './selected-object-pane';
@@ -74,8 +76,21 @@ export const WorkspaceInspector = ({
   const { busy, bytes, document, filename } = loader;
   const { navigate, section, selected, selection, viewports } = exploration;
   const { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries, resourceObjects } = resources;
+  // The preview's code can still be loading when the click that opened it settles, so its scroll area takes focus once it shows.
+  const scrollLoadedPreview = useRef(false);
   // The preview replaces the overview, and leaving a failed preview removes its button. The header's Preview button stays, so it keeps focus.
-  const previewFocus = usePressFocus(String(preview), focusInspectorTitle);
+  const previewFocus = usePressFocus(String(preview), focusInspectorTitle, () => {
+    scrollOpenedView();
+    scrollLoadedPreview.current = preview;
+  });
+
+  useEffect(() => {
+    // The preview can close before it loads. Opening it again with the header's button, which stays, moves no focus.
+    if (!preview) {
+      scrollLoadedPreview.current = false;
+    }
+  }, [preview]);
+
   const overview = (
     <OverviewPane
       actionReport={actionReport}
@@ -200,6 +215,11 @@ export const WorkspaceInspector = ({
       onPageChange={onPageChange}
       onPin={onPin}
       onPreviewChange={onPreviewChange}
+      onPreviewShow={() => {
+        if (scrollLoadedPreview.current) {
+          scrollOpenedView();
+        }
+      }}
       onResourceLimitChange={(resourceLimit) => {
         return exploration.updateViewports({ resourceLimit });
       }}
