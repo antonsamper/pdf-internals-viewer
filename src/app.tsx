@@ -105,6 +105,7 @@ const PdfWorkspace = ({
     },
     goHome,
     loadBookmarks: bookmarks.load,
+    path,
     setNotice,
   });
   const { busy, bytes, document, filename } = loader;
@@ -177,10 +178,6 @@ const PdfWorkspace = ({
 
   const openFile = () => {
     return input.current?.click();
-  };
-
-  const dismissError = () => {
-    loader.setError(null);
   };
 
   const hasWorkspace = bytes.length > 0 || busy;
@@ -320,7 +317,7 @@ const PdfWorkspace = ({
             }}
             onOpenFile={openFile}
           />
-          {loader.error && !toolbarShown && <ErrorBanner message={loader.error} onDismiss={dismissError} />}
+          {loader.error && !toolbarShown && <ErrorBanner message={loader.error} onDismiss={loader.dismissError} />}
           <WorkspaceContent
             about={about}
             empty={
@@ -345,7 +342,7 @@ const PdfWorkspace = ({
                   section={section}
                   trail={selection.trail}
                   onCancelOpening={endSession}
-                  onDismissError={dismissError}
+                  onDismissError={loader.dismissError}
                   onSelectStep={exploration.selectTrailStep}
                   onTravel={exploration.travel}
                 />
