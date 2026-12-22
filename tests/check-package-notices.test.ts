@@ -4,7 +4,14 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM scripts have no declaration file.
-import { noticeProblems, parseNotices, readLicences, shippedPackages, traceBuild } from '../scripts/check-package-notices.mjs';
+import {
+  buildToolPackages,
+  noticeProblems,
+  parseNotices,
+  readLicences,
+  shippedPackages,
+  traceBuild,
+} from '../scripts/check-package-notices.mjs';
 
 const RULE = '='.repeat(72);
 
@@ -262,6 +269,67 @@ const plugin = (body: string) => {
   return { 'vite.config.mjs': `export default { plugins: [{ name: 'test', ${body} }] };` };
 };
 
+const tools = (viteLicence: string, version = '8.0.0') => {
+  return project({
+    'node_modules/postcss/package.json': manifest('postcss', '1.0.0'),
+    'node_modules/rolldown/LICENSE': 'Rolldown licence\n',
+    'node_modules/rolldown/THIRD-PARTY-LICENSE': 'esbuild licence\n',
+    'node_modules/rolldown/package.json': manifest('rolldown', '1.0.0'),
+    'node_modules/vite/LICENSE.md': viteLicence,
+    'node_modules/vite/package.json': manifest('vite', version, { dependencies: { postcss: '*', rolldown: '*' } }),
+  });
+};
+
+describe('buildToolPackages', () => {
+  const core = '# Vite core license\n\nVite licence';
+  const bundled = '\n\n# Licenses of bundled dependencies\n\nMIT\n';
+  const helpers = ['vite/preload-helper.js'];
+
+  const viteProblem = (viteLicence: string, version?: string) => {
+    const notices = parseNotices(
+      section(['rolldown@1.0.0 — LICENSE'], 'Rolldown licence') +
+        section(['rolldown@1.0.0 — THIRD-PARTY-LICENSE'], 'esbuild licence') +
+        section(['vite@8.0.0 — LICENSE.md'], core)
+    );
+    const packages = buildToolPackages(helpers, tools(viteLicence, version)).map((entry: unknown) => {
+      return readLicences(entry, notices);
+    });
+
+    return noticeProblems({ notices, packages, sources: { packages: [], texts: [] } }).find((problem: string) => {
+      return problem.startsWith('vite:');
+    });
+  };
+
+  it('covers both tools when the build has any helper, without their dependencies', () => {
+    const root = tools(core + bundled);
+    const found = buildToolPackages(helpers, root).map((entry: { manifest: { name: string } }) => {
+      return entry.manifest.name;
+    });
+
+    expect(found).toEqual(['vite', 'rolldown']);
+    expect(buildToolPackages([], root)).toEqual([]);
+  });
+
+  it("compares Vite's own licence, and leaves out the list of code bundled into Vite", () => {
+    for (const licence of [core, core + bundled, `${core}${bundled}Another licence\n`]) {
+      expect(viteProblem(licence)).not.toContain('The installed licence text differs');
+    }
+  });
+
+  it('names both versions when a Vite upgrade changes its licence', () => {
+    const problem = viteProblem(`${core} with another condition${bundled}`, '8.1.0');
+
+    expect(problem).toContain('vite: installed 8.1.0, notices list 8.0.0. The installed licence text differs');
+    expect(problem).toContain(
+      'LICENSE.md, up to its "# Licenses of bundled dependencies" heading, under the heading "vite@8.1.0 — LICENSE.md"'
+    );
+  });
+
+  it("compares the whole file when Vite's list has another heading", () => {
+    expect(viteProblem(`${core}\n\n# Bundled code\n\nMIT\n`)).toContain('The installed licence text differs');
+  });
+});
+
 describe('traceBuild', () => {
   const page = { 'index.html': '<script type="module" src="/main.js"></script>' };
   const alpha = { 'node_modules/alpha/package.json': manifest('alpha', '1.0.0') };
@@ -302,6 +370,13 @@ describe('traceBuild', () => {
       await expect(traceBuild(imported)).rejects.toThrow('node_modules/alpha/style.css uses @plugin or @config');
     }
   );
+
+  it('reports the helpers the build tools add', async () => {
+    const root = project({ ...page, 'main.js': 'console.log(1);' });
+    const { helpers } = await traceBuild(root);
+
+    expect(helpers).toContain('vite/modulepreload-polyfill.js');
+  });
 
   it('accepts a stylesheet that only mentions them in a comment', async () => {
     const root = project({
