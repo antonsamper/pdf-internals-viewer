@@ -1,6 +1,10 @@
+import type { ExplorationStep } from './exploration-trail';
+import type { PageLookup } from './page-listing';
 import type { PdfObjectRecord, PdfValue } from './types';
 
+import { pageNumberOf } from './exploration-trail.ts';
 import { hasSubtype, property } from './navigation';
+import { referencedPage } from './page-listing.ts';
 import { plural } from './plural';
 
 /** Paths listed in each direction, and referencing objects read for the incoming ones. */
@@ -118,31 +122,46 @@ export const objectRelationships = function objectRelationships(object: PdfObjec
   return { incoming, incomplete, outgoing: outgoing.links };
 };
 
-export const objectName = function objectName(id: string, objects: Map<string, PdfObjectRecord>, pages: string[]) {
-  const index = pages.indexOf(id);
+/** A page listed more than once takes the number it was opened under on `trail`. */
+export const objectName = function objectName(
+  id: string,
+  objects: Map<string, PdfObjectRecord>,
+  pages: string[],
+  trail?: Pick<ExplorationStep, 'id' | 'page'>[]
+) {
+  const page = pageNumberOf(id, pages, trail);
 
-  return index >= 0 ? `Page ${index + 1}` : (objects.get(id)?.kind ?? 'Unavailable object');
+  return page ? `Page ${page}` : (objects.get(id)?.kind ?? 'Unavailable object');
+};
+
+/** Names the object a reference leads to. A page gets the number the reference opens it under. */
+export const referenceName = function referenceName(link: ObjectRelationship, source: PdfObjectRecord, lookup: PageLookup) {
+  const id = link.targetId;
+  const page = referencedPage(id, source, link.path, lookup);
+
+  return objectName(id, lookup.objects, lookup.pages, [{ id, page }]);
 };
 
 export const objectSummary = function objectSummary(
   object: PdfObjectRecord,
   pages: string[],
   incoming: ObjectRelationship[],
-  objects: Map<string, PdfObjectRecord>
+  objects: Map<string, PdfObjectRecord>,
+  trail?: ExplorationStep[]
 ) {
   return (
-    pageTreeSummary(object, pages) ??
+    pageTreeSummary(object, pages, trail) ??
     resourceObjectSummary(object) ??
     streamSummary(object, pages, incoming) ??
-    referencedSummary(object, pages, incoming, objects)
+    referencedSummary(object, pages, incoming, objects, trail)
   );
 };
 
-const pageTreeSummary = function pageTreeSummary(object: PdfObjectRecord, pages: string[]) {
-  const page = pages.indexOf(object.id);
+const pageTreeSummary = function pageTreeSummary(object: PdfObjectRecord, pages: string[], trail?: ExplorationStep[]) {
+  const page = pageNumberOf(object.id, pages, trail);
 
-  if (page >= 0) {
-    return `Page ${page + 1} of ${pages.length}. Its dictionary connects the page to drawing instructions, resources, and any annotations.`;
+  if (page) {
+    return `Page ${page} of ${pages.length}. Its dictionary connects the page to drawing instructions, resources, and any annotations.`;
   }
 
   if (object.kind === 'Catalog') {
@@ -178,25 +197,26 @@ const streamSummary = function streamSummary(object: PdfObjectRecord, pages: str
     return undefined;
   }
 
-  const contentPages = incoming
-    .filter((link) => {
-      return link.path[0] === '/Contents' && pages.includes(link.sourceId);
-    })
-    .map((link) => {
-      return pages.indexOf(link.sourceId) + 1;
-    });
+  const sources = new Set(
+    incoming
+      .filter((link) => {
+        return link.path[0] === '/Contents';
+      })
+      .map((link) => {
+        return link.sourceId;
+      })
+  );
+  const contentPages = pages.flatMap((id, index) => {
+    return sources.has(id) ? [index + 1] : [];
+  });
 
   if (!contentPages.length) {
     return 'A stream object: a dictionary of properties followed by data bytes. Raw stream shows stored bytes; Decoded reverses supported encodings. Its role depends on the references and dictionary below.';
   }
 
-  const unique = [...new Set(contentPages)].toSorted((a, b) => {
-    return a - b;
-  });
+  const more = contentPages.length > 5 ? ` and ${plural(contentPages.length - 5, 'more page')}` : '';
 
-  const more = unique.length > 5 ? ` and ${plural(unique.length - 5, 'more page')}` : '';
-
-  return `A content stream referenced by ${unique
+  return `A content stream referenced by ${contentPages
     .slice(0, 5)
     .map((n) => {
       return `Page ${n}`;
@@ -208,7 +228,8 @@ const referencedSummary = function referencedSummary(
   object: PdfObjectRecord,
   pages: string[],
   incoming: ObjectRelationship[],
-  objects: Map<string, PdfObjectRecord>
+  objects: Map<string, PdfObjectRecord>,
+  trail?: ExplorationStep[]
 ) {
   if (
     object.value.type === 'dictionary' &&
@@ -222,7 +243,7 @@ const referencedSummary = function referencedSummary(
   const owner = incoming[0];
 
   return owner
-    ? `This ${object.value.type} is referenced by ${objectName(owner.sourceId, objects, pages)} through ${owner.path.join(' → ') || 'a direct reference'}. Inspect its properties and connections below to determine its role.`
+    ? `This ${object.value.type} is referenced by ${objectName(owner.sourceId, objects, pages, trail)} through ${owner.path.join(' → ') || 'a direct reference'}. Inspect its properties and connections below to determine its role.`
     : `An indirect ${object.value.type} object. Its role could not be established from the available indexed references; inspect its properties and source below.`;
 };
 

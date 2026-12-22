@@ -326,7 +326,7 @@ describe('content resource provenance', () => {
     ).toEqual(pages);
     expect(namedResource(contexts[0], 'Font', '/F#31', map)?.id).toBe(fontA.id);
     expect(namedResource(contexts[1], 'Font', '/F1', map)?.id).toBe(fontB.id);
-    expect(resourceContexts(stream, map, pages, pageB.id)[0].id).toBe(pageB.id);
+    expect(resourceContexts(stream, map, pages, { id: pageB.id, number: 2 })[0].id).toBe(pageB.id);
   });
 
   it('offers a page listed more than once as one context, under its first number', () => {
@@ -340,6 +340,12 @@ describe('content resource provenance', () => {
     ]);
   });
 
+  it('names the context of a page listed more than once by the number it was opened under', () => {
+    const [context] = resourceContexts(stream, map, [pageA.id, pageA.id, pageB.id], { id: pageA.id, number: 2 });
+
+    expect([context.id, context.label]).toEqual([pageA.id, 'Page 2 resources']);
+  });
+
   it('uses form-owned resources and never guesses missing nested invocation resources from a page', () => {
     const form = record(
       '11 0',
@@ -349,11 +355,11 @@ describe('content resource provenance', () => {
       })
     );
 
-    expect(namedResource(resourceContexts(form, map, pages, pageA.id)[0], 'Font', '/F1', map)?.id).toBe(fontB.id);
+    expect(namedResource(resourceContexts(form, map, pages, { id: pageA.id, number: 1 })[0], 'Font', '/F1', map)?.id).toBe(fontB.id);
     const unknown = record('12 0', dict({ Subtype: name('Form') }));
 
-    expect(resourceContexts(unknown, map, pages, pageA.id)[0].resources).toBeUndefined();
-    expect(resourceContexts(unknown, map, pages, pageA.id)[0].label).toContain('unknown');
+    expect(resourceContexts(unknown, map, pages, { id: pageA.id, number: 1 })[0].resources).toBeUndefined();
+    expect(resourceContexts(unknown, map, pages, { id: pageA.id, number: 1 })[0].label).toContain('unknown');
   });
 
   it('does not interpret arbitrary streams and does not invent missing/cyclic resources', () => {
@@ -526,7 +532,7 @@ describe('pages that draw a content stream', () => {
     }
 
     expect(
-      resourceContexts(first, objects, pages, pageC.id).map((context) => {
+      resourceContexts(first, objects, pages, { id: pageC.id, number: 3 }).map((context) => {
         return context.id;
       })
     ).toEqual(['3 0', '1 0', '2 0']);

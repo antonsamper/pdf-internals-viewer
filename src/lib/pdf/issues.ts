@@ -138,6 +138,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     title: 'Pages PDFium does not load',
   },
   {
+    explanation:
+      'A page tree should list each page once. PDFium counts a page every time the tree lists it, and so does the inspector, so this page has several numbers and later pages have higher numbers than in a reader that counts it once. The evidence gives the numbers. If the root /Count is lower than the number of pages listed, PDFium loads only that many, and the page preview shows fewer pages than Pages.',
+    matches: matching(/^(?:Object \d+ \d+: the page tree lists this page |Repeated pages not listed: )/),
+    severity: 'warning',
+    title: 'Page listed more than once',
+  },
+  {
     explanation: 'The page list may be incomplete. Inspect the page-tree objects to investigate.',
     matches: (evidence) => {
       return evidence.startsWith('Page tree:');

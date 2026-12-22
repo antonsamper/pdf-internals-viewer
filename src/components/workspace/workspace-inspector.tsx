@@ -1,9 +1,12 @@
 import type { ComponentProps } from 'react';
 
+import type { Pin } from '@/components/object-comparison';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { TextSource } from '@/lib/pdf/page-text';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { PdfObjectRecord } from '@/lib/pdf/types';
+
+import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 
 import type { useBookmarks } from './use-bookmarks';
 import type { useDocumentLoader } from './use-document-loader';
@@ -23,7 +26,7 @@ export const WorkspaceInspector = ({
   notice,
   objectMap,
   objects,
-  pinnedId,
+  pin,
   preview,
   previewPage,
   resourceCategory,
@@ -48,7 +51,7 @@ export const WorkspaceInspector = ({
   notice: string | null;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
-  pinnedId: string | null;
+  pin: Pin | null;
   preview: boolean;
   previewPage: number;
   resourceCategory: ResourceCategory;
@@ -63,7 +66,7 @@ export const WorkspaceInspector = ({
   onNotice: (notice: string | null) => void;
   onOpenFile: () => void;
   onPageChange: (page: number) => void;
-  onPin: (id: string | null) => void;
+  onPin: (pin: Pin | null) => void;
   onPreviewChange: (preview: boolean) => void;
 }) => {
   const { busy, bytes, document, filename } = loader;
@@ -114,6 +117,7 @@ export const WorkspaceInspector = ({
       listExpansion={viewports.inspectorLists}
       objectMap={objectMap}
       pages={document?.pages}
+      repeatedKids={document?.repeatedKids}
       scrollPositionRef={viewports.inspector}
       selected={selected}
       tab={selection.tab}
@@ -147,7 +151,7 @@ export const WorkspaceInspector = ({
       notice={notice}
       objectMap={objectMap}
       overview={overview}
-      pinnedId={pinnedId}
+      pin={pin}
       preview={preview}
       previewPage={previewPage}
       previewPassword={loader.previewPassword}
@@ -158,8 +162,10 @@ export const WorkspaceInspector = ({
       scrollPositionRef={viewports.inspector}
       section={section}
       selected={selected}
+      selectedPage={pageNumberOf(selection.id, document?.pages ?? [], selection.trail)}
       extractImage={loader.extractImage}
       extractStream={loader.extractStream}
+      pageOf={exploration.pageOf}
       readStream={loader.readStream}
       onBookmark={() => {
         return bookmarks.add(selection);
@@ -178,8 +184,8 @@ export const WorkspaceInspector = ({
       onIssueLimitChange={(issueLimit) => {
         return exploration.updateViewports({ issueLimit });
       }}
-      onNavigate={(id) => {
-        return navigate(id);
+      onNavigate={(id, page) => {
+        return navigate(id, undefined, undefined, page);
       }}
       onOverview={() => {
         onPreviewChange(false);

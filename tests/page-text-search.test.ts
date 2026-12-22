@@ -127,8 +127,8 @@ describe('page text search time limits', () => {
   });
 });
 
-const match = (objectNumber: number) => {
-  return { page: { objectNumber } };
+const match = (objectNumber: number, start = 0) => {
+  return { page: { objectNumber }, start };
 };
 
 /** A document whose matches arrive in batches of `size`, with `total` matches in all. */
@@ -139,7 +139,7 @@ const documentWith = (total: number, size: number) => {
 
     return {
       matches: Array.from({ length: end - start }, (_, index) => {
-        return match(((start + index) % 3) + 1);
+        return match(((start + index) % 3) + 1, start + index);
       }),
       nextCursor: end < total ? String(end) : null,
     };
@@ -193,8 +193,8 @@ const documentReturning = (...batches: object[][]) => {
   return { ...documentWith(0, 1), search: { query } };
 };
 
-const snippetMatch = (objectNumber: number, before: string, text: string, after: string) => {
-  return { page: { objectNumber }, snippet: { after, before, match: text } };
+const snippetMatch = (objectNumber: number, start: number, before: string, text: string, after: string) => {
+  return { page: { objectNumber }, snippet: { after, before, match: text }, start };
 };
 
 describe('page text search results', () => {
@@ -272,9 +272,9 @@ describe('page text search results', () => {
   });
 
   it('groups matches by page, with the first match as the context', async () => {
-    const first = snippetMatch(2, 'a ', 'term', ' b');
-    const second = snippetMatch(1, 'c ', 'term', ' d');
-    const third = snippetMatch(2, 'e ', 'term', ' f');
+    const first = snippetMatch(2, 2, 'a ', 'term', ' b');
+    const second = snippetMatch(1, 2, 'c ', 'term', ' d');
+    const third = snippetMatch(2, 9, 'e ', 'term', ' f');
 
     engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(documentReturning([first, second], [third]));
     const result = await search();
@@ -284,6 +284,43 @@ describe('page text search results', () => {
       { context: first.snippet, count: 2, matches: [first, third], objectNumber: 2, snippet: 'a term b' },
       { context: second.snippet, count: 1, matches: [second], objectNumber: 1, snippet: 'c term d' },
     ]);
+  });
+
+  it('counts a match once on a page the page tree lists more than once', async () => {
+    const [first, second] = [match(3, 4), match(3, 12)];
+
+    // PDFium searches the page once for each time it's listed.
+    engine.open
+      .mockResolvedValueOnce(blank)
+      .mockResolvedValueOnce(documentReturning([first, second], [match(3, 4), match(3, 12), match(4, 4)]));
+    const result = await search();
+
+    expect(
+      result.hits.map(({ count, matches, objectNumber }) => {
+        return { count, matches, objectNumber };
+      })
+    ).toEqual([
+      { count: 2, matches: [first, second], objectNumber: 3 },
+      { count: 1, matches: [match(4, 4)], objectNumber: 4 },
+    ]);
+  });
+
+  it('counts the matches on repeats towards the match limit, so a page listed many times cannot keep the search going', async () => {
+    const batch = Array.from({ length: 100 }, (_, index) => {
+      return match(3, index);
+    });
+    const document = documentReturning(
+      ...Array.from({ length: 1000 }, () => {
+        return batch;
+      })
+    );
+
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce(document);
+    const result = await search();
+
+    expect(result.limited).toBe(true);
+    expect(result.hits[0].count).toBe(100);
+    expect(document.search.query).toHaveBeenCalledTimes(6);
   });
 
   it('falls back to the search term when the engine gives no snippet', async () => {

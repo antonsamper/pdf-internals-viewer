@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { extendExplorationTrail, referencePathOwners } from '../src/lib/pdf/exploration-trail';
+import { extendExplorationTrail, pageNumberOf, referencePathOwners, trailPage } from '../src/lib/pdf/exploration-trail';
+import { countedList } from './counted-list';
 
 describe('exploration trail', () => {
   it('preserves the exact key and index route across direct dictionaries', () => {
@@ -203,5 +204,53 @@ describe('reference path owners', () => {
     const map = objects({ '5 0': ref('6 0'), '6 0': ref('5 0') });
 
     expect(referencePathOwners(root, ['/A', '/B', '/C'], map, '3 0')).toEqual(['3 0', '6 0', '6 0']);
+  });
+});
+
+describe('page numbers on a trail', () => {
+  const pages = ['4 0', '3 0', '3 0', '5 0'];
+  const third = { id: '3 0', label: 'Page 3', page: 3 };
+
+  it('takes the number a page was opened under, also from a step inside the page', () => {
+    expect(pageNumberOf('3 0', pages, [third])).toBe(3);
+    expect(
+      pageNumberOf('3 0', pages, [{ ...third, page: 2 }, { id: '8 0', label: '8 0 obj' }, third, { id: '3 0', label: '/Annots' }])
+    ).toBe(3);
+  });
+
+  it('takes the first number of a page the trail gives no usable number for', () => {
+    expect(pageNumberOf('3 0', pages)).toBe(2);
+    expect(pageNumberOf('3 0', pages, [{ id: '4 0', label: 'Page 1', page: 1 }])).toBe(2);
+    // A bookmark saved before the page list changed.
+    expect(pageNumberOf('3 0', pages, [{ ...third, page: 4 }])).toBe(2);
+  });
+
+  it('gives no number to other objects', () => {
+    expect(pageNumberOf('8 0', pages, [third])).toBeUndefined();
+    expect(pageNumberOf(null, pages, [{ id: null, label: 'Document' }])).toBeUndefined();
+  });
+
+  it('finds the nearest page the trail came through', () => {
+    const font = { id: '8 0', label: '8 0 obj' };
+
+    expect(trailPage(pages, [{ id: '4 0', label: 'Page 1', page: 1 }, third, font])).toEqual({ id: '3 0', number: 3 });
+    expect(trailPage(pages, [{ id: null, label: 'Trailer' }, font])).toBeUndefined();
+    expect(trailPage(pages)).toBeUndefined();
+  });
+
+  it('reads the page list once, however many steps of a long trail are not pages', () => {
+    const counted = countedList(
+      Array.from({ length: 1000 }, (_, index) => {
+        return `${index + 10} 0`;
+      })
+    );
+    const trail = Array.from({ length: 500 }, () => {
+      return { id: '2 0', label: '2 0 obj' };
+    });
+
+    expect(trailPage(counted.list, trail)).toBeUndefined();
+    expect(trailPage(counted.list, trail)).toBeUndefined();
+    expect(pageNumberOf('1009 0', counted.list, trail)).toBe(1000);
+    expect(counted.reads()).toBeLessThan(1000 * 2);
   });
 });

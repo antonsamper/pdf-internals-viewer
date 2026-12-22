@@ -1,3 +1,4 @@
+import type { PageListing } from './exploration-trail';
 import type { PdfObjectRecord, PdfValue } from './types';
 
 import { hasSubtype, indexedProperty, property, resourceScopes } from './navigation';
@@ -331,7 +332,7 @@ export const resourceContexts = function resourceContexts(
   object: PdfObjectRecord,
   objects: Map<string, PdfObjectRecord>,
   pages: string[],
-  contextPageId?: string
+  contextPage?: PageListing
 ): ResourceContext[] {
   if (hasSubtype(object, 'Form')) {
     const own = property(object.value, 'Resources');
@@ -374,16 +375,16 @@ export const resourceContexts = function resourceContexts(
     return [
       {
         id,
-        label: `Page ${index + 1} resources`,
+        label: `Page ${id === contextPage?.id ? contextPage.number : index + 1} resources`,
         path: ['/Resources'],
         resources: scopeOf(page)?.value,
       },
     ];
   });
 
-  if (contextPageId) {
+  if (contextPage) {
     contexts.sort((a, b) => {
-      return Number(b.id === contextPageId) - Number(a.id === contextPageId);
+      return Number(b.id === contextPage.id) - Number(a.id === contextPage.id);
     });
   }
 

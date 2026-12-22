@@ -66,6 +66,12 @@ export interface PdfDocumentInfo {
   recovered: boolean;
   catalogId?: string;
   pages: string[];
+  /**
+   * The /Kids entries that list a page the page tree lists more than once, sorted by the first three of the five numbers for each:
+   * the object that holds the array, as its value or as its /Kids, the entry's index, the page number, and the pages listed before
+   * and after that visit to the array.
+   */
+  repeatedKids?: Int32Array;
   objects: PdfObjectRecord[];
   indexes?: InspectionIndexes;
   trailer: PdfValue;

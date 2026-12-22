@@ -1,6 +1,7 @@
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import type { Pin } from '@/components/object-comparison';
 import type { Selection } from '@/components/workspace/types';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { SitePath } from '@/lib/site-content';
@@ -92,7 +93,7 @@ const PdfWorkspace = ({
   const [mobilePane, setMobilePane] = useState('inspector');
   const [pageTreeState, setPageTreeState] = useState(emptyPageTree);
   const [objectScroll, setObjectScroll] = useState(0);
-  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [pin, setPin] = useState<Pin | null>(null);
   const [resourceCategory, setResourceCategory] = useState<ResourceCategory>('All');
   const [resourceFilter, setResourceFilter] = useState('');
   const narrow = useNarrow();
@@ -161,7 +162,7 @@ const PdfWorkspace = ({
     setObjectScroll(0);
     setPreviewPage(1);
     setPageTreeState(emptyPageTree());
-    setPinnedId(null);
+    setPin(null);
     setResourceCategory('All');
     setResourceFilter('');
   };
@@ -217,7 +218,7 @@ const PdfWorkspace = ({
         pageTreeState={pageTreeState}
         resourceObjects={resources.resourceObjects}
         section={section}
-        selectedId={selection.id}
+        selection={selection}
         onChooseSection={(next) => {
           exploration.chooseSection(next);
           setObjectScroll(0);
@@ -263,7 +264,7 @@ const PdfWorkspace = ({
         notice={notice}
         objectMap={objectMap}
         objects={objects}
-        pinnedId={pinnedId}
+        pin={pin}
         preview={preview}
         previewPage={previewPage}
         resourceCategory={resourceCategory}
@@ -278,7 +279,7 @@ const PdfWorkspace = ({
         onNotice={setNotice}
         onOpenFile={openFile}
         onPageChange={setPreviewPage}
-        onPin={setPinnedId}
+        onPin={setPin}
         onPreviewChange={setPreview}
       />
     </PanelBoundary>

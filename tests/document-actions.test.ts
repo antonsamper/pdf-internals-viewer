@@ -216,11 +216,24 @@ describe('documentActions', () => {
     expect(report.actions[0].notes).toEqual([]);
   });
 
+  it('numbers the page a destination leads to after a page listed twice as PDFium does', async () => {
+    const report = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /OpenAction [4 0 R /Fit] >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 3 0 R 4 0 R 4 0 R] /Count 4 >>'],
+        [3, page()],
+        [4, page()],
+      ]).bytes
+    );
+
+    expect(report.actions[0].target?.page).toEqual({ id: '4 0', number: 3 });
+  });
+
   it('lists the actions of a page the page tree names twice once, under its first number', async () => {
     const report = await inspect(
       classicPdf([
         [1, '<< /Type /Catalog /Pages 2 0 R /OpenAction [3 0 R /Fit] >>'],
-        [2, '<< /Type /Pages /Kids [3 1 R 3 0 R] /Count 2 >>'],
+        [2, '<< /Type /Pages /Kids [3 1 R 3 0 R 3 0 R] /Count 3 >>'],
         [3, page('/AA << /O << /S /Named /N /NextPage >> >>')],
       ]).bytes
     );

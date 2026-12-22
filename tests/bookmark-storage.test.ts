@@ -120,7 +120,7 @@ describe('bookmark round trip', () => {
           range: index === 2 ? { end: 1, start: 0 } : undefined,
           section,
           tab: tabs[index % tabs.length],
-          trail: index === 1 ? [{ id: null, label: 'Trailer' }] : undefined,
+          trail: index === 1 ? [{ id: null, label: 'Trailer' }] : index === 2 ? [{ id: '3 0', label: 'Page 3', page: 3 }] : undefined,
         },
       };
     });
@@ -181,6 +181,12 @@ describe('stored bookmark validation', () => {
       'a trail step with a numeric id',
       { ...bookmark, selection: { ...selection, trail: [selection.trail[0], { id: 8, label: '8 0 obj' }] } },
     ],
+    ...[0, 1.5, '2', null].map((page) => {
+      return [
+        `a trail step with page ${JSON.stringify(page)}`,
+        { ...bookmark, selection: { ...selection, trail: [{ ...selection.trail[0], page }] } },
+      ] as const;
+    }),
     ['a trail step without a label', { ...bookmark, selection: { ...selection, trail: [selection.trail[0], { id: '8 0' }] } }],
   ])('drops a bookmark with %s and keeps the valid ones', (_, invalid) => {
     const valid = { ...bookmark, key: 2 };

@@ -6,6 +6,7 @@ import {
   inspectionDecodeAttemptCount,
   inspectionMaxFilters,
   inspectionMaxPageTreeEntries,
+  inspectionMaxRepeatedPageTreeEntries,
   inspectionPdfiumMaxPageLevel,
   inspectionObjectLocation,
   inspectionPageWalk,
@@ -39,8 +40,11 @@ import {
   separateLengthsPdf,
   kidGenerationsPdf,
   pageGenerationPdf,
+  repeatedPagesPdf,
   sharedKidsGenerationsPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
+// @ts-expect-error shared JavaScript fixture generator
+import { wideKidsPdf } from '../scripts/fixtures/relationship-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
@@ -51,6 +55,8 @@ import {
   MAX_FILTER_CHAIN,
   MAX_OBJECT_VALUES,
   MAX_PAGE_TREE_ENTRIES,
+  MAX_REPEATED_PAGE_TREE_ENTRIES,
+  MAX_REPEATED_PAGE_WARNINGS,
   PDFIUM_MAX_PAGE_DEPTH,
 } from '../src/lib/pdf/limits';
 import { pageRotationSummary } from '../src/lib/pdf/page-rotation';
@@ -1028,6 +1034,7 @@ describe('page tree', () => {
   it('keeps its limits equal to the parser adapter', () => {
     expect(PDFIUM_MAX_PAGE_DEPTH).toBe(inspectionPdfiumMaxPageLevel);
     expect(MAX_PAGE_TREE_ENTRIES).toBe(inspectionMaxPageTreeEntries);
+    expect(MAX_REPEATED_PAGE_TREE_ENTRIES).toBe(inspectionMaxRepeatedPageTreeEntries);
   });
 
   it('lists a page under a /Kids chain 20,000 levels deep and says PDFium does not load it', async () => {
@@ -1088,23 +1095,12 @@ describe('page tree', () => {
     expect(pdfiumWarnings(document)).toEqual([]);
   });
 
-  it('stops at the /Kids entry limit when /Pages nodes share one /Kids array, and says the list may be incomplete', async () => {
-    // Each of 1,100 nodes lists every node, so a full walk reads 1,210,000 entries.
-    const nodes = 1100;
-    const kids = Array.from({ length: nodes }, (_, index) => {
-      return `${10 + index} 0 R`;
-    }).join(' ');
-    const fixture = classicPdf([
-      [1, '<< /Type /Catalog /Pages 10 0 R >>'],
-      [2, '<< /Type /Page /Parent 10 0 R >>'],
-      [3, `[2 0 R ${kids}]`],
-      ...Array.from({ length: nodes }, (_, index): [number, string] => {
-        return [10 + index, '<< /Type /Pages /Kids 3 0 R >>'];
-      }),
-    ]);
-    const document = await new PdfInspector().open(fixture.bytes);
+  it('stops at the /Kids entry limit, and says the list may be incomplete', async () => {
+    const document = await new PdfInspector().open(
+      repeatedPagesPdf({ count: 1, kids: `[${'null '.repeat(MAX_PAGE_TREE_ENTRIES - 1)}3 0 R 4 0 R]` }).bytes
+    );
 
-    expect(document.pages).toEqual(['2 0']);
+    expect(document.pages).toEqual(['3 0']);
     const limit = 'Page tree: the walk stopped at the inspection limit of 1,000,000 /Kids entries, so the page list may be incomplete.';
 
     expect(document.warnings).toContain(limit);
@@ -1113,31 +1109,135 @@ describe('page tree', () => {
         return issue.evidence === limit;
       })?.title
     ).toBe('Inspection limited');
+  }, 30_000);
+
+  it('limits the entries read again when /Pages nodes share one /Kids array that lists them all', async () => {
+    // Each of 1,100 nodes lists every node, so a full walk never ends.
+    const nodes = 1100;
+    const kids = Array.from({ length: nodes }, (_, index) => {
+      return `${10 + index} 0 R`;
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 10 0 R >>'],
+      [2, '<< /Type /Page /Parent 10 0 R >>'],
+      [3, `[2 0 R ${kids} 4 0 R]`],
+      [4, '<< /Type /Page /Parent 10 0 R >>'],
+      ...Array.from({ length: nodes }, (_, index): [number, string] => {
+        return [10 + index, '<< /Type /Pages /Kids 3 0 R >>'];
+      }),
+    ]);
+    const document = await new PdfInspector().open(fixture.bytes);
+
+    expect(inspectionPageWalk()).toMatchObject({ repeatsStopped: true, stopped: false });
+    expect(document.pages.length).toBeLessThan(MAX_REPEATED_PAGE_TREE_ENTRIES);
+    expect(document.pages[0]).toBe('2 0');
+    expect(document.pages.at(-1)).toBe('4 0');
     expect(
       document.warnings.filter((warning) => {
         return warning.startsWith('Circular reference in page tree:');
-      })
-    ).toHaveLength(nodes + 1);
+      }).length
+    ).toBeLessThanOrEqual(nodes);
   }, 30_000);
 
-  it('reads a direct /Pages node that lists itself through an indirect /Kids array once, and lists the pages after it', async () => {
+  it('counts the entries of a /Kids array shared by many nodes as read again after the first', async () => {
+    const nodes = 999;
+    const pages = 1000;
+    const document = await new PdfInspector().open(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [
+          2,
+          `<< /Type /Pages /Kids [${Array.from({ length: nodes }, (_, index) => {
+            return `${10 + index} 0 R`;
+          }).join(' ')} 4 0 R] >>`,
+        ],
+        [3, `[${'5 0 R '.repeat(pages)}]`],
+        [4, '<< /Type /Page /Parent 2 0 R >>'],
+        [5, '<< /Type /Page /Parent 2 0 R >>'],
+        ...Array.from({ length: nodes }, (_, index): [number, string] => {
+          return [10 + index, '<< /Type /Pages /Kids 3 0 R >>'];
+        }),
+      ]).bytes
+    );
+
+    expect(document.pages).toHaveLength(pages + MAX_REPEATED_PAGE_TREE_ENTRIES + 1);
+    expect(document.pages.at(-1)).toBe('4 0');
+  });
+
+  it('counts the entries of a node as read again for each object number that shares its offset', async () => {
+    const pages = 1000;
+    const shared = Array.from({ length: 1200 }, (_, index) => {
+      return 20 + index;
+    });
+    const document = await new PdfInspector().open(
+      classicPdf(
+        [
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [
+            2,
+            `<< /Type /Pages /Kids [10 0 R ${shared
+              .map((id) => {
+                return `${id} 0 R`;
+              })
+              .join(' ')} 4 0 R] >>`,
+          ],
+          [3, '<< /Type /Page /Parent 2 0 R >>'],
+          [4, '<< /Type /Page /Parent 2 0 R >>'],
+          [10, `<< /Type /Pages /Kids [${'3 0 R '.repeat(pages)}] >>`],
+        ],
+        {
+          sameOffset: new Map(
+            shared.map((id) => {
+              return [id, 10];
+            })
+          ),
+        }
+      ).bytes
+    );
+
+    expect(document.pages).toHaveLength(pages + MAX_REPEATED_PAGE_TREE_ENTRIES + 1);
+    expect(document.pages.at(-1)).toBe('4 0');
+  });
+
+  it('lists the pages of a node first reached while the repeats are being read', async () => {
+    // Node 6 reads the shared array first. Its first kid, node 7, reads the array again and there meets node 8 for the first time.
+    const repeats = '7 0 R '.repeat(MAX_REPEATED_PAGE_TREE_ENTRIES);
+    const document = await new PdfInspector().open(
+      repeatedPagesPdf({
+        count: 3,
+        kids: '[6 0 R]',
+        nodes: [
+          [6, '<< /Type /Pages /Kids 9 0 R >>'],
+          [7, '<< /Type /Pages /Kids 9 0 R >>'],
+          [8, '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] >>'],
+          [9, `[7 0 R 8 0 R ${repeats}]`],
+        ],
+      }).bytes
+    );
+
+    expect(inspectionPageWalk().repeatsStopped).toBe(true);
+    expect(new Set(document.pages)).toEqual(new Set(['3 0', '4 0', '5 0']));
+  });
+
+  it('does not read a direct /Pages node inside itself, and lists the pages after it', async () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-      [2, '<< /Type /Pages /Kids 3 0 R /Count 1 >>'],
+      [2, '<< /Type /Pages /Kids 3 0 R /Count 2 >>'],
       [3, '[<< /Type /Pages /Kids 3 0 R >> 4 0 R]'],
       [4, '<< /Type /Page /Parent 2 0 R >>'],
     ]);
     const document = await new PdfInspector().open(fixture.bytes);
 
-    expect(document.pages).toEqual(['4 0']);
+    // The root and the direct node each list page 4.
+    expect(document.pages).toEqual(['4 0', '4 0']);
     expect(document.warnings).toContain('Circular reference in page tree: a direct /Pages dictionary');
     expect(inspectionPageWalk().stopped).toBe(false);
   });
 
-  it('reports each repeated page tree reference once and lists each page once', async () => {
+  it('lists a page each time the tree leads to it, and reports a node inside itself once', async () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 2 0 R 5 0 R 3 0 R] /Count 3 >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 2 0 R 5 0 R 3 0 R 2 0 R] /Count 5 >>'],
       [3, '<< /Type /Page /Parent 2 0 R >>'],
       [4, '<< /Type /Pages /Kids [<< /Type /Pages /Kids [3 0 R 6 0 R] >> << /Type /Page >>] /Parent 2 0 R >>'],
       [5, '<< /Type /Page /Parent 2 0 R >>'],
@@ -1145,12 +1245,13 @@ describe('page tree', () => {
     ]);
     const document = await new PdfInspector().open(fixture.bytes);
 
-    expect(document.pages).toEqual(['3 0', '6 0', '5 0']);
+    expect(document.pages).toEqual(['3 0', '3 0', '6 0', '5 0', '3 0']);
     expect(
       document.warnings.filter((warning) => {
         return warning.startsWith('Circular reference in page tree:');
       })
-    ).toEqual(['Circular reference in page tree: 3 0', 'Circular reference in page tree: 2 0']);
+    ).toEqual(['Circular reference in page tree: 2 0']);
+    expect(document.warnings).toContain('Object 3 0: the page tree lists this page 3 times, as pages 1, 2 and 5.');
     expect(pdfiumWarnings(document)).toEqual([]);
   });
 
@@ -1197,7 +1298,8 @@ describe('page tree', () => {
 
     expect(few.file).toBeGreaterThan(0);
     expect(many.file).toBe(few.file);
-    expect(many.document.pages).toEqual(['3 0']);
+    // Each of the 200 nodes lists the page 200 times.
+    expect(many.document.pages).toHaveLength(200 * 200);
   });
 
   it('lists the page after a node that lists itself with 2,000 generations, and warns about the node once', async () => {
@@ -1221,7 +1323,10 @@ describe('page tree', () => {
     const document = await new PdfInspector().open(fixture.bytes);
 
     expect(document.pages).toEqual(['3 0', '3 0']);
-    expect(document.warnings).toEqual(['Generation mismatch for object 3: expected 1, got 0']);
+    expect(document.warnings).toEqual([
+      'Object 3 0: the page tree lists this page 2 times, as pages 1 and 2.',
+      'Generation mismatch for object 3: expected 1, got 0',
+    ]);
   });
 
   it('lists a page named with the wrong generation as the object it leads to', async () => {
@@ -1269,7 +1374,7 @@ describe('page tree', () => {
 
   it.each([
     ['a page', '3 1 R 3 0 R', ['3 0', '3 0']],
-    ['a /Pages node', '4 1 R 4 0 R', ['3 0']],
+    ['a /Pages node', '4 1 R 4 0 R', ['3 0', '3 0']],
   ])('decrypts %s with its own generation when a reference with another comes first', async (_, kids, pages) => {
     // The generation is part of an object's key, so the wrong one fails to decrypt the string.
     const fixture = classicPdf(
@@ -1289,6 +1394,148 @@ describe('page tree', () => {
     const document = await new PdfInspector().open(kidGenerationsPdf({ entries: 2, kid: '<< /Type /Page /Parent 2 0 R >>' }).bytes);
 
     expect(document.pages).toEqual(['4 0', '4 0', '3 0']);
+  });
+
+  // PDFium gives these lists for the same files.
+  it.each([
+    ['a page listed twice', '[4 0 R 3 0 R 3 0 R 5 0 R]', [], ['4 0', '3 0', '3 0', '5 0']],
+    [
+      'a node listed twice',
+      '[6 0 R 5 0 R 6 0 R 4 0 R]',
+      [[6, '<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 4 0 R] /Count 2 >>']],
+      ['3 0', '4 0', '5 0', '3 0', '4 0', '4 0'],
+    ],
+    [
+      'a node listed again with another generation',
+      '[6 0 R 5 0 R 6 1 R]',
+      [[6, '<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 4 0 R] /Count 2 >>']],
+      ['3 0', '4 0', '5 0', '3 0', '4 0'],
+    ],
+    [
+      'nodes that share one /Kids array',
+      '[6 0 R 7 0 R 5 0 R]',
+      [
+        [6, '<< /Type /Pages /Parent 2 0 R /Kids 8 0 R /Count 2 >>'],
+        [7, '<< /Type /Pages /Parent 2 0 R /Kids 8 0 R /Count 2 >>'],
+        [8, '[3 0 R << /Type /Pages /Count 1 /Kids [4 0 R] >>]'],
+      ],
+      ['3 0', '4 0', '3 0', '4 0', '5 0'],
+    ],
+    [
+      'a node that lists itself, listed twice',
+      '[6 0 R 6 0 R 5 0 R]',
+      [[6, '<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 6 0 R] /Count 1 >>']],
+      ['3 0', '3 0', '5 0'],
+    ],
+  ])('lists the pages PDFium does, in its order, for %s', async (_, kids, nodes, pages) => {
+    const document = await new PdfInspector().open(repeatedPagesPdf({ count: pages.length, kids, nodes }).bytes);
+
+    expect(document.pages).toEqual(pages);
+  });
+
+  it('says where a page listed more than once is, in an issue that opens the page', async () => {
+    const document = await new PdfInspector().open(repeatedPagesPdf({ count: 4, kids: '[4 0 R 3 0 R 3 0 R 5 0 R]' }).bytes);
+
+    expect(
+      documentIssues(document).map(({ evidence, objectId, severity, title }) => {
+        return { evidence, objectId, severity, title };
+      })
+    ).toEqual([
+      {
+        evidence: 'Object 3 0: the page tree lists this page 2 times, as pages 2 and 3.',
+        objectId: '3 0',
+        severity: 'warning',
+        title: 'Page listed more than once',
+      },
+    ]);
+  });
+
+  it('gives the first five numbers of a page listed more often, and counts the pages past the warning limit', async () => {
+    const often = await new PdfInspector().open(repeatedPagesPdf({ count: 1200, kids: `[${'3 0 R '.repeat(1200)}]` }).bytes);
+
+    expect(often.warnings).toEqual(['Object 3 0: the page tree lists this page 1,200 times, as pages 1, 2, 3, 4, 5 and 1,195 more.']);
+
+    const total = MAX_REPEATED_PAGE_WARNINGS + 2;
+    const { bytes } = wideKidsPdf(total, {
+      repeated: Array.from({ length: total }, (_, index) => {
+        return index;
+      }),
+    });
+    const many = await new PdfInspector().open(bytes);
+
+    expect(many.warnings).toHaveLength(MAX_REPEATED_PAGE_WARNINGS + 1);
+    expect(many.warnings.at(-1)).toBe('Repeated pages not listed: 2.');
+    expect(documentIssues(many).at(-1)?.title).toBe('Page listed more than once');
+  });
+
+  it('lists every page at least once when nodes that list others twice double the pages at each level', async () => {
+    // 40 levels lead to page 3 about 550 billion times.
+    const levels = 40;
+    const document = await new PdfInspector().open(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [10 0 R 4 0 R] /Count 2 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R >>'],
+        [4, '<< /Type /Page /Parent 2 0 R >>'],
+        ...Array.from({ length: levels }, (_, index): [number, string] => {
+          const kids = index + 1 < levels ? `${11 + index} 0 R ${11 + index} 0 R` : '3 0 R';
+
+          return [10 + index, `<< /Type /Pages /Kids [${kids}] >>`];
+        }),
+      ]).bytes
+    );
+
+    expect(document.pages.length).toBeLessThan(MAX_REPEATED_PAGE_TREE_ENTRIES);
+    expect(document.pages[0]).toBe('3 0');
+    expect(document.pages.at(-1)).toBe('4 0');
+    expect(inspectionPageWalk()).toMatchObject({ repeatsStopped: true, stopped: false });
+    const limit = documentIssues(document).find(({ evidence }) => {
+      return evidence.startsWith('Page tree: the walk reached the inspection limit of 100,000 /Kids entries');
+    });
+
+    expect(limit?.title).toBe('Inspection limited');
+  });
+
+  it('follows an object that holds only a reference to a page, and stops when such objects lead to each other', async () => {
+    const document = await new PdfInspector().open(
+      repeatedPagesPdf({
+        count: 3,
+        kids: '[6 0 R 8 0 R 8 0 R 7 0 R 5 0 R]',
+        nodes: [
+          [6, '7 0 R'],
+          [7, '3 0 R'],
+          [8, '9 0 R'],
+          [9, '8 0 R'],
+        ],
+      }).bytes
+    );
+
+    expect(document.pages).toEqual(['3 0', '3 0', '5 0']);
+    expect(
+      document.warnings.filter((warning) => {
+        return warning.startsWith('Circular');
+      })
+    ).toEqual(['Circular reference in page tree: 8 0']);
+  });
+
+  it('says PDFium stops at a node 1,024 levels down that the tree also lists higher up', async () => {
+    // Node 6 lists page 4. The root lists it first, and the chain of nodes from object 20 lists it again at the bottom.
+    const last = 20 + PDFIUM_MAX_PAGE_DEPTH - 2;
+    const chain = Array.from({ length: PDFIUM_MAX_PAGE_DEPTH - 1 }, (_, index): [number, string] => {
+      return [20 + index, `<< /Type /Pages /Kids [${20 + index < last ? 21 + index : 6} 0 R] /Count 1 >>`];
+    });
+    const document = await new PdfInspector().open(
+      repeatedPagesPdf({
+        count: 3,
+        kids: '[6 0 R 20 0 R 5 0 R]',
+        nodes: [[6, '<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 >>'], ...chain],
+      }).bytes
+    );
+
+    expect(document.pages).toEqual(['4 0', '4 0', '5 0']);
+    expect(pdfiumWarnings(document)).toEqual([
+      "Object 4 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root, so it doesn't load page 2 or the 1 page after it.",
+    ]);
   });
 });
 

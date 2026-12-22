@@ -1,4 +1,5 @@
 import type { PdfObjectRecord, PdfValue } from './types';
+
 export const extendExplorationTrail = function extendExplorationTrail(
   trail: ExplorationStep[],
   source: ExplorationStep,
@@ -21,7 +22,7 @@ export const extendExplorationTrail = function extendExplorationTrail(
 };
 
 /** Follow a chain of references to the value it ends at, and the object that holds it. */
-const dereference = (value: PdfValue | undefined, owner: string | null, objects: Map<string, PdfObjectRecord>) => {
+export const dereference = (value: PdfValue | undefined, owner: string | null, objects: Pick<Map<string, PdfObjectRecord>, 'get'>) => {
   let current = value;
   let currentOwner = owner;
   const seen = new Set<string>();
@@ -35,7 +36,7 @@ const dereference = (value: PdfValue | undefined, owner: string | null, objects:
   return { owner: currentOwner, value: current };
 };
 
-const segmentValue = (value: PdfValue | undefined, segment: string): PdfValue | undefined => {
+export const segmentValue = (value: PdfValue | undefined, segment: string): PdfValue | undefined => {
   if (value?.type === 'dictionary' || value?.type === 'stream') {
     return value.entries.find((entry) => {
       return entry.key.replace(/^\//, '') === segment.replace(/^\//, '');
@@ -73,4 +74,59 @@ export const referencePathOwners = function referencePathOwners(
 export interface ExplorationStep {
   id: string | null;
   label: string;
+  /** The page number, from 1, a page was opened under. A page the page tree lists more than once has several. */
+  page?: number;
 }
+
+/** A page and one of its page numbers. */
+export interface PageListing {
+  id: string;
+  number: number;
+}
+
+const firstNumbersByList = new WeakMap<string[], Map<string, number>>();
+
+/**
+ * The first number of each page in a list. The inspector names hundreds of links and trail steps at a time, and a small file can
+ * list a million pages, so the list is read once.
+ */
+const firstPageNumbers = (pages: string[]) => {
+  let numbers = firstNumbersByList.get(pages);
+
+  if (!numbers) {
+    numbers = new Map();
+
+    for (const [index, id] of pages.entries()) {
+      if (!numbers.has(id)) {
+        numbers.set(id, index + 1);
+      }
+    }
+
+    firstNumbersByList.set(pages, numbers);
+  }
+
+  return numbers;
+};
+
+/** The number a page was opened under: the one on the nearest trail step that gives one, or the page's first. */
+export const pageNumberOf = function pageNumberOf(
+  id: string | null,
+  pages: string[],
+  trail: Pick<ExplorationStep, 'id' | 'page'>[] = []
+): number | undefined {
+  const opened = trail.findLast((step) => {
+    // A saved bookmark can hold a number this page list doesn't give the page.
+    return step.page !== undefined && step.id === id && pages[step.page - 1] === id;
+  });
+
+  return opened?.page ?? (id === null ? undefined : firstPageNumbers(pages).get(id));
+};
+
+/** The nearest page on the trail. */
+export const trailPage = function trailPage(pages: string[], trail: ExplorationStep[] = []): PageListing | undefined {
+  const id = trail.findLast((step) => {
+    return pageNumberOf(step.id, pages) !== undefined;
+  })?.id;
+
+  return id ? { id, number: pageNumberOf(id, pages, trail)! } : undefined;
+};

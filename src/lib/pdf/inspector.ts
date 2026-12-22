@@ -34,6 +34,8 @@ import {
   MAX_DECODED_BYTES,
   MAX_FILTER_CHAIN,
   MAX_PAGE_TREE_ENTRIES,
+  MAX_REPEATED_PAGE_TREE_ENTRIES,
+  MAX_REPEATED_PAGE_WARNINGS,
   PDFIUM_MAX_PAGE_DEPTH,
 } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
@@ -56,6 +58,7 @@ interface OpenedDocument {
   filename: string;
   locked: boolean;
   pages: string[];
+  repeatedKids?: Int32Array;
   parsed: ParsedDocument;
   pdfiumRebuild?: PdfiumRebuild;
   preparedPassword: boolean;
@@ -214,9 +217,77 @@ const pdfiumDepthWarning = (pages: string[], pdfiumPages: number | null) => {
   return `Object ${pages[pdfiumPages]}: PDFium stops reading the page tree at a /Pages node ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn't load ${which}.`;
 };
 
-const pageIds = (parsed: ParsedDocument, locked: boolean, warnings: string[]) => {
+/** Page numbers one repeated-page warning gives before it counts the rest. */
+const REPEATED_PAGE_NUMBERS = 5;
+
+/** Names each page the page tree lists more than once, with its page numbers. */
+const repeatedPageWarnings = (pages: string[]) => {
+  const numbers = new Map<string, number[]>();
+
+  pages.forEach((id, index) => {
+    const listed = numbers.get(id);
+
+    if (listed) {
+      listed.push(index + 1);
+    } else {
+      numbers.set(id, [index + 1]);
+    }
+  });
+
+  const repeated = [...numbers].filter(([, listed]) => {
+    return listed.length > 1;
+  });
+  const warnings = repeated.slice(0, MAX_REPEATED_PAGE_WARNINGS).map(([id, listed]) => {
+    const shown = listed.slice(0, REPEATED_PAGE_NUMBERS).map((number) => {
+      return number.toLocaleString('en-US');
+    });
+    const more = listed.length - shown.length;
+    const last = more ? `${more.toLocaleString('en-US')} more` : shown.pop();
+
+    return `Object ${id}: the page tree lists this page ${listed.length.toLocaleString('en-US')} times, as pages ${shown.join(', ')} and ${last}.`;
+  });
+
+  if (repeated.length > warnings.length) {
+    warnings.push(`Repeated pages not listed: ${(repeated.length - warnings.length).toLocaleString('en-US')}.`);
+  }
+
+  return warnings;
+};
+
+/** The parser's /Kids entries for repeated pages, in the form of `PdfDocumentInfo.repeatedKids`. */
+const repeatedKids = (pages: string[], { kidsEntries, kidsVisits }: ReturnType<typeof inspectionPageWalk>) => {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+
+  for (const id of pages) {
+    (seen.has(id) ? repeated : seen).add(id);
+  }
+
+  const listed = pages
+    .map((_, index) => {
+      return index;
+    })
+    .filter((index) => {
+      return repeated.has(pages[index]) && kidsEntries[index * 3] >= 0;
+    })
+    .toSorted((a, b) => {
+      return kidsEntries[a * 3] - kidsEntries[b * 3] || kidsEntries[a * 3 + 1] - kidsEntries[b * 3 + 1] || a - b;
+    });
+  const entries = new Int32Array(listed.length * 5);
+
+  listed.forEach((index, position) => {
+    const { after, before } = kidsVisits[kidsEntries[index * 3 + 2]];
+
+    // A walk that stopped at its limit never left the arrays it was in.
+    entries.set([kidsEntries[index * 3], kidsEntries[index * 3 + 1], index + 1, before, Math.min(after, pages.length)], position * 5);
+  });
+
+  return entries.length ? { repeatedKids: entries } : {};
+};
+
+const pageTree = (parsed: ParsedDocument, locked: boolean, warnings: string[]): Pick<OpenedDocument, 'pages' | 'repeatedKids'> => {
   if (locked) {
-    return [];
+    return { pages: [] };
   }
 
   try {
@@ -230,15 +301,23 @@ const pageIds = (parsed: ParsedDocument, locked: boolean, warnings: string[]) =>
       );
     }
 
+    if (walk.repeatsStopped) {
+      warnings.push(
+        `Page tree: the walk reached the inspection limit of ${MAX_REPEATED_PAGE_TREE_ENTRIES.toLocaleString('en-US')} /Kids entries in /Pages nodes or /Kids arrays used more than once, so the page list leaves out some repeated pages, and the pages after them may have different numbers in other readers.`
+      );
+    }
+
+    warnings.push(...repeatedPageWarnings(pages));
+
     if (pdfium) {
       warnings.push(pdfium);
     }
 
-    return pages;
+    return { pages, ...repeatedKids(pages, walk) };
   } catch (error) {
     warnings.push(`Page tree: ${errorMessage(error)}`);
 
-    return [];
+    return { pages: [] };
   }
 };
 
@@ -266,6 +345,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     locked: opened.locked,
     objects: [...opened.records.values()],
     pages: opened.pages,
+    ...(opened.repeatedKids ? { repeatedKids: opened.repeatedKids } : {}),
     ...(opened.preparedPassword ? { preparedPassword: true as const } : {}),
     recovered: parsed.recoveredViaBruteForce,
     ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
@@ -426,7 +506,7 @@ export class PdfInspector {
       encryptionError: lockedReason,
       filename,
       locked,
-      pages: pageIds(parsed, locked, warnings),
+      ...pageTree(parsed, locked, warnings),
       parsed,
       pdfiumRebuild: rebuild.summary,
       preparedPassword,

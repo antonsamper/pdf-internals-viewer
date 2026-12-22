@@ -4,6 +4,7 @@ import { ArrowUpRight, Braces, FileCode2, LoaderCircle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
+import type { ExplorationStep, PageListing } from '@/lib/pdf/exploration-trail';
 import type { ByteRange, ExtractStream, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
@@ -26,9 +27,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValueView } from '@/components/value-view';
 import { byteLabel } from '@/lib/file-size';
 import { attachmentScan } from '@/lib/pdf/downloads';
+import { trailPage } from '@/lib/pdf/exploration-trail';
 import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
-import { objectName, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
+import { objectName, objectRelationships, objectSummary, referenceName } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useListFocus } from '@/lib/use-list-focus';
@@ -159,6 +161,7 @@ const ProvenanceNote = ({ object, onNavigate }: { object: PdfObjectRecord; onNav
 
 // Read-only stand-in when no object set is given, so memoised values keep their identity.
 const EMPTY_OBJECTS = new Map<string, PdfObjectRecord>();
+const EMPTY_PAGES: string[] = [];
 
 const isStreamTab = (tab: InspectorTab): tab is 'raw' | 'decoded' => {
   return tab === 'raw' || tab === 'decoded';
@@ -275,6 +278,8 @@ interface RelationshipListProps {
   object: PdfObjectRecord;
   objects: Map<string, PdfObjectRecord>;
   pages: string[];
+  repeatedKids?: Int32Array;
+  trail?: ExplorationStep[];
 }
 
 const OutgoingReferences = ({
@@ -282,6 +287,8 @@ const OutgoingReferences = ({
   object,
   objects,
   pages,
+  repeatedKids,
+  trail,
   onNavigate,
 }: RelationshipListProps & Pick<ObjectInspectorProps, 'onNavigate'>) => {
   return (
@@ -305,7 +312,8 @@ const OutgoingReferences = ({
           >
             <RelationshipPath>{link.path.join(' → ') || 'Direct reference'}</RelationshipPath>
             <RelationshipPart>
-              {objectName(link.targetId, objects, pages)} · <code className="text-reference">{link.targetId} R</code>
+              {referenceName(link, object, { objects, pages, repeatedKids, trail })} ·{' '}
+              <code className="text-reference">{link.targetId} R</code>
               <ArrowUpRight size={12} />
             </RelationshipPart>
           </RelationshipLink>
@@ -320,6 +328,7 @@ const IncomingReferences = ({
   object,
   objects,
   pages,
+  trail,
   onInspect,
 }: RelationshipListProps & Pick<ObjectInspectorProps, 'onInspect'>) => {
   return (
@@ -342,7 +351,7 @@ const IncomingReferences = ({
             }}
           >
             <RelationshipPart>
-              {objectName(link.sourceId, objects, pages)} · <code className="text-reference">{link.sourceId} obj</code>
+              {objectName(link.sourceId, objects, pages, trail)} · <code className="text-reference">{link.sourceId} obj</code>
               <ArrowUpRight size={12} />
             </RelationshipPart>
             <RelationshipPath>via {link.path.join(' → ') || 'a direct reference'}</RelationshipPath>
@@ -384,7 +393,7 @@ const StreamContent = ({ error, mode, stream, ...props }: StreamTabProps & { mod
           stream={stream}
           objects={props.objects}
           pages={props.pages}
-          contextPageId={props.contextPageId}
+          contextPage={props.contextPage}
           onNavigate={props.onNavigate}
           onFollowLink={props.onFollowLink}
         />
@@ -395,10 +404,9 @@ const StreamContent = ({ error, mode, stream, ...props }: StreamTabProps & { mod
   );
 };
 
-type StreamTabProps = Pick<
-  ObjectInspectorProps,
-  'contextPageId' | 'object' | 'objects' | 'textMatchRanges' | 'onFollowLink' | 'onNavigate'
-> & {
+type StreamTabProps = Pick<ObjectInspectorProps, 'object' | 'objects' | 'textMatchRanges' | 'onFollowLink' | 'onNavigate'> & {
+  /** The page the user came through, with the number it was opened under. */
+  contextPage?: PageListing;
   error?: string;
   pages: string[];
   stream?: StreamResult;
@@ -533,6 +541,8 @@ const PropertiesContent = ({
   object,
   objects,
   pages,
+  repeatedKids,
+  trail,
   resources,
   onInspect,
   onNavigate,
@@ -552,8 +562,16 @@ const PropertiesContent = ({
       />
       <section className="mt-7.5">
         {resources && <PageResources objectId={object.id} objects={objects} resources={resources} onNavigate={onNavigate} />}
-        <OutgoingReferences links={links} object={object} objects={known} pages={pages} onNavigate={onNavigate} />
-        <IncomingReferences links={links} object={object} objects={known} pages={pages} onInspect={onInspect} />
+        <OutgoingReferences
+          links={links}
+          object={object}
+          objects={known}
+          pages={pages}
+          repeatedKids={repeatedKids}
+          trail={trail}
+          onNavigate={onNavigate}
+        />
+        <IncomingReferences links={links} object={object} objects={known} pages={pages} trail={trail} onInspect={onInspect} />
         {links.incomplete && (
           <Note>
             Some relationship details may be missing. Inspection checks at most 200 paths per direction, 200 incoming objects, 5,000 values
@@ -581,7 +599,9 @@ interface ObjectInspectorProps {
   downloadsTruncated?: boolean;
   objects?: Map<string, PdfObjectRecord>;
   pages?: string[];
-  contextPageId?: string;
+  repeatedKids?: Int32Array;
+  /** How the user got to the object. It gives the number of a page listed more than once. */
+  trail?: ExplorationStep[];
   textMatchRanges?: ByteRange[];
   onFollowLink?: (event: MouseEvent<HTMLElement>) => boolean;
   tab: InspectorTab;
@@ -666,8 +686,9 @@ export const ObjectInspector = function ObjectInspector({
   downloadIndex,
   attachmentGaps,
   downloadsTruncated,
-  pages = [],
-  contextPageId,
+  pages = EMPTY_PAGES,
+  repeatedKids,
+  trail,
   textMatchRanges,
   onFollowLink,
 }: ObjectInspectorProps) {
@@ -675,7 +696,10 @@ export const ObjectInspector = function ObjectInspector({
   const relationships = useMemo(() => {
     return objectRelationships(object, known);
   }, [object, known]);
-  const summary = objectSummary(object, pages, relationships.incoming, known);
+  const summary = objectSummary(object, pages, relationships.incoming, known, trail);
+  const contextPage = useMemo(() => {
+    return trailPage(pages, trail);
+  }, [pages, trail]);
   const { error, stream } = useStreamRead(object, tab, readStream);
   // An object without a stream has no stream tabs, so a stream tab carried over from another object falls back to its properties.
   const safeTab = object.stream ? tab : nonStreamTab(tab);
@@ -686,7 +710,7 @@ export const ObjectInspector = function ObjectInspector({
 
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Object inspector">
-      <ObjectHeader copy={{ objects: known, pages, readStream, relationships }} object={object} summary={summary} />
+      <ObjectHeader copy={{ objects: known, pages, readStream, relationships, repeatedKids, trail }} object={object} summary={summary} />
       <ObjectDownloads
         attachmentGaps={attachmentGaps}
         downloadIndex={downloadIndex}
@@ -724,6 +748,8 @@ export const ObjectInspector = function ObjectInspector({
               object={object}
               objects={objects}
               pages={pages}
+              repeatedKids={repeatedKids}
+              trail={trail}
               resources={resources}
               onInspect={onInspect}
               onNavigate={onNavigate}
@@ -744,7 +770,7 @@ export const ObjectInspector = function ObjectInspector({
                 mode={mode}
                 filters={object.stream!.filters}
                 scroll={scrollFor(mode)}
-                contextPageId={contextPageId}
+                contextPage={contextPage}
                 error={error}
                 object={object}
                 objects={objects}

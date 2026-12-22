@@ -32,6 +32,7 @@ import {
   minimalPdf,
   nestedContentsPdf,
   pageGenerationPdf,
+  repeatedPagesPdf,
   pageSizesPdf,
   pageTextSearchPdf,
   predictorPdf,
@@ -4947,6 +4948,157 @@ test('opens a page the page tree names with the wrong generation', async ({ page
   await page.getByRole('navigation', { name: 'Page relationships' }).getByRole('button', { exact: true, name: 'Page 1 3 0 obj' }).click();
 
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+});
+
+/** Opens a file whose page tree lists page 3 twice, as pages 2 and 3, and returns the rows of its Pages list. */
+const openRepeatedPages = async (page: Page, kids = '[4 0 R 3 0 R 3 0 R 5 0 R]') => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(repeatedPagesPdf({ count: 4, kids }).bytes),
+    mimeType: 'application/pdf',
+    name: 'repeated-pages.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('9 objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+
+  return page.getByRole('navigation', { name: 'Page relationships' }).getByRole('button', { name: /^Page \d/ });
+};
+
+test('previews the selected page after a page the page tree lists twice, and Issues names the repeated page', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  const rows = await openRepeatedPages(page);
+
+  await expect(rows).toHaveText(['Page 14 0 obj', 'Page 23 0 obj', 'Page 33 0 obj', 'Page 45 0 obj']);
+  await rows.nth(3).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  const image = page.getByRole('img', { exact: true, name: 'repeated-pages.pdf, page 4' });
+
+  await expect(page.getByText('4 / 4', { exact: true })).toBeVisible({ timeout: 60000 });
+  await expect(image).toBeVisible();
+  // Only page 5 0 is 300 by 500 points.
+  await expect
+    .poll(() => {
+      return image.evaluate((element: HTMLImageElement) => {
+        return element.naturalHeight / element.naturalWidth;
+      });
+    })
+    .toBeCloseTo(500 / 300, 1);
+
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(issues.getByRole('heading', { name: 'Page listed more than once' })).toBeVisible();
+  await expect(issues).toContainText('Object 3 0: the page tree lists this page 2 times, as pages 2 and 3.');
+  await issues.getByRole('button', { exact: true, name: 'Inspect 3 0 obj' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 2 of 4.');
+});
+
+for (const [name, kids] of [
+  ['the same reference', '[4 0 R 3 0 R 3 0 R 5 0 R]'],
+  ['another generation', '[4 0 R 3 1 R 3 0 R 5 0 R]'],
+]) {
+  test(`opens the second listing of a page under its own number when it is listed with ${name}`, async ({ page }) => {
+    test.setTimeout(90000);
+    await cacheEngineAssets(page);
+    const rows = await openRepeatedPages(page, kids);
+    const inspector = page.getByRole('region', { name: 'Object inspector' });
+    const trail = page.getByLabel('Exploration trail');
+
+    await rows.nth(2).click();
+    await expect(trail).toContainText('Page 3');
+    await expect(inspector).toContainText('Page 3 of 4.');
+    await expect(rows.nth(2)).toHaveAttribute('aria-current', 'true');
+    await expect(rows.nth(1)).not.toHaveAttribute('aria-current');
+    await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+    await expect(page.getByText('3 / 4', { exact: true })).toBeVisible({ timeout: 60000 });
+    await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+
+    // The content stream leads back to the listing it was opened from.
+    await inspector.getByRole('button', { exact: true, name: '13 0 R' }).first().click();
+    await inspector.getByRole('button', { name: /^Page 3 · 3 0 obj/ }).click();
+    await expect(inspector).toContainText('Page 3 of 4.');
+
+    // The later /Kids entry in the comparison is the listing already open.
+    await inspector.getByRole('button', { exact: true, name: '2 0 R' }).first().click();
+    await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+    await rows.nth(2).click();
+    await page.getByRole('region', { name: 'Object comparison' }).getByRole('button', { exact: true, name: '3 0 R' }).last().click();
+    await expect(inspector).toContainText('Page 3 of 4.');
+    await page.getByRole('button', { exact: true, name: 'Unpin object' }).click();
+
+    await rows.nth(1).click();
+    await expect(inspector).toContainText('Page 2 of 4.');
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await expect(inspector).toContainText('Page 3 of 4.');
+    await rows.nth(0).click();
+    await page
+      .getByRole('region', { name: 'Bookmarks' })
+      .getByRole('button', { name: /^3 0 obj/ })
+      .click();
+    await expect(trail).toContainText('Page 3');
+    await expect(inspector).toContainText('Page 3 of 4.');
+
+    await page
+      .getByRole('navigation', { name: 'Document sections' })
+      .getByRole('button', { name: /^Resources/ })
+      .click();
+    await page.getByRole('button', { exact: true, name: 'Page 3' }).click();
+    await expect(inspector).toContainText('Page 3 of 4.');
+  });
+}
+
+test('opens a repeated page under the number of the pin or the /Kids entry that was followed', async ({ page }) => {
+  const rows = await openRepeatedPages(page);
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+
+  await rows.nth(2).click();
+
+  // The pinned page opens under the number it was pinned under.
+  const comparison = page.getByRole('region', { name: 'Object comparison' });
+
+  await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+  await rows.nth(3).click();
+  await comparison.getByRole('button', { name: /^3 0 obj/ }).click();
+  await expect(inspector).toContainText('Page 3 of 4.');
+  await page.getByRole('button', { exact: true, name: 'Unpin object' }).click();
+
+  // Each /Kids entry opens the page under its own number, whichever listing led to the page tree.
+  await inspector.getByRole('button', { exact: true, name: '2 0 R' }).first().click();
+  await expect(inspector.getByRole('button', { name: /→ \[1\]/ })).toContainText('Page 2');
+  await expect(inspector.getByRole('button', { name: /→ \[2\]/ })).toContainText('Page 3');
+  await inspector.getByRole('button', { exact: true, name: '3 0 R' }).first().click();
+  await expect(inspector).toContainText('Page 2 of 4.');
+  await inspector.getByRole('button', { exact: true, name: '2 0 R' }).first().click();
+  await inspector.getByRole('button', { exact: true, name: '3 0 R' }).nth(1).click();
+  await expect(inspector).toContainText('Page 3 of 4.');
+  await expect(rows.nth(2)).toHaveAttribute('aria-current', 'true');
+
+  // So does a /Kids entry in the comparison.
+  await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+  await inspector.getByRole('button', { exact: true, name: '2 0 R' }).first().click();
+  await comparison.getByRole('button', { exact: true, name: '3 0 R' }).first().click();
+  await expect(inspector).toContainText('Page 2 of 4.');
+  await page.getByRole('button', { exact: true, name: 'Unpin object' }).click();
+});
+
+test('counts a text match once on a page the page tree lists twice', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  await openRepeatedPages(page);
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Object 3');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  await expect(results).toContainText('Page 2', { timeout: 60000 });
+  await expect(results).toContainText('1 text match');
 });
 
 test('renders a local EmbedPDF preview without external requests or runtime errors', async ({ page }) => {

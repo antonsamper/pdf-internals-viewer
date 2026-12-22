@@ -3,6 +3,7 @@ import type { ComponentProps, MouseEvent, Ref } from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ContentInstruction, ContentToken, ResourceContext } from '@/lib/pdf/content-stream';
+import type { PageListing } from '@/lib/pdf/exploration-trail';
 import type { ByteRange, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 
 import { Note } from '@/components/inspector/notes';
@@ -194,11 +195,11 @@ const startsIn = (range: ByteRange | undefined, instruction: ContentInstruction)
 };
 
 /** The page to resolve names against before the reader picks one: the only page, or the page in view. */
-const defaultContextId = (contexts: ResourceContext[], contextPageId: string | undefined) => {
+const defaultContextId = (contexts: ResourceContext[], contextPage: PageListing | undefined) => {
   return contexts.length === 1
     ? contexts[0].id
     : (contexts.find((entry) => {
-        return entry.id === contextPageId;
+        return entry.id === contextPage?.id;
       })?.id ?? '');
 };
 
@@ -207,7 +208,7 @@ export const ContentStreamView = ({
   stream,
   objects,
   pages,
-  contextPageId,
+  contextPage,
   onNavigate,
   textMatchRanges,
   onFollowLink,
@@ -217,7 +218,7 @@ export const ContentStreamView = ({
   stream: StreamResult;
   objects: Map<string, PdfObjectRecord>;
   pages: string[];
-  contextPageId?: string;
+  contextPage?: PageListing;
   onNavigate: (id: string, path?: string[]) => void;
   onFollowLink?: (event: MouseEvent<HTMLElement>) => boolean;
 }) => {
@@ -231,13 +232,13 @@ export const ContentStreamView = ({
   const [readable, setReadable] = useState(true);
   const [chosenContext, setChosenContext] = useState<string | null>(null);
   const contexts = useMemo(() => {
-    return resourceContexts(object, objects, pages, contextPageId);
-  }, [object, objects, pages, contextPageId]);
+    return resourceContexts(object, objects, pages, contextPage);
+  }, [object, objects, pages, contextPage]);
   const parsed = useMemo(() => {
     return contentInstructions(stream.text);
   }, [stream.text]);
   const context = contexts.find((entry) => {
-    return entry.id === (chosenContext ?? defaultContextId(contexts, contextPageId));
+    return entry.id === (chosenContext ?? defaultContextId(contexts, contextPage));
   });
 
   if (!contexts.length) {

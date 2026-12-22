@@ -27,6 +27,7 @@ import {
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
   MAX_PAGE_TREE_ENTRIES,
+  MAX_REPEATED_PAGE_TREE_ENTRIES,
   MAX_RENDER_PIXELS,
   MAX_RENDER_SIDE,
   PAGE_TEXT_MAPPING_MS,
@@ -695,10 +696,13 @@ const Limitations = function Limitations() {
       </p>
       <p>
         The page list follows <code>/Kids</code> however deep the page tree goes, reading up to{' '}
-        {MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} <code>/Kids</code> entries. Past that, Issues says the list may be incomplete.
-        PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
-        {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on. Issues names the
-        first such page and counts the rest.
+        {MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} <code>/Kids</code> entries. Past that, Issues says the list may be incomplete. A
+        page the tree lists more than once appears each time with its own number, as in PDFium, and Issues gives its numbers. In{' '}
+        <code>/Pages</code> nodes or <code>/Kids</code> arrays used more than once, the inspector reads up to{' '}
+        {MAX_REPEATED_PAGE_TREE_ENTRIES.toLocaleString('en-US')} entries again, then leaves the other repeats out. If the root{' '}
+        <code>/Count</code> is lower than the number of pages listed, PDFium loads only that many. PDFium reads the tree in page order and
+        stops at the first <code>/Pages</code> node with <code>/Kids</code> {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the
+        root, so it doesn’t load any page from there on. Issues names the first such page and counts the rest.
       </p>
       <p>
         Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium

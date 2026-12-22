@@ -18,7 +18,7 @@ interface SearchDeps {
   objects: PdfObjectRecord[];
   previewPassword: string | undefined;
   reveal: ReturnType<typeof useSourceReveal>;
-  navigate: (id: string | null, tab?: InspectorTab, section?: Section) => void;
+  navigate: (id: string | null, tab?: InspectorTab, section?: Section, page?: number) => void;
   objectStep: (id: string) => ExplorationStep;
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
   selectRange: (range: { start: number; end: number }) => void;
@@ -166,7 +166,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       if (location.sources.length) {
         selectTextSource(location, location.sources[0]);
       } else {
-        deps.navigate(location.pageId, 'properties', 'pages');
+        deps.navigate(location.pageId, 'properties', 'pages', location.pageNumber);
       }
 
       setPreviewPage(location.pageNumber);

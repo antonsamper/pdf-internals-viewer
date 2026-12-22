@@ -96,7 +96,7 @@ export const ResourceBrowser = function ResourceBrowser({
   onCategoryChange: (category: ResourceCategory) => void;
   filter: string;
   onFilterChange: (filter: string) => void;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: string, page?: number) => void;
 }) {
   const scroll = useScrollRestoration(scrollPositionRef);
   const access = useMemo(() => {
@@ -256,7 +256,7 @@ export const ResourceBrowser = function ResourceBrowser({
                           <ReferenceButton
                             key={page}
                             onClick={() => {
-                              return onNavigate(document.pages[page - 1]);
+                              return onNavigate(document.pages[page - 1], page);
                             }}
                           >
                             Page {page}
