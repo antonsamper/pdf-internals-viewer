@@ -10,6 +10,14 @@ import { plural } from './plural';
 /** Paths listed in each direction, and referencing objects read for the incoming ones. */
 const MAX_PATHS = 200;
 const MAX_PATH_DEPTH = 32;
+/** Values read in one object, the object's own value included. */
+const MAX_PATH_VALUES = 5000;
+
+/** Shown below the relationships in the object view and in its Markdown copy when `objectRelationships` returns `incomplete`. */
+export const INCOMPLETE_RELATIONSHIPS_NOTE =
+  `Some relationship details may be missing. Inspection checks at most ${MAX_PATHS} paths per direction, ${MAX_PATHS} incoming objects, ` +
+  `${MAX_PATH_VALUES.toLocaleString('en-US')} values per object, and ${MAX_PATH_DEPTH} nested levels. ` +
+  'Object counts above describe the indexed references.';
 
 /**
  * Walk only the stored value, never follow references into the document graph. With `targetId`, only references to that object are
@@ -80,7 +88,7 @@ export const referencePaths = function referencePaths(
   const links: ObjectRelationship[] = [];
   // Shared by the whole walk and copied only into a link, because most values read for one target aren't references to it.
   const path: (string | number)[] = [];
-  let remaining = 5000;
+  let remaining = MAX_PATH_VALUES;
   let incomplete = false;
 
   walk(object.value);

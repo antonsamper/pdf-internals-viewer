@@ -30,7 +30,7 @@ import { attachmentScan } from '@/lib/pdf/downloads';
 import { trailPage } from '@/lib/pdf/exploration-trail';
 import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
-import { objectName, objectRelationships, objectSummary, referenceName } from '@/lib/pdf/object-context';
+import { INCOMPLETE_RELATIONSHIPS_NOTE, objectName, objectRelationships, objectSummary, referenceName } from '@/lib/pdf/object-context';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useListFocus } from '@/lib/use-list-focus';
@@ -572,12 +572,7 @@ const PropertiesContent = ({
           onNavigate={onNavigate}
         />
         <IncomingReferences links={links} object={object} objects={known} pages={pages} trail={trail} onInspect={onInspect} />
-        {links.incomplete && (
-          <Note>
-            Some relationship details may be missing. Inspection checks at most 200 paths per direction, 200 incoming objects, 5,000 values
-            per object, and 32 nested levels. Object counts above describe the indexed references.
-          </Note>
-        )}
+        {links.incomplete && <Note>{INCOMPLETE_RELATIONSHIPS_NOTE}</Note>}
       </section>
     </>
   );
