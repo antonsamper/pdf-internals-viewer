@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 
 import { useEffectEvent, useLayoutEffect, useState } from 'react';
 
@@ -26,6 +26,12 @@ export const usePressFocus = (shown: string, moveFocus: () => void) => {
     onClick: (event: MouseEvent) => {
       // The browser counts pointer clicks in `detail`, so it is 0 for a press from the keyboard.
       if (event.detail === 0) {
+        setPress({ shown });
+      }
+    },
+    // A view that acts on the key itself prevents the default action, so no click follows. Enter on a byte in the hex view does.
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.defaultPrevented) {
         setPress({ shown });
       }
     },
