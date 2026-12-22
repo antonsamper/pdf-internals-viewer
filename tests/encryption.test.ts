@@ -550,7 +550,7 @@ describe('AES-256 passwords that SASLprep changes', () => {
 
       expect(document.locked).toBe(!unlocks);
       expect(document.pages).toHaveLength(unlocks ? 1 : 0);
-      expect(document.preparedPassword).toBe(prepared ? true : undefined);
+      expect(document.preparedPassword).toBe(prepared ? 'saslprep' : undefined);
       expect(title(document)).toBe(unlocks ? 'Encrypted fixture title' : undefined);
     }
 
@@ -573,7 +573,7 @@ describe('AES-256 passwords that SASLprep changes', () => {
 
     expect(document.recovered).toBe(true);
     expect(document.locked).toBe(false);
-    expect(document.preparedPassword).toBe(true);
+    expect(document.preparedPassword).toBe('saslprep');
     expect(values(document)).toEqual(values(intact));
   });
 
@@ -582,7 +582,7 @@ describe('AES-256 passwords that SASLprep changes', () => {
     const document = await new PdfInspector().open(fixture(algorithm, true), 'encrypted.pdf', 'sec\u00adret');
 
     expect(document.locked).toBe(algorithm !== 'AES-256');
-    expect(document.preparedPassword).toBe(algorithm === 'AES-256' ? true : undefined);
+    expect(document.preparedPassword).toBe(algorithm === 'AES-256' ? 'saslprep' : undefined);
   });
 });
 
@@ -612,6 +612,41 @@ describe('accented passwords for revisions 2 to 4', () => {
     }
 
     expect(bytes).toEqual(original);
+  });
+
+  it.each(['RC4-40-latin1', 'RC4-128-latin1', 'AES-128-latin1', 'AES-128-utf8'])(
+    'unlocks %s with a password whose accents are decomposed',
+    async (name) => {
+      const inspector = new PdfInspector();
+
+      for (const [password, unlocks] of [
+        [typed.normalize('NFD'), true],
+        [typedOwner.normalize('NFD'), true],
+        ['cafe\u0300', false],
+        // Neither a combining mark with no composed letter nor one beside a character above U+00FF leaves a Latin-1 form.
+        ['cafx\u0301', false],
+        ['cafe\u0301€', false],
+        // NFKC would turn the fullwidth letters into "caf".
+        ['\uff43\uff41\uff46e\u0301', false],
+      ] as const) {
+        const document = await inspector.open(namedFixture(name), 'encrypted.pdf', password);
+
+        expect(document.locked).toBe(!unlocks);
+        expect(document.pages).toHaveLength(unlocks ? 1 : 0);
+        expect(document.preparedPassword).toBe(unlocks ? 'nfc' : undefined);
+        expect(title(document)).toBe(unlocks ? 'Encrypted fixture title' : undefined);
+      }
+    }
+  );
+
+  it('unlocks a damaged file with a decomposed password', async () => {
+    const intact = await new PdfInspector().open(namedFixture('AES-128-latin1'), 'encrypted.pdf', typed);
+    const document = await new PdfInspector().open(damaged(namedFixture('AES-128-latin1')), 'encrypted.pdf', typed.normalize('NFD'));
+
+    expect(document.recovered).toBe(true);
+    expect(document.locked).toBe(false);
+    expect(document.preparedPassword).toBe('nfc');
+    expect(values(document)).toEqual(values(intact));
   });
 
   it('unlocks a damaged file keyed on the Latin-1 bytes', async () => {
