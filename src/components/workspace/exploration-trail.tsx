@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
-import { focusInspectorTitle } from './focus-targets';
+import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
 import { uniqueKeys } from './keys';
 import { usePressFocus } from './use-press-focus';
 
@@ -32,7 +32,7 @@ export const ExplorationTrail = ({
     return step.id ?? 'root';
   });
   // Choosing a step drops the ones after it and turns its button into text.
-  const pressFocus = usePressFocus(String(steps.length), focusInspectorTitle);
+  const pressFocus = usePressFocus(String(steps.length), focusInspectorTitle, scrollOpenedView);
   const fallback = SECTION_LABELS[section] ?? 'Document overview';
 
   return (

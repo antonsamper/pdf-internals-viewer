@@ -8,31 +8,62 @@ export const focusInspectorTitle = () => {
 };
 
 /**
- * Browsers scroll the focused element's scroll area on Page Down, so this focuses the open tab of the object that a click
- * opened. A control that has focus keeps it. Chromium and WebKit would outline the tab at the next key press, so
- * `data-scroll-target` hides that outline until the tab loses focus.
+ * Browsers scroll the focused element's scroll area on Page Down, so this focuses the view that a click opened. A control
+ * that has focus keeps it. Chromium and WebKit would outline the view at the next key press, so `data-scroll-target` hides
+ * that outline until the view loses focus.
  */
-export const scrollOpenedObject = () => {
+const focusScrollArea = (selector: string) => {
   // While tabs change, the one being closed can still be on the page, but it is inert.
-  const panel = document.querySelector<HTMLElement>('main [role="tabpanel"]:not([inert])');
+  const view = document.querySelector<HTMLElement>(`main ${selector}:not([inert])`);
   const focused = document.activeElement;
 
-  // WebKit focuses the tab itself when a button in it is clicked.
-  if (!panel || (focused && focused !== document.body && focused !== panel)) {
+  if (!view) {
     return;
   }
 
-  // In a very short window the pane can clip the whole tab. Firefox doesn't scroll it there, so this brings it into view.
-  panel.focus();
-  panel.dataset.scrollTarget = '';
+  // WebKit focuses the view or the toolbar itself when a button in it is clicked. A button that the click disabled can still have focus.
+  if (focused && focused !== document.body && focused !== view && !focused.matches('[data-document-toolbar], :disabled')) {
+    return;
+  }
 
-  panel.addEventListener(
-    'blur',
-    () => {
-      delete panel.dataset.scrollTarget;
-    },
-    { once: true }
-  );
+  // A section takes focus only while it is the scroll target. A permanent `tabindex` would change where Tab stops.
+  const addsTabIndex = !view.hasAttribute('tabindex');
+
+  if (addsTabIndex) {
+    view.tabIndex = -1;
+  }
+
+  // In a very short window the pane can clip the whole view, and Page Down in Firefox doesn't bring it back. WebKit can skip
+  // the scroll that comes with focus when the click disabled the focused button, so this scrolls separately.
+  view.focus({ preventScroll: true });
+  view.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  view.dataset.scrollTarget = '';
+
+  const release = () => {
+    // Switching to another window also sends `blur`, but the view has focus again when the reader comes back.
+    if (document.activeElement === view) {
+      return;
+    }
+
+    view.removeEventListener('blur', release);
+    delete view.dataset.scrollTarget;
+
+    if (addsTabIndex) {
+      view.removeAttribute('tabindex');
+    }
+  };
+
+  view.addEventListener('blur', release);
+};
+
+/** The open tab of an object. Does nothing when a section is showing. */
+export const scrollOpenedObject = () => {
+  focusScrollArea('[role="tabpanel"]');
+};
+
+/** The open tab of an object, or a section. */
+export const scrollOpenedView = () => {
+  focusScrollArea('[data-pane-scroll-area]');
 };
 
 export const focusToolbar = () => {

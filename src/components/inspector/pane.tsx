@@ -12,9 +12,25 @@ export const PaneHeading = ({ className, ...props }: ComponentProps<'div'>) => {
   );
 };
 
+/** The part of a pane that scrolls. A click that opens a view can focus it, so that Page Down scrolls it. */
+export const PaneScrollArea = ({ className, ...props }: ComponentProps<'div'>) => {
+  return (
+    <div
+      className={cn(
+        'min-h-0 flex-1 overflow-auto',
+        // Set while the area has focus only so that Page Down scrolls it.
+        'data-scroll-target:focus-visible:outline-none',
+        className
+      )}
+      data-pane-scroll-area=""
+      {...props}
+    />
+  );
+};
+
 /** A pane's scrolling body. Tab panels render it through `render={<PaneBody />}`. */
 export const PaneBody = ({ className, ...props }: ComponentProps<'div'>) => {
-  return <div className={cn('min-h-0 flex-1 overflow-auto p-5.5 max-w480:p-4.5', className)} {...props} />;
+  return <PaneScrollArea className={cn('p-5.5 max-w480:p-4.5', className)} {...props} />;
 };
 
 export const PaneIntro = ({ children, icon: Icon, title }: { children: ReactNode; icon: LucideIcon; title: ReactNode }) => {
