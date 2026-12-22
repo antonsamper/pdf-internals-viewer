@@ -38,7 +38,7 @@ The `Mutation testing` workflow runs daily at 05:00 UTC, on demand from the Acti
 
 ## Incremental runs
 
-A CI run starts from the result the last run saved and tests only the mutants a change could affect. A run with nothing to re-test takes a few minutes. A full one can take more than one run, as [Time limit](#time-limit) explains.
+A CI run starts from the result the last run saved and tests only the mutants a change could affect. A run with nothing to re-test takes a few minutes. A full one takes about 3.5 hours. One that reaches the time limit continues in the next run, as [Time limit](#time-limit) explains.
 
 In each run:
 
@@ -62,7 +62,7 @@ GitHub deletes a cache entry that hasn't been read for 7 days. The daily schedul
 
 ### Time limit
 
-The job has 3 hours. When GitHub cancels a job at its limit, it signals only the step's shell, so Stryker never hears of it, and the steps that save the result are skipped. The `run` command therefore interrupts Stryker after 165 minutes. Stryker then writes the mutants it has tested and exits.
+A full run takes about 3.5 hours on a GitHub runner, and the job has 5 hours. When GitHub cancels a job at its limit, it signals only the step's shell, so Stryker never hears of it, and the steps that save the result are skipped. The `run` command therefore interrupts Stryker after 285 minutes. Stryker then writes the mutants it has tested and exits.
 
 A run stopped this way fails with "No mutation score" and says how many mutants have a result. It prints no score and uploads no report. The next run continues from the saved result, and the run that tests the last mutant gives the score for all of them.
 
