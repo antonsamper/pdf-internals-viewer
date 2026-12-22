@@ -4,7 +4,7 @@ The project's own code is licensed under the Apache License 2.0. Dependency lice
 
 The page preview ships PDFium compiled to WebAssembly by EmbedPDF. That binary contains code from many native libraries (FreeType, HarfBuzz, ICU, libjpeg, Skia and others), but the supplier publishes no consolidated notice bundle for them. The project keeps its own notice inventory instead, reviewed against the exact sources and toolchain used to build the installed WASM. It covers every component in those sources, including ones that may not be linked into the binary.
 
-The app also ships JavaScript, CSS and font packages from npm. The notices give the version and licence text of each one.
+The app also ships JavaScript, CSS and font packages from npm, and small helpers that Vite and Rolldown add to the JavaScript. The notices give the version and licence text of each package, including those two.
 
 ## What is distributed
 
@@ -35,7 +35,12 @@ There are two checks: one for the native code in the WASM, and one for the npm p
 
 The CI `check` job runs it on every change that can touch a dependency, and `Checks passed` needs that job. It isn't part of `pnpm run build`.
 
-The check finds the shipped packages itself. It runs the production build in memory and takes the package behind every module, worker, font and other asset in the output, and behind every stylesheet Tailwind and Vite read. It then adds the packages those declare as dependencies, because a package can publish files with its dependencies already bundled in, as EmbedPDF does with its workers. Some of the packages added this way may not end up in the app. Build tools aren't in the output, so they aren't reported. If the check can't tell where an output file or a generated module came from, it fails. It also fails if a stylesheet uses Tailwind's `@plugin` or `@config`, because it can't trace the packages those load.
+The check finds the shipped packages itself. It runs the production build in memory and takes the package behind every module, worker, font and other asset in the output, and behind every stylesheet Tailwind and Vite read. It then adds the packages those declare as dependencies, because a package can publish files with its dependencies already bundled in, as EmbedPDF does with its workers. Some of the packages added this way may not end up in the app. Other build tools aren't in the output, so they aren't reported. If the check can't tell where an output file or a generated module came from, it fails. It also fails if a stylesheet uses Tailwind's `@plugin` or `@config`, because it can't trace the packages those load.
+
+Vite and Rolldown write some of the output themselves: Vite's preload helper and module preload polyfill, and Rolldown's runtime. The check knows these helpers by name, and when any of them is in the output it needs notices for both packages, because Rolldown's binary holds the code of Vite's polyfill. It leaves out the dependencies of both, which only run during the build.
+
+- Vite's `LICENSE.md` starts with Vite's own licence and then lists the licences of the packages bundled into Vite's Node files. The app ships none of those, and the list changes in many releases, so the notices and the check stop at its `# Licenses of bundled dependencies` heading. If that heading changes, the check compares the whole file and fails. `notice-sources.json` still has the hash of the whole file.
+- The notices include Rolldown's `THIRD-PARTY-LICENSE` in full. Rolldown's runtime is based on esbuild's, and that file has esbuild's licence.
 
 It can't see:
 
@@ -43,7 +48,7 @@ It can't see:
 - code copied into this repository, such as the shadcn/ui components and styles, or files in `public/`
 - the native libraries inside the WASM, which the native check covers
 - packages used only to prerender the static pages
-- the small helpers Vite and Rolldown add to the bundle, which the check knows by name and lists when it passes
+- code that Vite or Rolldown copied from another project into a helper. Vite's module preload polyfill is adapted from `es-module-shims`, and neither package publishes that licence, so its section in the notices is kept by hand
 - code a build plugin adds to a file that already exists
 - new licence files in a package's subfolders, because it looks only at the top level and at files the notices already name
 
@@ -53,7 +58,7 @@ A dependency update fails the package check until the notices are updated, and t
 
 1. Check out the branch and run `pnpm install --frozen-lockfile`, then `pnpm run check:package-notices`.
 2. If a licence text has changed, read the new one and decide whether the project can still ship the package.
-3. Make the edits from the message in `public/THIRD-PARTY-NOTICES.txt` and `public/licenses/notice-sources.json`. Copy licence texts exactly, with LF line endings. A section can cover several packages when their texts are identical. If a package publishes no licence file, use the text from its repository at that version, with the text's `https://` address in the heading instead of a file name. The next version needs the same review again.
+3. Make the edits from the message in `public/THIRD-PARTY-NOTICES.txt` and `public/licenses/notice-sources.json`. Copy licence texts exactly, with LF line endings. For Vite, copy only the part the message names. A section can cover several packages when their texts are identical. If a package publishes no licence file, use the text from its repository at that version, with the text's `https://` address in the heading instead of a file name. The next version needs the same review again.
 4. Add the packages and the date to the inventory note at the top of `public/THIRD-PARTY-NOTICES.txt`.
 5. Run `pnpm run check:package-notices` again, and push the changes to the same pull request.
 
