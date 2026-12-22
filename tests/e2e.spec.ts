@@ -2376,6 +2376,58 @@ for (const width of [1440, 390]) {
   });
 }
 
+const dismissError = async (page: Page) => {
+  await pressButton(page.getByRole('button', { exact: true, name: 'Dismiss error' }));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+};
+
+const failSample = async (page: Page) => {
+  await page.route('**/samples/minimal.pdf', (route) => {
+    return route.abort('connectionfailed');
+  });
+
+  await pressButton(page.getByRole('button', { name: /^A simple page/ }));
+  await expectFailedSample(page, 'minimal');
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus after dismissing an error at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    test('moves to the toolbar in the workspace', async ({ page }) => {
+      await chooseFile(page.getByRole('button', { exact: true, name: 'Open a PDF' }).first(), notPdf);
+      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await dismissError(page);
+      await expect(documentToolbar(page)).toBeFocused();
+    });
+
+    test('moves to the home page there', async ({ page }) => {
+      await failSample(page);
+      await dismissError(page);
+      await expect(homePage(page)).toBeFocused();
+    });
+
+    for (const { behind, fail } of [
+      {
+        behind: 'the workspace',
+        fail: async (page: Page) => {
+          await chooseFile(page.getByRole('button', { exact: true, name: 'Open PDF' }), notPdf);
+          await expect(page.getByRole('alert')).toContainText('no objects found');
+        },
+      },
+      { behind: 'the home page', fail: failSample },
+    ]) {
+      test(`moves to the public page opened from ${behind}`, async ({ page }) => {
+        await fail(page);
+        await pressButton(page.getByRole('link', { name: 'Limitations' }).first());
+        await expect(page).toHaveURL(/\/limitations$/);
+        await dismissError(page);
+        await expect(page.locator('[data-reading-page]')).toBeFocused();
+      });
+    }
+  });
+}
+
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from('not a PDF'),
