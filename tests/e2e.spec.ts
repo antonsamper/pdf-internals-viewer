@@ -3644,6 +3644,168 @@ test.describe('keyboard focus after opening another pane at 390px', () => {
   });
 });
 
+/** A section's own scroll area. An object's is its open tab panel. */
+const sectionView = (page: Page) => {
+  return documentInspection(page).locator('> :last-child');
+};
+
+const objectView = (page: Page) => {
+  return documentInspection(page).getByRole('tabpanel');
+};
+
+const toolbarButton = (page: Page, name: string) => {
+  return documentToolbar(page).getByRole('button', { exact: true, name });
+};
+
+const expectPageDownToScroll = async (page: Page, view: Locator) => {
+  const before = await scrollTopOf(view);
+
+  await expect(view).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('PageDown');
+  await expect
+    .poll(() => {
+      return scrollTopOf(view);
+    })
+    .toBeGreaterThan(before);
+  await expect(view).toBeInViewport();
+  // Chromium and WebKit can start showing focus on a key press.
+  await expect(view).toHaveCSS('outline-style', 'none');
+};
+
+/** Each kind of click that removes or disables its own control, other than one in the Inspector that opens an object. */
+const viewOpeners: {
+  control: (page: Page) => Locator;
+  heading: string;
+  kind: string;
+  sample?: string;
+  show?: (page: Page) => Promise<void>;
+  view: (page: Page) => Locator;
+}[] = [
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'View issues and coverage' });
+    },
+    heading: 'Issues',
+    kind: 'a link to a section',
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'Browse resources' });
+    },
+    heading: 'Resources',
+    kind: 'Browse resources',
+    sample: 'resources',
+    show: async (page) => {
+      await chooseSection(page, /^Resources/);
+      await documentInspection(page).getByRole('button', { exact: true, name: '6 0 obj' }).click();
+    },
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Page 1');
+    },
+    heading: '3 0 obj',
+    kind: 'a trail step for an object',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await openReference(page, '2 0').click();
+    },
+    view: objectView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Trailer');
+    },
+    heading: 'File structure',
+    kind: 'a trail step for a section',
+    show: async (page) => {
+      await chooseSection(page, /^File structure/);
+      await openReference(page, '1 0').click();
+    },
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Back');
+    },
+    heading: 'Document overview',
+    kind: 'the last step Back',
+    show: (page) => {
+      return openFirstPage(page).click();
+    },
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Forward');
+    },
+    heading: '3 0 obj',
+    kind: 'the last step Forward',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await toolbarButton(page, 'Back').click();
+    },
+    view: objectView,
+  },
+];
+
+for (const width of [1440, 390]) {
+  test.describe(`Page Down after a mouse click removes or disables its control at ${width}px`, () => {
+    // Short enough that every view opened here has to scroll.
+    test.use({ viewport: { height: 360, width } });
+
+    for (const { control, heading, kind, sample = 'minimal', show, view } of viewOpeners) {
+      test(`scrolls the view opened by ${kind}`, async ({ page }) => {
+        await page.goto(`/?sample=${sample}`);
+        await expect(openFirstPage(page)).toBeVisible();
+        await show?.(page);
+        await control(page).click();
+        await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText(heading);
+        await expectPageDownToScroll(page, view(page));
+      });
+    }
+
+    test('leaves focus on Back while it still has a step to go', async ({ page }) => {
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await openReference(page, '2 0').click();
+      await toolbarButton(page, 'Back').click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+      await expect(toolbarButton(page, 'Back')).toBeEnabled();
+      await expect(toolbarButton(page, 'Back')).toBeFocused();
+    });
+  });
+}
+
+test.describe('Page Down after a mouse click in the Explorer', () => {
+  test.use({ viewport: { height: 600, width: 390 } });
+
+  for (const { control, key, kind, opens, show, title } of phonePaneOpeners) {
+    // A title means the control opens a section, and a key means it isn't a click.
+    if (opens === 'bytes' || key || title) {
+      continue;
+    }
+
+    test(`scrolls the object opened by ${kind} at 390px`, async ({ page }) => {
+      await openMinimal(page);
+      await show(page);
+      await control(page).click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+      await expectPageDownToScroll(page, objectView(page));
+    });
+  }
+
+  test('leaves focus alone at 1440px, where the clicked object stays', async ({ page }) => {
+    await page.setViewportSize({ height: 600, width: 1440 });
+    await openMinimal(page);
+    await page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ }).click();
+    await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+    await expect(documentInspection(page).locator(':focus')).toHaveCount(0);
+  });
+});
+
 test('keeps keyboard focus on a link to bytes that are already showing', async ({ page }) => {
   await openMinimal(page);
   await chooseSection(page, /^File structure/);

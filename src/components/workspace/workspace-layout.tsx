@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 
-import { focusPhonePane } from './focus-targets';
+import { focusPhonePane, scrollOpenedObject } from './focus-targets';
 import { usePressFocus } from './use-press-focus';
 
 const PANES = ['explorer', 'inspector', 'bytes'] as const;
@@ -25,7 +25,7 @@ export const WorkspaceLayout = ({
   onMobilePane: (pane: string) => void;
 }) => {
   // A control in one pane can open another, which removes the pane it was in. The buttons above the panes stay.
-  const pressFocus = usePressFocus(mobilePane, focusPhonePane);
+  const pressFocus = usePressFocus(mobilePane, focusPhonePane, scrollOpenedObject);
 
   return narrow ? (
     <>
