@@ -69,15 +69,22 @@ const HEX_BYTE = cn(
   'focus-visible:-outline-offset-2'
 );
 const HEX_BYTE_HOVER = 'hover:bg-accent hover:text-accent-foreground hover:shadow-[inset_0_0_0_1px_var(--border)]';
+// Forced colours would replace the violet fill. Opting out also stops the browser painting a page-coloured box behind the character.
+const CURSOR_FORCED = 'forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none';
 const BYTE_CLASS = {
-  cursor: cn(HEX_BYTE, 'bg-byte-cursor text-byte-cursor-foreground focus-visible:outline-byte-cursor-foreground'),
+  cursor: cn(
+    HEX_BYTE,
+    'bg-byte-cursor text-byte-cursor-foreground focus-visible:outline-byte-cursor-foreground',
+    CURSOR_FORCED,
+    'forced-colors:focus-visible:outline-[HighlightText]'
+  ),
   muted: cn(HEX_BYTE, HEX_BYTE_HOVER, 'text-muted-foreground'),
   plain: cn(HEX_BYTE, HEX_BYTE_HOVER),
   range: cn(HEX_BYTE, HEX_BYTE_HOVER, 'text-byte-range-foreground'),
 };
 const TEXT_CELL = 'flex h-[22px] w-(--hex-text) shrink-0 items-center justify-center rounded-[3px]';
 const TEXT_CLASS = {
-  cursor: cn(TEXT_CELL, 'bg-byte-cursor text-byte-cursor-foreground'),
+  cursor: cn(TEXT_CELL, 'bg-byte-cursor text-byte-cursor-foreground', CURSOR_FORCED),
   muted: cn(TEXT_CELL, 'text-muted-foreground'),
   plain: TEXT_CELL,
   range: cn(TEXT_CELL, 'text-byte-range-foreground'),

@@ -11,6 +11,9 @@ const SOURCES = 'public/licenses/notice-sources.json';
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 // Code Vite and Rolldown write themselves. Any other module without a file could hold a package's code.
 const buildHelpers = new Set(['\0rolldown/runtime.js', '\0vite/modulepreload-polyfill.js', '\0vite/preload-helper.js']);
+// Vite lists the licences of the code in its own Node files under this heading. None of that code is in the helpers, and
+// the list changes in many releases.
+const viteBundledHeading = '# Licenses of bundled dependencies';
 const licenceFile = /^(licen[cs]e|notice|copying|copyright|ofl|patents|third.?party|unlicen[cs]e)|[-_.]licen[cs]e(\.\w+)?$/i;
 
 const readJson = (path) => {
@@ -303,6 +306,21 @@ export const shippedPackages = (files, projectRoot = root) => {
   return [...packages.values()];
 };
 
+/** Vite and Rolldown, when the build contains code they add themselves. Their dependencies run only during the build. */
+export const buildToolPackages = (helpers, projectRoot = root) => {
+  if (helpers.length === 0) {
+    return [];
+  }
+
+  const vite = dependencyOf(projectRoot, 'vite', 'The build');
+  // Rolldown's binary holds the code of some of Vite's helpers, so any helper needs both packages.
+  const rolldown = dependencyOf(vite, 'rolldown', 'vite');
+
+  return [vite, rolldown].map((dir) => {
+    return { dir, manifest: readJson(join(dir, 'package.json')), reason: `The build tools add their own code to the app (${helpers.join(', ')}).` };
+  });
+};
+
 const sha256 = (bytes) => {
   return createHash('sha256').update(bytes).digest('hex');
 };
@@ -325,8 +343,11 @@ export const readLicences = ({ dir, manifest, reason }, notices) => {
   const read = (file) => {
     const path = join(dir, file);
     const bytes = readFileSync(path);
+    const licence = { file, path, sha256: sha256(bytes), source: `${name}/${file}`, text: comparable(bytes.toString('utf8')) };
+    const end = name === 'vite' ? licence.text.indexOf(`\n${viteBundledHeading}\n`) : -1;
 
-    return { file, path, sha256: sha256(bytes), source: `${name}/${file}`, text: comparable(bytes.toString('utf8')) };
+    // Without the heading the whole file counts, so a new layout fails the check instead of hiding a change.
+    return end === -1 ? licence : { ...licence, text: licence.text.slice(0, end).trim(), until: viteBundledHeading };
   };
 
   const listed = unique(
@@ -451,9 +472,10 @@ const compareLicence = (licence, sections, outdated) => {
   }
 
   const changed = current.length + previous.length > 0;
+  const part = licence.until ? `, up to its "${licence.until}" heading,` : '';
   const shared = changed ? ' If other packages share the old text, leave it for them and add a new section.' : '';
 
-  return { changed, step: `In ${NOTICES}, put the exact text of ${relative(root, licence.path)} under the heading ${heading}.${shared}` };
+  return { changed, step: `In ${NOTICES}, put the exact text of ${relative(root, licence.path)}${part} under the heading ${heading}.${shared}` };
 };
 
 const versionsOf = (entries) => {
@@ -563,7 +585,7 @@ const annotation = (text) => {
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const notices = parseNotices(readFileSync(join(root, NOTICES), 'utf8'));
   const { files, helpers } = await traceBuild();
-  const packages = shippedPackages(files).map((entry) => {
+  const packages = [...shippedPackages(files), ...buildToolPackages(helpers)].map((entry) => {
     return readLicences(entry, notices);
   });
   const problems = noticeProblems({ notices, packages, sources: readJson(join(root, SOURCES)) });
@@ -582,9 +604,5 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = 1;
   } else {
     console.log(`Verified package notices: ${packages.length} packages match their installed versions and licence texts.`);
-
-    if (helpers.length > 0) {
-      console.log(`Not covered: code the build tools add themselves (${helpers.join(', ')}).`);
-    }
   }
 }
