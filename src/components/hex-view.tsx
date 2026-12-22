@@ -167,7 +167,7 @@ const cursorMove = (event: KeyboardEvent<HTMLDivElement>, current: number, colum
   return CURSOR_MOVES.get(event.key)?.(current, columns, length, event.ctrlKey || event.metaKey) ?? null;
 };
 
-/** Another file can be shorter than the last cursor position, which is cleared only after the first paint. */
+/** Another file can be shorter than the last cursor position, which is cleared only after the first render. */
 const cursorWithin = (cursor: number | null, length: number) => {
   return cursor !== null && cursor < length ? cursor : null;
 };
@@ -969,6 +969,7 @@ export const HexView = ({
   const selectedRef = useSelectionInView(viewportRef, cursor, columnsRef, status);
   const { hold, release } = usePageScroll(viewportRef, selectedRef, columnsRef);
 
+  /* oxlint-disable react-doctor/no-adjust-state-on-prop-change -- whether to clear depends on refs and the scroll position, which can't be read during render. */
   useLayoutEffect(() => {
     const viewportElement = viewportRef.current;
 
@@ -1003,7 +1004,7 @@ export const HexView = ({
     }
 
     release();
-    // The last cursor stays until the next frame, but the new range is already the selection.
+    // Clearing the cursor below doesn't update this, so the new range is set here.
     selectedRef.current = spanOf(shownStart, shownEnd);
 
     viewportElement.scrollTop = nextScrollTop(saved, currentColumns, reveal, bytes.length, rangeStart);
@@ -1016,17 +1017,13 @@ export const HexView = ({
       return { ...current, top: viewportElement.scrollTop };
     });
 
-    const frame = requestAnimationFrame(() => {
-      setCursor(null);
-      setMessage('');
-      setCopying(false);
-    });
-
-    return () => {
-      return cancelAnimationFrame(frame);
-    };
+    // Not in an animation frame: a busy browser can run one after the next jump, click or key, and clear what that selected.
+    setCursor(null);
+    setMessage('');
+    setCopying(false);
     // Not `columns`: the same selection in a different number of columns is still selected, which `useColumnReflow` handles.
   }, [rangeStart, rangeEnd, shownStart, shownEnd, columnsRef, bytes, scrollPositionRef, revealKey, selectedRef, setViewport, release]);
+  /* oxlint-enable react-doctor/no-adjust-state-on-prop-change */
 
   useColumnReflow(viewportRef, grid, selectedRef, scrollPositionRef);
 
