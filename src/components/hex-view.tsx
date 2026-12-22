@@ -867,6 +867,64 @@ const scrollRowIntoView = (element: HTMLElement, row: number) => {
   }
 };
 
+/**
+ * Page Up and Page Down use the browser's own smooth scroll. It carries on when an arrow key selects a byte, and in
+ * Chromium setting `scrollTop` doesn't stop it, so for a while after that key each step is corrected to keep the byte
+ * in view. A time limit ends that because `scrollend` can't: Chromium fires it early once `scrollTop` is set, and
+ * WebKit fires it at every step.
+ */
+const usePageScroll = (
+  viewportRef: RefObject<HTMLDivElement | null>,
+  selectedRef: RefObject<ByteRange | null>,
+  columnsRef: RefObject<number>
+) => {
+  const pageScrollRef = useRef<{ heldUntil: number } | null>(null);
+
+  const hold = useCallback(() => {
+    if (pageScrollRef.current) {
+      pageScrollRef.current.heldUntil = performance.now() + PAGE_SCROLL_HOLD;
+    }
+  }, []);
+
+  const release = useCallback(() => {
+    pageScrollRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const element = viewportRef.current;
+
+    if (!element) {
+      return;
+    }
+
+    const start = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'PageDown' || event.key === 'PageUp') {
+        pageScrollRef.current = { heldUntil: 0 };
+      }
+    };
+
+    const correct = () => {
+      if (selectedRef.current && performance.now() < (pageScrollRef.current?.heldUntil ?? 0)) {
+        scrollRowIntoView(element, Math.floor(selectedRef.current.start / columnsRef.current));
+      }
+    };
+
+    element.addEventListener('keydown', start);
+    element.addEventListener('scroll', correct);
+    element.addEventListener('pointerdown', release);
+    element.addEventListener('wheel', release, { passive: true });
+
+    return () => {
+      element.removeEventListener('keydown', start);
+      element.removeEventListener('scroll', correct);
+      element.removeEventListener('pointerdown', release);
+      element.removeEventListener('wheel', release);
+    };
+  }, [columnsRef, release, selectedRef, viewportRef]);
+
+  return { hold, release };
+};
+
 export const HexView = ({
   bytes,
   className,
@@ -909,6 +967,7 @@ export const HexView = ({
   const shownEnd = shownRanges.at(-1)?.end;
   const status = `${cursor} ${shownStart} ${shownEnd} ${rangeObject} ${decimal} ${message}`;
   const selectedRef = useSelectionInView(viewportRef, cursor, columnsRef, status);
+  const { hold, release } = usePageScroll(viewportRef, selectedRef, columnsRef);
 
   useLayoutEffect(() => {
     const viewportElement = viewportRef.current;
@@ -943,6 +1002,7 @@ export const HexView = ({
       localSelection.current = null;
     }
 
+    release();
     // The last cursor stays until the next frame, but the new range is already the selection.
     selectedRef.current = spanOf(shownStart, shownEnd);
 
@@ -966,7 +1026,7 @@ export const HexView = ({
       return cancelAnimationFrame(frame);
     };
     // Not `columns`: the same selection in a different number of columns is still selected, which `useColumnReflow` handles.
-  }, [rangeStart, rangeEnd, shownStart, shownEnd, columnsRef, bytes, scrollPositionRef, revealKey, selectedRef, setViewport]);
+  }, [rangeStart, rangeEnd, shownStart, shownEnd, columnsRef, bytes, scrollPositionRef, revealKey, selectedRef, setViewport, release]);
 
   useColumnReflow(viewportRef, grid, selectedRef, scrollPositionRef);
 
@@ -1037,18 +1097,13 @@ export const HexView = ({
       return;
     }
 
-    if (move === null) {
-      return;
-    }
-
-    let next = move;
-
-    if (!bytes.length) {
+    if (move === null || !bytes.length) {
       return;
     }
 
     event.preventDefault();
-    next = Math.max(0, Math.min(bytes.length - 1, next));
+    const next = Math.max(0, Math.min(bytes.length - 1, move));
+
     setCursor(next);
     setMessage('');
     const element = viewportRef.current;
@@ -1061,6 +1116,7 @@ export const HexView = ({
     element.focus({ preventScroll: true });
 
     scrollRowIntoView(element, Math.floor(next / columns));
+    hold();
   };
 
   const copySelection = async () => {
@@ -1183,4 +1239,6 @@ interface HexViewProps {
 }
 const ROW_HEIGHT = 26;
 const OVERSCAN = 6;
+/** Milliseconds. Browsers finish a page scroll in about 250, and a busy one can report its steps late. */
+const PAGE_SCROLL_HOLD = 2000;
 const COPY_LIMIT = 64 * 1024;
