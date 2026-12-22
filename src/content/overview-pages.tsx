@@ -1,4 +1,4 @@
-import { ArticleActions, ComparisonTable, Lead } from '@/components/prose';
+import { ArticleActionLink, ArticleActions, ComparisonTable, Lead } from '@/components/prose';
 export const AudiencePage = function AudiencePage() {
   return (
     <>
@@ -71,8 +71,8 @@ export const AudiencePage = function AudiencePage() {
         <a href="/features">full list of features</a> and the <a href="/limitations">limitations</a>.
       </p>
       <ArticleActions>
-        <a href="/?sample=minimal">Explore a simple sample PDF →</a>
-        <a href="/">Open the inspector →</a>
+        <ArticleActionLink href="/?sample=minimal">Explore a simple sample PDF →</ArticleActionLink>
+        <ArticleActionLink href="/">Open the inspector →</ArticleActionLink>
       </ArticleActions>
     </>
   );
@@ -149,8 +149,8 @@ export const InspectorVsViewerPage = function InspectorVsViewerPage() {
         <code>/ToUnicode</code> map. The map sends the source code for the visible digit 1 to the Unicode character 9.
       </p>
       <ArticleActions>
-        <a href="/?sample=incorrect-unicode">Inspect the incorrect-text sample →</a>
-        <a href="/examples/incorrect-text">Follow the example</a>
+        <ArticleActionLink href="/?sample=incorrect-unicode">Inspect the incorrect-text sample →</ArticleActionLink>
+        <ArticleActionLink href="/examples/incorrect-text">Follow the example</ArticleActionLink>
       </ArticleActions>
 
       <h2>Use the page preview and inspector together</h2>
@@ -175,8 +175,8 @@ export const InspectorVsViewerPage = function InspectorVsViewerPage() {
         or save your PDF. Read <a href="/privacy">privacy and browser storage</a> for details.
       </p>
       <ArticleActions>
-        <a href="/guide">Start with the inspection guide</a>
-        <a href="/">Open the inspector →</a>
+        <ArticleActionLink href="/guide">Start with the inspection guide</ArticleActionLink>
+        <ArticleActionLink href="/">Open the inspector →</ArticleActionLink>
       </ArticleActions>
     </>
   );

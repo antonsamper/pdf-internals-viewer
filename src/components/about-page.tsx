@@ -95,7 +95,8 @@ export const AboutPage = function AboutPage({ onFollowLink }: { onFollowLink: (e
           className={cn(
             'inline-flex items-center gap-1.25 py-1',
             'text-body text-foreground underline underline-offset-3',
-            'hover:underline-offset-4'
+            'hover:underline-offset-4',
+            'narrow:tap-area'
           )}
           href="/limitations"
           onClick={onFollowLink}

@@ -3,7 +3,7 @@ import type { ComponentType, MouseEvent } from 'react';
 import type { SitePage, SitePath } from '@/lib/site-content';
 
 import { ContentHeaderLinks } from '@/components/content-navigation';
-import { ArticleActions, ArticleSource, ComparisonTable, Lead } from '@/components/prose';
+import { ArticleActionLink, ArticleActions, ArticleSource, ComparisonTable, Lead, StandaloneLink } from '@/components/prose';
 import { BackToWorkspace, ReadingPage } from '@/components/reading-page';
 import { SiteHeader } from '@/components/site-header';
 import { SiteLinks } from '@/components/site-links';
@@ -54,10 +54,10 @@ import { AttachmentsGuide, SearchGuide, SuspiciousFeaturesGuide } from './task-g
 const SampleLinks = function SampleLinks({ sample, label }: { sample: string; label: string }) {
   return (
     <ArticleActions>
-      <a href={`/?sample=${sample}`}>Explore {label}</a>
-      <a href={`/samples/${sample}.pdf`} download>
+      <ArticleActionLink href={`/?sample=${sample}`}>Explore {label}</ArticleActionLink>
+      <ArticleActionLink href={`/samples/${sample}.pdf`} download>
         Download sample PDF
-      </a>
+      </ArticleActionLink>
     </ArticleActions>
   );
 };
@@ -840,11 +840,11 @@ const Breadcrumb = function Breadcrumb({ path }: { path: SitePath }) {
 
   return (
     <nav className="mb-6 text-small leading-[1.8] [overflow-wrap:anywhere] text-muted-foreground" aria-label="Breadcrumb">
-      <a href="/">PDF Internals</a>
+      <StandaloneLink href="/">PDF Internals</StandaloneLink>
       <span aria-hidden="true"> / </span>
       {parent && (
         <>
-          <a href={parent.href}>{parent.label}</a>
+          <StandaloneLink href={parent.href}>{parent.label}</StandaloneLink>
           <span aria-hidden="true"> / </span>
         </>
       )}
