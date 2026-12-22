@@ -3653,6 +3653,100 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
+for (const { colorScheme, width } of [
+  { colorScheme: 'light', width: 1440 },
+  { colorScheme: 'dark', width: 390 },
+] as const) {
+  test(`tab panels show the focus outline inside their edge in ${colorScheme} mode at ${width}px`, async ({ page }) => {
+    const stream = Array.from({ length: 300 }, (_, index) => {
+      return `q 1 0 0 1 ${index} 0 cm (line ${index} of a long content stream) Tj Q`;
+    }).join('\n');
+    const keys = Array.from({ length: 80 }, (_, index) => {
+      return `/Key${index} ${index}`;
+    }).join(' ');
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+      [4, `<< /Length ${stream.length} ${keys} >>\nstream\n${stream}\nendstream`],
+    ]);
+
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ height: 900, width });
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(fixture.bytes),
+      mimeType: 'application/pdf',
+      name: 'tab-panels.pdf',
+    });
+    await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+    const panes = page.getByRole('navigation', { name: 'Workspace pane' });
+
+    // On a phone the explorer and the inspector are separate panes.
+    if (width < 900) {
+      await panes.getByRole('button', { name: 'Explorer' }).click();
+    }
+
+    await page
+      .getByRole('complementary', { name: 'Structure explorer' })
+      .locator('button:has(code)')
+      .filter({ hasText: '4 0' })
+      .first()
+      .click();
+
+    if (width < 900) {
+      await panes.getByRole('button', { name: 'Inspector' }).click();
+    }
+
+    for (const name of ['Properties', 'Source', 'Raw stream', 'Decoded']) {
+      const panel = page.getByRole('tabpanel', { exact: true, name });
+
+      await page.getByRole('tab', { exact: true, name }).click();
+      await expect(panel).toContainText(name === 'Properties' ? '/Key79' : 'line 299 of a long content stream');
+      // A click shows no outline, like the app's other controls.
+      await panel.click({ position: { x: 12, y: 12 } });
+      await expect
+        .poll(() => {
+          return panel.evaluate((node) => {
+            return getComputedStyle(node).outlineStyle;
+          });
+        }, name)
+        .toBe('none');
+      await page.getByRole('tab', { exact: true, name }).focus();
+      const content = () => {
+        return panel.locator(':scope > *').first().boundingBox();
+      };
+
+      const before = await content();
+
+      await page.keyboard.press('Tab');
+      await expect(panel).toBeFocused();
+      await expect
+        .poll(() => {
+          return focusRing(panel);
+        }, name)
+        .toBe('solid 2px -2px | none');
+      // Nothing moves when the outline appears.
+      expect(await content(), name).toEqual(before);
+      await expect
+        .poll(() => {
+          return ringGaps(panel);
+        }, name)
+        .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+
+      // The outline stays on the panel's edge, not its content, as the panel scrolls.
+      await panel.evaluate((node) => {
+        node.scrollTop = node.scrollHeight / 2;
+      });
+
+      await expect
+        .poll(() => {
+          return ringGaps(panel);
+        }, `${name}, scrolled`)
+        .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+    }
+  });
+}
+
 test('searches keys and original hex bytes with distinct navigation', async ({ page }) => {
   await openMinimal(page);
   const search = page.getByRole('textbox', {
