@@ -225,7 +225,6 @@ const LoadingView = () => {
   return (
     <section
       className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-6 py-8 text-center"
-      role="status"
       aria-label="Opening PDF"
     >
       <LoaderCircle size={32} className="mb-5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />

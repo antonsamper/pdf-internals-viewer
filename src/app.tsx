@@ -13,6 +13,7 @@ import { BytePane } from '@/components/workspace/byte-pane';
 import { DropOverlay } from '@/components/workspace/drop-overlay';
 import { ErrorBanner } from '@/components/workspace/error-banner';
 import { ExplorerPane } from '@/components/workspace/explorer-pane';
+import { OpeningAnnouncer } from '@/components/workspace/opening-announcer';
 import { SearchResultsPanel } from '@/components/workspace/search-results-panel';
 import { emptyPageTree } from '@/components/workspace/types';
 import { useArrival } from '@/components/workspace/use-arrival';
@@ -303,6 +304,7 @@ const PdfWorkspace = ({
               event.target.value = '';
             }}
           />
+          <OpeningAnnouncer busy={busy} error={loader.error} opening={loader.opening} />
           <WorkspaceHeader
             busy={busy}
             byteCount={bytes.length}
