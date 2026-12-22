@@ -2,7 +2,12 @@ import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { hybridConflictPdf, hybridLayoutPdf, streamSectionConflictPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import {
+  hybridConflictPdf,
+  hybridKidGenerationsPdf,
+  hybridLayoutPdf,
+  streamSectionConflictPdf,
+} from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { compressedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
@@ -10,6 +15,7 @@ import { PdfInspector } from '../src/lib/pdf/inspector';
 import { diagnosticIssue, documentIssues } from '../src/lib/pdf/issues';
 import { MAX_XREF_CONFLICT_WARNINGS } from '../src/lib/pdf/limits';
 import { pdfiumRebuildReport } from '../src/lib/pdf/pdfium-rebuild';
+import { countReads } from './count-reads';
 
 const inspect = async (bytes: Uint8Array) => {
   const document = await new PdfInspector().open(bytes, 'rebuild.pdf');
@@ -326,6 +332,74 @@ const PACKED_ACTION = {
   stream: { 1: 'catalogue' },
   table: { 2: 'pages', 3: 'page', 5: 'packed', 8: 'action' },
 };
+
+describe('the check for a page PDFium finds', () => {
+  it.each([
+    ['a node that lists itself', {}],
+    ['a node packed in an object stream', { packed: true }],
+    ['a /Kids array that nodes share', { shared: true }],
+    ['an array', { kid: '[1 2 3]' }],
+    ['an object that does not parse', { kid: '[1 2 3 >>' }],
+  ])('reads an object named with 200 generations as often as with 2: %s', async (_, options) => {
+    const reads = async (entries: number) => {
+      const { bytes, offsets } = hybridKidGenerationsPdf({ entries, ...options });
+      const { document, file, packed } = await countReads(bytes, offsets.kid);
+
+      expect(document.pages).toEqual(['3 0']);
+      expect(document.pdfiumRebuild).toBeUndefined();
+
+      return { file, packed };
+    };
+
+    const few = await reads(2);
+
+    expect(few.file).toBeGreaterThan(0);
+    expect(await reads(200)).toEqual(few);
+  });
+
+  it('still says PDFium finds no page when the only one is skipped', async () => {
+    const { document } = await inspect(
+      hybridLayoutPdf({
+        objects: [
+          ...OBJECTS.slice(0, 1),
+          ['pages', 2, '<< /Type /Pages /Kids [2 1 R 2 2 R 3 1 R] >>'],
+          ...OBJECTS.slice(2),
+          ['square', 3, PAGE.replace('612 792', '300 300')],
+        ],
+        stream: { 3: 'page' },
+        table: { 1: 'catalogue', 2: 'pages', 8: 'action' },
+      }).bytes
+    );
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['3 0'], reason: 'pages' });
+  });
+
+  it.each([
+    ['another generation than its own', '2 7 R', '00000'],
+    ['the generation in its header, which its entry does not have', '2 1 R', '00001'],
+  ])('decrypts a node named with %s', async (_, reference, headerGeneration) => {
+    // The generation is part of an object's key, so the wrong one fails to decrypt the string.
+    const { bytes, offsets } = hybridLayoutPdf({
+      encrypt: true,
+      objects: [
+        ['catalogue', 1, `<< /Type /Catalog /Pages ${reference} >>`],
+        ['pages', 2, '<< /Type /Pages /Kids [3 0 R] /Note (node) >>', Number(headerGeneration)],
+        ['page', 3, PAGE],
+        ['square', 3, PAGE.replace('612 792', '300 300')],
+      ],
+      stream: { 3: 'page' },
+      table: { 1: 'catalogue', 2: 'pages' },
+    });
+    const entry = `${String(offsets.pages).padStart(10, '0')} `;
+    const patched = Buffer.from(bytes);
+
+    patched.write(`${entry}00000 n`, patched.indexOf(`${entry}${headerGeneration} n`), 'latin1');
+
+    const { document } = await inspect(new Uint8Array(patched));
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['3 0'], reason: 'pages' });
+  });
+});
 
 describe('PDFium rebuild in encrypted files', () => {
   it('reads objects from an object stream in an unencrypted file', async () => {

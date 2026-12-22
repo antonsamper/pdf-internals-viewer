@@ -4,6 +4,7 @@ import { hasSubtype, property } from './navigation';
 
 /** Paths listed in each direction, and referencing objects read for the incoming ones. */
 const MAX_PATHS = 200;
+const MAX_PATH_DEPTH = 32;
 
 /**
  * Walk only the stored value, never follow references into the document graph. With `targetId`, only references to that object are
@@ -27,7 +28,7 @@ export const referencePaths = function referencePaths(
   };
 
   const walk = function walk(value: PdfValue) {
-    if (--remaining < 0 || path.length > 32) {
+    if (--remaining < 0 || (path.length > MAX_PATH_DEPTH && canHoldReference(value))) {
       incomplete = true;
 
       return;
@@ -80,6 +81,10 @@ export const referencePaths = function referencePaths(
   walk(object.value);
 
   return { incomplete, links };
+};
+
+const canHoldReference = (value: PdfValue) => {
+  return value.type === 'reference' || value.type === 'array' || value.type === 'dictionary' || value.type === 'stream';
 };
 
 const pathSegment = (key: string | number) => {

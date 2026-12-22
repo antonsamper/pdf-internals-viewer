@@ -1724,8 +1724,9 @@ for (const [shape, replacement] of [
     '\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
     '\t\t\t\t\t\tconst inspectionWarnings = this.warnings.length;\n\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
   ],
-  // The generation in each object's header, by number, for the page tree walk.
+  // The generation in each object's header, by number, for the walks of the page tree.
   ['\t\tconst getObject = (ref) => {', '\t\tconst inspectionGenerations = new Map();\n\t\tconst getObject = (ref) => {'],
+  ['\t\t\tgetObject,\n\t\t\tgetCatalog,', '\t\t\tgetObject,\n\t\t\tgetHeaderGeneration: (objectNumber) => inspectionGenerations.get(objectNumber),\n\t\t\tgetCatalog,'],
   // A recovery-mode parse can skip stray keywords and read into the next object, so its end is recorded only when
   // the object parsed without a warning. Any other object is parsed again strictly, which reports its error.
   [
@@ -1946,7 +1947,7 @@ await writeFile(new URL('libpdf-inspection.mjs', out), relocated.replace(/\/\/# 
 await writeFile(new URL('libpdf-inspection.d.mts', out), `
 import type { PdfDict, PdfObject, PdfRef, PdfStream } from '@libpdf/core';
 export type XRefEntry = { type:'free'; generation:number; nextFree:number } | { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
-export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
+export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
 export class InspectionScanner { constructor(bytes:Uint8Array); position:number }
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }

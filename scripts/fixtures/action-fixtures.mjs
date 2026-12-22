@@ -749,6 +749,31 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail 
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };
 
+/**
+ * A hybrid file whose /XRefStm stream alone lists object 5, which PDFium skips, so the inspector walks the page tree as PDFium
+ * does. The tree names object 4 `entries` times, each time with another generation. Object 4 is a `/Pages` node that lists
+ * itself in the same way, or `kid` when given. With `shared`, it's a `/Kids` array that `entries` direct nodes name. With
+ * `packed`, it's in object stream 7. The root lists node 6 too, whose kid is page 3.
+ */
+export const hybridKidGenerationsPdf = ({ entries, kid, shared = false, packed = false }) => {
+    const references = Array.from({ length: entries }, (_, index) => { return `4 ${index + 1} R`; });
+    const nodes = references.map((reference) => { return `<< /Type /Pages /Count 0 /Kids ${reference} >>`; });
+    const value = kid ?? (shared ? '[null]' : `<< /Type /Pages /Parent 2 0 R /Count 0 /Kids [${references.join(' ')}] >>`);
+
+    return hybridLayoutPdf({
+        objects: [
+            ['catalogue', 1, '<< /Type /Catalog /Pages 2 0 R >>'],
+            ['root', 2, `<< /Type /Pages /Count 0 /Kids [6 0 R ${(shared ? nodes : references).join(' ')}] >>`],
+            ['page', 3, '<< /Type /Page /Parent 6 0 R /MediaBox [0 0 612 792] >>'],
+            packed ? ['kid', 7, [[4, value]]] : ['kid', 4, value],
+            ['skipped', 5, 'null'],
+            ['node', 6, '<< /Type /Pages /Parent 2 0 R /Count 0 /Kids [3 0 R] >>'],
+        ],
+        stream: { 5: 'skipped', ...(packed && { 4: 'kid.4' }) },
+        table: { 1: 'catalogue', 2: 'root', 3: 'page', 6: 'node', ...(packed ? { 7: 'kid' } : { 4: 'kid' }) },
+    });
+};
+
 /** Bodies for `keptObjectPdf`: open actions for object 4, and page trees for object 2 that lead to page 3 or page 5. */
 export const KEPT_OBJECT_BODIES = {
     letterTree: '<< /Type /Pages /Kids [5 0 R] /Count 1 >>',

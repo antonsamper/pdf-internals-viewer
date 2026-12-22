@@ -52,6 +52,7 @@ import {
   MAX_PAGE_TREE_ENTRIES,
   PDFIUM_MAX_PAGE_DEPTH,
 } from '../src/lib/pdf/limits';
+import { countReads } from './count-reads';
 
 const object = (document: Awaited<ReturnType<PdfInspector['open']>>, id: string) => {
   const value = document.objects.find((item) => {
@@ -863,30 +864,6 @@ describe('read-only PDF inspection', () => {
     expect(object(document, '4 0').provenance).toEqual({ range: fixture.ranges.get(4), type: 'file' });
   });
 });
-
-/** How many times opening a file moves a parser to an offset of the file, and to the start of an object stream's first object. */
-const countReads = async (bytes: Uint8Array, offset: number) => {
-  const moveTo = vi.spyOn(InspectionScanner.prototype, 'moveTo');
-
-  try {
-    const document = await new PdfInspector().open(bytes);
-    const scans = moveTo.mock.calls.map(([target], index) => {
-      return { inFile: moveTo.mock.contexts[index].bytes === bytes, target };
-    });
-
-    return {
-      document,
-      file: scans.filter(({ inFile, target }) => {
-        return inFile && target === offset;
-      }).length,
-      packed: scans.filter(({ inFile, target }) => {
-        return !inFile && target === 0;
-      }).length,
-    };
-  } finally {
-    moveTo.mockRestore();
-  }
-};
 
 const nextGeneration = (index: number) => {
   return index + 1;
