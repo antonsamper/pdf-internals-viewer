@@ -307,7 +307,7 @@ const NodeChildren = ({
               return tree.onShowMore(nodeKey, limit + 50);
             }}
           >
-            Show {Math.min(50, branches.length - limit)} more entries
+            Show {Math.min(50, branches.length - limit)} more {branches.length - limit === 1 ? 'entry' : 'entries'}
           </ShowMoreButton>
         </li>
       )}
@@ -458,7 +458,7 @@ export const PageTree = ({
             return tree.onShowMore('root', rootLimit + 50);
           }}
         >
-          Show {Math.min(50, document.pages.length - rootLimit)} more pages
+          Show {Math.min(50, document.pages.length - rootLimit)} more {document.pages.length - rootLimit === 1 ? 'page' : 'pages'}
         </ShowMoreButton>
       )}
       {!document.pages.length && <TreeIntro>No pages available in the indexed structure.</TreeIntro>}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import type { ExtractStream } from '@/lib/pdf/types';
 
-import { fileSize } from '@/lib/file-size';
+import { byteLabel, fileSize } from '@/lib/file-size';
 import { useVisible } from '@/lib/use-visible';
 export const DownloadSize = function DownloadSize({ id, extractStream }: { id: string; extractStream: ExtractStream }) {
   const { ref, visible } = useVisible();
@@ -43,7 +43,7 @@ export const DownloadSize = function DownloadSize({ id, extractStream }: { id: s
     <div
       ref={ref}
       className="text-detail leading-[1.6] text-muted-foreground tabular-nums"
-      title={error ?? (size !== undefined ? `${size.toLocaleString()} bytes` : undefined)}
+      title={error ?? (size !== undefined ? byteLabel(size) : undefined)}
     >
       {error ? `Download size unavailable: ${error}` : size !== undefined ? `Download: ${fileSize(size)}` : 'Calculating download size…'}
     </div>

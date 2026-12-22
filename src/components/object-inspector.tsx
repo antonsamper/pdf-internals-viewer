@@ -24,6 +24,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValueView } from '@/components/value-view';
+import { byteLabel } from '@/lib/file-size';
 import { attachmentScan } from '@/lib/pdf/downloads';
 import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
@@ -132,7 +133,7 @@ const ProvenanceNote = ({ object, onNavigate }: { object: PdfObjectRecord; onNav
         <span>
           Original file ·{' '}
           <code className="text-caption leading-[inherit]">0x{object.provenance.range.start.toString(16).toUpperCase()}</code> ·{' '}
-          {object.provenance.range.end - object.provenance.range.start} bytes
+          {byteLabel(object.provenance.range.end - object.provenance.range.start)}
         </span>
       ) : object.provenance.type === 'decoded' ? (
         <span>
@@ -372,7 +373,7 @@ const StreamContent = ({ error, mode, stream, ...props }: StreamTabProps & { mod
       {stream.error && <Warning role="alert">{stream.error}</Warning>}
       {stream.warning && <Warning>{stream.warning}</Warning>}
       <p className="mb-2.5 text-caption leading-[inherit] text-muted-foreground">
-        {stream.bytes.length.toLocaleString()} bytes
+        {byteLabel(stream.bytes.length)}
         {stream.truncated ? ' · display truncated' : ''}
       </p>
       {mode === 'decoded' && props.objects && !stream.error ? (
