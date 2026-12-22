@@ -327,7 +327,7 @@ export const InspectorPane = (props: InspectorPaneProps) => {
     <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy}>
       <PaneHeading className="justify-between narrow:h-auto narrow:flex-wrap narrow:gap-1.5 narrow:py-1.5">
         {/* The title takes focus, not the pane: clicking text in a focusable pane would focus it and stop Page Down scrolling the view. */}
-        <span ref={titleRef} className="focus:outline-none" tabIndex={-1}>
+        <span ref={titleRef} className="focus:outline-none" data-inspector-title="" tabIndex={-1}>
           {paneTitle(props)}
         </span>
         <PaneActions {...props} />
