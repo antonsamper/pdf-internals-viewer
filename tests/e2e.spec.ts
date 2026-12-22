@@ -3435,6 +3435,22 @@ const startXrefLink = (page: Page) => {
   return documentInspection(page).getByRole('button', { name: /^startxref →/ });
 };
 
+const previewArea = (page: Page) => {
+  return documentInspection(page).getByRole('region', { exact: true, name: 'Rendered page preview' }).locator('> [aria-busy]');
+};
+
+/** Wherever the outline of a scroll area would be drawn. The bytes draw theirs on a layer above the grid. */
+const outlineOf = async (page: Page, view: Locator) => {
+  return (await view.getAttribute('data-hex-viewport')) === null ? view : page.locator('[data-hex-focus-ring]');
+};
+
+/** A click that removes its control focuses the view it opened, not the Inspector's title, and draws no outline. */
+const expectScrollTarget = async (page: Page, view: Locator) => {
+  await expect(view).toBeFocused();
+  await expect(await outlineOf(page, view)).toHaveCSS('outline-style', 'none');
+  await expect(documentInspection(page).locator('[data-inspector-title]:focus')).toHaveCount(0);
+};
+
 const savedBookmark = (page: Page) => {
   return page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first();
 };
@@ -3484,11 +3500,60 @@ for (const width of [1440, 390]) {
       await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
     });
 
-    test('is left alone by a mouse click', async ({ page }) => {
+    test('moves to the preview, not the title, after a mouse click in the overview', async ({ page }) => {
       await openMinimal(page);
       await overviewPreview(page).click();
-      await expect(previewToggle(page, 'Inspect')).toBeVisible();
-      await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveCount(0);
+      await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+      await expectScrollTarget(page, previewArea(page));
+      await tabToNextControl(page);
+      await expect(previewArea(page)).not.toBeFocused();
+      await expect(previewArea(page)).not.toHaveAttribute('tabindex');
+    });
+
+    test("is left alone by a mouse click on the pane's Preview button", async ({ page }) => {
+      await openMinimal(page);
+      await previewToggle(page, 'Preview').click();
+      await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+      await expect(previewArea(page)).not.toBeFocused();
+    });
+
+    test.describe('while the preview is still loading', () => {
+      /** Holds back the preview's code until the returned function runs. */
+      const holdPreview = async (page: Page) => {
+        const { promise, resolve: release } = Promise.withResolvers<void>();
+
+        await page.route(/\/pdf-preview[^/]*\.js/, async (route) => {
+          await promise;
+          await route.continue();
+        });
+
+        return release;
+      };
+
+      test('stays on a control reached after the click', async ({ page }) => {
+        const release = await holdPreview(page);
+
+        await openMinimal(page);
+        await overviewPreview(page).click();
+        await expect(documentInspection(page).getByText('Loading EmbedPDF…')).toBeVisible();
+        await previewToggle(page, 'Inspect').focus();
+        release();
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expect(previewToggle(page, 'Inspect')).toBeFocused();
+      });
+
+      test("is left alone when the pane's button closes the preview and opens it again", async ({ page }) => {
+        const release = await holdPreview(page);
+
+        await openMinimal(page);
+        await overviewPreview(page).click();
+        await previewToggle(page, 'Inspect').click();
+        await previewToggle(page, 'Preview').click();
+        await expect(documentInspection(page).getByText('Loading EmbedPDF…')).toBeVisible();
+        release();
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expect(previewArea(page)).not.toBeFocused();
+      });
     });
   });
 }
@@ -3633,14 +3698,13 @@ test.describe('keyboard focus after opening another pane at 390px', () => {
     }
   });
 
-  test('is left alone by a mouse click', async ({ page }) => {
+  test('moves to the section or the bytes, not the title, after a mouse click', async ({ page }) => {
     await openMinimal(page);
     await chooseSection(page, /^File structure/);
     await expect(startXrefLink(page)).toBeVisible();
-    await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveCount(0);
+    await expectScrollTarget(page, sectionView(page));
     await startXrefLink(page).click();
-    await expect(hexViewport(page)).toBeVisible();
-    await expect(hexViewport(page)).not.toBeFocused();
+    await expectScrollTarget(page, hexViewport(page));
   });
 });
 
@@ -3659,8 +3723,9 @@ const toolbarButton = (page: Page, name: string) => {
 
 const expectPageDownToScroll = async (page: Page, view: Locator) => {
   const before = await scrollTopOf(view);
+  const outline = await outlineOf(page, view);
 
-  await expect(view).toHaveCSS('outline-style', 'none');
+  await expect(outline).toHaveCSS('outline-style', 'none');
   await page.keyboard.press('PageDown');
   await expect
     .poll(() => {
@@ -3669,7 +3734,7 @@ const expectPageDownToScroll = async (page: Page, view: Locator) => {
     .toBeGreaterThan(before);
   await expect(view).toBeInViewport();
   // Chromium and WebKit can start showing focus on a key press.
-  await expect(view).toHaveCSS('outline-style', 'none');
+  await expect(outline).toHaveCSS('outline-style', 'none');
 };
 
 /** Each kind of click that removes or disables its own control, other than one in the Inspector that opens an object. */
@@ -3767,6 +3832,30 @@ for (const width of [1440, 390]) {
       });
     }
 
+    test('scrolls the page preview, on the first visit and the next', async ({ page }) => {
+      await openMinimal(page);
+
+      // The first visit loads the preview's code after the click. The next one already has it.
+      for (let visit = 0; visit < 2; visit += 1) {
+        await documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' }).click();
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expectPageDownToScroll(page, previewArea(page));
+        await documentInspection(page).getByRole('button', { exact: true, name: 'Inspect' }).click();
+      }
+    });
+
+    test('scrolls the overview after a failed preview is closed', async ({ page }) => {
+      await page.route(/\/pdf-preview[^/]*\.js/, (route) => {
+        return route.abort();
+      });
+
+      await openMinimal(page);
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Show overview' }).click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('Document overview');
+      await expectPageDownToScroll(page, sectionView(page));
+    });
+
     test('leaves focus on Back while it still has a step to go', async ({ page }) => {
       await openMinimal(page);
       await openFirstPage(page).click();
@@ -3779,23 +3868,64 @@ for (const width of [1440, 390]) {
   });
 }
 
-test.describe('Page Down after a mouse click in the Explorer', () => {
+test.describe('Page Down after a mouse click opens another pane', () => {
   test.use({ viewport: { height: 600, width: 390 } });
 
   for (const { control, key, kind, opens, show, title } of phonePaneOpeners) {
-    // A title means the control opens a section, and a key means it isn't a click.
-    if (opens === 'bytes' || key || title) {
+    // A key means it isn't a click.
+    if (key) {
       continue;
     }
 
-    test(`scrolls the object opened by ${kind} at 390px`, async ({ page }) => {
+    test(`scrolls the view opened by ${kind} at 390px`, async ({ page }) => {
       await openMinimal(page);
       await show(page);
       await control(page).click();
-      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
-      await expectPageDownToScroll(page, objectView(page));
+
+      if (opens === 'bytes') {
+        await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+        await expectPageDownToScroll(page, hexViewport(page));
+      } else {
+        // A title means the control opens a section, not an object.
+        await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText(title ?? '3 0 obj');
+        await expectPageDownToScroll(page, title ? sectionView(page) : objectView(page));
+      }
     });
   }
+
+  test('scrolls the bytes opened by the last step Forward at 390px', async ({ page }) => {
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).click();
+    await toolbarButton(page, 'Back').click();
+    await toolbarButton(page, 'Forward').click();
+    await expect(toolbarButton(page, 'Forward')).toBeDisabled();
+    await expectPageDownToScroll(page, hexViewport(page));
+  });
+
+  test('outlines the bytes again when Tab returns to them', async ({ page }) => {
+    const ring = page.locator('[data-hex-focus-ring]');
+
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).click();
+    await expectScrollTarget(page, hexViewport(page));
+    await tabToNextControl(page);
+    await expect(hexViewport(page)).not.toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(hexViewport(page)).toBeFocused();
+    await expect(ring).toHaveCSS('outline-style', 'solid');
+  });
+
+  test('leaves focus alone at 1440px, where the startxref link stays', async ({ page }) => {
+    await page.setViewportSize({ height: 600, width: 1440 });
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).click();
+    await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+    await expect(hexViewport(page)).not.toBeFocused();
+    await expect(page.locator('[data-scroll-target]')).toHaveCount(0);
+  });
 
   test('leaves focus alone at 1440px, where the clicked object stays', async ({ page }) => {
     await page.setViewportSize({ height: 600, width: 1440 });

@@ -7,14 +7,19 @@ export const focusInspectorTitle = () => {
   inspectorTitle()?.focus({ preventScroll: true });
 };
 
+/** The open tab of an object, a section or the page preview. The bytes count only on a phone, where they replace the Inspector. */
+const openedView = () => {
+  // While tabs change, the one being closed can still be on the page, but it is inert.
+  return document.querySelector<HTMLElement>('main [data-pane-scroll-area]:not([inert]), [data-workspace="mobile"] [data-hex-viewport]');
+};
+
 /**
  * Browsers scroll the focused element's scroll area on Page Down, so this focuses the view that a click opened. A control
  * that has focus keeps it. Chromium and WebKit would outline the view at the next key press, so `data-scroll-target` hides
  * that outline until the view loses focus.
  */
-const focusScrollArea = (selector: string) => {
-  // While tabs change, the one being closed can still be on the page, but it is inert.
-  const view = document.querySelector<HTMLElement>(`main ${selector}:not([inert])`);
+export const scrollOpenedView = () => {
+  const view = openedView();
   const focused = document.activeElement;
 
   if (!view) {
@@ -26,7 +31,7 @@ const focusScrollArea = (selector: string) => {
     return;
   }
 
-  // A section takes focus only while it is the scroll target. A permanent `tabindex` would change where Tab stops.
+  // A section or the preview takes focus only while it is the scroll target. A permanent `tabindex` would change where Tab stops.
   const addsTabIndex = !view.hasAttribute('tabindex');
 
   if (addsTabIndex) {
@@ -54,16 +59,6 @@ const focusScrollArea = (selector: string) => {
   };
 
   view.addEventListener('blur', release);
-};
-
-/** The open tab of an object. Does nothing when a section is showing. */
-export const scrollOpenedObject = () => {
-  focusScrollArea('[role="tabpanel"]');
-};
-
-/** The open tab of an object, or a section. */
-export const scrollOpenedView = () => {
-  focusScrollArea('[data-pane-scroll-area]');
 };
 
 export const focusToolbar = () => {
