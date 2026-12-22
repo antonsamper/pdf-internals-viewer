@@ -4240,6 +4240,54 @@ test('validates hex offsets and supports keyboard byte navigation', async ({ pag
   ).toBeVisible();
 });
 
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`marks the selected byte in the hex view with forced colours on in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, forcedColors: 'active' });
+    await openMinimal(page);
+    const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+    const cursor = hex.locator('button[data-cursor]');
+    const textCursor = hex.locator('[data-hex-text][data-cursor]');
+    const system = await page.evaluate(() => {
+      const probe = document.createElement('span');
+
+      probe.style.cssText = 'forced-color-adjust: none; background: Highlight; color: HighlightText';
+      document.body.append(probe);
+      const { backgroundColor, color } = getComputedStyle(probe);
+
+      probe.remove();
+
+      return { backgroundColor, color };
+    });
+    const expectMarked = async () => {
+      for (const cell of [cursor, textCursor]) {
+        await expect(cell).toHaveCSS('background-color', system.backgroundColor);
+        await expect(cell).toHaveCSS('color', system.color);
+        // Without this the browser paints the page's colour behind the character.
+        await expect(cell).toHaveCSS('forced-color-adjust', 'none');
+      }
+    };
+
+    // Inside the range of the object around the clicked byte.
+    await hex.getByRole('button', { name: /^Offset 20,/ }).click();
+    await expect(cursor).toHaveAttribute('data-selected', '');
+    await expectMarked();
+
+    // A key press makes the clicked byte's focus outline show.
+    await page.keyboard.press('Shift');
+    await expect(cursor).toBeFocused();
+    await expect(cursor).toHaveCSS('outline-style', 'solid');
+    await expect(cursor).toHaveCSS('outline-color', system.color);
+
+    // Outside the range, which stays selected.
+    await hex.getByRole('textbox', { exact: true, name: 'Go to offset' }).fill('0');
+    await hex.getByRole('button', { exact: true, name: 'Jump to offset' }).click();
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 0,/);
+    await expect(cursor).not.toHaveAttribute('data-selected');
+    await expect(hex.locator('[data-hex-range]')).not.toHaveCount(0);
+    await expectMarked();
+  });
+}
+
 test('marks the selected byte and outlines its object in the hex view', async ({ page }) => {
   const stream = 'q Q\t(.)\r\n'.repeat(400);
   const fixture = classicPdf([
