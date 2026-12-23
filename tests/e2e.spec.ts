@@ -7934,32 +7934,38 @@ test('reports an attachment that cannot be decoded without saving a file', async
   expect(await saves()).toBe(0);
 });
 
-test('keeps an attachment download button in place when sizes arrive during a click', async ({ page }) => {
-  await page.addInitScript(() => {
+/** Holds the parser's stream requests made for one purpose until `releaseStreams`. */
+const holdStreams = (page: Page, purpose: 'image' | 'size') => {
+  return page.evaluate((held) => {
     const postMessage = Worker.prototype.postMessage;
-    const pending: {
-      worker: Worker;
-      message: unknown;
-    }[] = [];
+    const pending: { worker: Worker; message: unknown }[] = [];
     let released = false;
 
     Worker.prototype.postMessage = function (message) {
-      if (!released && message?.purpose === 'size') {
+      if (!released && message?.purpose === held) {
         pending.push({ message, worker: this });
       } else {
         postMessage.call(this, message, []);
       }
     };
 
-    window.addEventListener('release-sizes', () => {
+    window.addEventListener('release-streams', () => {
       released = true;
       for (const { worker, message } of pending) {
         postMessage.call(worker, message, []);
       }
     });
-  });
+  }, purpose);
+};
 
-  await page.reload();
+const releaseStreams = (page: Page) => {
+  return page.evaluate(() => {
+    window.dispatchEvent(new Event('release-streams'));
+  });
+};
+
+test('keeps an attachment download button in place when sizes arrive during a click', async ({ page }) => {
+  await holdStreams(page, 'size');
 
   const attachment = '<< /Type /EmbeddedFile /Length 12 /Filter /LZWDecode >>\nstream\nnot LZW data\nendstream';
 
@@ -7995,9 +8001,7 @@ test('keeps an attachment download button in place when sizes arrive during a cl
   await button.hover();
   await page.mouse.down();
 
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('release-sizes'));
-  });
+  await releaseStreams(page);
 
   await expect(downloads.getByText('Download size unavailable')).toHaveCount(2);
   await page.mouse.up();
@@ -8005,6 +8009,83 @@ test('keeps an attachment download button in place when sizes arrive during a cl
     'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.'
   );
 });
+
+const imageObject = (dictionary: string, data: string) => {
+  return Buffer.from(
+    `<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB /BitsPerComponent 8 ${dictionary} /Length ${data.length} >>\nstream\n${data}\nendstream`,
+    'latin1'
+  );
+};
+
+/** Three images: a PNG export, a JPEG whose mask rules out a preview but not a download, and another PNG export. */
+const imagePreviewsPdf = () => {
+  const samples = Buffer.alloc(40 * 30 * 3, 128).toString('latin1');
+  const jpeg = Buffer.from([255, 216, 255, 217]).toString('latin1');
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /A 4 0 R /B 5 0 R /C 6 0 R >> >> >>'],
+    [4, imageObject('/Width 40 /Height 30', samples)],
+    [5, imageObject('/Width 1 /Height 1 /Filter /DCTDecode /SMask 4 0 R', jpeg)],
+    [6, imageObject('/Width 40 /Height 30', samples)],
+  ]).bytes;
+};
+
+for (const { fails, width } of [
+  { fails: false, width: 1440 },
+  { fails: false, width: 390 },
+  { fails: false, width: 320 },
+  { fails: true, width: 1440 },
+  { fails: true, width: 390 },
+  { fails: true, width: 320 },
+]) {
+  test(`keeps Download image in place when previews ${fails ? 'fail' : 'load'} during a click at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width });
+    await holdStreams(page, 'image');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(imagePreviewsPdf()),
+      mimeType: 'application/pdf',
+      name: 'image-previews.pdf',
+    });
+    await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+    await chooseSection(page, /^Resources/);
+
+    // Neither is the first image, so the button also moves if an earlier preview changes height or the pane scrolls to follow one.
+    const image = page.getByRole('article', { exact: true, name: fails ? 'Image 5 0' : 'Image 6 0' });
+    const button = image.getByRole('button', { exact: true, name: 'Download image' });
+
+    await button.hover();
+    await expect(image.getByText('Loading image preview…')).toBeVisible();
+    await page.mouse.down();
+
+    // A pressed button shifts by a pixel of its own accord.
+    await button.evaluate((element) => {
+      return Promise.all(
+        element.getAnimations().map((animation) => {
+          return animation.finished;
+        })
+      );
+    });
+
+    const before = await button.boundingBox();
+
+    await releaseStreams(page);
+
+    if (fails) {
+      await expect(image.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+    } else {
+      await expect(image.getByRole('img', { exact: true, name: 'Image object 6 0' })).toBeVisible();
+    }
+
+    await expect(image.locator('[data-image-file-size]')).toContainText('Download: ');
+    expect(await button.boundingBox()).toEqual(before);
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.mouse.up()]);
+
+    expect(download.suggestedFilename()).toBe(fails ? 'image-5-0.jpg' : 'image-6-0.png');
+  });
+}
 
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
