@@ -17,6 +17,7 @@ Every engine uses Playwright's Desktop Chrome device settings with a 1440 × 100
 - Public pages: reading them with JavaScript disabled, grouped navigation, sample links, the worked examples, keeping the open PDF while moving between content pages, keeping keyboard focus when a resize swaps the navigation, and keeping the scroll position while tabbing through the header.
 - Appearance: the theme button, persistence, blocked storage and syncing between tabs.
 - Narrow screens: pane navigation without horizontal overflow, and compact headers.
+- Touch: dragging the pane dividers, scrolling the views beside them and pinch zoom on a phone. Playwright can only tap, so these tests send touches through Chromium's own protocol and skip Firefox and WebKit, which only check that the divider is what a touch beside it lands on.
 
 ## Server modes
 

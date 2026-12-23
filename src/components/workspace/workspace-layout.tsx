@@ -61,6 +61,15 @@ const Pane = ({
 };
 
 /**
+ * The library also starts a drag from beside the divider: up to 10px away on a touch screen, or 5px when a mouse is the main
+ * pointer. The browser can take a touch on a pane there as a scroll and cancel the drag, so on a device with touch the divider
+ * covers that strip itself.
+ */
+const PaneDivider = () => {
+  return <ResizableHandle className="pointer-coarse:after:w-5 any-pointer-coarse:z-1 pointer-fine:any-pointer-coarse:after:w-2.5" />;
+};
+
+/**
  * Three resizable panes on wide screens, one switchable pane on narrow ones.
  *
  * Each pane keeps one place in the tree at every width, so a resize or a switch of pane never loses what the visitor chose or
@@ -99,11 +108,11 @@ export const WorkspaceLayout = ({
           <Pane key="explorer" {...view} name="explorer" defaultSize="20%" minSize="180px" maxSize="35%">
             {explorer}
           </Pane>
-          {!narrow && <ResizableHandle key="explorer-handle" />}
+          {!narrow && <PaneDivider key="explorer-handle" />}
           <Pane key="inspector" {...view} name="inspector" defaultSize="43%" minSize="300px">
             {inspector}
           </Pane>
-          {!narrow && <ResizableHandle key="inspector-handle" />}
+          {!narrow && <PaneDivider key="inspector-handle" />}
           <Pane key="bytes" {...view} name="bytes" defaultSize="37%" minSize="290px">
             {bytes}
           </Pane>
