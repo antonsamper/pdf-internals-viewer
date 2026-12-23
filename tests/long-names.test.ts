@@ -8,6 +8,7 @@ import { ENCRYPT_TRAILER, encryptBody } from '../scripts/fixtures/encrypt-fixtur
 import { sameOffsetPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { documentIssues } from '../src/lib/pdf/issues';
 import { MAX_HASHED_TEXT } from '../src/lib/pdf/limits';
 
 /** The shortest name V8 hashes by its length alone, with `end` as its last characters. */
@@ -159,6 +160,58 @@ describe('names longer than V8 hashes in full', () => {
     expect(quoting).toHaveLength(20);
     expect(longKeys()).toBe(0);
     expect(received.objects).toEqual(document.objects);
+  });
+
+  it('are not looked up by the text of the warnings that quote them when Issues lists them', async () => {
+    const words = Array.from({ length: 20 }, (_, index) => {
+      return longName(String(index));
+    });
+    const document = transferred(await open(words));
+    const longKeys = countLongKeys();
+    const issues = documentIssues(document);
+
+    expect(longKeys()).toBe(0);
+    expect(
+      issues.filter(({ evidence, objectId }) => {
+        return objectId !== undefined && evidence.length > MAX_HASHED_TEXT;
+      })
+    ).toHaveLength(20);
+  });
+
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])('are listed once for each object that a warning quoting them is about, %s the numbers of long warnings', async (_, numbered) => {
+    const document = transferred(await open(['1', '2']));
+    const [first, second] = [longName('1'), longName('2')].map((name) => {
+      return `Object 10 0: ${name}`;
+    });
+    const issues = documentIssues({
+      ...document,
+      indexes: numbered
+        ? {
+            ...document.indexes!,
+            longWarnings: new Map([
+              ['10 0', [0, 0, 1]],
+              ['11 0', [0]],
+            ]),
+          }
+        : undefined,
+      objects: document.objects.map((object) => {
+        return { ...object, warnings: { '10 0': [first, first, second], '11 0': [first] }[object.id] ?? [] };
+      }),
+      warnings: [first, first],
+    });
+
+    expect(
+      issues.map(({ evidence, objectId }) => {
+        return [objectId, evidence];
+      })
+    ).toEqual([
+      ['10 0', first],
+      ['10 0', second],
+      ['11 0', first],
+    ]);
   });
 
   it('keep their whole text, wherever they differ', async () => {
