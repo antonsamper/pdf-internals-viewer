@@ -92,8 +92,11 @@ export const focusToolbar = () => {
   document.querySelector<HTMLElement>('[data-document-toolbar]')?.focus({ preventScroll: true });
 };
 
-/** For a phone, where only one pane shows. A pane that failed to show has neither target, so focus goes to the toolbar. */
-export const focusPhonePane = () => {
+/**
+ * The Inspector's title, or the bytes when a phone shows them. The Explorer and a pane that failed to show have neither
+ * target, so focus goes to the toolbar.
+ */
+export const focusShownPane = () => {
   const target = inspectorTitle() ?? document.querySelector<HTMLElement>(SHOWN_BYTES);
 
   if (target) {
