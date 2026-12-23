@@ -65,7 +65,8 @@ export const StatusBar = ({
           'Read-only PDF exploration'
         )}
         <span className="mx-1.25 h-2.5 w-px bg-border narrow:hidden" />
-        {byteCount ? byteLabel(byteCount) : 'No file open'}
+        {/* The flex gap doesn't separate adjacent text, and the divider is hidden at 900px and below. */}
+        <span>{byteCount ? byteLabel(byteCount) : 'No file open'}</span>
       </span>
     </footer>
   );
