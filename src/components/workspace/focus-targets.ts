@@ -1,24 +1,37 @@
-/** Where focus goes when the control that held it is removed, reused or disabled. The title is there for every object and section. */
+/** On a phone every pane stays on the page, but the ones that don't show are inert. */
+const SHOWN_PANE = '[data-pane]:not([inert])';
+
+/**
+ * Where focus goes when the control that held it is removed, reused or disabled. The title is there for every object and
+ * section, unless a phone shows another pane.
+ */
 export const inspectorTitle = () => {
-  return document.querySelector<HTMLElement>('[data-inspector-title]');
+  return document.querySelector<HTMLElement>(`${SHOWN_PANE} [data-inspector-title]`);
 };
 
 export const focusInspectorTitle = () => {
   inspectorTitle()?.focus({ preventScroll: true });
 };
 
-/** On a phone the bytes stay on the page while another pane shows, but they are inert. */
-const SHOWN_BYTES = '[data-pane]:not([inert]) [data-hex-viewport]';
+const SHOWN_BYTES = `${SHOWN_PANE} [data-hex-viewport]`;
 
-/** Whether anything in the bytes pane, such as a byte or Go to offset, has keyboard focus. */
-export const bytesHaveFocus = () => {
-  return Boolean(document.activeElement?.closest('[data-pane="bytes"]'));
+/**
+ * The pane to keep on screen because it has keyboard focus. In the Explorer and Inspector, a click can leave focus on the link
+ * that opened another pane, and the visitor is reading that other pane, so only focus the browser would outline counts.
+ */
+export const focusedPane = () => {
+  const focused = document.activeElement;
+  const pane = focused?.closest<HTMLElement>('[data-pane]')?.dataset.pane;
+
+  return pane === 'bytes' || focused?.matches(':focus-visible') ? pane : undefined;
 };
 
 /** The open tab of an object, a section or the page preview. The bytes count only on a phone, where they replace the Inspector. */
 const openedView = () => {
   // While tabs change, the one being closed can still be on the page, but it is inert.
-  return document.querySelector<HTMLElement>(`main [data-pane-scroll-area]:not([inert]), [data-workspace="mobile"] ${SHOWN_BYTES}`);
+  return document.querySelector<HTMLElement>(
+    `${SHOWN_PANE} main [data-pane-scroll-area]:not([inert]), [data-workspace="mobile"] ${SHOWN_BYTES}`
+  );
 };
 
 /**
