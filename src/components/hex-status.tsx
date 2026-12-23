@@ -84,7 +84,7 @@ export const HexStatus = ({
     >
       {cursor !== null && (
         <StatusPart
-          swatch="bg-byte-cursor"
+          swatch="bg-byte-cursor forced-colors:bg-[Highlight]"
           label={`${hexByte(bytes[cursor])} ${byteName(bytes[cursor])}`}
           value={`at ${formatOffset(cursor)}`}
         />
