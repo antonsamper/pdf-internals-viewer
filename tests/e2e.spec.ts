@@ -9432,13 +9432,15 @@ for (const pane of ['Explorer', 'Inspector', 'Original bytes']) {
   });
 }
 
-for (const { control, from, name, to } of [
+for (const { control, from, name, position, to } of [
   {
     control: (page: Page) => {
       return paneDivider(page, 'first');
     },
     from: 1440,
     name: 'divider',
+    // Beside the pane headings. Further down, the edge of a tab's content can round onto the divider's only pixel.
+    position: { x: 0, y: 10 },
     to: 390,
   },
   {
@@ -9455,7 +9457,7 @@ for (const { control, from, name, to } of [
     await openMinimal(page);
     await openFirstPage(page).click();
     await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
-    await control(page).click();
+    await control(page).click({ position });
     // WebKit on macOS doesn't focus a button that is clicked.
     await control(page).focus();
     await crossTo(page, to);
