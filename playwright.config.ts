@@ -13,7 +13,8 @@ export default defineConfig({
   // Tests use isolated browser contexts, so cases in the same file can run together.
   fullyParallel: true,
   reporter: 'list',
-  // A trace slows every test, so CI records one only when it retries a failure.
+  // A trace slows every test, so CI records one only when it retries a failure. In WebKit, the "opens example" tests also record
+  // their first attempt (see `exampleTest`).
   retries: process.env.CI ? 1 : 0,
   testDir: './tests',
   testMatch: 'e2e.spec.ts',

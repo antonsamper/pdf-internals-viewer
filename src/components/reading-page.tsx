@@ -15,7 +15,8 @@ export const BackToWorkspace = function BackToWorkspace({ onClick }: { onClick?:
     <a
       className={cn(
         'mb-10 inline-flex items-center gap-2 text-small text-muted-foreground',
-        'hover:text-foreground hover:underline hover:underline-offset-4'
+        'hover:text-foreground hover:underline hover:underline-offset-4',
+        'narrow:tap-area'
       )}
       href={import.meta.env.BASE_URL}
       onClick={onClick}

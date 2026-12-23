@@ -1155,6 +1155,13 @@ interface DestinationNode {
 /** The parser decodes `#xx` escapes in a name as UTF-8, so bytes that aren't UTF-8 all become this character. */
 const UNDECODED = '\uFFFD';
 
+/** Leaves out a longer key: `unmatchable` stops it being looked up, and one past `MAX_HASHED_TEXT` is slow to add. */
+const addDestinationName = (index: DestinationIndex, key: string, value: PdfValue) => {
+  if (key.length <= MAX_NAME_LENGTH && !index.dictionary.has(key)) {
+    index.dictionary.set(key, value);
+  }
+};
+
 /** The catalogue's `/Dests` dictionary, which names destinations with PDF names. */
 const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog: PdfObjectRecord) => {
   const entry = property(catalog.value, 'Dests');
@@ -1184,8 +1191,8 @@ const readDestinationDictionary = (walk: Walk, index: DestinationIndex, catalog:
         'destinations:undecoded',
         `${DESTINATIONS_LABEL}: the catalogue's /Dests has a name with bytes that don't decode. It is skipped.`
       );
-    } else if (!index.dictionary.has(key)) {
-      index.dictionary.set(key, value);
+    } else {
+      addDestinationName(index, key, value);
     }
   }
 };

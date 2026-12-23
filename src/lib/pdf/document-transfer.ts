@@ -6,6 +6,7 @@ import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
 import { documentActions } from './document-actions';
 import { attachmentScan } from './downloads';
 import { resourceCatalog } from './resource-catalog';
+import { TextPlaces } from './text-places';
 const NO_ACTIONS: PdfActionReport = { actions: [], notes: [], total: 0 };
 
 /** Record fields that objects with one offset share. */
@@ -193,11 +194,8 @@ const characters = (content: NonNullable<PdfObjectRecord[SharedField]>) => {
 class SharedFields {
   /** The place of the record that sent each value, list or set of stream details. */
   private sent = new Map<PdfObjectRecord[SharedField], number>();
-  /**
-   * The same for the texts of each field, by the value of the records that have them. The texts can pass `MAX_HASHED_TEXT`, so one map
-   * can't hold them all. Records that share a text share the value.
-   */
-  private sentTexts = new Map<PdfValue, Partial<Record<SharedField | 'warnings', Map<string, number>>>>();
+  /** The same for the texts of each field, by the value of the records that have them. Records that share a text share the value. */
+  private sentTexts = new Map<PdfValue, Partial<Record<SharedField | 'warnings', TextPlaces>>>();
   private longWarnings = 0;
   /** Places of records whose value was too large to send. */
   private tooLarge = new Set<number>();
@@ -228,7 +226,7 @@ class SharedFields {
   }
   private textsOf(value: PdfValue, field: SharedField | 'warnings') {
     const fields = this.sentTexts.get(value) ?? {};
-    const texts = (fields[field] ??= new Map<string, number>());
+    const texts = (fields[field] ??= new TextPlaces());
 
     this.sentTexts.set(value, fields);
 
@@ -241,11 +239,14 @@ class SharedFields {
       return undefined;
     }
 
-    const sent: Map<unknown, number> = typeof content === 'string' ? this.textsOf(record.value, field) : this.sent;
-    const place = sent.get(content);
+    if (typeof content === 'string') {
+      return this.textsOf(record.value, field).find(content, this.count);
+    }
+
+    const place = this.sent.get(content);
 
     if (place === undefined) {
-      sent.set(content, this.count);
+      this.sent.set(content, this.count);
     }
 
     return place;
@@ -257,11 +258,10 @@ class SharedFields {
         return warning;
       }
 
-      const sent = this.textsOf(value, 'warnings');
-      const place = sent.get(warning);
+      const place = this.textsOf(value, 'warnings').find(warning, this.longWarnings);
 
       if (place === undefined) {
-        sent.set(warning, this.longWarnings++);
+        this.longWarnings++;
       }
 
       return place ?? warning;

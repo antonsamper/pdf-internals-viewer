@@ -1,4 +1,4 @@
-import { ArticleActions, Lead } from '@/components/prose';
+import { ArticleActionLink, ArticleActions, Lead } from '@/components/prose';
 import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_FILTER_CHAIN, MAX_INPUT_BYTES, MAX_MARKDOWN_TEXT, MAX_OBJECTS } from '@/lib/pdf/limits';
 import { ALL_SAMPLES, PRIVACY_SUMMARY } from '@/lib/site-content';
 
@@ -28,8 +28,8 @@ export const FeaturesPage = function FeaturesPage() {
       <PrivacySection />
       <LimitsSection />
       <ArticleActions>
-        <a href="/?sample=minimal">Explore a simple sample PDF →</a>
-        <a href="/">Open the inspector →</a>
+        <ArticleActionLink href="/?sample=minimal">Explore a simple sample PDF →</ArticleActionLink>
+        <ArticleActionLink href="/">Open the inspector →</ArticleActionLink>
       </ArticleActions>
     </>
   );

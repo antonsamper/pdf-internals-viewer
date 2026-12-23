@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
 import { lazy, Suspense } from 'react';
@@ -28,7 +28,7 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
-import { focusInspectorTitle } from './focus-targets';
+import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
 import { usePressFocus } from './use-press-focus';
 
 const PaneAction = ({ className, ...props }: ComponentProps<typeof Button>) => {
@@ -85,10 +85,12 @@ export interface InspectorPaneProps {
   onActionLimitChange: (limit: number) => void;
   onIssueLimitChange: (limit: number) => void;
   onNavigate: (id: string, page?: number) => void;
-  onOverview: () => void;
+  onOverview: (event: MouseEvent) => void;
   onPageChange: (page: number) => void;
   onPin: (pin: PinnedObject | null) => void;
   onPreviewChange: (preview: boolean) => void;
+  /** Runs once the preview's code has loaded and its scroll area is on the page. */
+  onPreviewShow: () => void;
   onResourceLimitChange: (limit: number) => void;
   onStructure: () => void;
 }
@@ -223,7 +225,6 @@ const LoadingView = () => {
   return (
     <section
       className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-6 py-8 text-center"
-      role="status"
       aria-label="Opening PDF"
     >
       <LoaderCircle size={32} className="mb-5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
@@ -235,7 +236,7 @@ const LoadingView = () => {
   );
 };
 
-const PreviewView = ({ bytes, filename, previewPage, previewPassword, previewSearch, onPageChange }: InspectorPaneProps) => {
+const PreviewView = ({ bytes, filename, previewPage, previewPassword, previewSearch, onPageChange, onPreviewShow }: InspectorPaneProps) => {
   return (
     <Suspense fallback={<LoadingMessage>Loading EmbedPDF…</LoadingMessage>}>
       <PdfPreview
@@ -244,6 +245,7 @@ const PreviewView = ({ bytes, filename, previewPage, previewPassword, previewSea
         password={previewPassword}
         pageNumber={previewPage}
         onPageChange={onPageChange}
+        onShow={onPreviewShow}
         search={previewSearch}
       />
     </Suspense>
@@ -342,7 +344,7 @@ const overviewShown = ({ busy, preview, section, selected }: InspectorPaneProps)
 
 export const InspectorPane = (props: InspectorPaneProps) => {
   // Opening an object or section replaces the pressed control, or reuses it for another object. Changing tab keeps both.
-  const pressFocus = usePressFocus(`${props.section} ${props.selected?.id}`, focusInspectorTitle);
+  const pressFocus = usePressFocus(`${props.section} ${props.selected?.id}`, focusInspectorTitle, scrollOpenedView);
 
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy} {...pressFocus}>

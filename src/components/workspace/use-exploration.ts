@@ -90,16 +90,22 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
 
     const entry = newViewports();
 
-    // Changing section or byte range keeps the same object in the inspector, so its expanded lists carry over.
+    // Changing section or byte range keeps the same object in the inspector, so its expanded lists and scroll position carry over.
     if (next.id && next.id === selection.id) {
       const lists = viewports.inspectorLists;
 
       entry.inspectorLists = {
         arrays: new Map(lists.arrays),
         downloads: new Map(lists.downloads),
+        objectViewScroll: { ...lists.objectViewScroll },
         warnings: lists.warnings,
         warningsScroll: { ...lists.warningsScroll },
       };
+    }
+
+    // The same view stays on the page, so its download notices do too. Without an object, that is the section's own view.
+    if (next.id === selection.id && (next.id || next.section === section)) {
+      entry.downloadNotices = viewports.downloadNotices;
     }
 
     setViewportHistory(viewportHistory.slice(0, historyIndex + 1).concat(entry));

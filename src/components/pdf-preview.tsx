@@ -3,10 +3,11 @@ import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
 
 import { localEngine } from '@embedpdf/engine';
 import { ChevronLeft, ChevronRight, FileWarning, Info, LoaderCircle, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PreviewRenderPlan } from '@/lib/pdf/preview-render';
 
+import { PaneScrollArea } from '@/components/inspector/pane';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
 import { MAX_RENDER_PIXELS } from '@/lib/pdf/limits';
@@ -418,7 +419,7 @@ const usePageImage = (
 };
 
 /** Read-only local rendering. Never save/rewrite these bytes for the inspector. */
-export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange, search }: PdfPreviewProps) => {
+export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange, onShow, search }: PdfPreviewProps) => {
   const navigate = (nextPage: number) => {
     const next = Math.max(1, Math.min(nextPage, pages.length));
 
@@ -471,6 +472,14 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
       });
     });
   }, [searchMatches, transform]);
+
+  const show = useEffectEvent(() => {
+    onShow?.();
+  });
+
+  useLayoutEffect(() => {
+    show();
+  }, []);
 
   useEffect(() => {
     if (!highlights.length) {
@@ -563,7 +572,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
         onZoom={setZoom}
       />
 
-      <div className="relative min-h-0 flex-1 overflow-auto bg-muted/40 p-5" aria-busy={opening || rendering}>
+      <PaneScrollArea className="relative bg-muted/40 p-5" aria-busy={opening || rendering}>
         <PreviewBody
           engineFailed={engineFailed}
           error={error}
@@ -586,7 +595,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
             )
           }
         />
-      </div>
+      </PaneScrollArea>
 
       <PreviewFooter hasPages={pages.length > 0} matchCount={searchMatches.length} search={search} />
     </section>
@@ -620,6 +629,8 @@ export interface PdfPreviewProps {
   /** One-based page number, independently controlled from object selection. */
   pageNumber?: number;
   onPageChange?: (pageNumber: number) => void;
+  /** Runs when the preview first appears, before its page has rendered. */
+  onShow?: () => void;
   /** Completed page-text search matches, in EmbedPDF page coordinates. */
   search?: {
     query: string;

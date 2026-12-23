@@ -58,6 +58,47 @@ FlateFilter.prototype.inflate = function(data) {
   for (const chunk of chunks) { output.set(chunk, cursor); cursor += chunk.length; }
   return output;
 };
+/** V8 hashes longer text by its length alone, so a lookup compares it with all other text of its length. A copy of MAX_HASHED_TEXT. */
+const INSPECTION_MAX_HASHED_TEXT = 16383;
+/** The pieces of the long names in use by their text, each with its number and how many times those names use it. */
+const inspectionNamePieces = new Map();
+let inspectionNamePieceNumber = 0;
+/** The long names in use by the numbers of their pieces, held weakly as the engine holds the others. */
+const inspectionLongNames = new Map();
+const inspectionLongNameRegistry = new FinalizationRegistry(({ key, pieces }) => {
+  if (inspectionLongNames.get(key)?.deref() === undefined) inspectionLongNames.delete(key);
+  for (const piece of pieces) if (--piece.uses === 0) inspectionNamePieces.delete(piece.text);
+});
+/** A long name's pieces. Two names have the same pieces in the same order only when their whole text is the same. */
+function inspectionLongNamePieces(name) {
+  const pieces = [];
+  for (let at = 0; at < name.length; at += INSPECTION_MAX_HASHED_TEXT) {
+    const text = name.slice(at, at + INSPECTION_MAX_HASHED_TEXT);
+    let piece = inspectionNamePieces.get(text);
+    if (!piece) {
+      piece = { text, number: inspectionNamePieceNumber++, uses: 0 };
+      inspectionNamePieces.set(text, piece);
+    }
+    pieces.push(piece);
+  }
+  return pieces;
+}
+// The engine looks each name up by its text. Newer V8 versions, such as Chrome's, compare a long key with others of its length even
+// when the Map doesn't hold them, so a long name is never used as a key.
+const inspectionNameOf = PdfName.of;
+PdfName.of = function(name) {
+  if (name.length <= INSPECTION_MAX_HASHED_TEXT) return inspectionNameOf(name);
+  const pieces = inspectionLongNamePieces(name);
+  const key = pieces.map((piece) => piece.number).join(' ');
+  const existing = inspectionLongNames.get(key)?.deref();
+  if (existing) return existing;
+  const instance = new PdfName(name);
+  inspectionLongNames.set(key, new WeakRef(instance));
+  // A new piece always belongs to a new name, so none is left without a use.
+  for (const piece of pieces) piece.uses++;
+  inspectionLongNameRegistry.register(instance, { key, pieces });
+  return instance;
+};
 /** A password's Latin-1 bytes, or null when it's all ASCII, which Latin-1 and UTF-8 encode alike, or has a character above U+00FF. */
 function inspectionLatin1Password(password) {
   const bytes = new Uint8Array(password.length);

@@ -226,6 +226,10 @@
     /* Static public pages scroll the document under a sticky header; keep anchors and focus below it. */
     scroll-padding-top: calc(var(--header-height) + 16px);
   }
+  /* The sticky header is always in view, but its own controls sit inside that padding, so focusing one would scroll the page. */
+  html:has([data-sticky-header] :focus-visible) {
+    scroll-padding-top: 0;
+  }
   body {
     @apply bg-background text-foreground;
     font-size: var(--text-body);

@@ -1,10 +1,15 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 
 import { inspectorTitle } from './focus-targets';
 
 /** The toolbar, the public page or the home page. Only one of them is on the page at a time. */
 const shownView = () => {
   return document.querySelector<HTMLElement>('[data-document-toolbar], [data-reading-page], [data-welcome]');
+};
+
+/** The password field, unless a phone shows another pane. */
+const passwordField = () => {
+  return document.querySelector<HTMLInputElement>('[data-pane]:not([inert]) #pdf-password');
 };
 
 /** Leaves focus alone if a control has it, unless that control is in `disabledForm`. */
@@ -52,14 +57,22 @@ export const useOpeningFocus = ({
     }
   }, [error]);
 
+  // A wrong password's error shows in this render. `useEffect` can run after someone has started typing again, and
+  // selecting those letters would let the next one replace them.
+  useLayoutEffect(() => {
+    const field = passwordField();
+
+    if (!unlocking && field) {
+      // Browsers take focus from a disabled control in a later frame, so a quick unlock can end with it still in the form.
+      recoverFocus(field, field.form);
+    }
+  }, [unlocking]);
+
   // Runs after the effect above for opening, so a PDF opened while another unlocks still moves focus to the toolbar.
   useEffect(() => {
-    if (!unlocking) {
-      // The field is gone once the PDF unlocks, and a phone may be showing another pane than the Inspector.
-      const field = document.querySelector<HTMLInputElement>('#pdf-password');
-
-      // Browsers take focus from a disabled control in a later frame, so a quick unlock can end with it still in the form.
-      recoverFocus(field ?? inspectorTitle() ?? undefined, field?.form);
+    // The field is gone once the PDF unlocks, and a phone may be showing another pane than the Inspector.
+    if (!unlocking && !passwordField()) {
+      recoverFocus(inspectorTitle() ?? undefined);
     }
   }, [unlocking]);
 };

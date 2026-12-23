@@ -13,7 +13,7 @@ import type { useDocumentSearch } from './use-document-search';
 
 import { DismissErrorButton } from './dismiss-error-button';
 import { ExplorationTrail } from './exploration-trail';
-import { focusToolbar } from './focus-targets';
+import { focusToolbar, scrollOpenedView } from './focus-targets';
 import { SearchForm } from './search-form';
 import { usePressFocus } from './use-press-focus';
 
@@ -32,7 +32,6 @@ const OpeningProgress = ({ onCancel }: { onCancel: () => void }) => {
 const OpeningError = ({ message, onDismiss }: { message: string; onDismiss: () => void }) => {
   return (
     <div
-      role="alert"
       className={cn(
         'flex h-8 min-w-0 flex-1 items-center gap-2',
         'ml-2 pr-px pl-2.5 text-detail leading-tight',
@@ -92,7 +91,7 @@ const TravelButton = ({
   onTravel: () => void;
 }) => {
   // The last step back or forward disables its button. From the toolbar, the next Tab reaches the other one.
-  const pressFocus = usePressFocus(String(enabled), focusToolbar);
+  const pressFocus = usePressFocus(String(enabled), focusToolbar, scrollOpenedView);
 
   return (
     <Button

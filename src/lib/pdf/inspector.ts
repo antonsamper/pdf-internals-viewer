@@ -15,6 +15,7 @@ import {
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
+import type { PreparedPasswordForm } from './prepared-password.ts';
 import type {
   ByteRange,
   PdfDocumentInfo,
@@ -40,8 +41,8 @@ import {
 } from './limits.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
+import { preparePassword } from './prepared-password.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
-import { saslPrep } from './saslprep.ts';
 import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
@@ -61,7 +62,7 @@ interface OpenedDocument {
   repeatedKids?: Int32Array;
   parsed: ParsedDocument;
   pdfiumRebuild?: PdfiumRebuild;
-  preparedPassword: boolean;
+  preparedPassword: PreparedPasswordForm | undefined;
   recoveredCatalog?: RecoveredCatalog;
   recoveredTrailer?: RecoveredTrailer;
   records: Map<string, PdfObjectRecord>;
@@ -95,30 +96,35 @@ const resetParserState = () => {
   inspectionClearObjectLocations();
 };
 
+const preparedPasswordForm = (parsed: ParsedDocument): PreparedPasswordForm => {
+  return (parsed.encryption?.revision ?? 0) < 5 ? 'nfc' : 'saslprep';
+};
+
 /**
- * Parses with the password as typed and, when that leaves an AES-256 file locked, tries its SASLprep form. The typed
- * password goes first so a file from a writer that skips SASLprep still opens.
+ * Parses with the password as typed and, when that leaves the file locked, tries its prepared form: SASLprep for AES-256,
+ * NFC for revisions 2 to 4. The typed password goes first so a file from a writer that doesn't prepare it still opens.
  */
 const parseWithPassword = (bytes: Uint8Array, password: string | undefined) => {
   const parsed = parseDocument(bytes, password);
 
-  if (password === undefined || parsed.isAuthenticated || !parsed.securityHandler || (parsed.encryption?.revision ?? 0) < 5) {
-    return { parsed, preparedPassword: false };
+  if (password === undefined || parsed.isAuthenticated || !parsed.securityHandler) {
+    return { parsed, preparedPassword: undefined };
   }
 
-  const prepared = saslPrep(password);
+  const form = preparedPasswordForm(parsed);
+  const prepared = preparePassword(password, form);
 
   // Checking the password costs far less than a parse, so a wrong password doesn't parse the file twice. Objects the
   // locked parse already read weren't decrypted, so a password that unlocks the file parses it again.
   if (prepared === undefined || prepared === password || !parsed.authenticate(prepared)) {
-    return { parsed, preparedPassword: false };
+    return { parsed, preparedPassword: undefined };
   }
 
   // The parser keeps module state for the document it read last, so the second parse replaces the first one's result.
   resetParserState();
   const retried = parseDocument(bytes, prepared);
 
-  return { parsed: retried, preparedPassword: retried.isAuthenticated };
+  return { parsed: retried, preparedPassword: retried.isAuthenticated ? form : undefined };
 };
 
 const findStartXref = (bytes: Uint8Array) => {
@@ -346,7 +352,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     objects: [...opened.records.values()],
     pages: opened.pages,
     ...(opened.repeatedKids ? { repeatedKids: opened.repeatedKids } : {}),
-    ...(opened.preparedPassword ? { preparedPassword: true as const } : {}),
+    ...(opened.preparedPassword ? { preparedPassword: opened.preparedPassword } : {}),
     recovered: parsed.recoveredViaBruteForce,
     ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
     ...recoveryFields(opened),

@@ -1,5 +1,5 @@
 import { CSPProvider } from '@base-ui/react/csp-provider';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import type { Pin } from '@/components/object-comparison';
 import type { Selection } from '@/components/workspace/types';
@@ -13,6 +13,7 @@ import { BytePane } from '@/components/workspace/byte-pane';
 import { DropOverlay } from '@/components/workspace/drop-overlay';
 import { ErrorBanner } from '@/components/workspace/error-banner';
 import { ExplorerPane } from '@/components/workspace/explorer-pane';
+import { OpeningAnnouncer } from '@/components/workspace/opening-announcer';
 import { SearchResultsPanel } from '@/components/workspace/search-results-panel';
 import { emptyPageTree } from '@/components/workspace/types';
 import { useArrival } from '@/components/workspace/use-arrival';
@@ -21,6 +22,7 @@ import { useDocumentLoader } from '@/components/workspace/use-document-loader';
 import { useDocumentSearch } from '@/components/workspace/use-document-search';
 import { useExploration } from '@/components/workspace/use-exploration';
 import { useFileDrop } from '@/components/workspace/use-file-drop';
+import { useMobilePane } from '@/components/workspace/use-mobile-pane';
 import { useOpeningFocus } from '@/components/workspace/use-opening-focus';
 import { useResourceIndex } from '@/components/workspace/use-resource-index';
 import { useSourceReveal } from '@/components/workspace/use-source-reveal';
@@ -32,29 +34,9 @@ import { WorkspaceLayout } from '@/components/workspace/workspace-layout';
 import { WorkspaceToolbar } from '@/components/workspace/workspace-toolbar';
 import { sitePage } from '@/lib/site-content';
 import { replaceSampleParam, useSiteRoute } from '@/lib/site-route';
+import { DownloadNoticesContext } from '@/lib/use-download-notices';
 
 const NO_ACTIONS = { actions: [], notes: [], total: 0 };
-const useNarrow = () => {
-  // Match the build-time render; adapt after hydration on narrow screens.
-  const [narrow, setNarrow] = useState(false);
-
-  useEffect(() => {
-    // Same range as the `w900` breakpoint token: widths below 901px.
-    const query = window.matchMedia('(width < 901px)');
-    const update = () => {
-      return setNarrow(query.matches);
-    };
-
-    update();
-    query.addEventListener('change', update);
-
-    return () => {
-      return query.removeEventListener('change', update);
-    };
-  }, []);
-
-  return narrow;
-};
 
 const App = ({ initialPath = '/' }: { initialPath?: SitePath }) => {
   const [session, setSession] = useState({ id: 0, path: initialPath });
@@ -90,13 +72,12 @@ const PdfWorkspace = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [previewPage, setPreviewPage] = useState(1);
-  const [mobilePane, setMobilePane] = useState('inspector');
   const [pageTreeState, setPageTreeState] = useState(emptyPageTree);
   const [objectScroll, setObjectScroll] = useState(0);
   const [pin, setPin] = useState<Pin | null>(null);
   const [resourceCategory, setResourceCategory] = useState<ResourceCategory>('All');
   const [resourceFilter, setResourceFilter] = useState('');
-  const narrow = useNarrow();
+  const { mobilePane, narrow, setMobilePane } = useMobilePane();
   const reveal = useSourceReveal();
   const bookmarks = useBookmarks();
   const loader = useDocumentLoader({
@@ -105,6 +86,7 @@ const PdfWorkspace = ({
     },
     goHome,
     loadBookmarks: bookmarks.load,
+    path,
     setNotice,
   });
   const { busy, bytes, document, filename } = loader;
@@ -179,10 +161,6 @@ const PdfWorkspace = ({
     return input.current?.click();
   };
 
-  const dismissError = () => {
-    loader.setError(null);
-  };
-
   const hasWorkspace = bytes.length > 0 || busy;
   // The toolbar shows the error itself. The home page and public pages have no toolbar, so they get a banner.
   const toolbarShown = hasWorkspace && path === '/';
@@ -246,6 +224,7 @@ const PdfWorkspace = ({
     <BytePane
       activeResult={search.activeResult}
       bytes={bytes}
+      objectId={selection.id}
       range={exploration.selectedRange}
       rangeObject={exploration.rangeObject}
       revealKey={byteReveal}
@@ -256,32 +235,34 @@ const PdfWorkspace = ({
   );
   const inspector = (
     <PanelBoundary label="the inspector" resetKey={`${filename} ${section} ${selection.id}`} moveOn={showOverview}>
-      <WorkspaceInspector
-        actionReport={actionReport}
-        bookmarks={bookmarks}
-        exploration={exploration}
-        loader={loader}
-        notice={notice}
-        objectMap={objectMap}
-        objects={objects}
-        pin={pin}
-        preview={preview}
-        previewPage={previewPage}
-        resourceCategory={resourceCategory}
-        resourceFilter={resourceFilter}
-        resources={resources}
-        search={search}
-        textSource={textSource}
-        onCategoryChange={setResourceCategory}
-        onFilterChange={setResourceFilter}
-        onFollowLink={followLink}
-        onMobilePane={setMobilePane}
-        onNotice={setNotice}
-        onOpenFile={openFile}
-        onPageChange={setPreviewPage}
-        onPin={setPin}
-        onPreviewChange={setPreview}
-      />
+      <DownloadNoticesContext value={viewports.downloadNotices}>
+        <WorkspaceInspector
+          actionReport={actionReport}
+          bookmarks={bookmarks}
+          exploration={exploration}
+          loader={loader}
+          notice={notice}
+          objectMap={objectMap}
+          objects={objects}
+          pin={pin}
+          preview={preview}
+          previewPage={previewPage}
+          resourceCategory={resourceCategory}
+          resourceFilter={resourceFilter}
+          resources={resources}
+          search={search}
+          textSource={textSource}
+          onCategoryChange={setResourceCategory}
+          onFilterChange={setResourceFilter}
+          onFollowLink={followLink}
+          onMobilePane={setMobilePane}
+          onNotice={setNotice}
+          onOpenFile={openFile}
+          onPageChange={setPreviewPage}
+          onPin={setPin}
+          onPreviewChange={setPreview}
+        />
+      </DownloadNoticesContext>
     </PanelBoundary>
   );
 
@@ -306,6 +287,7 @@ const PdfWorkspace = ({
               event.target.value = '';
             }}
           />
+          <OpeningAnnouncer busy={busy} error={loader.error} opening={loader.opening} />
           <WorkspaceHeader
             busy={busy}
             byteCount={bytes.length}
@@ -320,7 +302,7 @@ const PdfWorkspace = ({
             }}
             onOpenFile={openFile}
           />
-          {loader.error && !toolbarShown && <ErrorBanner message={loader.error} onDismiss={dismissError} />}
+          {loader.error && !toolbarShown && <ErrorBanner message={loader.error} onDismiss={loader.dismissError} />}
           <WorkspaceContent
             about={about}
             empty={
@@ -345,7 +327,7 @@ const PdfWorkspace = ({
                   section={section}
                   trail={selection.trail}
                   onCancelOpening={endSession}
-                  onDismissError={dismissError}
+                  onDismissError={loader.dismissError}
                   onSelectStep={exploration.selectTrailStep}
                   onTravel={exploration.travel}
                 />

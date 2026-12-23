@@ -753,25 +753,24 @@ describe('the cost of checking /XRefStm streams in crafted files', () => {
     expect(elapsed).toBeLessThan(5000);
   });
 
-  // Looking each reference up in every section takes over 10 seconds for these.
-  it('stops looking references up after a fixed amount of work', async () => {
-    const references = Array.from({ length: 60_000 }, (_, i) => {
+  // PDFium can't load widths that add up to more than 32 bits. The last width takes them past that, so the check only reports
+  // the stream if it gets through every reference before it. Each reference is looked up in every section.
+  it.each([
+    { count: 100, outcome: 'reaches the end of a short list', reason: 'xrefstm-rebuild' },
+    { count: 4000, outcome: 'stops before the end of a long one', reason: undefined },
+  ])('stops looking references up after a fixed amount of work: $outcome', async ({ count, reason }) => {
+    const references = Array.from({ length: count }, (_, i) => {
       return `${100 + i} 0 R`;
     });
-    const { document, elapsed } = await opened(
-      sectionsPdf({
-        sections: [
-          oldest(),
-          ...Array.from({ length: 16_000 }, () => {
-            return {};
-          }),
-          withLaterCopy({ stream: { id: 10, keys: `/Size 60 /W [${references.join(' ')}]` } }),
-        ],
-      }).bytes
-    );
+    const sections = [
+      oldest(),
+      ...Array.from({ length: 1000 }, () => {
+        return {};
+      }),
+      withLaterCopy({ stream: { id: 10, keys: `/Size 60 /W [1 ${references.join(' ')} -1]` } }),
+    ];
 
-    expect(document.pdfiumRebuild).toBeUndefined();
-    expect(elapsed).toBeLessThan(5000);
+    expect(await rebuildReason({ sections })).toBe(reason);
   });
 
   const referenced = Array.from({ length: 4000 }, (_, i) => {

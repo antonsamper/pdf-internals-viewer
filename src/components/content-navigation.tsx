@@ -4,6 +4,7 @@ import { Menu, X } from 'lucide-react';
 
 import type { SitePath } from '@/lib/site-content';
 
+import { StandaloneLink } from '@/components/prose';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { CONTENT_GROUPS, contentType, relatedPages } from '@/lib/site-navigation';
 import { cn } from '@/lib/utils';
@@ -58,18 +59,21 @@ const SectionLinks = function SectionLinks({ menu, path, onFollowLink }: { menu:
   });
 };
 
-/** The header's section links. Below 760px they collapse into a menu and the inspector link shortens. */
+/**
+ * The header's section links. Below 760px they collapse into a menu and the inspector link shortens.
+ * `public/theme.js` moves focus between the links and the menu, which `data-navigation` pairs, when a resize hides one.
+ */
 export const ContentHeaderLinks = function ContentHeaderLinks({ path, onFollowLink }: { path?: SitePath; onFollowLink?: FollowLink }) {
   return (
     <nav className="ml-auto flex flex-nowrap items-center gap-2 text-body whitespace-nowrap" aria-label="Main navigation">
-      <div className="flex items-center gap-1 max-w760:hidden">
+      <div className="flex items-center gap-1 max-w760:hidden" data-navigation="header">
         <SectionLinks menu={false} path={path} onFollowLink={onFollowLink} />
       </div>
       <NavigationLink className="max-w760:min-h-9" href="/" onClick={onFollowLink}>
         <span className="max-w760:hidden">Open the inspector →</span>
         <span className="hidden max-w760:inline">Inspector →</span>
       </NavigationLink>
-      <details className="group relative hidden max-w760:block" key={path}>
+      <details className="group relative hidden max-w760:block" data-navigation="header" key={path}>
         <summary
           className={cn(
             buttonVariants({ size: 'icon-lg', variant: 'ghost' }),
@@ -146,6 +150,7 @@ const NavigationGroups = function NavigationGroups({
 /**
  * Section navigation: a sticky sidebar from 900px up, a disclosure above the article below that.
  * `standalone` keeps the sidebar the same distance below the sticky header of a page that scrolls with the document.
+ * `public/theme.js` moves focus between the two forms, which `data-navigation` pairs, when a resize hides one.
  */
 export const ContentNavigation = function ContentNavigation({
   path,
@@ -165,10 +170,11 @@ export const ContentNavigation = function ContentNavigation({
           // In the app shell the scrolling main's top padding holds the sidebar 48px down; a document scroll has no such padding.
           standalone ? 'top-[calc(var(--header-height)+--spacing(12))]' : 'top-0'
         )}
+        data-navigation="content"
       >
         <NavigationGroups path={path} onFollowLink={onFollowLink} />
       </aside>
-      <details className="mb-7 hidden rounded-sm border border-border narrow:block">
+      <details className="mb-7 hidden rounded-sm border border-border narrow:block" data-navigation="content">
         <summary className="min-h-11 cursor-pointer px-4 py-3 text-body font-[550]">On this site</summary>
         <NavigationGroups className="px-4 pt-1 pb-5" path={path} onFollowLink={onFollowLink} />
       </details>
@@ -194,13 +200,9 @@ export const RelatedContent = function RelatedContent({
           return (
             <li className="my-4" key={page.path}>
               <span className="block text-detail leading-[inherit] text-muted-foreground">{contentType(page.path)}</span>
-              <a
-                className="text-reading leading-[inherit] text-reference underline-offset-3 hover:underline"
-                href={page.path}
-                onClick={onFollowLink}
-              >
+              <StandaloneLink className="text-reading leading-[inherit]" href={page.path} onClick={onFollowLink}>
                 {page.heading}
-              </a>
+              </StandaloneLink>
             </li>
           );
         })}

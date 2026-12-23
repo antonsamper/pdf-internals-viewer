@@ -1,4 +1,4 @@
-import type { FileChooser, Locator, Page, Route } from '@playwright/test';
+import type { FileChooser, Locator, Page, Request, Route } from '@playwright/test';
 
 import { test, expect } from '@playwright/test';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
@@ -38,6 +38,7 @@ import {
   predictorPdf,
   unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits.ts';
 const upload = async (page: Page, name: string) => {
   await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
@@ -149,10 +150,14 @@ const focusRing = (element: Locator) => {
  * By default, Tab in WebKit on macOS skips native buttons, while Option+Tab reaches them whatever the system's Keyboard
  * navigation setting. Firefox doesn't move focus on Option+Tab, so every other case presses plain Tab.
  */
-const tabToNextControl = async (page: Page) => {
+const pressTab = async (page: Page, key: 'Shift+Tab' | 'Tab') => {
   const optionTab = process.platform === 'darwin' && test.info().project.use.browserName === 'webkit';
 
-  await page.keyboard.press(optionTab ? 'Alt+Tab' : 'Tab');
+  await page.keyboard.press(optionTab ? `Alt+${key}` : key);
+};
+
+const tabToNextControl = (page: Page) => {
+  return pressTab(page, 'Tab');
 };
 
 const samplePath = (name: string) => {
@@ -210,6 +215,42 @@ const serveEngineAsset = async (route: Route) => {
 const cacheEngineAssets = (page: Page) => {
   return page.context().route('**/assets/embedpdf*', serveEngineAsset);
 };
+
+/**
+ * Records a trace of the first attempt in WebKit on CI and keeps it if the test fails. Opening a sample can stall there and then
+ * work on the retry, and the retry's trace doesn't show the stall. Playwright's own `trace` option can't be set for only some of
+ * a file's tests.
+ */
+const exampleTest = test.extend<{ firstFailureTrace: void }>({
+  firstFailureTrace: [
+    async ({ browserName, context }, use, testInfo) => {
+      // Playwright records the retry itself, and a context can't record two traces at once.
+      const recorded =
+        process.env.CI && browserName === 'webkit' && testInfo.retry === 0 && testInfo.project.use.trace === 'on-first-retry';
+
+      if (!recorded) {
+        await use();
+
+        return;
+      }
+
+      await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+      await use();
+      if (testInfo.status === testInfo.expectedStatus) {
+        await context.tracing.stop();
+
+        return;
+      }
+
+      const path = testInfo.outputPath('trace.zip');
+
+      await context.tracing.stop({ path });
+      // `attach` would copy the file and upload it twice.
+      testInfo.attachments.push({ contentType: 'application/zip', name: 'trace', path });
+    },
+    { auto: true },
+  ],
+});
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -650,6 +691,38 @@ test('shows document status only in an active PDF workspace', async ({ page }) =
     await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
     await expect(page.getByRole('contentinfo')).toHaveCount(0);
     await expect(page.getByRole('navigation', { exact: true, name: 'Project' })).toBeVisible();
+  }
+});
+
+test('keeps the object count and the file size apart in the status bar', async ({ page }) => {
+  await openMinimal(page);
+  const statusBar = page.getByRole('contentinfo');
+
+  for (const width of [481, 844, 900, 901, 1440]) {
+    await page.setViewportSize({ height: 844, width });
+    await expect(statusBar.getByText('605 bytes')).toBeVisible();
+    // Measures the text itself, because the count has no element of its own.
+    const gap = await statusBar.evaluate((bar) => {
+      const textBox = (text: string) => {
+        const walker = document.createTreeWalker(bar, NodeFilter.SHOW_TEXT);
+
+        while (walker.nextNode()) {
+          if (walker.currentNode.textContent === text) {
+            const range = document.createRange();
+
+            range.selectNodeContents(walker.currentNode);
+
+            return range.getBoundingClientRect();
+          }
+        }
+
+        throw new Error(`"${text}" isn't in the status bar`);
+      };
+
+      return textBox('605 bytes').left - textBox('5 objects indexed').right;
+    });
+
+    expect(gap, `gap at ${width}px`).toBeGreaterThanOrEqual(5);
   }
 });
 
@@ -1822,6 +1895,11 @@ test('renders pdf syntax, references, bytes and code in the monospace token', as
   await expect(decoded.locator('code, pre').first()).toHaveCSS('font-family', monospace);
 });
 
+/** What the Inspector shows while a PDF opens. */
+const openingView = (page: Page) => {
+  return page.getByRole('region', { exact: true, name: 'Opening PDF' });
+};
+
 test('shows a prominent loading state and allows cancelling a slow open', async ({ page }) => {
   let release!: () => void;
   const pending = new Promise<void>((done) => {
@@ -1834,7 +1912,7 @@ test('shows a prominent loading state and allows cancelling a slow open', async 
   });
 
   await page.getByRole('button', { name: /^A simple page/ }).click();
-  const loading = page.getByRole('status', { exact: true, name: 'Opening PDF' });
+  const loading = openingView(page);
 
   await expect(loading).toBeVisible();
   await expect(loading).toContainText('Larger documents can take a few seconds.');
@@ -1887,6 +1965,49 @@ const releaseParser = (page: Page) => {
   return page.evaluate(() => {
     document.documentElement.dataset.parserReleased = 'true';
     window.dispatchEvent(new Event('release-parser'));
+  });
+};
+
+/**
+ * Holds the messages React schedules its work with from the moment the wrong-password error shows until
+ * `releaseReactWork`, so nothing React left for after that render has run yet.
+ */
+const holdReactWorkAfterPasswordError = (page: Page) => {
+  return page.evaluate(() => {
+    const send = MessagePort.prototype.postMessage;
+
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: Parameters<MessagePort['postMessage']>) {
+      if (document.documentElement.dataset.reactReleased || !document.querySelector('#pdf-password-error')) {
+        send.apply(this, args);
+      } else {
+        window.addEventListener(
+          'release-react',
+          () => {
+            send.apply(this, args);
+          },
+          { once: true }
+        );
+      }
+    };
+  });
+};
+
+const releaseReactWork = (page: Page) => {
+  return page.evaluate(() => {
+    document.documentElement.dataset.reactReleased = 'true';
+    window.dispatchEvent(new Event('release-react'));
+  });
+};
+
+/**
+ * Browsers take focus from a disabled control in a later frame, and a quick unlock can end before it. Undoing the change
+ * before any frame leaves the control focused the same way, every time.
+ */
+const keepFocusWhenDisabled = (control: Locator) => {
+  return control.evaluate((node) => {
+    new MutationObserver(() => {
+      node.removeAttribute('disabled');
+    }).observe(node, { attributeFilter: ['disabled'] });
   });
 };
 
@@ -1972,7 +2093,7 @@ const centre = (element: Locator) => {
   });
 };
 
-/** The pixels that reach a full-width row along its two middle lines, which is enough for a rectangle and quicker than `tapArea`. */
+/** The pixels that reach a row or a link along its two middle lines, which is enough for a rectangle and quicker than `tapArea`. */
 const rowTapArea = (row: Locator) => {
   return row.evaluate((element) => {
     const box = element.getBoundingClientRect();
@@ -2259,6 +2380,74 @@ for (const width of [800, 390, 320]) {
   });
 }
 
+for (const width of [800, 390, 320]) {
+  test(`gives standalone links in the content pages 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const main = page.getByRole('main');
+    const back = main.getByRole('link', { name: 'Back to the workspace' });
+    const breadcrumb = main.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link');
+    const related = main.getByRole('complementary', { name: 'Related reading' }).getByRole('link');
+    const guides = main
+      .getByRole('list')
+      .filter({ has: page.getByRole('link', { exact: true, name: 'Read and decode PDF streams' }) })
+      .getByRole('link');
+
+    const expectTapAreas = async (links: Locator, count: number) => {
+      await expect(links).toHaveCount(count);
+
+      for (const link of await links.all()) {
+        await centre(link);
+        const { across, down } = await rowTapArea(link);
+        const { width: linkWidth } = (await link.boundingBox())!;
+
+        expect.soft(down, `${link}`).toBeGreaterThanOrEqual(TAP_AREA);
+        expect.soft(across, `${link}`).toBeGreaterThanOrEqual(Math.max(TAP_AREA, Math.floor(linkWidth)));
+      }
+    };
+
+    const expectExample = async () => {
+      await expectTapAreas(back, 1);
+      await expectTapAreas(breadcrumb, 2);
+      await expectTapAreas(main.getByRole('link', { name: /^(Open this example|Download sample PDF)$/ }), 2);
+      await expectTapAreas(related, 3);
+    };
+
+    await page.goto('/examples/broken-xref');
+    await expectExample();
+
+    // "Guide" is narrower than 44px, so its area grows towards the link beside it.
+    await page.goto('/guides/decode-pdf-streams');
+    await expectTapAreas(breadcrumb, 2);
+
+    await page.goto('/guide');
+    await expectTapAreas(guides, 6);
+
+    // In the app shell, the page scrolls inside `main` instead of the document.
+    await page.goto('/');
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'About' }).click();
+    await expect(main.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
+    await expectTapAreas(back, 1);
+    await expectTapAreas(main.getByRole('link', { name: 'Read the limitations' }), 1);
+    await expectTapAreas(related, 3);
+
+    // Above the link's text, inside its tap area.
+    const guide = related.last();
+
+    await centre(guide);
+    const box = (await guide.boundingBox())!;
+
+    await page.mouse.click(box.x + box.width / 2, box.y - 6);
+    await expect(page).toHaveURL(/\/guide$/);
+    await expectTapAreas(breadcrumb, 1);
+    await expectTapAreas(main.getByRole('link', { name: /^(Explore A simple page|Download sample PDF)$/ }), 2);
+    await expectTapAreas(guides, 6);
+
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Examples' }).click();
+    await expect(page).toHaveURL(/\/examples$/);
+    await expectTapAreas(main.getByRole('heading', { level: 2 }).getByRole('link'), 10);
+  });
+}
+
 for (const { colorScheme, width } of [
   { colorScheme: 'light', width: 390 },
   { colorScheme: 'dark', width: 800 },
@@ -2297,7 +2486,7 @@ test('shows an error and clears the loading state when a sample fails to load', 
 
   await page.getByRole('button', { name: /^A simple page/ }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'The sample could not be loaded. Try opening a local PDF.' })).toBeVisible();
-  await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
+  await expect(openingView(page)).toHaveCount(0);
   // The URL keeps naming the failed sample so a reload tries it again.
   await expect(page).toHaveURL(/\/\?sample=minimal$/);
   await page.reload();
@@ -2313,7 +2502,7 @@ const SAMPLE_FAILED = 'The sample could not be loaded. Try opening a local PDF.'
 
 const expectFailedSample = async (page: Page, sample: string) => {
   await expect(page.getByRole('alert')).toHaveText(SAMPLE_FAILED);
-  await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toHaveCount(0);
+  await expect(openingView(page)).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/\\?sample=${sample}$`));
 };
 
@@ -2412,12 +2601,12 @@ for (const { action, act, settled } of [
     });
 
     await page.getByRole('button', { name: /^A simple page/ }).click();
-    await expect(page.getByRole('status', { exact: true, name: 'Opening PDF' })).toBeVisible();
-    await act(page);
-    await settled(page);
+    await expect(openingView(page)).toBeVisible();
 
     const requestFailed = page.waitForEvent('requestfailed');
 
+    await act(page);
+    await settled(page);
     fail();
     await requestFailed;
 
@@ -2444,6 +2633,158 @@ test('keeps the parser message when a downloaded sample is not a PDF', async ({ 
   await expect(page.getByRole('alert')).toContainText('Could not recover PDF structure: no objects found');
 });
 
+/**
+ * Records text added to the page's live regions from now on, and live regions added with text already in them. The returned
+ * function counts the announcements that contain some text. It shows what a screen reader is given, not what one reads out.
+ */
+const recordAnnouncements = async (page: Page) => {
+  await page.evaluate(() => {
+    const live = '[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])';
+    const target = window as typeof window & { announcements: string[] };
+
+    target.announcements = [];
+
+    /** The live region that gained text, if any, and those that were added. */
+    const changedRegions = ({ addedNodes, target: node, type }: MutationRecord) => {
+      const added = [...addedNodes].filter((item) => {
+        return item instanceof Element;
+      });
+      const inserted = added.flatMap((element) => {
+        return [element, ...element.querySelectorAll('*')].filter((item) => {
+          return item.matches(live);
+        });
+      });
+      const element = node instanceof Element ? node : node.parentElement;
+      const around = type === 'characterData' || addedNodes.length ? element?.closest(live) : null;
+
+      return around ? [around, ...inserted] : inserted;
+    };
+
+    new MutationObserver((mutations) => {
+      const texts = [...new Set(mutations.flatMap(changedRegions))].map((region) => {
+        return region.isConnected ? region.textContent : '';
+      });
+
+      target.announcements.push(...texts.filter(Boolean));
+    }).observe(document.body, { characterData: true, childList: true, subtree: true });
+  });
+
+  return (text: string) => {
+    return page.evaluate((expected) => {
+      return (window as typeof window & { announcements: string[] }).announcements.filter((announcement) => {
+        return announcement.includes(expected);
+      }).length;
+    }, text);
+  };
+};
+
+const PHONE_PANES = ['Explorer', 'Inspector', 'Original bytes'];
+
+const showPhonePane = (page: Page, pane: string) => {
+  return page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button', { exact: true, name: pane }).click();
+};
+
+for (const { pane, width } of [
+  { pane: null, width: 1440 },
+  ...PHONE_PANES.map((name) => {
+    return { pane: name, width: 900 };
+  }),
+  ...PHONE_PANES.map((name) => {
+    return { pane: name, width: 390 };
+  }),
+]) {
+  test(`announces once that a PDF is opening ${pane ? `while ${pane} is showing` : 'in the wide layout'} at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height: 844, width });
+    await openMinimal(page);
+
+    if (pane) {
+      await showPhonePane(page, pane);
+    }
+
+    const announced = await recordAnnouncements(page);
+    const cancel = page.getByRole('button', { exact: true, name: 'Cancel' });
+
+    await holdParser(page);
+    await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+    await expect(cancel).toBeVisible();
+    expect(await announced('Opening PDF')).toBe(1);
+
+    if (pane) {
+      for (const other of [...PHONE_PANES, pane]) {
+        await showPhonePane(page, other);
+      }
+    }
+
+    await releaseParser(page);
+    await expect(cancel).toHaveCount(0);
+    expect(await announced('Opening PDF')).toBe(1);
+  });
+}
+
+test('announces a sample once while it downloads and is read', async ({ page }) => {
+  const announced = await recordAnnouncements(page);
+
+  await openMinimal(page);
+  expect(await announced('Opening PDF')).toBe(1);
+});
+
+test('announces a PDF opened while another is still opening', async ({ page }) => {
+  await openMinimal(page);
+  const announced = await recordAnnouncements(page);
+
+  await holdParser(page);
+
+  for (const [index, name] of ['resources.pdf', 'compressed.pdf'].entries()) {
+    await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
+    await expect(page.locator('[data-filename]')).toContainText(name);
+    expect(await announced('Opening PDF')).toBe(index + 1);
+  }
+});
+
+test('announces an opening error once while moving between the workspace and public pages', async ({ page }) => {
+  const announced = await recordAnnouncements(page);
+  const dismiss = page.getByRole('button', { exact: true, name: 'Dismiss error' });
+
+  await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+  await expect(documentToolbar(page)).toContainText('no objects found');
+  expect(await announced('no objects found')).toBe(1);
+
+  for (const { name, path } of [
+    { name: 'Limitations', path: '/limitations' },
+    { name: 'User guide', path: '/guide' },
+  ]) {
+    await page.getByRole('link', { exact: true, name }).first().click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(dismiss).toBeVisible();
+    await page.goBack();
+    await expect(documentToolbar(page)).toContainText('no objects found');
+  }
+
+  expect(await announced('no objects found')).toBe(1);
+  expect(await announced('Opening PDF')).toBe(1);
+});
+
+for (const { error, file, shownIn } of [
+  { error: 'This file is empty.', file: { ...notPdf, buffer: Buffer.alloc(0) }, shownIn: 'on the home page' },
+  { error: 'no objects found', file: notPdf, shownIn: 'in the workspace' },
+]) {
+  test(`announces a new error with the same text as the last ${shownIn}`, async ({ page }) => {
+    const announced = await recordAnnouncements(page);
+
+    for (const count of [1, 2]) {
+      await page.getByLabel('Open local PDF').setInputFiles(file);
+      await expect
+        .poll(() => {
+          return announced(error);
+        })
+        .toBe(count);
+      await expect(page.getByRole('alert')).toContainText(error);
+    }
+  });
+}
+
 const homePage = (page: Page) => {
   return page.locator('[data-welcome]');
 };
@@ -2455,6 +2796,102 @@ const documentInspection = (page: Page) => {
 const documentToolbar = (page: Page) => {
   return page.getByRole('group', { exact: true, name: 'Document toolbar' });
 };
+
+/** Goes to the guide and back in place, so the browser's Back button leads from the home page to the guide. */
+const visitGuide = async (page: Page) => {
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await page
+    .getByRole('banner')
+    .getByRole('link', { name: /PDF Internals/ })
+    .click();
+  await expect(homePage(page)).toBeVisible();
+};
+
+const expectGuideOnly = async (page: Page) => {
+  await expect(page).toHaveURL(/\/guide$/);
+  await expect(page.locator('[data-reading-page]')).toBeFocused();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(Close PDF|Cancel opening PDF)$/ })).toHaveCount(0);
+};
+
+/** The home page with nothing open or opening, at an address that names no sample. */
+const expectEmptyHome = async (page: Page) => {
+  await expect(homePage(page)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+};
+
+for (const outcome of ['fails', 'finishes']) {
+  test(`stops opening a sample whose download ${outcome} after going back to the guide`, async ({ page }) => {
+    let settle!: () => void;
+    const held = new Promise<void>((done) => {
+      settle = done;
+    });
+
+    await page.route('**/samples/minimal.pdf', async (route) => {
+      await held;
+      await (outcome === 'fails' ? route.abort('connectionfailed') : route.continue());
+    });
+
+    await visitGuide(page);
+
+    // Leaving may end the request itself, so this starts listening before then.
+    const ended = new Promise<void>((done) => {
+      const listener = (request: Request) => {
+        if (request.url().endsWith('/samples/minimal.pdf')) {
+          done();
+        }
+      };
+
+      page.on('requestfailed', listener);
+      page.on('requestfinished', listener);
+    });
+
+    await page.getByRole('button', { name: /^A simple page/ }).click();
+    await expect(openingView(page)).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/guide$/);
+    settle();
+    await ended;
+    await page.unrouteAll({ behavior: 'wait' });
+    await expectGuideOnly(page);
+
+    // Forward returns to the entry the sample was opened from, and Back twice to the first home page.
+    await page.goForward();
+    await expectEmptyHome(page);
+    await page.goBack();
+    await page.goBack();
+    await expectEmptyHome(page);
+    await openMinimal(page);
+  });
+}
+
+for (const { file, opens } of [
+  { file: 'a sample', opens: false },
+  { file: 'a local file', opens: true },
+]) {
+  test(`${opens ? 'keeps' : 'stops'} opening ${file} when the guide is opened while it is parsed`, async ({ page }) => {
+    await holdParser(page);
+    await (opens
+      ? page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'))
+      : page.getByRole('button', { name: /^A simple page/ }).click());
+    await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+    await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+    await expect(page).toHaveURL(/\/guide$/);
+    await releaseParser(page);
+
+    if (opens) {
+      await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    } else {
+      await expectGuideOnly(page);
+      await page.goBack();
+      await expectEmptyHome(page);
+    }
+  });
+}
 
 /** Presses a button from the keyboard, because clicking one in WebKit on macOS doesn't focus it. */
 const pressButton = async (button: Locator) => {
@@ -2823,14 +3260,7 @@ for (const width of [1440, 390]) {
       test(`returns to the field when the ${name} still has focus as unlocking ends`, async ({ page }) => {
         const password = await openLocked(page);
 
-        // Browsers take focus from a disabled control in a later frame, and a quick unlock can end before it. Undoing the
-        // change before any frame leaves the control focused the same way, every time.
-        await page.locator(control).evaluate((node) => {
-          new MutationObserver(() => {
-            node.removeAttribute('disabled');
-          }).observe(node, { attributeFilter: ['disabled'] });
-        });
-
+        await keepFocusWhenDisabled(page.locator(control));
         await password.fill('wrong');
         await pressButton(page.locator(control));
         await expect(page.getByRole('alert')).toContainText('That password did not unlock');
@@ -2841,6 +3271,23 @@ for (const width of [1440, 390]) {
         await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
       });
     }
+
+    test('keeps text typed as soon as the wrong-password error shows', async ({ page }) => {
+      const password = await openLocked(page);
+
+      await keepFocusWhenDisabled(password);
+      await holdReactWorkAfterPasswordError(page);
+      await password.fill('wrong');
+      await password.press('Enter');
+      await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+      await page.keyboard.type('sec');
+      await expect(password).toHaveValue('sec');
+      await releaseReactWork(page);
+      await page.keyboard.type('ret');
+      await expect(password).toHaveValue('secret');
+      await page.keyboard.press('Enter');
+      await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
+    });
 
     test('stays on a control focused while the PDF unlocks', async ({ page }) => {
       const password = await openLocked(page);
@@ -2880,7 +3327,7 @@ for (const width of [1440, 390]) {
         await password.fill('secret');
         await password.press('Enter');
         await pane.click();
-        await expect(password).toHaveCount(0);
+        await expect(password).toBeHidden();
 
         // WebKit on macOS doesn't focus a clicked button, so every engine starts from there.
         await pane.evaluate((button) => {
@@ -2944,6 +3391,8 @@ const inspectorOpeners: {
   heading: string;
   kind: string;
   sample: string;
+  /** The pressed button is still on the page afterwards. */
+  stays?: boolean;
   title?: string;
   show?: (page: Page) => Promise<void>;
 }[] = [
@@ -2970,6 +3419,7 @@ const inspectorOpeners: {
     show: (page) => {
       return openFirstPage(page).click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -2981,6 +3431,7 @@ const inspectorOpeners: {
     show: (page) => {
       return openFirstPage(page).click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -3029,6 +3480,7 @@ const inspectorOpeners: {
       await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
       await openReference(page, '2 0').click();
     },
+    stays: true,
   },
   {
     control: (page) => {
@@ -3154,13 +3606,93 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('leaves focus alone when an object is opened with the mouse, so Page Down scrolls it', async ({ page }) => {
+const scrollTopOf = (area: Locator) => {
+  return area.evaluate((element) => {
+    return element.scrollTop;
+  });
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`Page Down after a mouse click opens an object at ${width}px`, () => {
+    // Short enough that every object opened here has to scroll.
+    test.use({ viewport: { height: 360, width } });
+
+    for (const { control, heading, kind, sample, show, stays, title } of inspectorOpeners) {
+      // A title means the control opens a section, not an object.
+      if (stays || title) {
+        continue;
+      }
+
+      test(`scrolls it from ${kind}`, async ({ page }) => {
+        const inspector = documentInspection(page);
+
+        await page.goto(`/?sample=${sample}`);
+        await expect(openFirstPage(page)).toBeVisible();
+        await show?.(page);
+        await control(page).click();
+        await expect(inspector.getByRole('heading', { level: 1 })).toContainText(heading);
+
+        const panel = inspector.getByRole('tabpanel');
+
+        expect(await scrollTopOf(panel)).toBe(0);
+        await expect(panel).toHaveCSS('outline-style', 'none');
+        await page.keyboard.press('PageDown');
+        await expect
+          .poll(() => {
+            return scrollTopOf(panel);
+          })
+          .toBeGreaterThan(0);
+        // The panel can scroll while the pane clips all of it, which the reader wouldn't see.
+        await expect(panel).toBeInViewport();
+        // Chromium and WebKit can start showing focus on a key press.
+        await expect(panel).toHaveCSS('outline-style', 'none');
+      });
+    }
+
+    test('still outlines the tab when Tab returns to it', async ({ page }) => {
+      const panel = documentInspection(page).getByRole('tabpanel');
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await expect(panel).toBeFocused();
+      await tabToNextControl(page);
+      await expect(panel).not.toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(panel).toBeFocused();
+      await expect(panel).toHaveCSS('outline-style', 'solid');
+    });
+
+    test('scrolls the comparison when the click was there, because its button stays', async ({ page }) => {
+      const comparison = page.getByRole('region', { exact: true, name: 'Object comparison' });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await openReference(page, '2 0').click();
+      await documentInspection(page)
+        .getByRole('button', { name: /^3 0 obj · Page/ })
+        .click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+      const before = await scrollTopOf(comparison);
+
+      await page.keyboard.press('PageDown');
+      await expect
+        .poll(() => {
+          return scrollTopOf(comparison);
+        })
+        .toBeGreaterThan(before);
+      expect(await scrollTopOf(documentInspection(page).getByRole('tabpanel'))).toBe(0);
+    });
+  });
+}
+
+test('leaves focus alone when a clicked link stays on the page, so Page Down scrolls the object', async ({ page }) => {
   await page.setViewportSize({ height: 360, width: 1440 });
   await openMinimal(page);
   await openFirstPage(page).click();
   const inspector = documentInspection(page);
 
-  // This link's button is reused. Once a clicked button is removed, Page Down doesn't always scroll in Firefox.
+  // This link's button is reused for the opened object's own link.
   await inspector.getByRole('button', { name: /^Pages · 2 0 obj/ }).click();
   await expect(inspector.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
   await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveCount(0);
@@ -3172,6 +3704,532 @@ test('leaves focus alone when an object is opened with the mouse, so Page Down s
       })
     ).toBeGreaterThan(0);
   }).toPass();
+  await expect(inspector.getByRole('tabpanel')).toBeInViewport();
+});
+
+const phonePane = (page: Page, name: string) => {
+  return page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button', { exact: true, name });
+};
+
+const hexViewport = (page: Page) => {
+  return page.locator('[data-hex-viewport]');
+};
+
+const startXrefLink = (page: Page) => {
+  return documentInspection(page).getByRole('button', { name: /^startxref →/ });
+};
+
+const previewArea = (page: Page) => {
+  return documentInspection(page).getByRole('region', { exact: true, name: 'Rendered page preview' }).locator('> [aria-busy]');
+};
+
+/** Wherever the outline of a scroll area would be drawn. The bytes draw theirs on a layer above the grid. */
+const outlineOf = async (page: Page, view: Locator) => {
+  return (await view.getAttribute('data-hex-viewport')) === null ? view : page.locator('[data-hex-focus-ring]');
+};
+
+/** A click that removes its control focuses the view it opened, not the Inspector's title, and draws no outline. */
+const expectScrollTarget = async (page: Page, view: Locator) => {
+  await expect(view).toBeFocused();
+  await expect(await outlineOf(page, view)).toHaveCSS('outline-style', 'none');
+  await expect(documentInspection(page).locator('[data-inspector-title]:focus')).toHaveCount(0);
+};
+
+const savedBookmark = (page: Page) => {
+  return page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first();
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus after opening the page preview at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    const overviewPreview = (page: Page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' });
+    };
+
+    const previewToggle = (page: Page, name: 'Inspect' | 'Preview') => {
+      return documentInspection(page).getByRole('button', { exact: true, name });
+    };
+
+    for (const key of ['Enter', 'Space']) {
+      test(`moves to the Inspector's title when ${key} opens it from the overview`, async ({ page }) => {
+        await openMinimal(page);
+        await overviewPreview(page).focus();
+        await overviewPreview(page).press(key);
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Page preview');
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Page preview');
+        await tabToNextControl(page);
+        await expect(previewToggle(page, 'Inspect')).toBeFocused();
+      });
+    }
+
+    test("stays on the pane's Preview button, which turns it off again", async ({ page }) => {
+      await openMinimal(page);
+      await pressButton(previewToggle(page, 'Preview'));
+      await expect(previewToggle(page, 'Inspect')).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(previewToggle(page, 'Preview')).toBeFocused();
+      await expect(overviewPreview(page)).toBeVisible();
+    });
+
+    test("moves to the Inspector's title when a failed preview is closed", async ({ page }) => {
+      await page.route(/\/pdf-preview[^/]*\.js/, (route) => {
+        return route.abort();
+      });
+
+      await openMinimal(page);
+      await pressButton(overviewPreview(page));
+      await pressButton(documentInspection(page).getByRole('button', { exact: true, name: 'Show overview' }));
+      await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Overview');
+    });
+
+    test('moves to the preview, not the title, after a mouse click in the overview', async ({ page }) => {
+      await openMinimal(page);
+      await overviewPreview(page).click();
+      await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+      await expectScrollTarget(page, previewArea(page));
+      await tabToNextControl(page);
+      await expect(previewArea(page)).not.toBeFocused();
+      await expect(previewArea(page)).not.toHaveAttribute('tabindex');
+    });
+
+    test("is left alone by a mouse click on the pane's Preview button", async ({ page }) => {
+      await openMinimal(page);
+      await previewToggle(page, 'Preview').click();
+      await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+      await expect(previewArea(page)).not.toBeFocused();
+    });
+
+    test.describe('while the preview is still loading', () => {
+      /** Holds back the preview's code until the returned function runs. */
+      const holdPreview = async (page: Page) => {
+        const { promise, resolve: release } = Promise.withResolvers<void>();
+
+        await page.route(/\/pdf-preview[^/]*\.js/, async (route) => {
+          await promise;
+          await route.continue();
+        });
+
+        return release;
+      };
+
+      test('stays on a control reached after the click', async ({ page }) => {
+        const release = await holdPreview(page);
+
+        await openMinimal(page);
+        await overviewPreview(page).click();
+        await expect(documentInspection(page).getByText('Loading EmbedPDF…')).toBeVisible();
+        await previewToggle(page, 'Inspect').focus();
+        release();
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expect(previewToggle(page, 'Inspect')).toBeFocused();
+      });
+
+      test("is left alone when the pane's button closes the preview and opens it again", async ({ page }) => {
+        const release = await holdPreview(page);
+
+        await openMinimal(page);
+        await overviewPreview(page).click();
+        await previewToggle(page, 'Inspect').click();
+        await previewToggle(page, 'Preview').click();
+        await expect(documentInspection(page).getByText('Loading EmbedPDF…')).toBeVisible();
+        release();
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expect(previewArea(page)).not.toBeFocused();
+      });
+    });
+  });
+}
+
+/** Each kind of control that replaces its own phone pane with another one. */
+const phonePaneOpeners: {
+  control: (page: Page) => Locator;
+  key?: string;
+  kind: string;
+  opens: 'bytes' | 'inspector';
+  sample?: string;
+  title?: string;
+  show: (page: Page) => Promise<void>;
+}[] = [
+  {
+    control: (page) => {
+      return page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'File structure' });
+    },
+    kind: 'an Explorer section',
+    opens: 'inspector',
+    show: (page) => {
+      return phonePane(page, 'Explorer').click();
+    },
+    title: 'File structure',
+  },
+  {
+    control: (page) => {
+      return page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ });
+    },
+    kind: 'an object in the Explorer',
+    opens: 'inspector',
+    show: (page) => {
+      return phonePane(page, 'Explorer').click();
+    },
+  },
+  {
+    control: (page) => {
+      return page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^Page 1/ });
+    },
+    kind: 'a page in the page tree',
+    opens: 'inspector',
+    show: (page) => {
+      return chooseSection(page, /^Pages/);
+    },
+  },
+  {
+    control: savedBookmark,
+    kind: 'an object bookmark',
+    opens: 'inspector',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await phonePane(page, 'Explorer').click();
+    },
+  },
+  {
+    control: savedBookmark,
+    kind: 'a byte range bookmark',
+    opens: 'bytes',
+    show: async (page) => {
+      await chooseSection(page, /^File structure/);
+      await startXrefLink(page).click();
+      await phonePane(page, 'Inspector').click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await phonePane(page, 'Explorer').click();
+    },
+  },
+  {
+    control: startXrefLink,
+    kind: 'the startxref link',
+    opens: 'bytes',
+    show: (page) => {
+      return chooseSection(page, /^File structure/);
+    },
+  },
+  ...['Enter', 'Space'].map((key) => {
+    return {
+      control: hexViewport,
+      key,
+      kind: `${key} on a byte`,
+      opens: 'inspector' as const,
+      // The first byte of this file's cross-reference stream, which is an object.
+      sample: 'compressed',
+      show: async (page: Page) => {
+        await chooseSection(page, /^File structure/);
+        await startXrefLink(page).click();
+      },
+    };
+  }),
+];
+
+test.describe('keyboard focus after opening another pane at 390px', () => {
+  test.use({ viewport: { height: 900, width: 390 } });
+
+  for (const { control, key = 'Enter', kind, opens, sample = 'minimal', show, title = 'Object inspector' } of phonePaneOpeners) {
+    test(`moves to the ${opens === 'bytes' ? 'bytes' : "Inspector's title"} from ${kind}`, async ({ page }) => {
+      await page.goto(`/?sample=${sample}`);
+      await expect(openFirstPage(page)).toBeVisible();
+      await show(page);
+      await control(page).focus();
+      await control(page).press(key);
+
+      if (opens === 'bytes') {
+        await expect(hexViewport(page)).toBeFocused();
+      } else {
+        await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText(title);
+      }
+    });
+  }
+
+  test('moves to the bytes of a file that could not be inspected', async ({ page }) => {
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from('not a PDF'),
+      mimeType: 'application/pdf',
+      name: 'broken.pdf',
+    });
+    await pressButton(page.getByRole('button', { exact: true, name: 'Inspect original bytes' }));
+    await expect(hexViewport(page)).toBeFocused();
+  });
+
+  test('stays on the bytes while Enter is held down on a link to them', async ({ page }) => {
+    await page.goto('/?sample=compressed');
+    await expect(openFirstPage(page)).toBeVisible();
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).focus();
+    await page.keyboard.down('Enter');
+    await expect(hexViewport(page)).toBeFocused();
+    // A second `down` is a repeat, which would open the object at that byte and leave the bytes again.
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(hexViewport(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Object inspector');
+  });
+
+  test("stays on the pane's own button", async ({ page }) => {
+    await openMinimal(page);
+
+    for (const name of ['Explorer', 'Original bytes', 'Inspector']) {
+      await pressButton(phonePane(page, name));
+      await expect(phonePane(page, name)).toBeFocused();
+    }
+  });
+
+  test('moves to the section or the bytes, not the title, after a mouse click', async ({ page }) => {
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await expect(startXrefLink(page)).toBeVisible();
+    await expectScrollTarget(page, sectionView(page));
+    await startXrefLink(page).click();
+    await expectScrollTarget(page, hexViewport(page));
+  });
+});
+
+/** A section's own scroll area. An object's is its open tab panel. */
+const sectionView = (page: Page) => {
+  return documentInspection(page).locator('> :last-child');
+};
+
+const objectView = (page: Page) => {
+  return documentInspection(page).getByRole('tabpanel');
+};
+
+const toolbarButton = (page: Page, name: string) => {
+  return documentToolbar(page).getByRole('button', { exact: true, name });
+};
+
+const expectPageDownToScroll = async (page: Page, view: Locator) => {
+  const before = await scrollTopOf(view);
+  const outline = await outlineOf(page, view);
+
+  await expect(outline).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('PageDown');
+  await expect
+    .poll(() => {
+      return scrollTopOf(view);
+    })
+    .toBeGreaterThan(before);
+  await expect(view).toBeInViewport();
+  // Chromium and WebKit can start showing focus on a key press.
+  await expect(outline).toHaveCSS('outline-style', 'none');
+};
+
+/** Each kind of click that removes or disables its own control, other than one in the Inspector that opens an object. */
+const viewOpeners: {
+  control: (page: Page) => Locator;
+  heading: string;
+  kind: string;
+  sample?: string;
+  show?: (page: Page) => Promise<void>;
+  view: (page: Page) => Locator;
+}[] = [
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'View issues and coverage' });
+    },
+    heading: 'Issues',
+    kind: 'a link to a section',
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return documentInspection(page).getByRole('button', { exact: true, name: 'Browse resources' });
+    },
+    heading: 'Resources',
+    kind: 'Browse resources',
+    sample: 'resources',
+    show: async (page) => {
+      await chooseSection(page, /^Resources/);
+      await documentInspection(page).getByRole('button', { exact: true, name: '6 0 obj' }).click();
+    },
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Page 1');
+    },
+    heading: '3 0 obj',
+    kind: 'a trail step for an object',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await openReference(page, '2 0').click();
+    },
+    view: objectView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Trailer');
+    },
+    heading: 'File structure',
+    kind: 'a trail step for a section',
+    show: async (page) => {
+      await chooseSection(page, /^File structure/);
+      await openReference(page, '1 0').click();
+    },
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Back');
+    },
+    heading: 'Document overview',
+    kind: 'the last step Back',
+    show: (page) => {
+      return openFirstPage(page).click();
+    },
+    view: sectionView,
+  },
+  {
+    control: (page) => {
+      return toolbarButton(page, 'Forward');
+    },
+    heading: '3 0 obj',
+    kind: 'the last step Forward',
+    show: async (page) => {
+      await openFirstPage(page).click();
+      await toolbarButton(page, 'Back').click();
+    },
+    view: objectView,
+  },
+];
+
+for (const width of [1440, 390]) {
+  test.describe(`Page Down after a mouse click removes or disables its control at ${width}px`, () => {
+    // Short enough that every view opened here has to scroll.
+    test.use({ viewport: { height: 360, width } });
+
+    for (const { control, heading, kind, sample = 'minimal', show, view } of viewOpeners) {
+      test(`scrolls the view opened by ${kind}`, async ({ page }) => {
+        await page.goto(`/?sample=${sample}`);
+        await expect(openFirstPage(page)).toBeVisible();
+        await show?.(page);
+        await control(page).click();
+        await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText(heading);
+        await expectPageDownToScroll(page, view(page));
+      });
+    }
+
+    test('scrolls the page preview, on the first visit and the next', async ({ page }) => {
+      await openMinimal(page);
+
+      // The first visit loads the preview's code after the click. The next one already has it.
+      for (let visit = 0; visit < 2; visit += 1) {
+        await documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' }).click();
+        await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+        await expectPageDownToScroll(page, previewArea(page));
+        await documentInspection(page).getByRole('button', { exact: true, name: 'Inspect' }).click();
+      }
+    });
+
+    test('scrolls the overview after a failed preview is closed', async ({ page }) => {
+      await page.route(/\/pdf-preview[^/]*\.js/, (route) => {
+        return route.abort();
+      });
+
+      await openMinimal(page);
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Show overview' }).click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('Document overview');
+      await expectPageDownToScroll(page, sectionView(page));
+    });
+
+    test('leaves focus on Back while it still has a step to go', async ({ page }) => {
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await openReference(page, '2 0').click();
+      await toolbarButton(page, 'Back').click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+      await expect(toolbarButton(page, 'Back')).toBeEnabled();
+      await expect(toolbarButton(page, 'Back')).toBeFocused();
+    });
+  });
+}
+
+test.describe('Page Down after a mouse click opens another pane', () => {
+  test.use({ viewport: { height: 600, width: 390 } });
+
+  for (const { control, key, kind, opens, show, title } of phonePaneOpeners) {
+    // A key means it isn't a click.
+    if (key) {
+      continue;
+    }
+
+    test(`scrolls the view opened by ${kind} at 390px`, async ({ page }) => {
+      await openMinimal(page);
+      await show(page);
+      await control(page).click();
+
+      if (opens === 'bytes') {
+        await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+        await expectPageDownToScroll(page, hexViewport(page));
+      } else {
+        // A title means the control opens a section, not an object.
+        await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText(title ?? '3 0 obj');
+        await expectPageDownToScroll(page, title ? sectionView(page) : objectView(page));
+      }
+    });
+  }
+
+  test('scrolls the bytes opened by the last step Forward at 390px', async ({ page }) => {
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).click();
+    await toolbarButton(page, 'Back').click();
+    await toolbarButton(page, 'Forward').click();
+    await expect(toolbarButton(page, 'Forward')).toBeDisabled();
+    await expectPageDownToScroll(page, hexViewport(page));
+  });
+
+  test('outlines the bytes again when Tab returns to them', async ({ page }) => {
+    const ring = page.locator('[data-hex-focus-ring]');
+
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).click();
+    await expectScrollTarget(page, hexViewport(page));
+    // Moving the selected byte doesn't outline them either.
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('button[data-cursor]')).toBeVisible();
+    await expectScrollTarget(page, hexViewport(page));
+    await tabToNextControl(page);
+    await expect(hexViewport(page)).not.toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(hexViewport(page)).toBeFocused();
+    await expect(ring).toHaveCSS('outline-style', 'solid');
+  });
+
+  test('leaves focus alone at 1440px, where the startxref link stays', async ({ page }) => {
+    await page.setViewportSize({ height: 600, width: 1440 });
+    await openMinimal(page);
+    await chooseSection(page, /^File structure/);
+    await startXrefLink(page).click();
+    await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+    await expect(hexViewport(page)).not.toBeFocused();
+    await expect(page.locator('[data-scroll-target]')).toHaveCount(0);
+  });
+
+  test('leaves focus alone at 1440px, where the clicked object stays', async ({ page }) => {
+    await page.setViewportSize({ height: 600, width: 1440 });
+    await openMinimal(page);
+    await page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ }).click();
+    await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+    await expect(documentInspection(page).locator(':focus')).toHaveCount(0);
+  });
+});
+
+test('keeps keyboard focus on a link to bytes that are already showing', async ({ page }) => {
+  await openMinimal(page);
+  await chooseSection(page, /^File structure/);
+  await pressButton(startXrefLink(page));
+  await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+  await expect(startXrefLink(page)).toBeFocused();
 });
 
 test('explains parsing failures and retains the reason after dismissing the banner', async ({ page }) => {
@@ -3259,6 +4317,62 @@ test('validates hex offsets and supports keyboard byte navigation', async ({ pag
     })
   ).toBeVisible();
 });
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`marks the selected byte in the hex view with forced colours on in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, forcedColors: 'active' });
+    await openMinimal(page);
+    const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+    const cursor = hex.locator('button[data-cursor]');
+    const textCursor = hex.locator('[data-hex-text][data-cursor]');
+    // The byte's swatch comes before its object's.
+    const swatch = hex.locator('[data-hex-status] [aria-hidden="true"]').first();
+    const system = await page.evaluate(() => {
+      const probe = document.createElement('span');
+
+      probe.style.cssText = 'forced-color-adjust: none; background: Highlight; color: HighlightText';
+      document.body.append(probe);
+      const style = getComputedStyle(probe);
+      // WebKit doesn't support forced-color-adjust, so there it's empty.
+      const values = { adjust: style.getPropertyValue('forced-color-adjust'), backgroundColor: style.backgroundColor, color: style.color };
+
+      probe.remove();
+
+      return values;
+    });
+    const expectMarked = async () => {
+      for (const cell of [cursor, textCursor]) {
+        await expect(cell).toHaveCSS('background-color', system.backgroundColor);
+        await expect(cell).toHaveCSS('color', system.color);
+        // Without this the browser paints the page's colour behind the character.
+        await expect(cell).toHaveCSS('forced-color-adjust', system.adjust);
+      }
+
+      await expect(swatch).toHaveCSS('background-color', system.backgroundColor);
+    };
+
+    // Inside the range of the object around the clicked byte.
+    await hex.getByRole('button', { name: /^Offset 20,/ }).click();
+    await expect(cursor).toHaveAttribute('data-selected', '');
+    await expectMarked();
+
+    // Outside the range, which stays selected.
+    const offset = hex.getByRole('textbox', { exact: true, name: 'Go to offset' });
+
+    await offset.fill('0');
+    await offset.press('Enter');
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 0,/);
+    await expect(cursor).not.toHaveAttribute('data-selected');
+    await expect(hex.locator('[data-hex-range]')).not.toHaveCount(0);
+    await expectMarked();
+
+    // Focus moved after a key press shows its outline in every engine.
+    await expect(hex.locator('[data-hex-viewport]')).toBeFocused();
+    await cursor.focus();
+    await expect(cursor).toHaveCSS('outline-style', 'solid');
+    await expect(cursor).toHaveCSS('outline-color', system.color);
+  });
+}
 
 test('marks the selected byte and outlines its object in the hex view', async ({ page }) => {
   const stream = 'q Q\t(.)\r\n'.repeat(400);
@@ -3745,6 +4859,99 @@ for (const { direction, key } of [
   });
 }
 
+for (const { direction, distance } of [
+  { direction: 'down', distance: 3000 },
+  { direction: 'up', distance: -3000 },
+]) {
+  test(`keeps keyboard focus in the hex view when the selected byte is scrolled ${direction} out of view`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width: 1440 });
+    await page.goto('/');
+    const { hex, hiddenPixels, jump, status, viewport } = await openStatusFixture(page);
+    const cursor = hex.locator('button[data-cursor]');
+
+    await jump(30_000);
+    const byte = hex.getByRole('button', { name: 'Offset 30020,' });
+
+    await byte.click();
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 30020,/);
+    await expect(byte).toBeFocused();
+    await viewport.hover();
+
+    // The byte keeps the focus for as long as its row is on the page.
+    const start = await settledScrollTop(viewport);
+
+    await page.mouse.wheel(0, Math.sign(distance) * 52);
+    await expect
+      .poll(async () => {
+        return ((await settledScrollTop(viewport)) - start) * Math.sign(distance);
+      })
+      .toBeGreaterThan(0);
+    await expect(byte).toBeFocused();
+    await expect(viewport).toHaveAccessibleDescription('');
+
+    await page.mouse.wheel(0, distance);
+    await expect(byte).toHaveCount(0);
+    await expect(viewport).toBeFocused();
+    await expect(viewport).toHaveAccessibleDescription(/ at 0x7544$/);
+    await expect(status).toContainText('at 0x7544');
+    // A mouse alone never outlines the grid.
+    await expect(hex.locator('[data-hex-focus-ring]')).toHaveCSS('outline-style', 'none');
+
+    await page.keyboard.press('ArrowDown');
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 30028,/);
+    await expect(status).toContainText('at 0x754C');
+    await expect(viewport).toHaveAccessibleDescription('');
+    await expect.poll(hiddenPixels).toBe(0);
+    await expect(viewport).toBeFocused();
+  });
+}
+
+for (const key of ['ArrowDown', 'PageDown']) {
+  test(`outlines the hex view when ${key} follows a mouse click on an empty part of it`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width: 1440 });
+    await page.goto('/');
+    const { hex, viewport } = await openStatusFixture(page);
+    const cursor = hex.locator('button[data-cursor]');
+    const ring = hex.locator('[data-hex-focus-ring]');
+    const { height, width } = (await viewport.boundingBox())!;
+
+    const wheel = async (distance: number) => {
+      const start = await settledScrollTop(viewport);
+
+      await page.mouse.wheel(0, distance);
+      await expect
+        .poll(async () => {
+          return Math.abs((await settledScrollTop(viewport)) - start);
+        })
+        .toBeGreaterThan(0);
+    };
+
+    // To the right of the text column.
+    await viewport.click({ position: { x: width - 40, y: height / 2 } });
+    await expect(viewport).toBeFocused();
+    await expect(cursor).toHaveCount(0);
+    await expect(ring).toHaveCSS('outline-style', 'none');
+    await wheel(520);
+    await expect(ring).toHaveCSS('outline-style', 'none');
+
+    await page.keyboard.press(key);
+    await expect(ring).toHaveCSS('outline-style', 'solid');
+    await expect(ring).toHaveCSS('outline-width', '2px');
+    await expect(viewport).toBeFocused();
+
+    // A click on a byte takes the focus and the outline. A scroll that hands the focus back doesn't bring the outline with it.
+    await settledScrollTop(viewport);
+    const byte = hex.locator('[data-hex-byte]').nth(100);
+
+    await byte.click();
+    await expect(viewport).not.toBeFocused();
+    await expect(ring).toHaveCSS('outline-style', 'none');
+    await wheel(3000);
+    await expect(viewport).toBeFocused();
+    await expect(ring).toHaveCSS('outline-style', 'none');
+  });
+}
+
 /** Makes Copy report that the clipboard is unavailable, the longest message the hex status bar shows. */
 const failCopies = (page: Page) => {
   return page.addInitScript(() => {
@@ -4121,6 +5328,282 @@ test('clears the selected byte for another object after the bytes per row change
   await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '8');
   await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
   await expect(status).toContainText('Object 3 0');
+});
+
+for (const { columns, width } of [
+  { columns: 8, width: 390 },
+  { columns: 16, width: 800 },
+]) {
+  test(`keeps the selected byte when switching panes at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width });
+    const fixture = await openStatusFixture(page);
+    const { hex, inObject, scrollToBottomRow, status, viewport } = fixture;
+    const heading = documentInspection(page).getByRole('heading', { level: 1 });
+
+    // The click opens the byte's object in the Inspector.
+    await (await scrollToBottomRow(inObject)).click();
+    await expect(heading).toContainText('4 0 obj');
+    await phonePane(page, 'Original bytes').click();
+    await expectKeptByte(fixture, inObject, columns);
+    await expect(status).toContainText('Object 4 0');
+    const top = await scrollTopOf(viewport);
+
+    for (const name of ['Explorer', 'Inspector']) {
+      await phonePane(page, name).click();
+      await expect(viewport).toBeHidden();
+      await phonePane(page, 'Original bytes').click();
+      await expectKeptByte(fixture, inObject, columns);
+      expect(await scrollTopOf(viewport)).toBe(top);
+    }
+
+    await phonePane(page, 'Explorer').click();
+    await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+    await expect(heading).toContainText('3 0 obj');
+    await phonePane(page, 'Original bytes').click();
+    await expect(status).toContainText('Object 3 0');
+    await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+    await expect(status).not.toContainText('end of transmission block');
+    await expect(hex.locator('button[data-selected]').first()).toBeInViewport();
+  });
+}
+
+test('hides the bytes from assistive technology and Tab while another pane shows', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 390 });
+  await openStatusFixture(page);
+  const bytes = page.locator('[data-pane="bytes"]');
+  const exposed = page.getByRole('region', { name: /^(?:Original file bytes|Hexadecimal bytes)/ });
+
+  await expect(exposed).toHaveCount(2);
+
+  for (const name of ['Explorer', 'Inspector']) {
+    await phonePane(page, name).click();
+    await expect(bytes).toHaveAttribute('inert', '');
+    await expect(bytes).toBeHidden();
+    await expect(exposed).toHaveCount(0);
+
+    // Enough steps to go through the pane, the footer and the header.
+    await phonePane(page, name).focus();
+    for (let step = 0; step < 30; step += 1) {
+      await tabToNextControl(page);
+      await expect(bytes.locator(':focus')).toHaveCount(0);
+    }
+  }
+
+  await phonePane(page, 'Original bytes').click();
+  await expect(exposed).toHaveCount(2);
+  await expect(bytes).not.toHaveAttribute('inert');
+});
+
+for (const from of [800, 1440]) {
+  const widths = from === 800 ? [1440, 800, 1440] : [800, 1440, 800];
+  const columnsAt = (width: number) => {
+    return width === 800 ? 16 : 8;
+  };
+
+  test(`keeps the selected byte and focus when a resize from ${from}px crosses 900px`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: from });
+    const fixture = await openStatusFixture(page);
+    const { hex, hiddenPixels, inObject, jump, outsideObjects, scrollToBottomRow, status, viewport } = fixture;
+    // On a small screen a click inside an object would switch to the Inspector.
+    const offset = from === 800 ? outsideObjects : inObject;
+    const byte = hex.getByRole('button', { name: `Offset ${offset},` });
+
+    await (await scrollToBottomRow(offset)).click();
+    await expectKeptByte(fixture, offset, columnsAt(from));
+    // WebKit on macOS doesn't focus a button that is clicked.
+    await byte.focus();
+
+    for (const width of widths) {
+      await page.setViewportSize({ height: 700, width });
+      await expectKeptByte(fixture, offset, columnsAt(width));
+      await expect(byte).toBeFocused();
+    }
+
+    // Go to offset focuses the grid itself.
+    await jump(30_000);
+
+    for (const width of widths.toReversed()) {
+      await page.setViewportSize({ height: 700, width });
+      await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', `${columnsAt(width)}`);
+      await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', /^Offset 30000,/);
+      await expect(status).toContainText('at 0x7530');
+      await expect.poll(hiddenPixels).toBe(0);
+      await expect(viewport).toBeFocused();
+    }
+
+    await page.keyboard.press('ArrowRight');
+    await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', /^Offset 30001,/);
+  });
+}
+
+test('clears the selected byte for another object after a resize across 900px', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 800 });
+  const fixture = await openStatusFixture(page);
+  const { hex, outsideObjects, scrollToBottomRow, status } = fixture;
+
+  await (await scrollToBottomRow(outsideObjects)).click();
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expectKeptByte(fixture, outsideObjects, 8);
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+
+  await page.setViewportSize({ height: 700, width: 800 });
+  await phonePane(page, 'Original bytes').click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+});
+
+test('keeps the selected byte and the scroll position when another tab of the same object is chosen', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 1440 });
+  await upload(page, 'oversized-image.pdf');
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const viewport = hex.locator('[data-hex-viewport]');
+  const status = hex.locator('[data-hex-status]');
+  const cursor = hex.locator('button[data-cursor]');
+  const inspection = documentInspection(page);
+  const input = hex.getByRole('textbox', { exact: true, name: 'Go to offset' });
+
+  await input.fill('30000');
+  await input.press('Enter');
+  await hex.getByRole('button', { name: 'Offset 30000,' }).click();
+  await expect(inspection.getByRole('heading', { level: 1 })).toContainText('6 0 obj');
+  await expect(status).toContainText('Object 6 0');
+
+  // Off the top row, so a view that scrolls to the byte again is noticed too.
+  await viewport.evaluate((element) => {
+    element.scrollTop -= 78;
+  });
+
+  const top = await scrollTopOf(viewport);
+  const expectKept = async () => {
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 30000,/);
+    await expect(cursor).toBeInViewport();
+    await expect(status).toContainText('at 0x7530');
+    await expect(status).toContainText('Object 6 0');
+    expect(await scrollTopOf(viewport)).toBe(top);
+  };
+
+  for (const name of ['Source', 'Raw stream', 'Properties']) {
+    await inspection.getByRole('tab', { exact: true, name }).click();
+    await expect(inspection.getByRole('tabpanel', { exact: true, name })).toBeVisible();
+    await expectKept();
+  }
+
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(inspection.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).toBeVisible();
+  await expectKept();
+
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(cursor).toHaveCount(0);
+  await expect(status).not.toContainText('at 0x');
+  await expect(hex.locator('button[data-selected]').first()).toBeInViewport();
+
+  // Without a selected byte the scroll position stays too, and the byte doesn't come back.
+  await viewport.evaluate((element) => {
+    element.scrollTop = 2600;
+  });
+
+  await inspection.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(inspection.getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+  await expect(cursor).toHaveCount(0);
+  expect(await scrollTopOf(viewport)).toBe(2600);
+});
+
+test('keeps a selected byte outside every object when another tab of the open object is chosen', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  const fixture = await openStatusFixture(page);
+  const { outsideObjects, scrollToBottomRow, viewport } = fixture;
+  const inspection = documentInspection(page);
+
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await (await scrollToBottomRow(outsideObjects)).click();
+  await expect(inspection.getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+  await expectKeptByte(fixture, outsideObjects, 8);
+  const top = await scrollTopOf(viewport);
+
+  await inspection.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(inspection.getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+  await expectKeptByte(fixture, outsideObjects, 8);
+  expect(await scrollTopOf(viewport)).toBe(top);
+});
+
+test('clears the selected byte for another object in the same object stream', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await upload(page, 'compressed.pdf');
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const cursor = hex.locator('button[data-cursor]');
+  const status = hex.locator('[data-hex-status]');
+  const explorer = page.getByRole('complementary', { name: 'Structure explorer' });
+  const inspection = documentInspection(page);
+
+  await explorer.getByRole('button', { name: /^1 0/ }).click();
+  await expect(status).toContainText('Object ');
+  // Both objects select the bytes of the stream that holds them, so the ranges are the same.
+  const container = /Object \d+ 0/.exec(await status.innerText())![0];
+
+  expect(container).not.toBe('Object 1 0');
+  await hex.locator('[data-hex-viewport]').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(cursor).toHaveCount(1);
+  await inspection.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(cursor).toHaveCount(1);
+  await explorer.getByRole('button', { name: /^2 0/ }).click();
+  await expect(inspection.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
+  await expect(status).toContainText(container);
+  await expect(cursor).toHaveCount(0);
+});
+
+test('keeps a search match in view when a resize changes the bytes per row', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 2000 });
+  const { hex, hiddenPixels, scrollToBottomRow, status } = await openStatusFixture(page);
+  const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+  const selected = hex.locator('button[data-selected]');
+
+  await selectSearchScope(page, 'text');
+  await search.fill('endstream');
+  await search.press('Enter');
+  await expect(status).toContainText('9 bytes selected');
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '16');
+  const lastByte = Number((await selected.last().getAttribute('aria-label'))!.match(/^Offset (\d+),/)![1]);
+
+  await scrollToBottomRow(lastByte);
+
+  for (const [width, columns] of [
+    [1440, 8],
+    // The match opened Original bytes, so that pane shows here too.
+    [800, 16],
+    [1440, 8],
+  ]) {
+    await page.setViewportSize({ height: 700, width });
+    await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', `${columns}`);
+    await expect(selected).toHaveCount(9);
+    await expect(status).toContainText('9 bytes selected');
+    await expect.poll(hiddenPixels, `${width}px`).toBe(0);
+  }
+});
+
+test('keeps the pane sizes when a resize goes below 900px and back', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await openStatusFixture(page);
+  const bytes = page.locator('[data-pane="bytes"]');
+  const width = async () => {
+    return Math.round((await bytes.boundingBox())!.width);
+  };
+
+  const before = await width();
+
+  await page.locator('[data-workspace="desktop"]').getByRole('separator').last().focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(width).toBeGreaterThan(before);
+  const resized = await width();
+
+  await page.setViewportSize({ height: 700, width: 800 });
+  await phonePane(page, 'Original bytes').click();
+  await expect.poll(width).toBe(800);
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expect.poll(width).toBe(resized);
 });
 
 test('keeps a clicked byte in place while selecting its containing object', async ({ page }) => {
@@ -5200,7 +6683,7 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
     .toBe(0);
   await expect(forward).toBeDisabled();
 
-  // Mobile pane unmounts retain the current visit, including async streams.
+  // A narrow window and a switch of pane retain the current visit, including async streams.
   await raw.evaluate((el) => {
     el.scrollTop = 900;
   });
@@ -5969,6 +7452,35 @@ test('uses pane navigation at mobile widths without horizontal page overflow', a
   });
 });
 
+test('leaves pinch zoom on in every pane at mobile widths', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await openMinimal(page);
+
+  for (const name of ['Explorer', 'Inspector', 'Original bytes']) {
+    await phonePane(page, name).click();
+    const shown = page.locator('[data-pane]:not([inert])');
+
+    await expect(shown).toHaveAttribute('data-pane', name === 'Original bytes' ? 'bytes' : name.toLowerCase());
+    // Any element around the touch can turn the gesture off, so this checks the pane's own box and everything outside it.
+    expect(
+      await shown.locator('> *').evaluate((element) => {
+        const blocked: string[] = [];
+
+        for (let current: Element | null = element; current; current = current.parentElement) {
+          const { touchAction } = getComputedStyle(current);
+
+          if (touchAction !== 'auto') {
+            blocked.push(touchAction);
+          }
+        }
+
+        return blocked;
+      }),
+      name
+    ).toEqual([]);
+  }
+});
+
 test('keeps the explorer object list visible on a short mobile screen', async ({ page }) => {
   await page.setViewportSize({ height: 664, width: 390 });
   await openMinimal(page);
@@ -6263,6 +7775,19 @@ test('unlocks and previews an AES-128 PDF keyed on an accented password in Latin
 
   // The file is keyed on the Latin-1 bytes of "café", not the UTF-8 bytes the browser gives the typed text.
   await password.fill('caf\u00e9');
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-128-latin1.pdf, page 1/ })).toBeVisible();
+});
+
+test('unlocks and previews an AES-128 PDF with a password whose accent is decomposed', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-latin1.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  // The file is keyed on the Latin-1 bytes of "café". The combining accent has no Latin-1 byte until it is composed.
+  await password.fill('cafe\u0301');
   await password.press('Enter');
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
@@ -6843,6 +8368,8 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
 
+const UNSUPPORTED_FILTER = 'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.';
+
 test('reports an attachment that cannot be decoded without saving a file', async ({ page }) => {
   const data = Buffer.from('not LZW data');
   const attachment = Buffer.concat([
@@ -6878,12 +8405,1102 @@ test('reports an attachment that cannot be decoded without saving a file', async
 
   await expect(downloads.getByRole('alert')).toHaveCount(0);
   await button.click();
-  await expect(downloads.getByRole('alert')).toHaveText(
-    'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.'
-  );
+  await expect(downloads.getByRole('alert')).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
   await expect(button).toBeEnabled();
   expect(await saves()).toBe(0);
 });
+
+/** Holds the parser's stream requests made for one purpose until `releaseStreams`. */
+const holdStreams = (page: Page, purpose: 'download' | 'image' | 'size') => {
+  return page.evaluate((held) => {
+    const postMessage = Worker.prototype.postMessage;
+    const pending: { worker: Worker; message: unknown }[] = [];
+    let released = false;
+
+    Worker.prototype.postMessage = function (message) {
+      if (!released && message?.purpose === held) {
+        pending.push({ message, worker: this });
+      } else {
+        postMessage.call(this, message, []);
+      }
+    };
+
+    window.addEventListener('release-streams', () => {
+      released = true;
+      for (const { worker, message } of pending) {
+        postMessage.call(worker, message, []);
+      }
+    });
+  }, purpose);
+};
+
+const releaseStreams = (page: Page) => {
+  return page.evaluate(() => {
+    window.dispatchEvent(new Event('release-streams'));
+  });
+};
+
+/** Presses the mouse on a button without releasing it and returns where the button is. */
+const holdButton = async (page: Page, button: Locator) => {
+  await button.hover();
+  await page.mouse.down();
+
+  // A pressed button shifts by a pixel of its own accord.
+  await button.evaluate((element) => {
+    return Promise.all(
+      element.getAnimations().map((animation) => {
+        return animation.finished;
+      })
+    );
+  });
+
+  return button.boundingBox();
+};
+
+test('keeps an attachment download button in place when sizes arrive during a click', async ({ page }) => {
+  await holdStreams(page, 'size');
+
+  const attachment = '<< /Type /EmbeddedFile /Length 12 /Filter /LZWDecode >>\nstream\nnot LZW data\nendstream';
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+        [4, '<< /Names [(broken.txt) 5 0 R] >>'],
+        [5, '<< /Type /Filespec /F (broken.txt) /EF << /F 6 0 R /UF 7 0 R >> >>'],
+        [6, attachment],
+        [7, attachment],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'broken-attachments.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'Document catalogue' })
+    .click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('button', { exact: true, name: '5 0 R' }).first().click();
+
+  const downloads = page.getByRole('region', { name: 'Embedded file downloads' });
+  const button = downloads.getByRole('button', { exact: true, name: 'Download attachment' }).last();
+
+  await expect(downloads.getByText('Calculating download size…')).toHaveCount(2);
+
+  // The last button also moves if the size of an earlier attachment takes more lines.
+  await button.hover();
+  await page.mouse.down();
+
+  await releaseStreams(page);
+
+  await expect(downloads.getByText('Download size unavailable')).toHaveCount(2);
+  await page.mouse.up();
+  await expect(downloads.getByRole('alert')).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+});
+
+/** Two attachments and two fonts, each a resource of its own. The first of each kind can't be decoded. */
+const brokenDownloadsPdf = (name = 'broken.txt') => {
+  const broken = '<< /Filter /LZWDecode /Length 12 >>\nstream\nnot LZW data\nendstream';
+  const valid = '<< /Length 3 >>\nstream\nabc\nendstream';
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /A 9 0 R /B 10 0 R >> >> >>'],
+    [4, `<< /Names [(${name}) 5 0 R (valid.txt) 6 0 R] >>`],
+    [5, `<< /Type /Filespec /F (${name}) /EF << /F 7 0 R >> >>`],
+    [6, '<< /Type /Filespec /F (valid.txt) /EF << /F 8 0 R >> >>'],
+    [7, broken],
+    [8, valid],
+    [9, '<< /Type /Font /Subtype /TrueType /BaseFont /Broken /FontDescriptor 11 0 R >>'],
+    [10, '<< /Type /Font /Subtype /TrueType /BaseFont /Valid /FontDescriptor 12 0 R >>'],
+    [11, '<< /Type /FontDescriptor /FontName /Broken /FontFile2 13 0 R >>'],
+    [12, '<< /Type /FontDescriptor /FontName /Valid /FontFile2 14 0 R >>'],
+    [13, broken],
+    [14, valid],
+  ]).bytes;
+};
+
+const openResources = async (page: Page, bytes: Uint8Array, category: RegExp) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'downloads.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await chooseSection(page, /^Resources/);
+
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('group', { name: 'Resource categories' }).getByRole('button', { name: category }).click();
+
+  return resources;
+};
+
+for (const { height, kind, width } of [
+  { height: 1000, kind: 'attachment', width: 1440 },
+  { height: 1000, kind: 'attachment', width: 390 },
+  { height: 1000, kind: 'attachment', width: 320 },
+  // Short enough to scroll the failed row partly off the top, where scroll anchoring could move the pane.
+  { height: 500, kind: 'attachment', width: 390 },
+  { height: 1000, kind: 'font', width: 1440 },
+  { height: 1000, kind: 'font', width: 390 },
+]) {
+  test(`keeps download buttons in place when ${kind === 'font' ? 'a font' : 'an attachment'} download fails during a click at ${width}x${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height, width });
+
+    const resources = await openResources(page, brokenDownloadsPdf(), kind === 'font' ? /^Fonts 2$/ : /^Attachments 2$/);
+    const buttons = resources.getByRole('button', { exact: true, name: `Download ${kind}` });
+
+    // A size loads once its row is in view.
+    await buttons.first().scrollIntoViewIfNeeded();
+    await expect(resources.getByText(/^Download size unavailable/)).toHaveCount(1);
+    await buttons.last().scrollIntoViewIfNeeded();
+    await expect(resources.getByText('Download: 3 B')).toHaveCount(1);
+    await holdStreams(page, 'download');
+    await buttons.first().click();
+    await expect(resources.getByRole('button', { exact: true, name: 'Extracting…' })).toBeVisible();
+
+    if (height === 500) {
+      await resources.evaluate((pane) => {
+        const row = pane.querySelector('[aria-label="Embedded file downloads"]')!;
+
+        pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top + 20;
+      });
+    }
+
+    const button = resources.getByRole('button', { exact: true, name: `Download ${kind}` });
+    const before = await holdButton(page, button);
+
+    await releaseStreams(page);
+    await expect(resources.getByRole('alert')).toContainText(UNSUPPORTED_FILTER);
+    expect(await buttons.last().boundingBox()).toEqual(before);
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.mouse.up()]);
+
+    expect(download.suggestedFilename()).toBe(kind === 'font' ? 'Valid.ttf' : 'valid.txt');
+  });
+}
+
+for (const name of ['broken.txt', 'a-name-too-long-to-leave-room-for-the-download-button-beside-it.txt']) {
+  test(`shows all of a long download error on request for ${name}`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width: 390 });
+
+    const resources = await openResources(page, brokenDownloadsPdf(name), /^Attachments 2$/);
+    const button = resources.getByRole('button', { exact: true, name: 'Download attachment' }).first();
+    const alert = resources.getByRole('alert');
+    const toggle = resources.getByRole('button', { exact: true, name: 'Full error' });
+    const cutOff = () => {
+      return alert.evaluate((element) => {
+        return element.scrollWidth > element.clientWidth;
+      });
+    };
+
+    await button.click();
+    await expect(alert).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(await cutOff()).toBe(true);
+
+    await centre(toggle);
+    expect((await tapArea(toggle)).side).toBeGreaterThanOrEqual(TAP_AREA);
+    await expectWholeWidth(button);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(await cutOff()).toBe(false);
+
+    // The same failure comes back as one line, so it can't move the rows below.
+    await button.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    // With room for the whole error there is nothing to expand.
+    await page.setViewportSize({ height: 1000, width: 880 });
+    await expect(toggle).toHaveCount(0);
+    expect(await cutOff()).toBe(false);
+  });
+}
+
+const imageObject = (dictionary: string, data: string) => {
+  return Buffer.from(
+    `<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB /BitsPerComponent 8 ${dictionary} /Length ${data.length} >>\nstream\n${data}\nendstream`,
+    'latin1'
+  );
+};
+
+/** Three images: a PNG export, a JPEG whose mask rules out a preview but not a download, and another PNG export. */
+const imagePreviewsPdf = () => {
+  const samples = Buffer.alloc(40 * 30 * 3, 128).toString('latin1');
+  const jpeg = Buffer.from([255, 216, 255, 217]).toString('latin1');
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /A 4 0 R /B 5 0 R /C 6 0 R >> >> >>'],
+    [4, imageObject('/Width 40 /Height 30', samples)],
+    [5, imageObject('/Width 1 /Height 1 /Filter /DCTDecode /SMask 4 0 R', jpeg)],
+    [6, imageObject('/Width 40 /Height 30', samples)],
+  ]).bytes;
+};
+
+for (const { fails, width } of [
+  { fails: false, width: 1440 },
+  { fails: false, width: 390 },
+  { fails: false, width: 320 },
+  { fails: true, width: 1440 },
+  { fails: true, width: 390 },
+  { fails: true, width: 320 },
+]) {
+  test(`keeps Download image in place when previews ${fails ? 'fail' : 'load'} during a click at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width });
+    await holdStreams(page, 'image');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(imagePreviewsPdf()),
+      mimeType: 'application/pdf',
+      name: 'image-previews.pdf',
+    });
+    await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+    await chooseSection(page, /^Resources/);
+
+    // Neither is the first image, so the button also moves if an earlier preview changes height or the pane scrolls to follow one.
+    const image = page.getByRole('article', { exact: true, name: fails ? 'Image 5 0' : 'Image 6 0' });
+    const button = image.getByRole('button', { exact: true, name: 'Download image' });
+
+    await expect(image.getByText('Loading image preview…')).toBeVisible();
+
+    const before = await holdButton(page, button);
+
+    await releaseStreams(page);
+
+    if (fails) {
+      await expect(image.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+    } else {
+      await expect(image.getByRole('img', { exact: true, name: 'Image object 6 0' })).toBeVisible();
+    }
+
+    await expect(image.locator('[data-image-file-size]')).toContainText('Download: ');
+    expect(await button.boundingBox()).toEqual(before);
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.mouse.up()]);
+
+    expect(download.suggestedFilename()).toBe(fails ? 'image-5-0.jpg' : 'image-6-0.png');
+  });
+}
+
+/** Makes the next PNG export fail, once. */
+const failNextExport = (page: Page) => {
+  return page.evaluate(() => {
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+
+    HTMLCanvasElement.prototype.toBlob = function (callback) {
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      callback(null);
+    };
+  });
+};
+
+for (const width of [1440, 390, 320]) {
+  test(`keeps Download image in place when another export fails during a click at ${width}px`, async ({ page }) => {
+    // Tall enough to show every image unscrolled. In a scrolled pane, scroll anchoring can hide most of the move.
+    await page.setViewportSize({ height: 2200, width });
+
+    const resources = await openResources(page, imagePreviewsPdf(), /^Images 3$/);
+    const failing = resources.getByRole('article', { exact: true, name: 'Image 4 0' });
+    const button = resources
+      .getByRole('article', { exact: true, name: 'Image 5 0' })
+      .getByRole('button', { exact: true, name: 'Download image' });
+
+    await expect(resources.getByRole('img')).toHaveCount(2);
+    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+
+    // The previews are done, so only the export below meets a canvas that can't encode.
+    await failNextExport(page);
+    await holdStreams(page, 'image');
+    await failing.getByRole('button', { exact: true, name: 'Download image' }).click();
+    await expect(failing.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeVisible();
+
+    const before = await holdButton(page, button);
+
+    await releaseStreams(page);
+    await expect(failing.getByRole('alert')).toContainText('The browser could not encode a PNG.');
+    expect(await button.boundingBox()).toEqual(before);
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.mouse.up()]);
+
+    expect(download.suggestedFilename()).toBe('image-5-0.jpg');
+  });
+}
+
+/** Resizes across 900px and waits for the panes of the new layout. */
+const crossTo = async (page: Page, width: number) => {
+  await page.setViewportSize({ height: page.viewportSize()!.height, width });
+  await expect(page.locator(`[data-workspace="${width > 900 ? 'desktop' : 'mobile'}"]`)).toBeVisible();
+};
+
+for (const { category, item, kind, object } of [
+  { category: /^Attachments 2$/, item: 'Attachment 5 0', kind: 'attachment', object: '5 0 obj' },
+  { category: /^Fonts 2$/, item: 'Font 9 0', kind: 'font', object: '9 0 obj' },
+  { category: /^Images 3$/, item: 'Image 4 0', kind: 'image', object: '4 0 obj' },
+]) {
+  for (const view of ['Resources', 'the object inspector']) {
+    test(`keeps ${kind === 'font' ? 'a' : 'an'} ${kind} download error in ${view} when a resize crosses 900px`, async ({ page }) => {
+      // Tall enough to show every image, because a background export waits until its image is in view.
+      await page.setViewportSize({ height: 2200, width: 1440 });
+
+      const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
+      let row = resources.getByRole('article', { exact: true, name: item });
+
+      // Every background export is done, so only the click below meets the canvas that can't encode.
+      if (kind === 'image') {
+        await expect(resources.getByRole('img')).toHaveCount(2);
+        await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+      }
+
+      if (view !== 'Resources') {
+        await row.getByRole('button', { exact: true, name: object }).click();
+        row = documentInspection(page);
+        await expect(row.getByRole('heading', { level: 1 })).toContainText(object);
+      }
+
+      const alert = row.getByRole('alert');
+
+      // The object inspector exports the image again.
+      if (kind === 'image') {
+        await expect(row.getByText(/^Download: /)).toBeVisible();
+        await failNextExport(page);
+      }
+
+      await row.getByRole('button', { exact: true, name: `Download ${kind}` }).click();
+
+      const error = `Download failed: ${kind === 'image' ? 'The browser could not encode a PNG.' : UNSUPPORTED_FILTER}`;
+
+      await expect(alert).toHaveText(error);
+
+      for (const width of [390, 1440, 390]) {
+        await crossTo(page, width);
+        await expect(alert).toHaveText(error);
+      }
+    });
+  }
+}
+
+test('keeps a full download error open when a resize crosses 900px', async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 390 });
+
+  const resources = await openResources(page, brokenDownloadsPdf(), /^Attachments 2$/);
+  const button = resources.getByRole('button', { exact: true, name: 'Download attachment' }).first();
+  const toggle = resources.getByRole('button', { exact: true, name: 'Full error' });
+
+  await button.click();
+  await toggle.click();
+
+  for (const width of [1440, 390]) {
+    await crossTo(page, width);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  }
+
+  // Collapsing it keeps the same button, so keyboard focus stays there.
+  await pressButton(toggle);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toBeFocused();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await button.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('keeps a download error across panes, a selected byte and Back', async ({ page }) => {
+  const resources = await openResources(page, brokenDownloadsPdf(), /^Attachments 2$/);
+  const alert = resources.getByRole('alert');
+
+  await resources.getByRole('button', { exact: true, name: 'Download attachment' }).first().click();
+  await expect(alert).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+
+  // A byte outside every object opens its range as a new visit to Resources.
+  await page.getByRole('button', { name: 'Offset 0,' }).click();
+  await expect(documentInspection(page).getByRole('status').filter({ hasText: 'has no known containing object' })).toBeVisible();
+  await expect(alert).toBeVisible();
+
+  await resources.getByRole('button', { exact: true, name: '5 0 obj' }).click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('5 0 obj');
+  await expect(documentInspection(page).getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(alert).toBeVisible();
+
+  await crossTo(page, 390);
+  await phonePane(page, 'Explorer').click();
+  await expect(resources).toHaveCount(0);
+  await phonePane(page, 'Inspector').click();
+  await expect(alert).toBeVisible();
+});
+
+test('keeps a download error in the object inspector when the tab changes', async ({ page }) => {
+  const resources = await openResources(page, brokenDownloadsPdf(), /^Attachments 2$/);
+
+  await resources.getByRole('button', { exact: true, name: '5 0 obj' }).click();
+
+  const inspection = documentInspection(page);
+  const alert = inspection.getByRole('alert');
+
+  await inspection.getByRole('button', { exact: true, name: 'Download attachment' }).click();
+  await expect(alert).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+  await inspection.getByRole('tab', { name: 'Source' }).click();
+  await expect(inspection.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'true');
+  await expect(alert).toBeVisible();
+  await crossTo(page, 390);
+  await expect(alert).toBeVisible();
+  await crossTo(page, 1440);
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(inspection.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'false');
+  await expect(alert).toBeVisible();
+});
+
+test('keeps an executable file warning open without taking focus when a resize crosses 900px', async ({ page }) => {
+  const resources = await openResources(page, embeddedFilesPdf({ name: 'report.exe' }).bytes, /^Attachments/);
+  const list = resources.getByRole('region', { name: 'Embedded file downloads' }).filter({ hasText: 'report.exe' });
+  const warning = list.getByRole('alert');
+  const cancel = list.getByRole('button', { exact: true, name: 'Cancel' });
+  const byte = page.getByRole('button', { name: 'Offset 0,' });
+
+  await list.getByRole('button', { exact: true, name: 'Download attachment' }).click();
+  await expect(cancel).toBeFocused();
+  await byte.focus();
+
+  // With focus in the bytes, a narrow window shows that pane.
+  await crossTo(page, 390);
+  await expect(byte).toBeFocused();
+  await crossTo(page, 1440);
+  await expect(warning).toContainText('report.exe is a .exe file');
+  await expect(byte).toBeFocused();
+
+  await cancel.click();
+  await expect(warning).toHaveCount(0);
+  await expect(list.getByRole('button', { exact: true, name: 'Download attachment' })).toBeFocused();
+});
+
+/** One download of each kind that works and one that fails, with the parser's replies held until `releaseStreams`. */
+const runningDownloads: {
+  category: RegExp;
+  error: string;
+  failing: string;
+  filename: string;
+  kind: 'attachment' | 'font' | 'image';
+  working: string;
+}[] = [
+  {
+    category: /^Attachments 2$/,
+    error: UNSUPPORTED_FILTER,
+    failing: 'Attachment 5 0',
+    filename: 'valid.txt',
+    kind: 'attachment',
+    working: 'Attachment 6 0',
+  },
+  { category: /^Fonts 2$/, error: UNSUPPORTED_FILTER, failing: 'Font 9 0', filename: 'Valid.ttf', kind: 'font', working: 'Font 10 0' },
+  {
+    category: /^Images 3$/,
+    error: 'The browser could not encode a PNG.',
+    failing: 'Image 4 0',
+    filename: 'image-4-0.png',
+    kind: 'image',
+    working: 'Image 4 0',
+  },
+];
+
+const startHeldDownload = async (page: Page, { category, kind }: (typeof runningDownloads)[number], item: string) => {
+  const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
+  const row = resources.getByRole('article', { exact: true, name: item });
+
+  // Every background export is done, so only the click below is held.
+  if (kind === 'image') {
+    await expect(resources.getByRole('img')).toHaveCount(2);
+    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+  }
+
+  await holdStreams(page, kind === 'image' ? 'image' : 'download');
+  await row.getByRole('button', { exact: true, name: `Download ${kind}` }).click();
+  await expect(row.getByRole('button', { name: kind === 'image' ? 'Exporting image…' : 'Extracting…' })).toBeDisabled();
+
+  return { resources, row };
+};
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  for (const running of runningDownloads) {
+    test(`saves a running ${running.kind} download when a resize goes from ${from}px to ${to}px`, async ({ page }) => {
+      // Tall enough to show every image, because a background export waits until its image is in view.
+      await page.setViewportSize({ height: 2200, width: from });
+
+      const { row } = await startHeldDownload(page, running, running.working);
+
+      await crossTo(page, to);
+
+      const [download] = await Promise.all([page.waitForEvent('download'), releaseStreams(page)]);
+
+      expect(download.suggestedFilename()).toBe(running.filename);
+      await expect(row.getByRole('button', { exact: true, name: `Download ${running.kind}` })).toBeEnabled();
+      await expect(row.getByRole('alert')).toHaveCount(0);
+    });
+
+    test(`shows why a running ${running.kind} download failed when a resize goes from ${from}px to ${to}px`, async ({ page }) => {
+      await page.setViewportSize({ height: 2200, width: from });
+
+      const { row } = await startHeldDownload(page, running, running.failing);
+
+      await crossTo(page, to);
+
+      if (running.kind === 'image') {
+        await failNextExport(page);
+      }
+
+      await releaseStreams(page);
+      await expect(row.getByRole('alert')).toHaveText(`Download failed: ${running.error}`);
+    });
+  }
+}
+
+test('saves a running download when a resize to 390px shows the bytes instead', async ({ page }) => {
+  const [attachment] = runningDownloads;
+  const { row } = await startHeldDownload(page, attachment, attachment.working);
+
+  await page.getByRole('button', { name: 'Offset 0,' }).focus();
+  await crossTo(page, 390);
+  await expect(hexViewport(page)).toBeVisible();
+  await expect(row).toBeHidden();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), releaseStreams(page)]);
+
+  expect(download.suggestedFilename()).toBe(attachment.filename);
+});
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  for (const opens of ['another object', 'another PDF after closing this one']) {
+    test(`cancels a running download after a resize from ${from}px to ${to}px when the reader opens ${opens}`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: from });
+      const [attachment] = runningDownloads;
+      const { resources } = await startHeldDownload(page, attachment, attachment.working);
+      const saves = await countSaves(page);
+
+      await crossTo(page, to);
+
+      if (opens === 'another object') {
+        await resources.getByRole('button', { exact: true, name: '5 0 obj' }).click();
+        await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('5 0 obj');
+        await releaseStreams(page);
+        // The parser answers in order, so the cancelled download's reply has arrived once this one fails.
+        await documentInspection(page).getByRole('button', { exact: true, name: 'Download attachment' }).click();
+        await expect(documentInspection(page).getByRole('alert')).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+      } else {
+        await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+        await releaseStreams(page);
+        await openMinimal(page);
+      }
+
+      expect(await saves()).toBe(0);
+    });
+  }
+}
+
+/** Each choice in the Inspector that belongs to the view itself. `choose` makes it and returns a check that it still holds. */
+const inspectorChoices: { choose: (page: Page) => Promise<() => Promise<void>>; name: string }[] = [
+  {
+    choose: async (page) => {
+      const zoom = documentInspection(page).getByText('125%', { exact: true });
+
+      await openMinimal(page);
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+
+      return () => {
+        return expect(zoom).toBeVisible();
+      };
+    },
+    name: 'the preview zoom',
+  },
+  {
+    choose: async (page) => {
+      const object = documentInspection(page).locator('details').filter({ hasText: 'Expand 2 0 inline' }).first();
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await object.getByText('Expand 2 0 inline', { exact: true }).click();
+
+      return () => {
+        return expect(object).toHaveAttribute('open', '');
+      };
+    },
+    name: 'an object expanded inline',
+  },
+  {
+    choose: async (page) => {
+      const decoded = documentInspection(page).getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+      await documentInspection(page).getByRole('tab', { exact: true, name: 'Decoded' }).click();
+      await decoded.getByRole('button', { exact: true, name: 'Decoded byte text' }).click();
+
+      return () => {
+        return expect(decoded.locator('pre')).toContainText('/F1 24 Tf');
+      };
+    },
+    name: 'Decoded byte text',
+  },
+  {
+    choose: async (page) => {
+      const differences = documentInspection(page).getByRole('checkbox', { name: 'Show differences only' });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+      await differences.check();
+
+      return () => {
+        return expect(differences).toBeChecked();
+      };
+    },
+    name: 'Show differences only',
+  },
+  {
+    choose: async (page) => {
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(actionsPdf().bytes),
+        mimeType: 'application/pdf',
+        name: 'actions.pdf',
+      });
+      await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+      await chooseSection(page, /^Actions/);
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Show decoded script' }).first().click();
+
+      return () => {
+        return expect(documentInspection(page).getByLabel('Decoded script from 14 0 obj')).toContainText('app.alert("Sample script text.');
+      };
+    },
+    name: 'a decoded script',
+  },
+  {
+    choose: async (page) => {
+      const password = documentInspection(page).getByLabel('PDF password', { exact: true });
+
+      await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+      await password.fill('sec');
+
+      return () => {
+        return expect(password).toHaveValue('sec');
+      };
+    },
+    name: 'a password that is not submitted',
+  },
+];
+
+for (const { choose, name } of inspectorChoices) {
+  for (const [from, to] of [
+    [1440, 390],
+    [390, 1440],
+  ]) {
+    test(`keeps ${name} when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: from });
+
+      const expectKept = await choose(page);
+
+      await expectKept();
+
+      for (const width of [to, from]) {
+        await crossTo(page, width);
+        await expectKept();
+      }
+    });
+  }
+}
+
+test('clears a typed password after a resize across 900px when the PDF is unlocked or closed', async ({ page }) => {
+  const file = resolve('tests/fixtures/encryption/AES-256-password.pdf');
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  await page.getByLabel('Open local PDF').setInputFiles(file);
+  await password.fill('sec');
+  await crossTo(page, 390);
+  await expect(password).toHaveValue('sec');
+  await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+  await page.getByLabel('Open local PDF').setInputFiles(file);
+  await expect(password).toHaveValue('');
+
+  await password.fill('secret');
+  await crossTo(page, 1440);
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await crossTo(page, 390);
+  await expect(password).toHaveCount(0);
+});
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  for (const pane of ['Explorer', 'Inspector']) {
+    test(`keeps keyboard focus in the ${pane} when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: from });
+      await openMinimal(page);
+
+      if (from === 390) {
+        await phonePane(page, pane).click();
+      }
+
+      const sections = page.getByRole('navigation', { name: 'Document sections' });
+      const control = pane === 'Explorer' ? sections.getByRole('button', { name: /^Pages/ }) : openFirstPage(page);
+      const previous =
+        pane === 'Explorer'
+          ? sections.getByRole('button', { exact: true, name: 'Document catalogue' })
+          : documentInspection(page).getByRole('button', { exact: true, name: 'Document catalogue' });
+      const next =
+        pane === 'Explorer'
+          ? sections.getByRole('button', { name: /^Resources/ })
+          : documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' });
+
+      // Tab, because a browser can treat focus from a script as a pointer's.
+      await previous.focus();
+      await tabToNextControl(page);
+      await expect(control).toBeFocused();
+
+      for (const width of [to, from]) {
+        await crossTo(page, width);
+        await expect(control).toBeVisible();
+        await expect(control).toBeFocused();
+      }
+
+      await crossTo(page, to);
+      await tabToNextControl(page);
+      await expect(next).toBeFocused();
+    });
+  }
+}
+
+/** Long enough for a scroll to be reported, and for the panes to reach their widths, which is when a view would move. */
+const waitFrames = (page: Page) => {
+  return page.evaluate(async () => {
+    for (let frame = 0; frame < 10; frame += 1) {
+      await new Promise(requestAnimationFrame);
+    }
+  });
+};
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  test(`keeps a long view's scroll position when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: from });
+    const stream = 'BT /F1 12 Tf 10 10 Td (Hello) Tj ET q 1 0 0 1 0 0 cm Q\n'.repeat(150);
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>'],
+      [4, `<< /Length ${stream.length} >>\nstream\n${stream}endstream`],
+    ]);
+
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(fixture.bytes),
+      mimeType: 'application/pdf',
+      name: 'long-stream.pdf',
+    });
+    await openFirstPage(page).click();
+    await documentInspection(page).getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+    await documentInspection(page).getByRole('tab', { exact: true, name: 'Decoded' }).click();
+
+    // Each instruction wraps in a narrow pane, so the browser's scroll anchoring would move the view.
+    const decoded = documentInspection(page).getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+    await expect(decoded).toContainText('Show a text string');
+
+    await decoded.evaluate((element) => {
+      element.scrollTop = 20_000;
+    });
+
+    await expect
+      .poll(() => {
+        return scrollTopOf(decoded);
+      })
+      .toBe(20_000);
+
+    await waitFrames(page);
+
+    for (const width of [to, from]) {
+      await crossTo(page, width);
+      await waitFrames(page);
+      expect(await scrollTopOf(decoded)).toBe(20_000);
+    }
+  });
+}
+
+/** Opens page 1's object from the Explorer's list and returns the view that holds its heading, tabs and tab content. */
+const openListedPage = async (page: Page) => {
+  await openMinimal(page);
+
+  if (page.viewportSize()!.width < 901) {
+    await phonePane(page, 'Explorer').click();
+  }
+
+  await page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ }).click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+
+  return page.getByRole('region', { exact: true, name: 'Object inspector' });
+};
+
+const setScrollTop = async (area: Locator, top: number) => {
+  await area.evaluate((element, value) => {
+    element.scrollTop = value;
+  }, top);
+
+  await expect
+    .poll(() => {
+      return scrollTopOf(area);
+    })
+    .toBe(top);
+};
+
+for (const { height, width } of [
+  { height: 390, width: 844 },
+  { height: 360, width: 1440 },
+]) {
+  test(`scrolls to an object's tab content and back to its heading at ${width} × ${height}`, async ({ browserName, page }) => {
+    await page.setViewportSize({ height, width });
+    const view = await openListedPage(page);
+    const box = (await view.boundingBox())!;
+
+    const wheelTo = async (target: Locator, distance: number) => {
+      await expect(async () => {
+        await page.mouse.wheel(0, distance);
+        await expect(target).toBeInViewport({ ratio: 0.9, timeout: 150 });
+        // Firefox keeps sending the wheel to the area it scrolled last until the wheel has rested for 1.5 seconds.
+      }).toPass({ intervals: [browserName === 'firefox' ? 1600 : 100] });
+    };
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await wheelTo(view.getByRole('button', { name: /^Pages · 2 0 obj/ }), 300);
+    await expect(view.getByRole('tab', { exact: true, name: 'Properties' })).toBeInViewport({ ratio: 0.9 });
+    await wheelTo(view.getByRole('heading', { level: 1 }), -300);
+    expect(await scrollTopOf(view.getByRole('tabpanel'))).toBe(0);
+  });
+}
+
+test('keeps an object heading and tabs in place while its tab content scrolls at 1440 × 900', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 1440 });
+  const view = await openListedPage(page);
+  const fixedParts = [view.getByRole('heading', { level: 1 }), view.getByRole('tablist')];
+  const places = () => {
+    return Promise.all(
+      fixedParts.map((part) => {
+        return part.boundingBox();
+      })
+    );
+  };
+
+  const before = await places();
+
+  await setScrollTop(view.getByRole('tabpanel'), 100);
+  expect(await places()).toEqual(before);
+  expect(
+    await view.evaluate((element) => {
+      return element.scrollHeight - element.clientHeight;
+    })
+  ).toBe(0);
+});
+
+test('starts each object at its heading in a short window, and keeps the place on a tab change and Back', async ({ page }) => {
+  await page.setViewportSize({ height: 360, width: 1440 });
+  const view = await openListedPage(page);
+
+  await setScrollTop(view, 150);
+  await view.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(view.getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+  expect(await scrollTopOf(view)).toBe(150);
+
+  await page.locator('[data-object-list]').getByRole('button', { name: /^4 0/ }).click();
+  await expect(view.getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+  expect(await scrollTopOf(view)).toBe(0);
+
+  await toolbarButton(page, 'Back').click();
+  await expect(view.getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+  expect(await scrollTopOf(view)).toBe(150);
+});
+
+for (const [from, to] of [
+  [1440, 844],
+  [844, 1440],
+]) {
+  test(`keeps a short object view's scroll positions when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+    await page.setViewportSize({ height: 390, width: from });
+    const view = await openListedPage(page);
+    const panel = view.getByRole('tabpanel');
+
+    await setScrollTop(view, 100);
+    await setScrollTop(panel, 200);
+    await waitFrames(page);
+
+    for (const width of [to, from]) {
+      await crossTo(page, width);
+      await waitFrames(page);
+      expect(await scrollTopOf(view)).toBe(100);
+      expect(await scrollTopOf(panel)).toBe(200);
+    }
+  });
+}
+
+test('keeps focus on the page when a resize to 390px hides the control that was clicked', async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 390 });
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  await phonePane(page, 'Explorer').click();
+  await crossTo(page, 1440);
+
+  const pin = documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' });
+
+  await pin.click();
+  // WebKit on macOS doesn't focus a button that is clicked.
+  await documentInspection(page).getByRole('button', { exact: true, name: 'Unpin' }).first().focus();
+  await crossTo(page, 390);
+  await expect(page.getByRole('complementary', { name: 'Structure explorer' })).toBeVisible();
+  // The Explorer has no title or opened view to focus.
+  await expect(documentToolbar(page)).toBeFocused();
+});
+
+test('shows the object clicked in the Explorer when a resize crosses 900px', async ({ page }) => {
+  await page.setViewportSize({ height: 500, width: 1440 });
+  await openMinimal(page);
+  const row = page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ });
+
+  await row.click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+  // WebKit on macOS doesn't focus a button that is clicked.
+  await row.focus();
+  await crossTo(page, 390);
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toBeVisible();
+
+  const panel = documentInspection(page).getByRole('tabpanel');
+
+  // The clicked button is hidden now, so Page Down scrolls the object it opened.
+  await page.keyboard.press('PageDown');
+  await expect
+    .poll(() => {
+      return scrollTopOf(panel);
+    })
+    .toBeGreaterThan(0);
+});
+
+const paneDivider = (page: Page, position: 'first' | 'last') => {
+  return page.locator('[data-workspace="desktop"]').getByRole('separator')[position]();
+};
+
+/** Tabs away from the control and back, because a browser can treat focus from a script as a pointer's. */
+const tabTo = async (page: Page, control: Locator) => {
+  await control.focus();
+  await tabToNextControl(page);
+  await expect(control).not.toBeFocused();
+  await pressTab(page, 'Shift+Tab');
+  await expect(control).toBeFocused();
+};
+
+const inspectorTitle = (page: Page) => {
+  return documentInspection(page).locator('[data-inspector-title]');
+};
+
+const previewButton = (page: Page) => {
+  return documentInspection(page).getByRole('button', { exact: true, name: 'Preview' });
+};
+
+for (const position of ['first', 'last'] as const) {
+  for (const { next, pane, target } of [
+    { next: previewButton, pane: 'Inspector', target: inspectorTitle },
+    {
+      next: (page: Page) => {
+        return page.getByRole('contentinfo').getByRole('link', { exact: true, name: 'Limitations' });
+      },
+      pane: 'Original bytes',
+      target: hexViewport,
+    },
+    // The Explorer has no title to focus.
+    {
+      next: (page: Page) => {
+        return documentToolbar(page).getByRole('textbox', { name: 'Search document' });
+      },
+      pane: 'Explorer',
+      target: documentToolbar,
+    },
+  ]) {
+    test(`moves focus from the ${position} divider when a resize to 390px shows the ${pane}`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: 390 });
+      await openMinimal(page);
+      await phonePane(page, pane).click();
+      await crossTo(page, 1440);
+      await tabTo(page, paneDivider(page, position));
+      await crossTo(page, 390);
+      await expect(target(page)).toBeFocused();
+      await tabToNextControl(page);
+      await expect(next(page)).toBeFocused();
+    });
+  }
+}
+
+for (const pane of ['Explorer', 'Inspector', 'Original bytes']) {
+  test(`moves focus from the ${pane} button when a resize to 1440px removes it`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width: 390 });
+    await openMinimal(page);
+    await tabTo(page, phonePane(page, pane));
+    await crossTo(page, 1440);
+    await expect(inspectorTitle(page)).toBeFocused();
+    await tabToNextControl(page);
+    await expect(previewButton(page)).toBeFocused();
+  });
+}
+
+for (const { control, from, name, position, to } of [
+  {
+    control: (page: Page) => {
+      return paneDivider(page, 'first');
+    },
+    from: 1440,
+    name: 'divider',
+    // Beside the pane headings. Further down, the edge of a tab's content can round onto the divider's only pixel.
+    position: { x: 0, y: 10 },
+    to: 390,
+  },
+  {
+    control: (page: Page) => {
+      return phonePane(page, 'Inspector');
+    },
+    from: 390,
+    name: 'pane button',
+    to: 1440,
+  },
+]) {
+  test(`scrolls the opened object after a resize to ${to}px removes the ${name} that was clicked`, async ({ page }) => {
+    await page.setViewportSize({ height: 500, width: from });
+    await openMinimal(page);
+    await openFirstPage(page).click();
+    await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+    await control(page).click({ position });
+    // WebKit on macOS doesn't focus a button that is clicked.
+    await control(page).focus();
+    await crossTo(page, to);
+    await page.keyboard.press('PageDown');
+    await expect
+      .poll(() => {
+        return scrollTopOf(documentInspection(page).getByRole('tabpanel'));
+      })
+      .toBeGreaterThan(0);
+  });
+}
 
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
@@ -7283,11 +9900,22 @@ test('replaces a document during an acknowledged object transfer without exposin
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
 });
 
+/**
+ * Opens the sample from its example page. The wait outlasts the parser's time limit, so a stuck worker fails the test with the
+ * app's own error. If the PDF is still opening after that, it stalled in a step without a time limit.
+ */
+const openExample = async (page: Page, sample: string) => {
+  await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
+  await expect(page.locator('[data-filename]')).toContainText(`${sample}.pdf`);
+  await expect(openingView(page)).toHaveCount(0, { timeout: OPERATION_TIMEOUT_MS + 5000 });
+  await expect(page.getByRole('alert')).toHaveText([]);
+};
+
 for (const [route, sample, instruction] of [
   ['/examples/large-pdf', 'oversized-image', '/Im1 Do'],
   ['/examples/incorrect-text', 'incorrect-unicode', 'Invoice total:'],
 ]) {
-  test(`opens example ${sample} and follows its content evidence`, async ({ page }) => {
+  exampleTest(`opens example ${sample} and follows its content evidence`, async ({ page }) => {
     await page.goto(route!);
     await expect(page.getByRole('link', { exact: true, name: 'Download sample PDF' })).toHaveAttribute('href', `/samples/${sample}.pdf`);
     await expect(page.getByRole('figure').getByRole('img')).toBeVisible();
@@ -7306,8 +9934,7 @@ for (const [route, sample, instruction] of [
       path: screenshotPath(`${sample}-article-mobile.png`),
     });
     await page.setViewportSize({ height: 1000, width: 1440 });
-    await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
-    await expect(page.locator('[data-filename]')).toContainText(`${sample}.pdf`);
+    await openExample(page, sample!);
     await expect(page.getByRole('contentinfo')).toContainText('6 objects indexed');
     await page.getByRole('button', { exact: true, name: 'First page' }).click();
     await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
@@ -7327,7 +9954,7 @@ for (const [route, sample, instruction] of [
 }
 
 for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'page-rotation', 'inherited-resources', 'opening-action']) {
-  test(`opens example ${sample} and verifies its finding`, async ({ page }) => {
+  exampleTest(`opens example ${sample} and verifies its finding`, async ({ page }) => {
     await page.goto(`/examples/${sample}`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     const image = page.getByRole('figure').getByRole('img');
@@ -7364,8 +9991,7 @@ for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'pa
     await expect(footer.getByRole('link', { exact: true, name: 'Limitations' })).toHaveCount(0);
     await expect(footer.getByRole('link', { exact: true, name: 'Feedback' })).toHaveCount(0);
     await page.setViewportSize({ height: 1000, width: 1440 });
-    await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
-    await expect(page.locator('[data-filename]')).toContainText(`${sample}.pdf`);
+    await openExample(page, sample);
     await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
     const ref = async (name: string) => {
       if (/^\d+ \d+ R$/.test(name)) {
@@ -7468,7 +10094,7 @@ for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'pa
   });
 }
 
-test('opens example find-text-source and follows a page-text match to its source bytes', async ({ page }) => {
+exampleTest('opens example find-text-source and follows a page-text match to its source bytes', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.goto('/examples/find-text-source');
   await expect(page.getByRole('link', { exact: true, name: 'Download sample PDF' })).toHaveAttribute(
@@ -7493,8 +10119,7 @@ test('opens example find-text-source and follows a page-text match to its source
   ).toBe(true);
   await expect(page.getByRole('complementary', { name: 'Related reading' }).getByRole('link')).toHaveCount(3);
   await page.setViewportSize({ height: 1000, width: 1440 });
-  await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
-  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+  await openExample(page, 'find-text-source');
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
   await selectSearchScope(page, 'decoded');
   await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('reference');
@@ -7953,6 +10578,258 @@ test('public headers match the workspace height and align the mobile identity ro
   }
 });
 
+const mainNavigation = (page: Page) => {
+  return page.getByRole('navigation', { exact: true, name: 'Main navigation' });
+};
+
+const mainLink = (name: string) => {
+  return (page: Page) => {
+    return mainNavigation(page).getByRole('link', { exact: true, name });
+  };
+};
+
+const headerMenu = (page: Page) => {
+  return mainNavigation(page).locator('summary');
+};
+
+/** The sidebar and the "On this site" menu list the same links, and only one of them shows. */
+const contentLink = (name: string) => {
+  return (page: Page) => {
+    return page.getByRole('navigation', { exact: true, name: 'Content navigation' }).getByRole('link', { exact: true, name });
+  };
+};
+
+const siteMenu = (page: Page) => {
+  return page.getByRole('main').locator('summary', { hasText: 'On this site' });
+};
+
+const themeButton = (page: Page) => {
+  return page.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
+};
+
+const backToWorkspace = (page: Page) => {
+  return page.getByRole('link', { name: 'Back to the workspace' });
+};
+
+const resizeWidth = (page: Page, width: number) => {
+  return page.setViewportSize({ height: page.viewportSize()!.height, width });
+};
+
+/** Presses a key first, so the browser treats the focus as the keyboard's. */
+const focusFromKeyboard = async (page: Page, control: Locator) => {
+  await tabToNextControl(page);
+  await control.focus();
+  await expect(control).toBeFocused();
+};
+
+const openGuide = {
+  'in the app': async (page: Page) => {
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Guide' }).click();
+    await expect(page.locator('[data-reading-page]')).toBeFocused();
+  },
+  // A static page, without the app's scripts.
+  'opened directly': async (page: Page) => {
+    await page.goto('/guide');
+  },
+};
+
+for (const [opened, open] of Object.entries(openGuide)) {
+  test.describe(`keyboard focus in the navigation of a public page ${opened}`, () => {
+    for (const { control, from, name, next, target, to } of [
+      {
+        control: contentLink('Getting started'),
+        from: 901,
+        name: 'a sidebar link to "On this site"',
+        next: backToWorkspace,
+        target: siteMenu,
+        to: 900,
+      },
+      {
+        control: siteMenu,
+        from: 900,
+        name: '"On this site" to the first sidebar link',
+        next: contentLink('Features'),
+        target: contentLink('About'),
+        to: 901,
+      },
+      { control: mainLink('Guides'), from: 761, name: 'a header link to the menu', next: themeButton, target: headerMenu, to: 760 },
+      {
+        control: headerMenu,
+        from: 760,
+        name: 'the header menu to the first link',
+        next: mainLink('Guides'),
+        target: mainLink('Overview'),
+        to: 761,
+      },
+    ]) {
+      test(`moves from ${name} when a resize to ${to}px hides it`, async ({ page }) => {
+        await page.setViewportSize({ height: 1000, width: from });
+        await open(page);
+        await focusFromKeyboard(page, control(page));
+        await resizeWidth(page, to);
+        await expect(control(page)).toBeHidden();
+        await expect(target(page)).toBeFocused();
+        expect(await focusRing(target(page))).toContain('solid 2px');
+        await tabToNextControl(page);
+        await expect(next(page)).toBeFocused();
+      });
+    }
+
+    for (const { link, menu, narrow, name, wide } of [
+      { link: contentLink('Limitations'), menu: siteMenu, name: '"On this site"', narrow: 900, wide: 901 },
+      { link: mainLink('Examples'), menu: headerMenu, name: 'the header menu', narrow: 760, wide: 761 },
+    ]) {
+      test(`stays on the same link while ${name} is open and a resize crosses ${narrow}px`, async ({ page }) => {
+        // Too short for the whole sidebar, so its last link starts out of view.
+        await page.setViewportSize({ height: 600, width: narrow });
+        await open(page);
+        await focusFromKeyboard(page, menu(page));
+        await page.keyboard.press('Enter');
+        await link(page).focus();
+
+        for (const width of [wide, narrow]) {
+          await resizeWidth(page, width);
+          await expect(menu(page)).toBeVisible({ visible: width === narrow });
+          await expect(link(page)).toBeFocused();
+          await expect(link(page)).toBeInViewport({ ratio: 1 });
+        }
+      });
+    }
+
+    test('goes to the page after a click, so Page Down scrolls it', async ({ page }) => {
+      await page.setViewportSize({ height: 600, width: 900 });
+      await open(page);
+      await siteMenu(page).click();
+      // WebKit on macOS doesn't focus a summary that is clicked.
+      await siteMenu(page).focus();
+      await resizeWidth(page, 901);
+      await expect(page.locator('[data-reading-page]')).toBeFocused();
+      await page.keyboard.press('PageDown');
+      await expect(page.getByRole('heading', { level: 1 })).not.toBeInViewport();
+    });
+  });
+}
+
+test('keeps the scroll position when a resize moves focus within the header', async ({ page }) => {
+  await page.setViewportSize({ height: 600, width: 761 });
+  await page.goto('/404.html');
+  await focusFromKeyboard(page, mainLink('Guides')(page));
+  await resizeWidth(page, 760);
+  await expect(headerMenu(page)).toBeFocused();
+
+  await page.goto('/guide');
+  await focusFromKeyboard(page, headerMenu(page));
+
+  await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+
+  await resizeWidth(page, 761);
+  await expect(mainLink('Overview')(page)).toBeFocused();
+  expect(
+    await page.evaluate(() => {
+      return document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+    })
+  ).toBeLessThan(100);
+});
+
+/** A static page scrolls the document, and a page in the app scrolls its reading page. */
+const readingScroll = (page: Page) => {
+  return page.evaluate(() => {
+    return Math.round(window.scrollY + document.querySelector('[data-reading-page]')!.scrollTop);
+  });
+};
+
+const scrollReadingPage = async (page: Page) => {
+  await page.evaluate(async () => {
+    // A late font would move the text, and scroll anchoring the page with it.
+    await document.fonts.ready;
+    window.scrollTo(0, 1500);
+    document.querySelector('[data-reading-page]')!.scrollTop = 1500;
+  });
+
+  const scroll = await readingScroll(page);
+
+  expect(scroll).toBeGreaterThan(1000);
+
+  return scroll;
+};
+
+const identityLink = (page: Page) => {
+  return page.getByRole('banner').getByRole('link', { exact: true, name: 'PDF Internals' });
+};
+
+const wideHeader = [
+  identityLink,
+  mainLink('Overview'),
+  mainLink('Guides'),
+  mainLink('Examples'),
+  mainLink('Open the inspector →'),
+  themeButton,
+];
+
+for (const path of ['/guide', '/features', '/limitations']) {
+  test(`keeps the scroll position of ${path} opened directly while tabbing through the header`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: 920 });
+    await page.goto(path);
+    const scroll = await scrollReadingPage(page);
+
+    for (const control of wideHeader) {
+      await tabToNextControl(page);
+      await expect(control(page)).toBeFocused();
+      expect(await readingScroll(page)).toBe(scroll);
+    }
+  });
+}
+
+test('keeps the scroll position of a page in the app while tabbing through the header', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 920 });
+  await openGuide['in the app'](page);
+  await focusFromKeyboard(page, identityLink(page));
+  const scroll = await scrollReadingPage(page);
+
+  for (const control of wideHeader.slice(1)) {
+    await tabToNextControl(page);
+    await expect(control(page)).toBeFocused();
+    expect(await readingScroll(page)).toBe(scroll);
+  }
+});
+
+test('keeps the scroll position of a static page while tabbing through the open header menu', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 390 });
+  await page.goto('/guide');
+  await focusFromKeyboard(page, headerMenu(page));
+  await page.keyboard.press('Enter');
+  await expect(mainLink('Overview')(page)).toBeVisible();
+  const scroll = await scrollReadingPage(page);
+
+  for (const name of ['Overview', 'Guides', 'Examples']) {
+    await tabToNextControl(page);
+    await expect(mainLink(name)(page)).toBeFocused();
+    expect(await readingScroll(page)).toBe(scroll);
+  }
+});
+
+test('keeps article links on static pages clear of the sticky header while tabbing', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 920 });
+  await page.goto('/guide');
+  // The header's own controls lift the scroll padding, so leave from there.
+  await focusFromKeyboard(page, themeButton(page));
+  const links = page.getByRole('article').getByRole('link');
+  const count = await links.count();
+
+  expect(count).toBeGreaterThan(10);
+  await links.last().focus();
+  const banner = (await page.getByRole('banner').boundingBox())!;
+
+  // Backwards, so each link comes into view from behind the header.
+  for (let index = count - 2; index >= 0; index -= 1) {
+    await pressTab(page, 'Shift+Tab');
+    await expect(links.nth(index)).toBeFocused();
+    expect((await links.nth(index).boundingBox())!.y).toBeGreaterThan(banner.y + banner.height);
+  }
+});
+
 test('keeps the site header in view while scrolling public pages, direct or followed', async ({ page }) => {
   const checkScrolled = async (width: number) => {
     const header = page.getByRole('banner');
@@ -8073,6 +10950,237 @@ for (const compressed of [false, true]) {
     await expect(results).toContainText('0 pages');
     await expect(page.locator('[data-text-source-bytes]')).toHaveCount(0);
     await expect(preview.locator('[data-pdf-search-highlights]')).toHaveCount(0);
+  });
+}
+
+const topOf = (byte: Locator) => {
+  return byte.evaluate((element) => {
+    return element.getBoundingClientRect().top;
+  });
+};
+
+/**
+ * Searches a PDF's page text and shows the match in Original bytes. `clickByte` clicks the byte nearest the middle of the grid,
+ * then checks that it is selected and still where it was once the match has closed.
+ */
+const openMatchInOriginalBytes = async (page: Page, compressed: boolean, bytes: Uint8Array = pageTextSearchPdf(compressed).bytes) => {
+  await cacheEngineAssets(page);
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'split-text.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('1 text match');
+  await page.keyboard.press('Escape');
+
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const viewport = hex.locator('[data-hex-viewport]');
+  const cursor = hex.locator('button[data-cursor]');
+  const match = page.locator('[data-text-source-bytes]');
+
+  if (compressed) {
+    await match.getByRole('button', { exact: true, name: 'Original bytes' }).click();
+  }
+
+  await expect(match.locator('[data-text-source-note]')).toContainText(
+    compressed ? 'Containing stream only' : 'Highlighted original bytes'
+  );
+  await expect(hex.locator('button[data-selected]').first()).toBeInViewport();
+
+  const clickByte = async () => {
+    const label = await viewport.evaluate((element) => {
+      const { height, top } = element.getBoundingClientRect();
+      const middle = Array.from(element.querySelectorAll('button[data-hex-byte]')).find((byte) => {
+        return byte.getBoundingClientRect().top > top + height / 2;
+      });
+
+      return middle!.getAttribute('aria-label')!;
+    });
+    const byte = hex.getByRole('button', { exact: true, name: label });
+    const top = await topOf(byte);
+
+    await byte.click();
+    await expect(match).toHaveCount(0);
+    await expect(cursor).toHaveAttribute('aria-label', label);
+    await expect(byte).toBeFocused();
+    // The note's height isn't a whole number of pixels, and a scroll position can be rounded to one.
+    await expect
+      .poll(async () => {
+        return Math.abs((await topOf(byte)) - top);
+      })
+      .toBeLessThan(1);
+
+    return label;
+  };
+
+  return { clickByte, cursor, hex, match, viewport };
+};
+
+for (const compressed of [false, true]) {
+  const stream = compressed ? 'a compressed' : 'an uncompressed';
+
+  test(`selects an original byte in place while a page-text match in ${stream} stream is showing`, async ({ page }) => {
+    const { clickByte, cursor, hex, viewport } = await openMatchInOriginalBytes(page, compressed);
+    const label = await clickByte();
+
+    await expect(hex.locator('[data-hex-status]')).toContainText('Object ');
+
+    // The bytes are the usual view again, so another tab of the object keeps them in place.
+    const scrollTop = await scrollTopOf(viewport);
+
+    await documentInspection(page).getByRole('tab', { exact: true, name: 'Source' }).click();
+    await expect(documentInspection(page).getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+    await expect(cursor).toHaveAttribute('aria-label', label);
+    expect(await scrollTopOf(viewport)).toBe(scrollTop);
+  });
+}
+
+test('selects an original byte in place at the end of the file while a page-text match is showing', async ({ page }) => {
+  const { clickByte, viewport } = await openMatchInOriginalBytes(page, false);
+
+  // The grid gets taller when the match closes, so its last scroll position is a smaller one.
+  await viewport.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+
+  await expect(viewport.locator('button[data-hex-byte]').last()).toBeInViewport();
+  await clickByte();
+});
+
+test('keeps a byte in view when its click closes a page-text match and wraps the hex status bar', async ({ page }) => {
+  // The status bar's longest byte name is the one for 0x17.
+  const content = `BT /F1 12 Tf 72 700 Td (Hello) Tj ET\n%${'\x17'.repeat(2000)}`;
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R >> >> >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+    [4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+  ]);
+  const { cursor, hex, match, viewport } = await openMatchInOriginalBytes(page, false, bytes);
+  const barHeight = () => {
+    return hex.locator('[data-hex-status]').evaluate((element) => {
+      return element.getBoundingClientRect().height;
+    });
+  };
+
+  await page.setViewportSize({ height: 700, width: 1024 });
+
+  // The bottom row, which the taller bar would cover.
+  await viewport.evaluate((element) => {
+    element.scrollTop = 126 * 26 - element.clientHeight;
+  });
+
+  const byte = hex.getByRole('button', { name: 'Offset 1000,' });
+
+  await expect(byte).toBeInViewport({ ratio: 0.99 });
+  const height = await barHeight();
+
+  await byte.click();
+  await expect(match).toHaveCount(0);
+  await expect(cursor).toHaveAttribute('aria-label', /^Offset 1000,/);
+  await expect.poll(barHeight).toBeGreaterThan(height);
+  await expect(byte).toBeInViewport({ ratio: 0.99 });
+});
+
+/** Opens a PDF with one content stream and searches its page text for `term`. The font `/F2` can't be mapped to bytes. */
+const searchContentStream = async (page: Page, content: string, compressed: boolean, term: string) => {
+  await cacheEngineAssets(page);
+  await page.setViewportSize({ height: 700, width: 1440 });
+  const data = compressed ? (await import('node:zlib')).deflateSync(Buffer.from(content)) : Buffer.from(content);
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+    [
+      4,
+      Buffer.concat([
+        Buffer.from(`<< /Length ${data.length}${compressed ? ' /Filter /FlateDecode' : ''} >>\nstream\n`),
+        data,
+        Buffer.from('\nendstream'),
+      ]),
+    ],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    [6, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [32 /space] >> >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'content-stream.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('6 objects indexed');
+  await selectSearchScope(page, 'pageText');
+
+  const search = async (next: string) => {
+    await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill(next);
+    await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+    await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('1 text match');
+    await expect(page.locator('[data-search-result]')).toContainText(next);
+    await page.keyboard.press('Escape');
+  };
+
+  await search(term);
+
+  return { matchOffset: Buffer.from(bytes).indexOf(`(${term})`) + 1, search };
+};
+
+test('opens a page-text match on its original bytes, far from the start of their object', async ({ page }) => {
+  const content = `%${'padding '.repeat(1000)}\nBT /F1 12 Tf 72 700 Td (Hello) Tj ET\n%${'padding '.repeat(1000)}`;
+  const { matchOffset, search } = await searchContentStream(page, content, false, 'Hello');
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const status = hex.locator('[data-hex-status]');
+  const selected = hex.locator('button[data-selected]');
+  const expectMatch = async () => {
+    await expect(selected).toHaveCount(5);
+    await expect(selected.first()).toHaveAttribute('aria-label', new RegExp(`^Offset ${matchOffset},`));
+    await expect(selected.first()).toBeInViewport();
+    await expect(status).toContainText('5 bytes selected');
+    await expect(status).not.toContainText('Object');
+  };
+
+  await expectMatch();
+
+  // The same view shows the next match too, so one that opens after a click elsewhere has to scroll back.
+  await hex.locator('[data-hex-viewport]').evaluate((element) => {
+    element.scrollTop = 0;
+  });
+
+  await hex.getByRole('button', { name: 'Offset 40,' }).click();
+  await expect(status).toContainText('Object 1 0');
+  await search('Hello');
+  await expectMatch();
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+});
+
+for (const compressed of [false, true]) {
+  test(`shows an exact ${compressed ? 'decoded' : 'original'} match after a candidate one in the same stream`, async ({ page }) => {
+    const content = 'BT /F2 12 Tf 72 700 Td (World) Tj ET\nBT /F1 12 Tf 72 600 Td (Hello) Tj ET';
+    const { search } = await searchContentStream(page, content, compressed, 'World');
+    const match = page.locator('[data-text-source-bytes]');
+    const decoded = page.getByRole('region', { exact: true, name: 'Decoded stream bytes' });
+    const original = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+
+    // A candidate opens on its original bytes. Choosing the decoded ones must not carry over to the exact match.
+    await expect(match.locator('[data-text-source-note]')).toContainText('Exact text bytes could not be mapped');
+    await expect(original).toBeVisible();
+    await match.getByRole('button', { exact: true, name: 'Decoded bytes' }).click();
+    await expect(decoded.locator('button[data-hex-byte]').first()).toBeVisible();
+    await expect(decoded.locator('button[data-selected]')).toHaveCount(0);
+
+    await search('Hello');
+    const exact = compressed ? decoded : original;
+
+    await expect(match.locator('[data-text-source-note]')).toContainText('encode matching source text');
+    await expect(compressed ? original : decoded).toHaveCount(0);
+    await expect(exact.locator('button[data-selected]')).toHaveCount(5);
+    await expect(exact.locator('button[data-selected]').first()).toBeInViewport();
+    await expect(exact.locator('[data-hex-status]')).toContainText('5 bytes selected');
   });
 }
 

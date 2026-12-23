@@ -9,6 +9,7 @@ import type { ListExpansion } from '@/lib/use-list-expansion';
 import { AttachmentGapNote, AttachmentNote, DownloadLimitText } from '@/components/attachment-gap-note';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
+import { PaneScrollArea } from '@/components/inspector/pane';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -117,7 +118,7 @@ export const ResourceBrowser = function ResourceBrowser({
   const focus = useRevealedItemFocus<HTMLElement>(limit, matching.length);
 
   return (
-    <section {...scroll} aria-label="Visual resource browser" className="min-h-0 flex-1 overflow-auto p-5">
+    <PaneScrollArea {...scroll} role="region" aria-label="Visual resource browser" className="p-5">
       <h1 className="mb-2 text-xl font-medium">Resources</h1>
       <p className="mb-4 max-w-prose text-xs leading-relaxed text-muted-foreground">
         Find fonts, attachments, images, and reusable forms. Download embedded files directly, or open an object for a closer look. Page
@@ -313,6 +314,6 @@ export const ResourceBrowser = function ResourceBrowser({
           Show 50 more resources
         </Button>
       )}
-    </section>
+    </PaneScrollArea>
   );
 };

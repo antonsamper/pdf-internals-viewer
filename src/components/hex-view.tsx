@@ -69,15 +69,22 @@ const HEX_BYTE = cn(
   'focus-visible:-outline-offset-2'
 );
 const HEX_BYTE_HOVER = 'hover:bg-accent hover:text-accent-foreground hover:shadow-[inset_0_0_0_1px_var(--border)]';
+// Forced colours would replace the violet fill. Opting out also stops the browser painting a page-coloured box behind the character.
+const CURSOR_FORCED = 'forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none';
 const BYTE_CLASS = {
-  cursor: cn(HEX_BYTE, 'bg-byte-cursor text-byte-cursor-foreground focus-visible:outline-byte-cursor-foreground'),
+  cursor: cn(
+    HEX_BYTE,
+    'bg-byte-cursor text-byte-cursor-foreground focus-visible:outline-byte-cursor-foreground',
+    CURSOR_FORCED,
+    'forced-colors:focus-visible:outline-[HighlightText]'
+  ),
   muted: cn(HEX_BYTE, HEX_BYTE_HOVER, 'text-muted-foreground'),
   plain: cn(HEX_BYTE, HEX_BYTE_HOVER),
   range: cn(HEX_BYTE, HEX_BYTE_HOVER, 'text-byte-range-foreground'),
 };
 const TEXT_CELL = 'flex h-[22px] w-(--hex-text) shrink-0 items-center justify-center rounded-[3px]';
 const TEXT_CLASS = {
-  cursor: cn(TEXT_CELL, 'bg-byte-cursor text-byte-cursor-foreground'),
+  cursor: cn(TEXT_CELL, 'bg-byte-cursor text-byte-cursor-foreground', CURSOR_FORCED),
   muted: cn(TEXT_CELL, 'text-muted-foreground'),
   plain: TEXT_CELL,
   range: cn(TEXT_CELL, 'text-byte-range-foreground'),
@@ -172,6 +179,14 @@ const cursorWithin = (cursor: number | null, length: number) => {
   return cursor !== null && cursor < length ? cursor : null;
 };
 
+/**
+ * `id` when the selected byte is outside the rendered rows, which hold the bytes from `start` up to `end`. A byte in view
+ * gets none: the status bar reads out each move, and a description that changed with it could be read out too.
+ */
+const scrolledAwayId = (id: string, cursor: number | null, start: number, end: number) => {
+  return cursor !== null && (cursor < start || cursor >= end) ? id : undefined;
+};
+
 /** The selected span: the given range, or the byte under the cursor. */
 const selectionBounds = (length: number, range: ByteRange | undefined, cursor: number | null) => {
   const start = Math.max(0, Math.min(length, range?.start ?? cursor ?? 0));
@@ -191,12 +206,11 @@ const currentSelection = (length: number, { range, ranges }: Pick<HexViewProps, 
   return { ...bounds, parts, selectedLength };
 };
 
+/** A byte click, until the step it leads to has rendered, with where the grid was on the screen and how far it was scrolled. */
+type LocalSelection = { bottom: number; bytes: Uint8Array; offset: number; scrollTop: number; top: number };
+
 /** Whether a byte click selected the object around it, so the view keeps its place instead of jumping to the object's start. */
-const keepsLocalSelection = (
-  local: { bytes: Uint8Array; offset: number } | null,
-  bytes: Uint8Array,
-  range: { start?: number; end?: number }
-) => {
+const keepsLocalSelection = (local: LocalSelection | null, bytes: Uint8Array, range: { start?: number; end?: number }) => {
   return (
     local?.bytes === bytes &&
     range.start !== undefined &&
@@ -352,6 +366,18 @@ const OffsetCell = ({ decimal, offset, selected }: { decimal: boolean; offset: n
   );
 };
 
+/**
+ * Focus would be lost with a byte whose row scrolls away, so the grid takes it. React cleans up a ref while its element
+ * is still on the page.
+ */
+const keepFocusInGrid = (row: HTMLDivElement | null) => {
+  return () => {
+    if (row?.contains(document.activeElement)) {
+      row.closest<HTMLElement>('[data-hex-viewport]')?.focus({ preventScroll: true });
+    }
+  };
+};
+
 // Scrolling renders the view on every frame. A row whose props haven't changed is skipped, so only the rows that come into view render.
 const HexRow = memo(function HexRow({
   bytes,
@@ -377,6 +403,7 @@ const HexRow = memo(function HexRow({
 
   return (
     <HexGrid
+      ref={keepFocusInGrid}
       className={cn(
         'absolute left-0 font-mono text-detail leading-[normal] tabular-nums',
         // The hover tint sits below the range shape, which is drawn behind the rows.
@@ -574,6 +601,23 @@ const HexRows = ({
   );
 };
 
+const HexScrollArea = (props: Pick<ComponentProps<'div'>, 'aria-describedby' | 'children' | 'onKeyDown' | 'onScroll' | 'ref'>) => {
+  return (
+    <div
+      className={cn(
+        'peer relative min-w-0 flex-1 overflow-auto',
+        '[scrollbar-gutter:stable] outline-none',
+        'focus-visible:rounded-[4px] data-keyboard:rounded-[4px]'
+      )}
+      data-hex-viewport=""
+      tabIndex={0}
+      role="region"
+      aria-label="Hexadecimal bytes. Use arrow keys to move; Enter to inspect the object containing the byte."
+      {...props}
+    />
+  );
+};
+
 /** The rows, the range and overlay scrollbars all paint over the scroll area's own outline, so its focus ring is drawn above it. */
 const HexFocusRing = () => {
   return (
@@ -581,7 +625,10 @@ const HexFocusRing = () => {
       className={cn(
         'pointer-events-none absolute inset-0',
         'rounded-[4px] -outline-offset-2',
-        'peer-focus-visible:outline-2 peer-focus-visible:outline-ring'
+        'peer-focus-visible:outline-2 peer-focus-visible:outline-ring',
+        'peer-data-keyboard:outline-2 peer-data-keyboard:outline-ring',
+        // Set while the bytes have focus only so that Page Down scrolls them.
+        'peer-data-scroll-target:outline-none'
       )}
       data-hex-focus-ring=""
       aria-hidden="true"
@@ -759,7 +806,8 @@ const useViewport = (viewportRef: RefObject<HTMLDivElement | null>) => {
       setViewport((current) => {
         return {
           ...current,
-          height: entry.contentRect.height,
+          // Not `contentRect`, which can be a fraction shorter: the bottom row would then count as cut off.
+          height: viewportElement.clientHeight,
           width: entry.contentRect.width,
         };
       });
@@ -868,6 +916,25 @@ const scrollRowIntoView = (element: HTMLElement, row: number) => {
 };
 
 /**
+ * A byte click can close a page-text match, and the grid then moves up into the space its note leaves. This scrolls by the
+ * same distance, so the rows stay still. They move only if the status bar wrapped as well and would cover the byte.
+ */
+const keepRowsInPlace = (element: HTMLElement, click: LocalSelection | null, columns: number) => {
+  const { bottom, top } = element.getBoundingClientRect();
+
+  if (!click || top === click.top) {
+    return;
+  }
+
+  // From the position at the click: a taller grid can't scroll as far, so the browser may have changed it since.
+  element.scrollTop = click.scrollTop + top - click.top;
+
+  if (bottom < click.bottom) {
+    scrollRowIntoView(element, Math.floor(click.offset / columns));
+  }
+};
+
+/**
  * Page Up and Page Down use the browser's own smooth scroll. It carries on when an arrow key selects a byte, and in
  * Chromium setting `scrollTop` doesn't stop it, so for a while after that key each step is corrected to keep the byte
  * in view. A time limit ends that because `scrollend` can't: Chromium fires it early once `scrollTop` is set, and
@@ -925,6 +992,228 @@ const usePageScroll = (
   return { hold, release };
 };
 
+/**
+ * Firefox decides on `:focus-visible` only when the grid takes focus, so a key pressed after a mouse click wouldn't outline
+ * it. `data-keyboard` marks that key press until the grid loses focus.
+ */
+const useKeyboardOutline = (viewportRef: RefObject<HTMLDivElement | null>) => {
+  useEffect(() => {
+    const element = viewportRef.current;
+
+    if (!element) {
+      return;
+    }
+
+    const mark = (event: globalThis.KeyboardEvent) => {
+      // A key pressed on a byte bubbles up here, but the grid doesn't have the focus then.
+      if (event.target === element && (CURSOR_MOVES.has(event.key) || SCROLL_KEYS.has(event.key))) {
+        element.dataset.keyboard = '';
+      }
+    };
+
+    const clear = () => {
+      // Switching to another window also sends `blur`, but the grid has focus again when the reader comes back.
+      if (document.activeElement !== element) {
+        delete element.dataset.keyboard;
+      }
+    };
+
+    element.addEventListener('keydown', mark);
+    element.addEventListener('blur', clear);
+
+    return () => {
+      element.removeEventListener('keydown', mark);
+      element.removeEventListener('blur', clear);
+    };
+  }, [viewportRef]);
+};
+
+/** What the view last showed, to tell a new selection from another step on the same object. */
+type ShownStep = Pick<HexViewProps, 'bytes' | 'objectId' | 'revealKey'>;
+
+/**
+ * Whether a step only changes how the open object is shown, such as its Inspector tab. The ID decides it, because objects
+ * in the same object stream share a range. A range of its own, such as a bookmarked one, is a new selection even in the
+ * same object.
+ */
+const keepsObject = (last: ShownStep | null, next: ShownStep, rangeObject: string | undefined) => {
+  return Boolean(next.objectId) && last?.objectId === next.objectId && last?.bytes === next.bytes && rangeObject !== undefined;
+};
+
+/**
+ * What a step means for the selection: a byte click that opened the object around the byte, another view of the same object,
+ * or a new selection. A new `revealKey` is always a new selection, since a search result scrolls to its bytes each time.
+ */
+const stepKind = (
+  last: ShownStep | null,
+  next: ShownStep,
+  local: Parameters<typeof keepsLocalSelection>[0],
+  range: Parameters<typeof keepsLocalSelection>[2],
+  rangeObject: string | undefined
+) => {
+  if (next.revealKey !== undefined && next.revealKey !== last?.revealKey) {
+    return 'reveal';
+  }
+
+  if (keepsLocalSelection(local, next.bytes, range)) {
+    return 'click';
+  }
+
+  return keepsObject(last, next, rangeObject) ? 'same-object' : 'new';
+};
+
+/**
+ * Scrolls to the selection when a step in the history changes it. A byte click, and another step on the same object, keep
+ * the selected byte and the scroll position. Call the returned function before a byte click opens the object around it.
+ */
+const useSelectionStep = ({
+  bytes,
+  columnsRef,
+  cursor,
+  objectId,
+  range,
+  rangeObject,
+  release,
+  revealKey,
+  scrollPositionRef,
+  selectedRef,
+  setViewport,
+  shownEnd,
+  shownStart,
+  viewportRef,
+  onSelectionChange,
+}: Pick<HexViewProps, 'bytes' | 'objectId' | 'range' | 'rangeObject' | 'revealKey' | 'scrollPositionRef'> &
+  Pick<ReturnType<typeof useViewport>, 'columnsRef' | 'setViewport'> &
+  Pick<ReturnType<typeof usePageScroll>, 'release'> & {
+    cursor: number | null;
+    selectedRef: RefObject<ByteRange | null>;
+    shownEnd: number | undefined;
+    shownStart: number | undefined;
+    viewportRef: RefObject<HTMLDivElement | null>;
+    onSelectionChange: (keepsCursor: boolean) => void;
+  }) => {
+  const localSelection = useRef<LocalSelection | null>(null);
+  const localSelectionFrame = useRef<number | undefined>(undefined);
+  const lastStep = useRef<ShownStep | null>(null);
+  const cursorRef = useRef(cursor);
+  const rangeStart = range?.start;
+  const rangeEnd = range?.end;
+
+  useLayoutEffect(() => {
+    cursorRef.current = cursor;
+  }, [cursor]);
+
+  useLayoutEffect(() => {
+    const viewportElement = viewportRef.current;
+
+    if (!viewportElement) {
+      return;
+    }
+
+    const step = { bytes, objectId, revealKey };
+    const click = localSelection.current;
+    const kind = stepKind(lastStep.current, step, click, { end: rangeEnd, start: rangeStart }, rangeObject);
+    const currentColumns = columnsRef.current;
+
+    lastStep.current = step;
+    localSelection.current = null;
+
+    // A byte click may select its enclosing object, whose start can be far
+    // above the viewport. Preserve the clicked byte's position and cursor.
+    if (kind === 'click') {
+      keepRowsInPlace(viewportElement, click, currentColumns);
+
+      setViewport((current) => {
+        return { ...current, top: viewportElement.scrollTop };
+      });
+
+      // A position from a different number of columns is left for `useColumnReflow`.
+      if (!reflows(scrollPositionRef.current, currentColumns)) {
+        storeScroll(scrollPositionRef, currentColumns, viewportElement);
+      }
+
+      onSelectionChange(true);
+
+      return;
+    }
+
+    release();
+
+    // A new step has no position yet, so it starts from this one. Going back to a step restores the position it had.
+    if (kind === 'same-object' && !scrollPositionRef.current) {
+      storeScroll(scrollPositionRef, currentColumns, viewportElement);
+    }
+
+    const saved = scrollPositionRef.current;
+
+    viewportElement.scrollTop = nextScrollTop(saved, currentColumns, kind === 'reveal', bytes.length, rangeStart);
+    viewportElement.scrollLeft = saved?.left ?? 0;
+    // Store synchronously too: Strict Mode may repeat this layout effect
+    // before the browser emits a scroll event for the explicit reveal.
+    storeScroll(scrollPositionRef, currentColumns, viewportElement);
+
+    setViewport((current) => {
+      return { ...current, top: viewportElement.scrollTop };
+    });
+
+    if (kind === 'same-object' && cursorRef.current !== null) {
+      return;
+    }
+
+    // Clearing the cursor doesn't update this, so the new range is set here.
+    selectedRef.current = spanOf(shownStart, shownEnd);
+    // Not in an animation frame: a busy browser can run one after the next jump, click or key, and clear what that selected.
+    onSelectionChange(false);
+    // Not `columns`: the same selection in a different number of columns is still selected, which `useColumnReflow` handles.
+  }, [
+    bytes,
+    columnsRef,
+    objectId,
+    rangeEnd,
+    rangeObject,
+    rangeStart,
+    release,
+    revealKey,
+    scrollPositionRef,
+    selectedRef,
+    setViewport,
+    shownEnd,
+    shownStart,
+    viewportRef,
+    onSelectionChange,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (localSelectionFrame.current !== undefined) {
+        cancelAnimationFrame(localSelectionFrame.current);
+      }
+    };
+  }, []);
+
+  return useCallback(
+    (offset: number) => {
+      if (viewportRef.current) {
+        const { bottom, top } = viewportRef.current.getBoundingClientRect();
+
+        localSelection.current = { bottom, bytes, offset, scrollTop: viewportRef.current.scrollTop, top };
+      }
+
+      if (localSelectionFrame.current !== undefined) {
+        cancelAnimationFrame(localSelectionFrame.current);
+      }
+
+      // Clear even when the same object's range stays unchanged. Otherwise a
+      // later external navigation could incorrectly suppress its own reveal.
+      localSelectionFrame.current = requestAnimationFrame(() => {
+        localSelection.current = null;
+        localSelectionFrame.current = undefined;
+      });
+    },
+    [bytes, viewportRef]
+  );
+};
+
 export const HexView = ({
   bytes,
   className,
@@ -932,12 +1221,14 @@ export const HexView = ({
   ranges,
   rangeObject,
   revealKey,
+  objectId,
   label = 'Original file bytes',
   title = 'Original file',
   onByteSelect,
   scrollPositionRef,
 }: HexViewProps) => {
   const inputId = useId();
+  const cursorStatusId = useId();
   const viewportRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const widths = useColumnWidths();
@@ -950,14 +1241,6 @@ export const HexView = ({
   const [cursorOffset, setCursor] = useState<number | null>(null);
   const cursor = cursorWithin(cursorOffset, bytes.length);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const localSelection = useRef<{
-    bytes: Uint8Array;
-    offset: number;
-  } | null>(null);
-  const localSelectionFrame = useRef<number | undefined>(undefined);
-  const lastReveal = useRef<number | undefined>(undefined);
-  const rangeStart = range?.start;
-  const rangeEnd = range?.end;
   const totalRows = Math.ceil(bytes.length / columns);
   const firstRow = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN);
   const lastRow = Math.min(totalRows, firstRow + Math.ceil(viewport.height / ROW_HEIGHT) + OVERSCAN * 2);
@@ -969,70 +1252,39 @@ export const HexView = ({
   const selectedRef = useSelectionInView(viewportRef, cursor, columnsRef, status);
   const { hold, release } = usePageScroll(viewportRef, selectedRef, columnsRef);
 
-  /* oxlint-disable react-doctor/no-adjust-state-on-prop-change -- whether to clear depends on refs and the scroll position, which can't be read during render. */
-  useLayoutEffect(() => {
-    const viewportElement = viewportRef.current;
-
-    if (!viewportElement) {
-      return;
+  const changeSelection = useCallback((keepsCursor: boolean) => {
+    if (!keepsCursor) {
+      setCursor(null);
     }
 
-    const reveal = revealKey !== undefined && revealKey !== lastReveal.current;
-
-    lastReveal.current = revealKey;
-    const saved = scrollPositionRef.current;
-    const currentColumns = columnsRef.current;
-
-    // A byte click may select its enclosing object, whose start can be far
-    // above the viewport. Preserve the clicked byte's position and cursor.
-    if (!reveal && keepsLocalSelection(localSelection.current, bytes, { end: rangeEnd, start: rangeStart })) {
-      localSelection.current = null;
-
-      // A position from a different number of columns is left for `useColumnReflow`.
-      if (!reflows(saved, currentColumns)) {
-        storeScroll(scrollPositionRef, currentColumns, viewportElement);
-      }
-
-      setMessage('');
-      setCopying(false);
-
-      return;
-    }
-
-    if (reveal) {
-      localSelection.current = null;
-    }
-
-    release();
-    // Clearing the cursor below doesn't update this, so the new range is set here.
-    selectedRef.current = spanOf(shownStart, shownEnd);
-
-    viewportElement.scrollTop = nextScrollTop(saved, currentColumns, reveal, bytes.length, rangeStart);
-    viewportElement.scrollLeft = saved?.left ?? 0;
-    // Store synchronously too: Strict Mode may repeat this layout effect
-    // before the browser emits a scroll event for the explicit reveal.
-    storeScroll(scrollPositionRef, currentColumns, viewportElement);
-
-    setViewport((current) => {
-      return { ...current, top: viewportElement.scrollTop };
-    });
-
-    // Not in an animation frame: a busy browser can run one after the next jump, click or key, and clear what that selected.
-    setCursor(null);
     setMessage('');
     setCopying(false);
-    // Not `columns`: the same selection in a different number of columns is still selected, which `useColumnReflow` handles.
-  }, [rangeStart, rangeEnd, shownStart, shownEnd, columnsRef, bytes, scrollPositionRef, revealKey, selectedRef, setViewport, release]);
-  /* oxlint-enable react-doctor/no-adjust-state-on-prop-change */
+  }, []);
+
+  const markLocalSelection = useSelectionStep({
+    bytes,
+    columnsRef,
+    cursor,
+    objectId,
+    onSelectionChange: changeSelection,
+    range,
+    rangeObject,
+    release,
+    revealKey,
+    scrollPositionRef,
+    selectedRef,
+    setViewport,
+    shownEnd,
+    shownStart,
+    viewportRef,
+  });
 
   useColumnReflow(viewportRef, grid, selectedRef, scrollPositionRef);
+  useKeyboardOutline(viewportRef);
 
   useEffect(() => {
     return () => {
       clearTimeout(copyTimer.current);
-      if (localSelectionFrame.current !== undefined) {
-        cancelAnimationFrame(localSelectionFrame.current);
-      }
     };
   }, []);
 
@@ -1064,23 +1316,12 @@ export const HexView = ({
 
   const selectByte = useCallback(
     (offset: number) => {
-      localSelection.current = { bytes, offset };
-      if (localSelectionFrame.current !== undefined) {
-        cancelAnimationFrame(localSelectionFrame.current);
-      }
-
-      // Clear even when the same object's range stays unchanged. Otherwise a
-      // later external navigation could incorrectly suppress its own reveal.
-      localSelectionFrame.current = requestAnimationFrame(() => {
-        localSelection.current = null;
-        localSelectionFrame.current = undefined;
-      });
-
+      markLocalSelection(offset);
       setCursor(offset);
       setMessage('');
       onByteSelect?.(offset);
     },
-    [bytes, onByteSelect]
+    [markLocalSelection, onByteSelect]
   );
 
   const moveCursor = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1088,8 +1329,12 @@ export const HexView = ({
     const move = cursorMove(event, current, columns, bytes.length);
 
     if (move === 'select') {
-      selectByte(current);
       event.preventDefault();
+
+      // On a phone, holding Enter on a link to these bytes would otherwise open the object here and leave them again.
+      if (!event.repeat) {
+        selectByte(current);
+      }
 
       return;
     }
@@ -1168,17 +1413,9 @@ export const HexView = ({
       <HexJumpForm id={inputId} value={jump} disabled={!bytes.length} onChange={setJump} onSubmit={jumpToOffset} />
       <HexColumnHead ref={headRef} columns={columns} cursor={cursor} />
       <div className="relative flex min-h-37.5 flex-1">
-        <div
+        <HexScrollArea
           ref={viewportRef}
-          className={cn(
-            'peer relative min-w-0 flex-1 overflow-auto',
-            '[scrollbar-gutter:stable] outline-none',
-            'focus-visible:rounded-[4px]'
-          )}
-          data-hex-viewport=""
-          tabIndex={0}
-          role="region"
-          aria-label="Hexadecimal bytes. Use arrow keys to move; Enter to inspect the object containing the byte."
+          aria-describedby={scrolledAwayId(cursorStatusId, cursor, firstRow * columns, lastRow * columns)}
           onScroll={(event) => {
             const top = event.currentTarget.scrollTop;
 
@@ -1205,12 +1442,13 @@ export const HexView = ({
             widths={widths}
             onSelect={selectByte}
           />
-        </div>
+        </HexScrollArea>
         <HexFocusRing />
       </div>
       <HexStatus
         bytes={bytes}
         cursor={cursor}
+        cursorId={cursorStatusId}
         decimal={decimal}
         message={message}
         ranges={parts}
@@ -1229,6 +1467,8 @@ interface HexViewProps {
   ranges?: ByteRange[];
   /** The object `range` covers, named in the status bar. Leave it out when the range isn't an object. */
   rangeObject?: string;
+  /** The object open in the Inspector, or null when none is. Another step on the same one keeps the selected byte. */
+  objectId?: string | null;
   revealKey?: number;
   label?: string;
   title?: string;
@@ -1236,6 +1476,8 @@ interface HexViewProps {
 }
 const ROW_HEIGHT = 26;
 const OVERSCAN = 6;
+/** The keys the browser scrolls the grid with. The ones in `CURSOR_MOVES` move or open the selected byte. */
+const SCROLL_KEYS = new Set(['PageDown', 'PageUp']);
 /** Milliseconds. Browsers finish a page scroll in about 250, and a busy one can report its steps late. */
 const PAGE_SCROLL_HOLD = 2000;
 const COPY_LIMIT = 64 * 1024;

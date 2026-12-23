@@ -3,7 +3,7 @@ import type { ComponentType, MouseEvent } from 'react';
 import type { SitePage, SitePath } from '@/lib/site-content';
 
 import { ContentHeaderLinks } from '@/components/content-navigation';
-import { ArticleActions, ArticleSource, ComparisonTable, Lead } from '@/components/prose';
+import { ArticleActionLink, ArticleActions, ArticleSource, ComparisonTable, Lead, LinkListItem, StandaloneLink } from '@/components/prose';
 import { BackToWorkspace, ReadingPage } from '@/components/reading-page';
 import { SiteHeader } from '@/components/site-header';
 import { SiteLinks } from '@/components/site-links';
@@ -54,10 +54,10 @@ import { AttachmentsGuide, SearchGuide, SuspiciousFeaturesGuide } from './task-g
 const SampleLinks = function SampleLinks({ sample, label }: { sample: string; label: string }) {
   return (
     <ArticleActions>
-      <a href={`/?sample=${sample}`}>Explore {label}</a>
-      <a href={`/samples/${sample}.pdf`} download>
+      <ArticleActionLink href={`/?sample=${sample}`}>Explore {label}</ArticleActionLink>
+      <ArticleActionLink href={`/samples/${sample}.pdf`} download>
         Download sample PDF
-      </a>
+      </ArticleActionLink>
     </ArticleActions>
   );
 };
@@ -87,24 +87,12 @@ const Guide = function Guide() {
       </p>
       <h2>What would you like to do?</h2>
       <ul>
-        <li>
-          <a href="/guides/inspect-pdf-objects">Understand objects and references such as 3 0 R</a>
-        </li>
-        <li>
-          <a href="/guides/decode-pdf-streams">Read and decode PDF streams</a>
-        </li>
-        <li>
-          <a href="/guides/find-pdf-fonts-images">Find fonts and images</a>
-        </li>
-        <li>
-          <a href="/guides/find-pdf-attachments">Find and extract attachments</a>
-        </li>
-        <li>
-          <a href="/guides/search-bookmark-compare">Search, bookmark, and compare objects</a>
-        </li>
-        <li>
-          <a href="/guides/investigate-suspicious-features">Investigate suspicious features</a>
-        </li>
+        <LinkListItem href="/guides/inspect-pdf-objects">Understand objects and references such as 3 0 R</LinkListItem>
+        <LinkListItem href="/guides/decode-pdf-streams">Read and decode PDF streams</LinkListItem>
+        <LinkListItem href="/guides/find-pdf-fonts-images">Find fonts and images</LinkListItem>
+        <LinkListItem href="/guides/find-pdf-attachments">Find and extract attachments</LinkListItem>
+        <LinkListItem href="/guides/search-bookmark-compare">Search, bookmark, and compare objects</LinkListItem>
+        <LinkListItem href="/guides/investigate-suspicious-features">Investigate suspicious features</LinkListItem>
       </ul>
       <h2>Find your way around the workspace</h2>
       <p>
@@ -649,8 +637,9 @@ const Limitations = function Limitations() {
         decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
         tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches. For
         RC4 and AES-128 files, a password with accented letters is tried both as UTF-8 and as Latin-1, since writers encode it either way.
-        When an AES-encrypted stream doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
-        them and warns that the stream’s encrypted data is truncated.
+        If neither works, any accent stored separately from its letter is joined to it and the password is tried again. When an
+        AES-encrypted stream doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after them and
+        warns that the stream’s encrypted data is truncated.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
@@ -842,11 +831,11 @@ const Breadcrumb = function Breadcrumb({ path }: { path: SitePath }) {
 
   return (
     <nav className="mb-6 text-small leading-[1.8] [overflow-wrap:anywhere] text-muted-foreground" aria-label="Breadcrumb">
-      <a href="/">PDF Internals</a>
+      <StandaloneLink href="/">PDF Internals</StandaloneLink>
       <span aria-hidden="true"> / </span>
       {parent && (
         <>
-          <a href={parent.href}>{parent.label}</a>
+          <StandaloneLink href={parent.href}>{parent.label}</StandaloneLink>
           <span aria-hidden="true"> / </span>
         </>
       )}

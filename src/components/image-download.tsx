@@ -5,17 +5,25 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 
-import { Warning } from '@/components/inspector/warning';
+import { DownloadError } from '@/components/download-error';
 import { Button } from '@/components/ui/button';
 import { byteLabel, fileSize } from '@/lib/file-size';
 import { buildImageFile, ImageCanvasError, imageThumbnail, queueImageWork } from '@/lib/image-export';
 import { imageDownloadPlan } from '@/lib/pdf/image-download';
 import { saveFile } from '@/lib/save-file';
+import { useDownloadNotices } from '@/lib/use-download-notices';
 import { useVisible } from '@/lib/use-visible';
 import { cn } from '@/lib/utils';
 
-const PreviewStatus = ({ children }: { children: ReactNode }) => {
-  return <p className="max-w-[54ch] leading-[1.6]">{children}</p>;
+/** The row of an image's download notices. It can't match an embedded file's, which holds a stream id. */
+const IMAGE_ROW = 'image';
+
+const PreviewStatus = ({ children, title }: { children: ReactNode; title?: string }) => {
+  return (
+    <p className="line-clamp-7 max-w-[54ch] leading-[1.6] [overflow-wrap:anywhere]" title={title}>
+      {children}
+    </p>
+  );
 };
 
 /** The export plan for an image, or why it cannot be exported. */
@@ -27,7 +35,24 @@ const downloadPlan = (object: PdfObjectRecord) => {
   }
 };
 
-const ImagePreview = ({ error, image, objectId }: { error: string | undefined; image: string | undefined; objectId: string }) => {
+/**
+ * The loading message and an error that replaces it are as tall as the thumbnail. The preview arrives after the download buttons show, so a
+ * change of height would move this image's button and the ones below it, and a click whose press and release straddle that move is lost.
+ * An image known from the start to have no preview never changes, so its message takes only the height it needs.
+ */
+const ImagePreview = ({
+  error,
+  image,
+  objectId,
+  unavailable,
+}: {
+  error: string | undefined;
+  image: string | undefined;
+  objectId: string;
+  unavailable: string | undefined;
+}) => {
+  const reason = unavailable ?? error;
+
   if (image) {
     return (
       <img
@@ -42,15 +67,17 @@ const ImagePreview = ({ error, image, objectId }: { error: string | undefined; i
     <div
       className={cn(
         'my-3 flex items-center gap-2.5 p-3.5',
+        // The message is centred, so its top moves when an error takes more lines. Scroll anchoring would scroll the pane to follow it.
+        !unavailable && 'h-40 [overflow-anchor:none]',
         'bg-sidebar text-detail text-muted-foreground',
         'rounded-md border border-dashed'
       )}
       role="status"
     >
-      {error ? (
+      {reason ? (
         <>
           <ImageOff aria-hidden="true" className="size-4.5 shrink-0" />
-          <PreviewStatus>Preview unavailable: {error}</PreviewStatus>
+          <PreviewStatus title={reason}>Preview unavailable: {reason}</PreviewStatus>
         </>
       ) : (
         <>
@@ -62,16 +89,41 @@ const ImagePreview = ({ error, image, objectId }: { error: string | undefined; i
   );
 };
 
-const DownloadSize = ({ failed, object, size }: { failed: boolean; object: PdfObjectRecord; size: number | undefined }) => {
+/** One line at any width, so Download image and everything below it stay where they are when the size or an error arrives. */
+const DownloadSize = ({
+  error,
+  errorExpanded,
+  failed,
+  object,
+  size,
+  onErrorExpandedChange,
+}: {
+  error: string | undefined;
+  errorExpanded: boolean;
+  failed: boolean;
+  object: PdfObjectRecord;
+  size: number | undefined;
+  onErrorExpandedChange: (expanded: boolean) => void;
+}) => {
   let text = failed ? 'Download size unavailable' : 'Calculating download size…';
 
   if (size !== undefined) {
     text = `Download: ${fileSize(size)}`;
   }
 
+  if (error !== undefined) {
+    return (
+      <div className="my-2.5 text-detail leading-[1.6]" data-image-file-size>
+        <DownloadError expanded={errorExpanded} onExpandedChange={onErrorExpandedChange}>
+          {error}
+        </DownloadError>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="my-2.5 text-detail leading-[1.6] text-muted-foreground tabular-nums"
+      className="my-2.5 truncate text-detail leading-[1.6] text-muted-foreground tabular-nums"
       data-image-file-size
       title={size !== undefined ? byteLabel(size) : undefined}
     >
@@ -101,14 +153,20 @@ const exportNote = (plan: ReturnType<typeof imageDownloadPlan> | undefined, unav
     : 'PNG · full image dimensions, without page transforms. Up to 4 megapixels / 4096 pixels per side.';
 };
 
-/** Whether an export error says something the preview and the format note don't already show. */
-const showsDownloadError = (
-  downloadError: string | null | undefined,
+/** A failed export's error, unless the preview or the format note already shows it. */
+const downloadErrorText = (
+  clickError: string | undefined,
+  exportError: string | undefined,
   unavailable: string | undefined,
-  previewError: string | undefined,
-  showPreview: boolean
+  previewError: string | undefined
 ) => {
-  return !!downloadError && downloadError !== unavailable && (!showPreview || downloadError !== previewError);
+  const reason = clickError ?? exportError;
+
+  if (!reason || reason === unavailable || reason === previewError) {
+    return undefined;
+  }
+
+  return `${clickError ? 'Download failed' : 'Download unavailable'}: ${reason}`;
 };
 
 export const ImageDownload = ({
@@ -128,7 +186,7 @@ export const ImageDownload = ({
     const token = ++request.current;
 
     setPending(true);
-    setError(null);
+    notices.setError(IMAGE_ROW, undefined);
 
     setState((current) => {
       return current.retryable ? { ...current, exportError: undefined, retryable: undefined } : current;
@@ -152,7 +210,7 @@ export const ImageDownload = ({
       });
     } catch (reason) {
       if (request.current === token) {
-        setError(message(reason));
+        notices.setError(IMAGE_ROW, message(reason));
       }
     } finally {
       if (request.current === token) {
@@ -163,7 +221,7 @@ export const ImageDownload = ({
 
   const { ref, visible } = useVisible();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const notices = useDownloadNotices(object.id);
   const [state, setState] = useState<{
     size?: number;
     image?: string;
@@ -250,13 +308,26 @@ export const ImageDownload = ({
     };
   }, [state.image]);
 
-  const previewError = unavailable ?? state.previewError;
-  const downloadError = error ?? state.exportError;
+  const downloadError = downloadErrorText(
+    notices.errors.get(IMAGE_ROW),
+    state.exportError,
+    unavailable,
+    showPreview ? state.previewError : undefined
+  );
 
   return (
     <div ref={ref}>
-      {showPreview && <ImagePreview error={previewError} image={state.image} objectId={object.id} />}
-      <DownloadSize failed={Boolean(unavailable || state.exportError)} object={object} size={state.size} />
+      {showPreview && <ImagePreview error={state.previewError} image={state.image} objectId={object.id} unavailable={unavailable} />}
+      <DownloadSize
+        error={downloadError}
+        errorExpanded={notices.expanded.has(IMAGE_ROW)}
+        failed={Boolean(unavailable || state.exportError)}
+        object={object}
+        size={state.size}
+        onErrorExpandedChange={(expanded) => {
+          notices.setExpanded(IMAGE_ROW, expanded);
+        }}
+      />
       <DownloadButton
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
         // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.
@@ -267,11 +338,6 @@ export const ImageDownload = ({
         }}
       />
       <p className="mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground">{exportNote(plan, unavailable)}</p>
-      {showsDownloadError(downloadError, unavailable, previewError, showPreview) && (
-        <Warning role="alert" className="max-w-[54ch] leading-[1.6]">
-          {downloadError}
-        </Warning>
-      )}
     </div>
   );
 };

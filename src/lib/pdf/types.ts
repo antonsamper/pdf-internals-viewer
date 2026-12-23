@@ -61,8 +61,8 @@ export interface PdfDocumentInfo {
   encrypted: boolean;
   locked: boolean;
   encryptionError?: string;
-  /** Set when the password unlocked the file only in its SASLprep form, which AES-256 files expect. */
-  preparedPassword?: true;
+  /** The form that unlocked the file when the typed password didn't: SASLprep for AES-256 files, NFC for older encryption. */
+  preparedPassword?: 'nfc' | 'saslprep';
   recovered: boolean;
   catalogId?: string;
   pages: string[];
