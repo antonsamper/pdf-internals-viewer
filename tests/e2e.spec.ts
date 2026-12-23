@@ -690,6 +690,38 @@ test('shows document status only in an active PDF workspace', async ({ page }) =
   }
 });
 
+test('keeps the object count and the file size apart in the status bar', async ({ page }) => {
+  await openMinimal(page);
+  const statusBar = page.getByRole('contentinfo');
+
+  for (const width of [481, 844, 900, 901, 1440]) {
+    await page.setViewportSize({ height: 844, width });
+    await expect(statusBar.getByText('605 bytes')).toBeVisible();
+    // Measures the text itself, because the count has no element of its own.
+    const gap = await statusBar.evaluate((bar) => {
+      const textBox = (text: string) => {
+        const walker = document.createTreeWalker(bar, NodeFilter.SHOW_TEXT);
+
+        while (walker.nextNode()) {
+          if (walker.currentNode.textContent === text) {
+            const range = document.createRange();
+
+            range.selectNodeContents(walker.currentNode);
+
+            return range.getBoundingClientRect();
+          }
+        }
+
+        throw new Error(`"${text}" isn't in the status bar`);
+      };
+
+      return textBox('605 bytes').left - textBox('5 objects indexed').right;
+    });
+
+    expect(gap, `gap at ${width}px`).toBeGreaterThanOrEqual(5);
+  }
+});
+
 test('ends sample sessions without reopening them and preserves the current public route', async ({ page }) => {
   await page.goto('/?sample=compressed');
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
