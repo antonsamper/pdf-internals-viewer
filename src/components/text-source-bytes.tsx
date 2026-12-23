@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 
 import type { TextSource } from '@/lib/pdf/page-text';
 import type { ByteRange } from '@/lib/pdf/types';
@@ -69,60 +69,42 @@ const RepresentationToggle = ({
   );
 };
 
-export const TextSourceBytes = function TextSourceBytes({
-  source,
-  revealKey,
-  bytes,
+/** What a page-text match shows above its bytes: the choice between original and decoded, and what the highlight means. */
+export const TextSourceHeader = ({
+  decoded,
+  onChange,
   originalRange,
-  rangeObject,
-  scrollPositionRef,
-  onByteSelect,
+  source,
 }: {
-  source: TextSource;
-  revealKey?: number;
-  bytes: Uint8Array;
+  decoded: boolean;
+  onChange: (decoded: boolean) => void;
   originalRange?: ByteRange;
-  /** The object `originalRange` covers, or undefined when it isn't an object. */
-  rangeObject?: string;
-  scrollPositionRef: ScrollPosition;
-  onByteSelect: (offset: number) => void;
-}) {
-  const exact = source.ranges.length > 0;
-  const [decoded, setDecoded] = useState(!source.originalRanges && source.bytes.length > 0 && (exact || !originalRange));
-  const decodedScroll = useRef<ScrollPosition['current']>(undefined);
-
+  source: TextSource;
+}) => {
   return (
-    <div className="flex h-full min-h-0 flex-col" data-text-source-bytes>
-      <RepresentationToggle decoded={decoded} canDecode={source.bytes.length > 0} onChange={setDecoded} />
+    <>
+      <RepresentationToggle decoded={decoded} canDecode={source.bytes.length > 0} onChange={onChange} />
       <p className="m-0 border-b px-3 py-2 text-detail text-muted-foreground" data-text-source-note role="status">
-        {sourceNote(decoded, { exact, originalRange, source })}
+        {sourceNote(decoded, { exact: source.ranges.length > 0, originalRange, source })}
         {source.incomplete && ' Stream inspection is incomplete.'}
       </p>
-      {decoded ? (
-        <HexView
-          className="flex-1"
-          key={`decoded-${source.id}`}
-          revealKey={revealKey}
-          bytes={source.bytes}
-          range={source.ranges[0]}
-          ranges={exact ? source.ranges : undefined}
-          scrollPositionRef={decodedScroll}
-          label="Decoded stream bytes"
-          title={`Decoded · ${source.id} obj`}
-        />
-      ) : (
-        <HexView
-          className="flex-1"
-          key="original"
-          revealKey={revealKey}
-          bytes={bytes}
-          range={source.originalRanges?.[0] ?? originalRange}
-          ranges={source.originalRanges}
-          rangeObject={source.originalRanges ? undefined : rangeObject}
-          scrollPositionRef={scrollPositionRef}
-          onByteSelect={onByteSelect}
-        />
-      )}
-    </div>
+    </>
+  );
+};
+
+export const DecodedSourceBytes = ({ revealKey, source }: { revealKey?: number; source: TextSource }) => {
+  const scroll = useRef<ScrollPosition['current']>(undefined);
+
+  return (
+    <HexView
+      className="flex-1"
+      revealKey={revealKey}
+      bytes={source.bytes}
+      range={source.ranges[0]}
+      ranges={source.ranges.length > 0 ? source.ranges : undefined}
+      scrollPositionRef={scroll}
+      label="Decoded stream bytes"
+      title={`Decoded · ${source.id} obj`}
+    />
   );
 };

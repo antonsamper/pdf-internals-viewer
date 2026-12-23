@@ -1,5 +1,6 @@
 // Shared by the workspace and static articles; run before styles to avoid a flash.
-// Also applies the home page's saved pause before its animations start.
+// Also applies the home page's saved pause before its animations start, and keeps focus in the public pages'
+// navigation, because static articles load no other script.
 (() => {
   const key = 'pdf-internals-theme';
   const root = document.documentElement;
@@ -72,5 +73,31 @@
     if (event.storageArea !== localStorage || (event.key !== motionKey && event.key !== null)) return;
     paused = event.newValue === 'paused';
     applyMotion();
+  });
+
+  // Each navigation has a wide and a narrow form, and CSS shows one of them. When a resize hides the form with focus, the
+  // browser drops that focus. Chromium can do so before `resize` and media query events, so this listens for the loss itself.
+  let focusVisible = false;
+  const isShown = (element) => element.getClientRects().length > 0;
+
+  document.addEventListener('focusin', (event) => {
+    // Read here, because an element that has lost focus no longer matches.
+    focusVisible = event.target.matches(':focus-visible');
+  });
+  document.addEventListener('focusout', ({ relatedTarget, target }) => {
+    const hidden = target instanceof Element && target.closest('[data-navigation]');
+    if (!hidden || relatedTarget || !target.isConnected || isShown(target)) return;
+    const forms = document.querySelectorAll(`[data-navigation="${hidden.dataset.navigation}"]`);
+    const shown = [...forms].find(isShown);
+    if (!shown) return;
+    if (!focusVisible) {
+      // After a click, Page Down should scroll the page and not the sidebar.
+      document.querySelector('[data-reading-page]')?.focus({ preventScroll: true });
+      return;
+    }
+    const links = shown.matches('details:not([open])') ? [] : [...shown.querySelectorAll('a')];
+    const control = links.find((link) => link.href === target.href) ?? shown.querySelector('summary, a');
+    // The header is always in view, but the browser would scroll the page as if the header covered the control.
+    control?.focus({ preventScroll: Boolean(control.closest('header')) });
   });
 })();
