@@ -10438,6 +10438,161 @@ test('public headers match the workspace height and align the mobile identity ro
   }
 });
 
+const mainNavigation = (page: Page) => {
+  return page.getByRole('navigation', { exact: true, name: 'Main navigation' });
+};
+
+const mainLink = (name: string) => {
+  return (page: Page) => {
+    return mainNavigation(page).getByRole('link', { exact: true, name });
+  };
+};
+
+const headerMenu = (page: Page) => {
+  return mainNavigation(page).locator('summary');
+};
+
+/** The sidebar and the "On this site" menu list the same links, and only one of them shows. */
+const contentLink = (name: string) => {
+  return (page: Page) => {
+    return page.getByRole('navigation', { exact: true, name: 'Content navigation' }).getByRole('link', { exact: true, name });
+  };
+};
+
+const siteMenu = (page: Page) => {
+  return page.getByRole('main').locator('summary', { hasText: 'On this site' });
+};
+
+const themeButton = (page: Page) => {
+  return page.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
+};
+
+const backToWorkspace = (page: Page) => {
+  return page.getByRole('link', { name: 'Back to the workspace' });
+};
+
+const resizeWidth = (page: Page, width: number) => {
+  return page.setViewportSize({ height: page.viewportSize()!.height, width });
+};
+
+/** Presses a key first, so the browser treats the focus as the keyboard's. */
+const focusFromKeyboard = async (page: Page, control: Locator) => {
+  await tabToNextControl(page);
+  await control.focus();
+  await expect(control).toBeFocused();
+};
+
+const openGuide = {
+  'in the app': async (page: Page) => {
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Guide' }).click();
+    await expect(page.locator('[data-reading-page]')).toBeFocused();
+  },
+  // A static page, without the app's scripts.
+  'opened directly': async (page: Page) => {
+    await page.goto('/guide');
+  },
+};
+
+for (const [opened, open] of Object.entries(openGuide)) {
+  test.describe(`keyboard focus in the navigation of a public page ${opened}`, () => {
+    for (const { control, from, name, next, target, to } of [
+      {
+        control: contentLink('Getting started'),
+        from: 901,
+        name: 'a sidebar link to "On this site"',
+        next: backToWorkspace,
+        target: siteMenu,
+        to: 900,
+      },
+      {
+        control: siteMenu,
+        from: 900,
+        name: '"On this site" to the first sidebar link',
+        next: contentLink('Features'),
+        target: contentLink('About'),
+        to: 901,
+      },
+      { control: mainLink('Guides'), from: 761, name: 'a header link to the menu', next: themeButton, target: headerMenu, to: 760 },
+      {
+        control: headerMenu,
+        from: 760,
+        name: 'the header menu to the first link',
+        next: mainLink('Guides'),
+        target: mainLink('Overview'),
+        to: 761,
+      },
+    ]) {
+      test(`moves from ${name} when a resize to ${to}px hides it`, async ({ page }) => {
+        await page.setViewportSize({ height: 1000, width: from });
+        await open(page);
+        await focusFromKeyboard(page, control(page));
+        await resizeWidth(page, to);
+        await expect(control(page)).toBeHidden();
+        await expect(target(page)).toBeFocused();
+        expect(await focusRing(target(page))).toContain('solid 2px');
+        await tabToNextControl(page);
+        await expect(next(page)).toBeFocused();
+      });
+    }
+
+    for (const { link, menu, narrow, name, wide } of [
+      { link: contentLink('Limitations'), menu: siteMenu, name: '"On this site"', narrow: 900, wide: 901 },
+      { link: mainLink('Examples'), menu: headerMenu, name: 'the header menu', narrow: 760, wide: 761 },
+    ]) {
+      test(`stays on the same link while ${name} is open and a resize crosses ${narrow}px`, async ({ page }) => {
+        // Too short for the whole sidebar, so its last link starts out of view.
+        await page.setViewportSize({ height: 600, width: narrow });
+        await open(page);
+        await focusFromKeyboard(page, menu(page));
+        await page.keyboard.press('Enter');
+        await link(page).focus();
+
+        for (const width of [wide, narrow]) {
+          await resizeWidth(page, width);
+          await expect(menu(page)).toBeVisible({ visible: width === narrow });
+          await expect(link(page)).toBeFocused();
+          await expect(link(page)).toBeInViewport({ ratio: 1 });
+        }
+      });
+    }
+
+    test('goes to the page after a click, so Page Down scrolls it', async ({ page }) => {
+      await page.setViewportSize({ height: 600, width: 900 });
+      await open(page);
+      await siteMenu(page).click();
+      // WebKit on macOS doesn't focus a summary that is clicked.
+      await siteMenu(page).focus();
+      await resizeWidth(page, 901);
+      await expect(page.locator('[data-reading-page]')).toBeFocused();
+      await page.keyboard.press('PageDown');
+      await expect(page.getByRole('heading', { level: 1 })).not.toBeInViewport();
+    });
+  });
+}
+
+test('keeps the scroll position when a resize moves focus within the header', async ({ page }) => {
+  await page.setViewportSize({ height: 600, width: 761 });
+  await page.goto('/404.html');
+  await focusFromKeyboard(page, mainLink('Guides')(page));
+  await resizeWidth(page, 760);
+  await expect(headerMenu(page)).toBeFocused();
+
+  await page.goto('/guide');
+  await focusFromKeyboard(page, headerMenu(page));
+
+  await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+
+  await resizeWidth(page, 761);
+  await expect(mainLink('Overview')(page)).toBeFocused();
+  expect(
+    await page.evaluate(() => {
+      return document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+    })
+  ).toBeLessThan(100);
+});
+
 test('keeps the site header in view while scrolling public pages, direct or followed', async ({ page }) => {
   const checkScrolled = async (width: number) => {
     const header = page.getByRole('banner');

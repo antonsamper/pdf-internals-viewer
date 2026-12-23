@@ -90,6 +90,7 @@ The About page shows `public/brand/pdf-internals-logo.png` in light mode and `pd
 - Public pages use a white reading layout with a section sidebar that becomes an expandable menu on narrow screens. Their footer shows only when no document is open.
 - The 404 page (`src/content/not-found-page.tsx`, written to `dist/404.html` at build time) is a static page too: the public pages' header, a vertically centred heading and text with buttons for the inspector, the guide and the examples, and the site links below.
 - The header stays at the top on every public page. About and the pages reached from it scroll inside the app shell. Static pages opened directly have no app JavaScript and scroll the document instead, so their header is sticky, the sidebar sticks below it with the same 48px gap as in the app shell, and the `html` scroll padding keeps anchors and focused links from landing under it.
+- The sidebar and the "On this site" menu swap at 900px, and the header's section links and its menu at 760px. When a resize hides the one with keyboard focus, focus moves to the same link in the other. If the menu is closed, or focus was on the menu's own button, it moves to the menu button or the first link. The page scrolls to show the new control, except in the header, which is always in view. After a mouse click, focus moves to the reading page instead, so Page Down scrolls the page and not the sidebar. `public/theme.js` does this, because static pages load no other script.
 
 ## Components
 
