@@ -97,7 +97,6 @@
     }
     const links = shown.matches('details:not([open])') ? [] : [...shown.querySelectorAll('a')];
     const control = links.find((link) => link.href === target.href) ?? shown.querySelector('summary, a');
-    // The header is always in view, but the browser would scroll the page as if the header covered the control.
-    control?.focus({ preventScroll: Boolean(control.closest('header')) });
+    control?.focus();
   });
 })();

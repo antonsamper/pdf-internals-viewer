@@ -23,6 +23,7 @@ export const SiteHeader = function SiteHeader({
 }) {
   return (
     <header
+      data-sticky-header={sticky ? '' : undefined}
       className={cn(
         sticky ? 'sticky top-0 z-10' : 'relative',
         'flex h-(--header-height) min-h-(--header-height) items-center',
