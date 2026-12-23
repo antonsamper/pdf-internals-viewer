@@ -9502,23 +9502,51 @@ for (const { control, from, name, position, to } of [
   });
 }
 
-/** Playwright can only tap. Chromium's own protocol sends touches that the browser can also take as a scroll, like a finger's. */
-const swipe = async (page: Page, from: { x: number; y: number }, by: { x?: number; y?: number }) => {
+type Point = { x: number; y: number };
+
+/**
+ * Playwright can only tap. Chromium's own protocol sends touches that the browser can also take as a scroll or a zoom, like a
+ * finger's. `fingersAt` gives where the fingers are, from 0 at the start of the gesture to 1 at its end.
+ */
+const touch = async (page: Page, fingersAt: (progress: number) => Point[]) => {
   const session = await page.context().newCDPSession(page);
-  const send = (type: 'touchEnd' | 'touchMove' | 'touchStart', touchPoints: { x: number; y: number }[]) => {
-    return session.send('Input.dispatchTouchEvent', { touchPoints, type });
+  const send = (type: 'touchEnd' | 'touchMove' | 'touchStart', points: Point[]) => {
+    return session.send('Input.dispatchTouchEvent', {
+      touchPoints: points.map((point, id) => {
+        return { ...point, id };
+      }),
+      type,
+    });
   };
 
   const steps = 12;
 
-  await send('touchStart', [from]);
+  await send('touchStart', fingersAt(0));
 
   for (let step = 1; step <= steps; step += 1) {
-    await send('touchMove', [{ x: from.x + ((by.x ?? 0) * step) / steps, y: from.y + ((by.y ?? 0) * step) / steps }]);
+    await send('touchMove', fingersAt(step / steps));
   }
 
   await send('touchEnd', []);
   await session.detach();
+};
+
+const swipe = (page: Page, from: Point, by: Partial<Point>) => {
+  return touch(page, (progress) => {
+    return [{ x: from.x + (by.x ?? 0) * progress, y: from.y + (by.y ?? 0) * progress }];
+  });
+};
+
+/** `synthesizePinchGesture` would be shorter, but it does nothing in Chromium on Linux. */
+const pinchOutwards = (page: Page, centre: Point) => {
+  return touch(page, (progress) => {
+    const reach = 40 + 60 * progress;
+
+    return [
+      { x: centre.x - reach, y: centre.y },
+      { x: centre.x + reach, y: centre.y },
+    ];
+  });
 };
 
 const dividerCentre = async (page: Page, position: 'first' | 'last') => {
@@ -9550,7 +9578,7 @@ const besideDividers = [
 ] as const;
 
 /** Drags the divider 60px to the left and back from a point on it or beside it. */
-const expectMouseDrags = async (page: Page, position: 'first' | 'last', from: { x: number; y: number }, name: string) => {
+const expectMouseDrags = async (page: Page, position: 'first' | 'last', from: Point, name: string) => {
   const start = await dividerCentre(page, position);
 
   await page.mouse.move(from.x, from.y);
@@ -9687,9 +9715,7 @@ test.describe('pinch zoom on a phone', () => {
       test.skip(browserName !== 'chromium', 'Playwright can only send a pinch to Chromium');
       await openMinimal(page);
       await phonePane(page, pane).click();
-      const session = await page.context().newCDPSession(page);
-
-      await session.send('Input.synthesizePinchGesture', { gestureSourceType: 'touch', scaleFactor: 2, x: 195, y: 500 });
+      await pinchOutwards(page, { x: 195, y: 500 });
       await expect
         .poll(() => {
           return page.evaluate(() => {
