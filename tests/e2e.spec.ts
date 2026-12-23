@@ -38,6 +38,7 @@ import {
   predictorPdf,
   unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits.ts';
 const upload = async (page: Page, name: string) => {
   await page.getByLabel('Open local PDF').setInputFiles(samplePath(name));
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
@@ -210,6 +211,42 @@ const serveEngineAsset = async (route: Route) => {
 const cacheEngineAssets = (page: Page) => {
   return page.context().route('**/assets/embedpdf*', serveEngineAsset);
 };
+
+/**
+ * Records a trace of the first attempt in WebKit on CI and keeps it if the test fails. Opening a sample can stall there and then
+ * work on the retry, and the retry's trace doesn't show the stall. Playwright's own `trace` option can't be set for only some of
+ * a file's tests.
+ */
+const exampleTest = test.extend<{ firstFailureTrace: void }>({
+  firstFailureTrace: [
+    async ({ browserName, context }, use, testInfo) => {
+      // Playwright records the retry itself, and a context can't record two traces at once.
+      const recorded =
+        process.env.CI && browserName === 'webkit' && testInfo.retry === 0 && testInfo.project.use.trace === 'on-first-retry';
+
+      if (!recorded) {
+        await use();
+
+        return;
+      }
+
+      await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+      await use();
+      if (testInfo.status === testInfo.expectedStatus) {
+        await context.tracing.stop();
+
+        return;
+      }
+
+      const path = testInfo.outputPath('trace.zip');
+
+      await context.tracing.stop({ path });
+      // `attach` would copy the file and upload it twice.
+      testInfo.attachments.push({ contentType: 'application/zip', name: 'trace', path });
+    },
+    { auto: true },
+  ],
+});
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -8689,11 +8726,22 @@ test('replaces a document during an acknowledged object transfer without exposin
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
 });
 
+/**
+ * Opens the sample from its example page. The wait outlasts the parser's time limit, so a stuck worker fails the test with the
+ * app's own error. If the PDF is still opening after that, it stalled in a step without a time limit.
+ */
+const openExample = async (page: Page, sample: string) => {
+  await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
+  await expect(page.locator('[data-filename]')).toContainText(`${sample}.pdf`);
+  await expect(openingView(page)).toHaveCount(0, { timeout: OPERATION_TIMEOUT_MS + 5000 });
+  await expect(page.getByRole('alert')).toHaveText([]);
+};
+
 for (const [route, sample, instruction] of [
   ['/examples/large-pdf', 'oversized-image', '/Im1 Do'],
   ['/examples/incorrect-text', 'incorrect-unicode', 'Invoice total:'],
 ]) {
-  test(`opens example ${sample} and follows its content evidence`, async ({ page }) => {
+  exampleTest(`opens example ${sample} and follows its content evidence`, async ({ page }) => {
     await page.goto(route!);
     await expect(page.getByRole('link', { exact: true, name: 'Download sample PDF' })).toHaveAttribute('href', `/samples/${sample}.pdf`);
     await expect(page.getByRole('figure').getByRole('img')).toBeVisible();
@@ -8712,8 +8760,7 @@ for (const [route, sample, instruction] of [
       path: screenshotPath(`${sample}-article-mobile.png`),
     });
     await page.setViewportSize({ height: 1000, width: 1440 });
-    await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
-    await expect(page.locator('[data-filename]')).toContainText(`${sample}.pdf`);
+    await openExample(page, sample!);
     await expect(page.getByRole('contentinfo')).toContainText('6 objects indexed');
     await page.getByRole('button', { exact: true, name: 'First page' }).click();
     await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
@@ -8733,7 +8780,7 @@ for (const [route, sample, instruction] of [
 }
 
 for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'page-rotation', 'inherited-resources', 'opening-action']) {
-  test(`opens example ${sample} and verifies its finding`, async ({ page }) => {
+  exampleTest(`opens example ${sample} and verifies its finding`, async ({ page }) => {
     await page.goto(`/examples/${sample}`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     const image = page.getByRole('figure').getByRole('img');
@@ -8770,8 +8817,7 @@ for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'pa
     await expect(footer.getByRole('link', { exact: true, name: 'Limitations' })).toHaveCount(0);
     await expect(footer.getByRole('link', { exact: true, name: 'Feedback' })).toHaveCount(0);
     await page.setViewportSize({ height: 1000, width: 1440 });
-    await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
-    await expect(page.locator('[data-filename]')).toContainText(`${sample}.pdf`);
+    await openExample(page, sample);
     await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
     const ref = async (name: string) => {
       if (/^\d+ \d+ R$/.test(name)) {
@@ -8874,7 +8920,7 @@ for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'pa
   });
 }
 
-test('opens example find-text-source and follows a page-text match to its source bytes', async ({ page }) => {
+exampleTest('opens example find-text-source and follows a page-text match to its source bytes', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.goto('/examples/find-text-source');
   await expect(page.getByRole('link', { exact: true, name: 'Download sample PDF' })).toHaveAttribute(
@@ -8899,8 +8945,7 @@ test('opens example find-text-source and follows a page-text match to its source
   ).toBe(true);
   await expect(page.getByRole('complementary', { name: 'Related reading' }).getByRole('link')).toHaveCount(3);
   await page.setViewportSize({ height: 1000, width: 1440 });
-  await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
-  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+  await openExample(page, 'find-text-source');
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
   await selectSearchScope(page, 'decoded');
   await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('reference');
