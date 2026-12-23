@@ -2,14 +2,23 @@ import { useEffect, useState } from 'react';
 
 import type { ExtractStream } from '@/lib/pdf/types';
 
+import { DownloadError } from '@/components/download-error';
 import { byteLabel, fileSize } from '@/lib/file-size';
 import { useVisible } from '@/lib/use-visible';
 
 /**
  * One line at any width, with the full text in the tooltip. The size arrives after the download buttons show, so a line that wrapped would
- * move the ones below it, and a click whose press and release straddle that move is lost.
+ * move the ones below it, and a click whose press and release straddle that move is lost. A failed download's error takes its place.
  */
-export const DownloadSize = function DownloadSize({ id, extractStream }: { id: string; extractStream: ExtractStream }) {
+export const DownloadSize = function DownloadSize({
+  id,
+  downloadError,
+  extractStream,
+}: {
+  id: string;
+  downloadError: string | undefined;
+  extractStream: ExtractStream;
+}) {
   const { ref, visible } = useVisible();
   const [size, setSize] = useState<number>();
   const [error, setError] = useState<string>();
@@ -45,12 +54,18 @@ export const DownloadSize = function DownloadSize({ id, extractStream }: { id: s
   }, [id, extractStream, visible]);
 
   return (
-    <div
-      ref={ref}
-      className="basis-full truncate text-detail leading-[1.6] text-muted-foreground tabular-nums"
-      title={error ?? (size !== undefined ? byteLabel(size) : undefined)}
-    >
-      {error ? `Download size unavailable: ${error}` : size !== undefined ? `Download: ${fileSize(size)}` : 'Calculating download size…'}
+    <div ref={ref} className="min-w-0 basis-full text-detail leading-[1.6]">
+      {downloadError === undefined ? (
+        <p className="truncate text-muted-foreground tabular-nums" title={error ?? (size !== undefined ? byteLabel(size) : undefined)}>
+          {error
+            ? `Download size unavailable: ${error}`
+            : size !== undefined
+              ? `Download: ${fileSize(size)}`
+              : 'Calculating download size…'}
+        </p>
+      ) : (
+        <DownloadError>{`Download failed: ${downloadError}`}</DownloadError>
+      )}
     </div>
   );
 };

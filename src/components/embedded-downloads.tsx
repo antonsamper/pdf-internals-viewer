@@ -102,6 +102,19 @@ const DownloadDetails = ({ asset }: { asset: EmbeddedDownload }) => {
 };
 
 /**
+ * As wide as the longer label in both states. Beside a long name, a button that grew back when the extraction ended would wrap onto a line
+ * of its own and move the rows below.
+ */
+const DownloadLabel = ({ children, extracting }: { children: string; extracting: boolean }) => {
+  return (
+    <span className="grid *:[grid-area:1/1]">
+      <span className={cn(extracting && 'invisible')}>{children}</span>
+      <span className={cn(!extracting && 'invisible')}>Extracting…</span>
+    </span>
+  );
+};
+
+/**
  * An attachment that can run code shows a warning on the first click and saves from its Save anyway button. A second click on the download
  * button closes the warning.
  */
@@ -112,6 +125,7 @@ const DownloadRow = ({
   busy,
   extracting,
   warning,
+  error,
   extractStream,
   onDownload,
   onWarning,
@@ -122,6 +136,7 @@ const DownloadRow = ({
   busy: boolean;
   extracting: boolean;
   warning: boolean;
+  error: string | undefined;
   extractStream: ExtractStream;
   onDownload: () => void;
   /** `undefined` toggles from the latest state, so two clicks before a render still close the warning. */
@@ -144,6 +159,8 @@ const DownloadRow = ({
         ref={button}
         variant="outline"
         size="sm"
+        // On a line of its own, the button stays clear of the tap area of the error's button below it.
+        className="narrow:ml-auto"
         disabled={busy}
         aria-expanded={extension === undefined ? undefined : warning}
         onClick={() => {
@@ -155,9 +172,9 @@ const DownloadRow = ({
         ) : (
           <Download aria-hidden="true" />
         )}
-        {extracting ? 'Extracting…' : asset.kind === 'font' ? 'Download font' : 'Download attachment'}
+        <DownloadLabel extracting={extracting}>{asset.kind === 'font' ? 'Download font' : 'Download attachment'}</DownloadLabel>
       </Button>
-      <DownloadSize id={asset.streamId} extractStream={extractStream} />
+      <DownloadSize id={asset.streamId} downloadError={error} extractStream={extractStream} />
       {warning && extension !== undefined && (
         <ExecutableFileWarning
           filename={asset.filename}
@@ -190,13 +207,20 @@ export const EmbeddedDownloads = ({
   expansion?: ListExpansion;
   extractStream: ExtractStream;
 }) => {
+  const showError = (row: string, error: string | undefined) => {
+    setErrors((current) => {
+      return new Map(current).set(row, error);
+    });
+  };
+
   const download = async (asset: EmbeddedDownload) => {
     const token = ++request.current;
+    const row = rowKey(asset);
 
     setConfirming(null);
 
     setPending(asset.streamId);
-    setError(null);
+    showError(row, undefined);
     try {
       const result = await extractStream(asset.streamId);
 
@@ -220,7 +244,7 @@ export const EmbeddedDownloads = ({
       );
     } catch (reason) {
       if (token === request.current) {
-        setError(reason instanceof Error ? reason.message : 'Could not extract the embedded file.');
+        showError(row, reason instanceof Error ? reason.message : 'Could not extract the embedded file.');
       }
     } finally {
       if (token === request.current) {
@@ -231,7 +255,8 @@ export const EmbeddedDownloads = ({
 
   const request = useRef(0);
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // By row. An error stays until its own row is used again, so one that was expanded doesn't collapse and move the other rows.
+  const [errors, setErrors] = useState<ReadonlyMap<string, string | undefined>>(new Map());
   // Tied to the object, so a warning left open doesn't show on the next object's rows.
   const [confirming, setConfirming] = useState<{ objectId: string; row: string } | null>(null);
 
@@ -275,12 +300,13 @@ export const EmbeddedDownloads = ({
             busy={pending !== null}
             extracting={pending === asset.streamId}
             warning={confirming?.objectId === object.id && confirming.row === key}
+            error={errors.get(key)}
             extractStream={extractStream}
             onDownload={() => {
               return void download(asset);
             }}
             onWarning={(open) => {
-              setError(null);
+              showError(key, undefined);
 
               setConfirming((current) => {
                 const shown = current?.objectId === object.id && current.row === key;
@@ -302,7 +328,6 @@ export const EmbeddedDownloads = ({
           complete original font. Some extracted font programs are not directly installable.
         </Note>
       )}
-      {error && <Warning role="alert">{error}</Warning>}
     </section>
   );
 };
