@@ -95,7 +95,7 @@ export const WorkspaceInspector = ({
     <OverviewPane
       actionReport={actionReport}
       attachmentGaps={attachmentGaps}
-      byteCount={bytes.length}
+      bytes={bytes}
       document={document}
       downloadIndex={downloadIndex}
       downloadsTruncated={downloadsTruncated}

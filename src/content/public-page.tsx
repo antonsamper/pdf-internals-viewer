@@ -693,6 +693,12 @@ const Limitations = function Limitations() {
         page tree is in one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
       <p>
+        Some files have bytes before the <code>%PDF</code> header. PDFium counts cross-reference offsets from the header, and the inspector
+        counts them from the start of the file. When the offsets count from the header, the inspector rebuilds the cross-references, so it
+        may read a different copy of an object. File structure still selects the section <code>startxref</code> names, and says where the
+        offset counts from.
+      </p>
+      <p>
         The page list follows <code>/Kids</code> however deep the page tree goes, reading up to{' '}
         {MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} <code>/Kids</code> entries. Past that, Issues says the list may be incomplete. A
         page the tree lists more than once appears each time with its own number, as in PDFium, and Issues gives its numbers. In{' '}

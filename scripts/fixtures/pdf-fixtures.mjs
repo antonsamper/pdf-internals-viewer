@@ -1,14 +1,14 @@
 /** Original project-owned PDF fixtures, generated without third-party assets. */
 import { deflateSync } from 'node:zlib';
 import { deflate } from 'pako';
-const xrefTable = (offsets, sameOffset = new Map()) => {
+const xrefTable = (offsets, sameOffset = new Map(), skipped = 0) => {
     const size = Math.max(...offsets.keys(), ...sameOffset.keys()) + 1;
     let table = `xref\n0 ${size}\n0000000000 65535 f \n`;
 
     for (let id = 1; id < size; id++) {
         const offset = offsets.get(sameOffset.get(id) ?? id);
 
-        table += offset === undefined ? '0000000000 00000 f \n' : `${String(offset).padStart(10, '0')} 00000 n \n`;
+        table += offset === undefined ? '0000000000 00000 f \n' : `${String(offset - skipped).padStart(10, '0')} 00000 n \n`;
     }
 
     return { size, table };
@@ -16,10 +16,14 @@ const xrefTable = (offsets, sameOffset = new Map()) => {
 
 /**
  * `options.trailer` adds trailer entries, and `options.startXref` replaces the offset after `startxref` with any number or text.
- * `options.sameOffset` maps object numbers to the object whose offset the xref table gives them.
+ * `options.sameOffset` maps object numbers to the object whose offset the xref table gives them. `options.before` is text to put
+ * before the header. The file's offsets count from the header, or from the start of the file when `options.countFrom` is `file`.
+ * The places returned are always in the file.
  */
 export const classicPdf = (objects, options = {}) => {
-    let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
+    const before = ascii(options.before ?? '');
+    const skipped = options.countFrom === 'file' ? 0 : before.length;
+    let result = Buffer.concat([before, ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n')]);
     const offsets = new Map();
     const ranges = new Map();
 
@@ -32,9 +36,9 @@ export const classicPdf = (objects, options = {}) => {
     }
 
     const xref = result.length;
-    const { size, table } = xrefTable(offsets, options.sameOffset);
+    const { size, table } = xrefTable(offsets, options.sameOffset, skipped);
 
-    result = Buffer.concat([result, ascii(`${table}trailer\n<< /Size ${size} /Root 1 0 R ${options.trailer ?? ''} >>\nstartxref\n${options.startXref ?? xref}\n%%EOF\n`)]);
+    result = Buffer.concat([result, ascii(`${table}trailer\n<< /Size ${size} /Root 1 0 R ${options.trailer ?? ''} >>\nstartxref\n${options.startXref ?? xref - skipped}\n%%EOF\n`)]);
 
     return { bytes: new Uint8Array(result), offsets, ranges, size, xref };
 };
