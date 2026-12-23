@@ -182,9 +182,9 @@ const ObjectList = ({
 }) => {
   const listStart = Math.max(0, Math.floor(scrollTop / OBJECT_ROW_HEIGHT) - 5);
   const listRef = useRef<HTMLDivElement>(null);
-  // The rows drawn follow the stored offset, but a remounted list starts at the top, for example when the
-  // explorer pane comes back on mobile. The browser clamps an offset past the end without a scroll event,
-  // so report where the list landed.
+  // The rows drawn follow the stored offset, but a remounted list starts at the top, for example when the workspace
+  // comes back after a public page. The browser clamps an offset past the end without a scroll event, so report
+  // where the list landed.
   const restoreScroll = useEffectEvent((list: HTMLDivElement) => {
     list.scrollTop = scrollTop;
 

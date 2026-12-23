@@ -7,8 +7,9 @@ const shownView = () => {
   return document.querySelector<HTMLElement>('[data-document-toolbar], [data-reading-page], [data-welcome]');
 };
 
+/** The password field, unless a phone shows another pane. */
 const passwordField = () => {
-  return document.querySelector<HTMLInputElement>('#pdf-password');
+  return document.querySelector<HTMLInputElement>('[data-pane]:not([inert]) #pdf-password');
 };
 
 /** Leaves focus alone if a control has it, unless that control is in `disabledForm`. */

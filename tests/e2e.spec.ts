@@ -3291,7 +3291,7 @@ for (const width of [1440, 390]) {
         await password.fill('secret');
         await password.press('Enter');
         await pane.click();
-        await expect(password).toHaveCount(0);
+        await expect(password).toBeHidden();
 
         // WebKit on macOS doesn't focus a clicked button, so every engine starts from there.
         await pane.evaluate((button) => {
@@ -6495,7 +6495,7 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
     .toBe(0);
   await expect(forward).toBeDisabled();
 
-  // Mobile pane unmounts retain the current visit, including async streams.
+  // A narrow window and a switch of pane retain the current visit, including async streams.
   await raw.evaluate((el) => {
     el.scrollTop = 900;
   });
@@ -8693,6 +8693,407 @@ test('keeps an executable file warning open without taking focus when a resize c
   await cancel.click();
   await expect(warning).toHaveCount(0);
   await expect(list.getByRole('button', { exact: true, name: 'Download attachment' })).toBeFocused();
+});
+
+/** One download of each kind that works and one that fails, with the parser's replies held until `releaseStreams`. */
+const runningDownloads: {
+  category: RegExp;
+  error: string;
+  failing: string;
+  filename: string;
+  kind: 'attachment' | 'font' | 'image';
+  working: string;
+}[] = [
+  {
+    category: /^Attachments 2$/,
+    error: UNSUPPORTED_FILTER,
+    failing: 'Attachment 5 0',
+    filename: 'valid.txt',
+    kind: 'attachment',
+    working: 'Attachment 6 0',
+  },
+  { category: /^Fonts 2$/, error: UNSUPPORTED_FILTER, failing: 'Font 9 0', filename: 'Valid.ttf', kind: 'font', working: 'Font 10 0' },
+  {
+    category: /^Images 3$/,
+    error: 'The browser could not encode a PNG.',
+    failing: 'Image 4 0',
+    filename: 'image-4-0.png',
+    kind: 'image',
+    working: 'Image 4 0',
+  },
+];
+
+const startHeldDownload = async (page: Page, { category, kind }: (typeof runningDownloads)[number], item: string) => {
+  const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
+  const row = resources.getByRole('article', { exact: true, name: item });
+
+  // Every background export is done, so only the click below is held.
+  if (kind === 'image') {
+    await expect(resources.getByRole('img')).toHaveCount(2);
+    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+  }
+
+  await holdStreams(page, kind === 'image' ? 'image' : 'download');
+  await row.getByRole('button', { exact: true, name: `Download ${kind}` }).click();
+  await expect(row.getByRole('button', { name: kind === 'image' ? 'Exporting image…' : 'Extracting…' })).toBeDisabled();
+
+  return { resources, row };
+};
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  for (const running of runningDownloads) {
+    test(`saves a running ${running.kind} download when a resize goes from ${from}px to ${to}px`, async ({ page }) => {
+      // Tall enough to show every image, because a background export waits until its image is in view.
+      await page.setViewportSize({ height: 2200, width: from });
+
+      const { row } = await startHeldDownload(page, running, running.working);
+
+      await crossTo(page, to);
+
+      const [download] = await Promise.all([page.waitForEvent('download'), releaseStreams(page)]);
+
+      expect(download.suggestedFilename()).toBe(running.filename);
+      await expect(row.getByRole('button', { exact: true, name: `Download ${running.kind}` })).toBeEnabled();
+      await expect(row.getByRole('alert')).toHaveCount(0);
+    });
+
+    test(`shows why a running ${running.kind} download failed when a resize goes from ${from}px to ${to}px`, async ({ page }) => {
+      await page.setViewportSize({ height: 2200, width: from });
+
+      const { row } = await startHeldDownload(page, running, running.failing);
+
+      await crossTo(page, to);
+
+      if (running.kind === 'image') {
+        await failNextExport(page);
+      }
+
+      await releaseStreams(page);
+      await expect(row.getByRole('alert')).toHaveText(`Download failed: ${running.error}`);
+    });
+  }
+}
+
+test('saves a running download when a resize to 390px shows the bytes instead', async ({ page }) => {
+  const [attachment] = runningDownloads;
+  const { row } = await startHeldDownload(page, attachment, attachment.working);
+
+  await page.getByRole('button', { name: 'Offset 0,' }).focus();
+  await crossTo(page, 390);
+  await expect(hexViewport(page)).toBeVisible();
+  await expect(row).toBeHidden();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), releaseStreams(page)]);
+
+  expect(download.suggestedFilename()).toBe(attachment.filename);
+});
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  for (const opens of ['another object', 'another PDF after closing this one']) {
+    test(`cancels a running download after a resize from ${from}px to ${to}px when the reader opens ${opens}`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: from });
+      const [attachment] = runningDownloads;
+      const { resources } = await startHeldDownload(page, attachment, attachment.working);
+      const saves = await countSaves(page);
+
+      await crossTo(page, to);
+
+      if (opens === 'another object') {
+        await resources.getByRole('button', { exact: true, name: '5 0 obj' }).click();
+        await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('5 0 obj');
+        await releaseStreams(page);
+        // The parser answers in order, so the cancelled download's reply has arrived once this one fails.
+        await documentInspection(page).getByRole('button', { exact: true, name: 'Download attachment' }).click();
+        await expect(documentInspection(page).getByRole('alert')).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+      } else {
+        await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+        await releaseStreams(page);
+        await openMinimal(page);
+      }
+
+      expect(await saves()).toBe(0);
+    });
+  }
+}
+
+/** Each choice in the Inspector that belongs to the view itself. `choose` makes it and returns a check that it still holds. */
+const inspectorChoices: { choose: (page: Page) => Promise<() => Promise<void>>; name: string }[] = [
+  {
+    choose: async (page) => {
+      const zoom = documentInspection(page).getByText('125%', { exact: true });
+
+      await openMinimal(page);
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+
+      return () => {
+        return expect(zoom).toBeVisible();
+      };
+    },
+    name: 'the preview zoom',
+  },
+  {
+    choose: async (page) => {
+      const object = documentInspection(page).locator('details').filter({ hasText: 'Expand 2 0 inline' }).first();
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await object.getByText('Expand 2 0 inline', { exact: true }).click();
+
+      return () => {
+        return expect(object).toHaveAttribute('open', '');
+      };
+    },
+    name: 'an object expanded inline',
+  },
+  {
+    choose: async (page) => {
+      const decoded = documentInspection(page).getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+      await documentInspection(page).getByRole('tab', { exact: true, name: 'Decoded' }).click();
+      await decoded.getByRole('button', { exact: true, name: 'Decoded byte text' }).click();
+
+      return () => {
+        return expect(decoded.locator('pre')).toContainText('/F1 24 Tf');
+      };
+    },
+    name: 'Decoded byte text',
+  },
+  {
+    choose: async (page) => {
+      const differences = documentInspection(page).getByRole('checkbox', { name: 'Show differences only' });
+
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+      await differences.check();
+
+      return () => {
+        return expect(differences).toBeChecked();
+      };
+    },
+    name: 'Show differences only',
+  },
+  {
+    choose: async (page) => {
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(actionsPdf().bytes),
+        mimeType: 'application/pdf',
+        name: 'actions.pdf',
+      });
+      await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+      await chooseSection(page, /^Actions/);
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Show decoded script' }).first().click();
+
+      return () => {
+        return expect(documentInspection(page).getByLabel('Decoded script from 14 0 obj')).toContainText('app.alert("Sample script text.');
+      };
+    },
+    name: 'a decoded script',
+  },
+  {
+    choose: async (page) => {
+      const password = documentInspection(page).getByLabel('PDF password', { exact: true });
+
+      await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+      await password.fill('sec');
+
+      return () => {
+        return expect(password).toHaveValue('sec');
+      };
+    },
+    name: 'a password that is not submitted',
+  },
+];
+
+for (const { choose, name } of inspectorChoices) {
+  for (const [from, to] of [
+    [1440, 390],
+    [390, 1440],
+  ]) {
+    test(`keeps ${name} when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: from });
+
+      const expectKept = await choose(page);
+
+      await expectKept();
+
+      for (const width of [to, from]) {
+        await crossTo(page, width);
+        await expectKept();
+      }
+    });
+  }
+}
+
+test('clears a typed password after a resize across 900px when the PDF is unlocked or closed', async ({ page }) => {
+  const file = resolve('tests/fixtures/encryption/AES-256-password.pdf');
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  await page.getByLabel('Open local PDF').setInputFiles(file);
+  await password.fill('sec');
+  await crossTo(page, 390);
+  await expect(password).toHaveValue('sec');
+  await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+  await page.getByLabel('Open local PDF').setInputFiles(file);
+  await expect(password).toHaveValue('');
+
+  await password.fill('secret');
+  await crossTo(page, 1440);
+  await password.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+  await crossTo(page, 390);
+  await expect(password).toHaveCount(0);
+});
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  for (const pane of ['Explorer', 'Inspector']) {
+    test(`keeps keyboard focus in the ${pane} when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: from });
+      await openMinimal(page);
+
+      if (from === 390) {
+        await phonePane(page, pane).click();
+      }
+
+      const sections = page.getByRole('navigation', { name: 'Document sections' });
+      const control = pane === 'Explorer' ? sections.getByRole('button', { name: /^Pages/ }) : openFirstPage(page);
+      const previous =
+        pane === 'Explorer'
+          ? sections.getByRole('button', { exact: true, name: 'Document catalogue' })
+          : documentInspection(page).getByRole('button', { exact: true, name: 'Document catalogue' });
+      const next =
+        pane === 'Explorer'
+          ? sections.getByRole('button', { name: /^Resources/ })
+          : documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' });
+
+      // Tab, because a browser can treat focus from a script as a pointer's.
+      await previous.focus();
+      await tabToNextControl(page);
+      await expect(control).toBeFocused();
+
+      for (const width of [to, from]) {
+        await crossTo(page, width);
+        await expect(control).toBeVisible();
+        await expect(control).toBeFocused();
+      }
+
+      await crossTo(page, to);
+      await tabToNextControl(page);
+      await expect(next).toBeFocused();
+    });
+  }
+}
+
+for (const [from, to] of [
+  [1440, 390],
+  [390, 1440],
+]) {
+  test(`keeps a long view's scroll position when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: from });
+    const stream = 'BT /F1 12 Tf 10 10 Td (Hello) Tj ET q 1 0 0 1 0 0 cm Q\n'.repeat(150);
+    const fixture = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>'],
+      [4, `<< /Length ${stream.length} >>\nstream\n${stream}endstream`],
+    ]);
+
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(fixture.bytes),
+      mimeType: 'application/pdf',
+      name: 'long-stream.pdf',
+    });
+    await openFirstPage(page).click();
+    await documentInspection(page).getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+    await documentInspection(page).getByRole('tab', { exact: true, name: 'Decoded' }).click();
+
+    // Each instruction wraps in a narrow pane, so the browser's scroll anchoring would move the view.
+    const decoded = documentInspection(page).getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+    await expect(decoded).toContainText('Show a text string');
+
+    await decoded.evaluate((element) => {
+      element.scrollTop = 20_000;
+    });
+
+    await expect
+      .poll(() => {
+        return scrollTopOf(decoded);
+      })
+      .toBe(20_000);
+
+    // Long enough for a scroll to be reported, and for the panes to reach their widths, which is when the view would move.
+    const settle = () => {
+      return page.evaluate(async () => {
+        for (let frame = 0; frame < 10; frame += 1) {
+          await new Promise(requestAnimationFrame);
+        }
+      });
+    };
+
+    await settle();
+
+    for (const width of [to, from]) {
+      await crossTo(page, width);
+      await settle();
+      expect(await scrollTopOf(decoded)).toBe(20_000);
+    }
+  });
+}
+
+test('keeps focus on the page when a resize to 390px hides the control that was clicked', async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 390 });
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  await phonePane(page, 'Explorer').click();
+  await crossTo(page, 1440);
+
+  const pin = documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' });
+
+  await pin.click();
+  // WebKit on macOS doesn't focus a button that is clicked.
+  await documentInspection(page).getByRole('button', { exact: true, name: 'Unpin' }).first().focus();
+  await crossTo(page, 390);
+  await expect(page.getByRole('complementary', { name: 'Structure explorer' })).toBeVisible();
+  // The Explorer has no title or opened view to focus.
+  await expect(documentToolbar(page)).toBeFocused();
+});
+
+test('shows the object clicked in the Explorer when a resize crosses 900px', async ({ page }) => {
+  await page.setViewportSize({ height: 500, width: 1440 });
+  await openMinimal(page);
+  const row = page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ });
+
+  await row.click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+  // WebKit on macOS doesn't focus a button that is clicked.
+  await row.focus();
+  await crossTo(page, 390);
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toBeVisible();
+
+  const panel = documentInspection(page).getByRole('tabpanel');
+
+  // The clicked button is hidden now, so Page Down scrolls the object it opened.
+  await page.keyboard.press('PageDown');
+  await expect
+    .poll(() => {
+      return scrollTopOf(panel);
+    })
+    .toBeGreaterThan(0);
 });
 
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
