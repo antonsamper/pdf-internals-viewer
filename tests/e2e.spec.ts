@@ -150,10 +150,14 @@ const focusRing = (element: Locator) => {
  * By default, Tab in WebKit on macOS skips native buttons, while Option+Tab reaches them whatever the system's Keyboard
  * navigation setting. Firefox doesn't move focus on Option+Tab, so every other case presses plain Tab.
  */
-const tabToNextControl = async (page: Page) => {
+const pressTab = async (page: Page, key: 'Shift+Tab' | 'Tab') => {
   const optionTab = process.platform === 'darwin' && test.info().project.use.browserName === 'webkit';
 
-  await page.keyboard.press(optionTab ? 'Alt+Tab' : 'Tab');
+  await page.keyboard.press(optionTab ? `Alt+${key}` : key);
+};
+
+const tabToNextControl = (page: Page) => {
+  return pressTab(page, 'Tab');
 };
 
 const samplePath = (name: string) => {
@@ -9196,6 +9200,108 @@ test('shows the object clicked in the Explorer when a resize crosses 900px', asy
     })
     .toBeGreaterThan(0);
 });
+
+const paneDivider = (page: Page, position: 'first' | 'last') => {
+  return page.locator('[data-workspace="desktop"]').getByRole('separator')[position]();
+};
+
+/** Tabs away from the control and back, because a browser can treat focus from a script as a pointer's. */
+const tabTo = async (page: Page, control: Locator) => {
+  await control.focus();
+  await tabToNextControl(page);
+  await expect(control).not.toBeFocused();
+  await pressTab(page, 'Shift+Tab');
+  await expect(control).toBeFocused();
+};
+
+const inspectorTitle = (page: Page) => {
+  return documentInspection(page).locator('[data-inspector-title]');
+};
+
+const previewButton = (page: Page) => {
+  return documentInspection(page).getByRole('button', { exact: true, name: 'Preview' });
+};
+
+for (const position of ['first', 'last'] as const) {
+  for (const { next, pane, target } of [
+    { next: previewButton, pane: 'Inspector', target: inspectorTitle },
+    {
+      next: (page: Page) => {
+        return page.getByRole('contentinfo').getByRole('link', { exact: true, name: 'Limitations' });
+      },
+      pane: 'Original bytes',
+      target: hexViewport,
+    },
+    // The Explorer has no title to focus.
+    {
+      next: (page: Page) => {
+        return documentToolbar(page).getByRole('textbox', { name: 'Search document' });
+      },
+      pane: 'Explorer',
+      target: documentToolbar,
+    },
+  ]) {
+    test(`moves focus from the ${position} divider when a resize to 390px shows the ${pane}`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: 390 });
+      await openMinimal(page);
+      await phonePane(page, pane).click();
+      await crossTo(page, 1440);
+      await tabTo(page, paneDivider(page, position));
+      await crossTo(page, 390);
+      await expect(target(page)).toBeFocused();
+      await tabToNextControl(page);
+      await expect(next(page)).toBeFocused();
+    });
+  }
+}
+
+for (const pane of ['Explorer', 'Inspector', 'Original bytes']) {
+  test(`moves focus from the ${pane} button when a resize to 1440px removes it`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width: 390 });
+    await openMinimal(page);
+    await tabTo(page, phonePane(page, pane));
+    await crossTo(page, 1440);
+    await expect(inspectorTitle(page)).toBeFocused();
+    await tabToNextControl(page);
+    await expect(previewButton(page)).toBeFocused();
+  });
+}
+
+for (const { control, from, name, to } of [
+  {
+    control: (page: Page) => {
+      return paneDivider(page, 'first');
+    },
+    from: 1440,
+    name: 'divider',
+    to: 390,
+  },
+  {
+    control: (page: Page) => {
+      return phonePane(page, 'Inspector');
+    },
+    from: 390,
+    name: 'pane button',
+    to: 1440,
+  },
+]) {
+  test(`scrolls the opened object after a resize to ${to}px removes the ${name} that was clicked`, async ({ page }) => {
+    await page.setViewportSize({ height: 500, width: from });
+    await openMinimal(page);
+    await openFirstPage(page).click();
+    await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+    await control(page).click();
+    // WebKit on macOS doesn't focus a button that is clicked.
+    await control(page).focus();
+    await crossTo(page, to);
+    await page.keyboard.press('PageDown');
+    await expect
+      .poll(() => {
+        return scrollTopOf(documentInspection(page).getByRole('tabpanel'));
+      })
+      .toBeGreaterThan(0);
+  });
+}
 
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
