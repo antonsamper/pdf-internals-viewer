@@ -4247,6 +4247,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
     const cursor = hex.locator('button[data-cursor]');
     const textCursor = hex.locator('[data-hex-text][data-cursor]');
+    // The byte's swatch comes before its object's.
+    const swatch = hex.locator('[data-hex-status] [aria-hidden="true"]').first();
     const system = await page.evaluate(() => {
       const probe = document.createElement('span');
 
@@ -4267,6 +4269,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
         // Without this the browser paints the page's colour behind the character.
         await expect(cell).toHaveCSS('forced-color-adjust', system.adjust);
       }
+
+      await expect(swatch).toHaveCSS('background-color', system.backgroundColor);
     };
 
     // Inside the range of the object around the clicked byte.
