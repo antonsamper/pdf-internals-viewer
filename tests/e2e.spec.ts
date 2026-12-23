@@ -9502,6 +9502,205 @@ for (const { control, from, name, position, to } of [
   });
 }
 
+/** Playwright can only tap. Chromium's own protocol sends touches that the browser can also take as a scroll, like a finger's. */
+const swipe = async (page: Page, from: { x: number; y: number }, by: { x?: number; y?: number }) => {
+  const session = await page.context().newCDPSession(page);
+  const send = (type: 'touchEnd' | 'touchMove' | 'touchStart', touchPoints: { x: number; y: number }[]) => {
+    return session.send('Input.dispatchTouchEvent', { touchPoints, type });
+  };
+
+  const steps = 12;
+
+  await send('touchStart', [from]);
+
+  for (let step = 1; step <= steps; step += 1) {
+    await send('touchMove', [{ x: from.x + ((by.x ?? 0) * step) / steps, y: from.y + ((by.y ?? 0) * step) / steps }]);
+  }
+
+  await send('touchEnd', []);
+  await session.detach();
+};
+
+const dividerCentre = async (page: Page, position: 'first' | 'last') => {
+  const { width, x } = (await paneDivider(page, position).boundingBox())!;
+
+  return x + width / 2;
+};
+
+const middleOf = async (area: Locator) => {
+  const { height, y } = (await area.boundingBox())!;
+
+  return y + height / 2;
+};
+
+const tabContent = (page: Page) => {
+  return documentInspection(page).getByRole('tabpanel');
+};
+
+const pageTree = (page: Page) => {
+  return page.getByRole('navigation', { name: 'Page relationships' });
+};
+
+/** Every view beside a pane divider, with the side of the divider it is on. */
+const besideDividers = [
+  { area: pageTree, name: 'the page tree', position: 'first', side: -1 },
+  { area: tabContent, name: 'the tab content', position: 'first', side: 1 },
+  { area: tabContent, name: 'the tab content', position: 'last', side: -1 },
+  { area: hexViewport, name: 'the bytes', position: 'last', side: 1 },
+] as const;
+
+/** Drags the divider 60px to the left and back from a point on it or beside it. */
+const expectMouseDrags = async (page: Page, position: 'first' | 'last', from: { x: number; y: number }, name: string) => {
+  const start = await dividerCentre(page, position);
+
+  await page.mouse.move(from.x, from.y);
+
+  for (const moved of [-60, 0]) {
+    await page.mouse.down();
+    await page.mouse.move(from.x + moved, from.y, { steps: 8 });
+    await page.mouse.up();
+    await expect
+      .poll(async () => {
+        return Math.abs((await dividerCentre(page, position)) - start - moved);
+      }, name)
+      .toBeLessThan(2);
+  }
+};
+
+test.describe('pane dividers on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { height: 1000, width: 1200 } });
+
+  for (const { area, name, position, side } of besideDividers) {
+    test(`drags the ${position} divider all the way by touch from beside ${name}`, async ({ browserName, page }) => {
+      test.skip(browserName !== 'chromium', 'Playwright can only send a touch drag to Chromium');
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await expect(tabContent(page)).toBeVisible();
+
+      for (const distance of [-60, 60]) {
+        const start = await dividerCentre(page, position);
+
+        await swipe(page, { x: start + side * 8, y: await middleOf(area(page)) }, { x: distance });
+        await expect
+          .poll(async () => {
+            return Math.abs((await dividerCentre(page, position)) - start - distance);
+          })
+          .toBeLessThan(2);
+      }
+    });
+
+    test(`puts the ${position} divider under a touch beside ${name}`, async ({ page }) => {
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      await expect(tabContent(page)).toBeVisible();
+      const x = await dividerCentre(page, position);
+      const y = await middleOf(area(page));
+      const touched = await paneDivider(page, position).evaluate(
+        (divider, points) => {
+          return points.map((point) => {
+            const target = document.elementFromPoint(point.x, point.y)!;
+
+            return target === divider && getComputedStyle(target).touchAction;
+          });
+        },
+        [0, 4, 9].map((offset) => {
+          return { x: x + side * offset, y };
+        })
+      );
+
+      expect(touched).toEqual(['none', 'none', 'none']);
+    });
+  }
+
+  test('drags the dividers with a mouse on a device that has a touch screen too', async ({ page }) => {
+    await openMinimal(page);
+    await openFirstPage(page).click();
+    await expect(tabContent(page)).toBeVisible();
+
+    for (const { area, name, position, side } of besideDividers) {
+      const start = await dividerCentre(page, position);
+      const y = await middleOf(area(page));
+
+      for (const offset of [0, 8]) {
+        await expectMouseDrags(page, position, { x: start + side * offset, y }, `${offset}px towards ${name}`);
+      }
+    }
+  });
+
+  for (const { area, name, position, side } of besideDividers.slice(1)) {
+    test(`scrolls ${name} by touch next to the ${position} divider`, async ({ browserName, page }) => {
+      test.skip(browserName !== 'chromium', 'Playwright can only send a touch drag to Chromium');
+      await openMinimal(page);
+      await openFirstPage(page).click();
+      const view = area(page);
+
+      await expect(view).toBeVisible();
+
+      await view.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+
+      const start = await dividerCentre(page, position);
+
+      await swipe(page, { x: start + side * 12, y: (await middleOf(view)) + 50 }, { y: -100 });
+      await expect
+        .poll(() => {
+          return scrollTopOf(view);
+        })
+        .toBeGreaterThan(20);
+      expect(await dividerCentre(page, position)).toBe(start);
+    });
+  }
+});
+
+test('leaves the strip beside the pane dividers to the panes without a touch screen', async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 1200 });
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  await expect(tabContent(page)).toBeVisible();
+
+  for (const { area, name, position, side } of besideDividers) {
+    const start = await dividerCentre(page, position);
+    const x = start + side * 4;
+    const y = await middleOf(area(page));
+
+    expect(
+      await area(page).evaluate(
+        (element, point) => {
+          const pane = document.elementFromPoint(point.x, point.y)!.closest('[data-pane]');
+
+          return pane !== null && pane === element.closest('[data-pane]');
+        },
+        { x, y }
+      ),
+      name
+    ).toBe(true);
+    await expectMouseDrags(page, position, { x, y }, name);
+  }
+});
+
+test.describe('pinch zoom on a phone', () => {
+  test.use({ hasTouch: true, viewport: { height: 844, width: 390 } });
+
+  for (const pane of ['Explorer', 'Inspector', 'Original bytes']) {
+    test(`zooms the ${pane} pane`, async ({ browserName, page }) => {
+      test.skip(browserName !== 'chromium', 'Playwright can only send a pinch to Chromium');
+      await openMinimal(page);
+      await phonePane(page, pane).click();
+      const session = await page.context().newCDPSession(page);
+
+      await session.send('Input.synthesizePinchGesture', { gestureSourceType: 'touch', scaleFactor: 2, x: 195, y: 500 });
+      await expect
+        .poll(() => {
+          return page.evaluate(() => {
+            return window.visualViewport!.scale;
+          });
+        })
+        .toBeGreaterThan(1.5);
+    });
+  }
+});
+
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
   const start = bytes.indexOf('stream\n', bytes.indexOf('/Subtype /Image')) + 'stream\n'.length;
