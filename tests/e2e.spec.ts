@@ -150,10 +150,14 @@ const focusRing = (element: Locator) => {
  * By default, Tab in WebKit on macOS skips native buttons, while Option+Tab reaches them whatever the system's Keyboard
  * navigation setting. Firefox doesn't move focus on Option+Tab, so every other case presses plain Tab.
  */
-const tabToNextControl = async (page: Page) => {
+const pressTab = async (page: Page, key: 'Shift+Tab' | 'Tab') => {
   const optionTab = process.platform === 'darwin' && test.info().project.use.browserName === 'webkit';
 
-  await page.keyboard.press(optionTab ? 'Alt+Tab' : 'Tab');
+  await page.keyboard.press(optionTab ? `Alt+${key}` : key);
+};
+
+const tabToNextControl = (page: Page) => {
+  return pressTab(page, 'Tab');
 };
 
 const samplePath = (name: string) => {
@@ -9394,6 +9398,110 @@ test('shows the object clicked in the Explorer when a resize crosses 900px', asy
     .toBeGreaterThan(0);
 });
 
+const paneDivider = (page: Page, position: 'first' | 'last') => {
+  return page.locator('[data-workspace="desktop"]').getByRole('separator')[position]();
+};
+
+/** Tabs away from the control and back, because a browser can treat focus from a script as a pointer's. */
+const tabTo = async (page: Page, control: Locator) => {
+  await control.focus();
+  await tabToNextControl(page);
+  await expect(control).not.toBeFocused();
+  await pressTab(page, 'Shift+Tab');
+  await expect(control).toBeFocused();
+};
+
+const inspectorTitle = (page: Page) => {
+  return documentInspection(page).locator('[data-inspector-title]');
+};
+
+const previewButton = (page: Page) => {
+  return documentInspection(page).getByRole('button', { exact: true, name: 'Preview' });
+};
+
+for (const position of ['first', 'last'] as const) {
+  for (const { next, pane, target } of [
+    { next: previewButton, pane: 'Inspector', target: inspectorTitle },
+    {
+      next: (page: Page) => {
+        return page.getByRole('contentinfo').getByRole('link', { exact: true, name: 'Limitations' });
+      },
+      pane: 'Original bytes',
+      target: hexViewport,
+    },
+    // The Explorer has no title to focus.
+    {
+      next: (page: Page) => {
+        return documentToolbar(page).getByRole('textbox', { name: 'Search document' });
+      },
+      pane: 'Explorer',
+      target: documentToolbar,
+    },
+  ]) {
+    test(`moves focus from the ${position} divider when a resize to 390px shows the ${pane}`, async ({ page }) => {
+      await page.setViewportSize({ height: 1000, width: 390 });
+      await openMinimal(page);
+      await phonePane(page, pane).click();
+      await crossTo(page, 1440);
+      await tabTo(page, paneDivider(page, position));
+      await crossTo(page, 390);
+      await expect(target(page)).toBeFocused();
+      await tabToNextControl(page);
+      await expect(next(page)).toBeFocused();
+    });
+  }
+}
+
+for (const pane of ['Explorer', 'Inspector', 'Original bytes']) {
+  test(`moves focus from the ${pane} button when a resize to 1440px removes it`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width: 390 });
+    await openMinimal(page);
+    await tabTo(page, phonePane(page, pane));
+    await crossTo(page, 1440);
+    await expect(inspectorTitle(page)).toBeFocused();
+    await tabToNextControl(page);
+    await expect(previewButton(page)).toBeFocused();
+  });
+}
+
+for (const { control, from, name, position, to } of [
+  {
+    control: (page: Page) => {
+      return paneDivider(page, 'first');
+    },
+    from: 1440,
+    name: 'divider',
+    // Beside the pane headings. Further down, the edge of a tab's content can round onto the divider's only pixel.
+    position: { x: 0, y: 10 },
+    to: 390,
+  },
+  {
+    control: (page: Page) => {
+      return phonePane(page, 'Inspector');
+    },
+    from: 390,
+    name: 'pane button',
+    to: 1440,
+  },
+]) {
+  test(`scrolls the opened object after a resize to ${to}px removes the ${name} that was clicked`, async ({ page }) => {
+    await page.setViewportSize({ height: 500, width: from });
+    await openMinimal(page);
+    await openFirstPage(page).click();
+    await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+    await control(page).click({ position });
+    // WebKit on macOS doesn't focus a button that is clicked.
+    await control(page).focus();
+    await crossTo(page, to);
+    await page.keyboard.press('PageDown');
+    await expect
+      .poll(() => {
+        return scrollTopOf(documentInspection(page).getByRole('tabpanel'));
+      })
+      .toBeGreaterThan(0);
+  });
+}
+
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
   const start = bytes.indexOf('stream\n', bytes.indexOf('/Subtype /Image')) + 'stream\n'.length;
@@ -10468,6 +10576,161 @@ test('public headers match the workspace height and align the mobile identity ro
       await checkHeader();
     }
   }
+});
+
+const mainNavigation = (page: Page) => {
+  return page.getByRole('navigation', { exact: true, name: 'Main navigation' });
+};
+
+const mainLink = (name: string) => {
+  return (page: Page) => {
+    return mainNavigation(page).getByRole('link', { exact: true, name });
+  };
+};
+
+const headerMenu = (page: Page) => {
+  return mainNavigation(page).locator('summary');
+};
+
+/** The sidebar and the "On this site" menu list the same links, and only one of them shows. */
+const contentLink = (name: string) => {
+  return (page: Page) => {
+    return page.getByRole('navigation', { exact: true, name: 'Content navigation' }).getByRole('link', { exact: true, name });
+  };
+};
+
+const siteMenu = (page: Page) => {
+  return page.getByRole('main').locator('summary', { hasText: 'On this site' });
+};
+
+const themeButton = (page: Page) => {
+  return page.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
+};
+
+const backToWorkspace = (page: Page) => {
+  return page.getByRole('link', { name: 'Back to the workspace' });
+};
+
+const resizeWidth = (page: Page, width: number) => {
+  return page.setViewportSize({ height: page.viewportSize()!.height, width });
+};
+
+/** Presses a key first, so the browser treats the focus as the keyboard's. */
+const focusFromKeyboard = async (page: Page, control: Locator) => {
+  await tabToNextControl(page);
+  await control.focus();
+  await expect(control).toBeFocused();
+};
+
+const openGuide = {
+  'in the app': async (page: Page) => {
+    await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Guide' }).click();
+    await expect(page.locator('[data-reading-page]')).toBeFocused();
+  },
+  // A static page, without the app's scripts.
+  'opened directly': async (page: Page) => {
+    await page.goto('/guide');
+  },
+};
+
+for (const [opened, open] of Object.entries(openGuide)) {
+  test.describe(`keyboard focus in the navigation of a public page ${opened}`, () => {
+    for (const { control, from, name, next, target, to } of [
+      {
+        control: contentLink('Getting started'),
+        from: 901,
+        name: 'a sidebar link to "On this site"',
+        next: backToWorkspace,
+        target: siteMenu,
+        to: 900,
+      },
+      {
+        control: siteMenu,
+        from: 900,
+        name: '"On this site" to the first sidebar link',
+        next: contentLink('Features'),
+        target: contentLink('About'),
+        to: 901,
+      },
+      { control: mainLink('Guides'), from: 761, name: 'a header link to the menu', next: themeButton, target: headerMenu, to: 760 },
+      {
+        control: headerMenu,
+        from: 760,
+        name: 'the header menu to the first link',
+        next: mainLink('Guides'),
+        target: mainLink('Overview'),
+        to: 761,
+      },
+    ]) {
+      test(`moves from ${name} when a resize to ${to}px hides it`, async ({ page }) => {
+        await page.setViewportSize({ height: 1000, width: from });
+        await open(page);
+        await focusFromKeyboard(page, control(page));
+        await resizeWidth(page, to);
+        await expect(control(page)).toBeHidden();
+        await expect(target(page)).toBeFocused();
+        expect(await focusRing(target(page))).toContain('solid 2px');
+        await tabToNextControl(page);
+        await expect(next(page)).toBeFocused();
+      });
+    }
+
+    for (const { link, menu, narrow, name, wide } of [
+      { link: contentLink('Limitations'), menu: siteMenu, name: '"On this site"', narrow: 900, wide: 901 },
+      { link: mainLink('Examples'), menu: headerMenu, name: 'the header menu', narrow: 760, wide: 761 },
+    ]) {
+      test(`stays on the same link while ${name} is open and a resize crosses ${narrow}px`, async ({ page }) => {
+        // Too short for the whole sidebar, so its last link starts out of view.
+        await page.setViewportSize({ height: 600, width: narrow });
+        await open(page);
+        await focusFromKeyboard(page, menu(page));
+        await page.keyboard.press('Enter');
+        await link(page).focus();
+
+        for (const width of [wide, narrow]) {
+          await resizeWidth(page, width);
+          await expect(menu(page)).toBeVisible({ visible: width === narrow });
+          await expect(link(page)).toBeFocused();
+          await expect(link(page)).toBeInViewport({ ratio: 1 });
+        }
+      });
+    }
+
+    test('goes to the page after a click, so Page Down scrolls it', async ({ page }) => {
+      await page.setViewportSize({ height: 600, width: 900 });
+      await open(page);
+      await siteMenu(page).click();
+      // WebKit on macOS doesn't focus a summary that is clicked.
+      await siteMenu(page).focus();
+      await resizeWidth(page, 901);
+      await expect(page.locator('[data-reading-page]')).toBeFocused();
+      await page.keyboard.press('PageDown');
+      await expect(page.getByRole('heading', { level: 1 })).not.toBeInViewport();
+    });
+  });
+}
+
+test('keeps the scroll position when a resize moves focus within the header', async ({ page }) => {
+  await page.setViewportSize({ height: 600, width: 761 });
+  await page.goto('/404.html');
+  await focusFromKeyboard(page, mainLink('Guides')(page));
+  await resizeWidth(page, 760);
+  await expect(headerMenu(page)).toBeFocused();
+
+  await page.goto('/guide');
+  await focusFromKeyboard(page, headerMenu(page));
+
+  await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  });
+
+  await resizeWidth(page, 761);
+  await expect(mainLink('Overview')(page)).toBeFocused();
+  expect(
+    await page.evaluate(() => {
+      return document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+    })
+  ).toBeLessThan(100);
 });
 
 test('keeps the site header in view while scrolling public pages, direct or followed', async ({ page }) => {

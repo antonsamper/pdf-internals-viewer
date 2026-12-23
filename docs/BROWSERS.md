@@ -14,7 +14,7 @@ Every engine uses Playwright's Desktop Chrome device settings with a 1440 × 100
 - Bookmarks, notes and comparison, including blocked browser storage and synchronisation between two tabs.
 - The local EmbedPDF preview, which must make no external requests and raise no runtime errors, and must keep each render within its pixel budget.
 - The security headers from `public/_headers`, `security.txt`, copying from the hex view under the Permissions-Policy, and no Content Security Policy violation while walking every public page, opening every sample, rendering a preview, searching page text, exporting an image and downloading an attachment. These run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
-- Public pages: reading them with JavaScript disabled, grouped navigation, sample links, the worked examples, and keeping the open PDF while moving between content pages.
+- Public pages: reading them with JavaScript disabled, grouped navigation, sample links, the worked examples, keeping the open PDF while moving between content pages, and keeping keyboard focus when a resize swaps the navigation.
 - Appearance: the theme button, persistence, blocked storage and syncing between tabs.
 - Narrow screens: pane navigation without horizontal overflow, and compact headers.
 
