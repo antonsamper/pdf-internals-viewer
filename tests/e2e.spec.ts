@@ -4157,6 +4157,10 @@ test.describe('Page Down after a mouse click opens another pane', () => {
     await chooseSection(page, /^File structure/);
     await startXrefLink(page).click();
     await expectScrollTarget(page, hexViewport(page));
+    // Moving the selected byte doesn't outline them either.
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('button[data-cursor]')).toBeVisible();
+    await expectScrollTarget(page, hexViewport(page));
     await tabToNextControl(page);
     await expect(hexViewport(page)).not.toBeFocused();
     await page.keyboard.press('Shift+Tab');
@@ -4862,6 +4866,52 @@ for (const { direction, distance } of [
     await expect(viewport).toHaveAccessibleDescription('');
     await expect.poll(hiddenPixels).toBe(0);
     await expect(viewport).toBeFocused();
+  });
+}
+
+for (const key of ['ArrowDown', 'PageDown']) {
+  test(`outlines the hex view when ${key} follows a mouse click on an empty part of it`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width: 1440 });
+    await page.goto('/');
+    const { hex, viewport } = await openStatusFixture(page);
+    const cursor = hex.locator('button[data-cursor]');
+    const ring = hex.locator('[data-hex-focus-ring]');
+    const { height, width } = (await viewport.boundingBox())!;
+
+    const wheel = async (distance: number) => {
+      const start = await settledScrollTop(viewport);
+
+      await page.mouse.wheel(0, distance);
+      await expect
+        .poll(async () => {
+          return Math.abs((await settledScrollTop(viewport)) - start);
+        })
+        .toBeGreaterThan(0);
+    };
+
+    // To the right of the text column.
+    await viewport.click({ position: { x: width - 40, y: height / 2 } });
+    await expect(viewport).toBeFocused();
+    await expect(cursor).toHaveCount(0);
+    await expect(ring).toHaveCSS('outline-style', 'none');
+    await wheel(520);
+    await expect(ring).toHaveCSS('outline-style', 'none');
+
+    await page.keyboard.press(key);
+    await expect(ring).toHaveCSS('outline-style', 'solid');
+    await expect(ring).toHaveCSS('outline-width', '2px');
+    await expect(viewport).toBeFocused();
+
+    // A click on a byte takes the focus and the outline. A scroll that hands the focus back doesn't bring the outline with it.
+    await settledScrollTop(viewport);
+    const byte = hex.locator('[data-hex-byte]').nth(100);
+
+    await byte.click();
+    await expect(viewport).not.toBeFocused();
+    await expect(ring).toHaveCSS('outline-style', 'none');
+    await wheel(3000);
+    await expect(viewport).toBeFocused();
+    await expect(ring).toHaveCSS('outline-style', 'none');
   });
 }
 
