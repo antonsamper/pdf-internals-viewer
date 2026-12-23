@@ -102,6 +102,11 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
       };
     }
 
+    // The same view stays on the page, so its download notices do too. Without an object, that is the section's own view.
+    if (next.id === selection.id && (next.id || next.section === section)) {
+      entry.downloadNotices = viewports.downloadNotices;
+    }
+
     setViewportHistory(viewportHistory.slice(0, historyIndex + 1).concat(entry));
     setHistory(history.slice(0, historyIndex + 1).concat(next));
     setHistoryIndex(historyIndex + 1);

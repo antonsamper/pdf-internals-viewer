@@ -27,10 +27,18 @@ const FullErrorToggle = ({ expanded, onToggle }: { expanded: boolean; onToggle: 
  * Why a download failed, in place of its size. It starts as one line, the height of the size, because it arrives while the visitor may be
  * pressing a button below, and a click whose press and release straddle a move is lost. A longer error gets a button that shows all of it.
  */
-export const DownloadError = ({ children }: { children: string }) => {
+export const DownloadError = ({
+  children,
+  expanded,
+  onExpandedChange,
+}: {
+  children: string;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+}) => {
   const text = useRef<HTMLSpanElement>(null);
-  const [cut, setCut] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  // An error that is already expanded when it mounts was cut off when its button was pressed.
+  const [cut, setCut] = useState(expanded);
 
   useEffect(() => {
     const element = text.current;
@@ -57,7 +65,7 @@ export const DownloadError = ({ children }: { children: string }) => {
         <FullErrorToggle
           expanded={expanded}
           onToggle={() => {
-            setExpanded(!expanded);
+            onExpandedChange(!expanded);
           }}
         />
       )}

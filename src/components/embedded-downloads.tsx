@@ -14,6 +14,7 @@ import { StoredNameNote } from '@/components/stored-name-note';
 import { Button } from '@/components/ui/button';
 import { executableExtension } from '@/lib/executable-file';
 import { saveFile } from '@/lib/save-file';
+import { useDownloadNotices } from '@/lib/use-download-notices';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
@@ -29,27 +30,20 @@ const rowKey = (asset: EmbeddedDownload) => {
   return `${asset.kind}-${asset.streamId}-${asset.filename}`;
 };
 
-/**
- * Asks before an attachment that can run code is saved. Focus moves to Cancel, the safe choice, and the text is announced as an alert.
- * Escape cancels too.
- */
+/** Asks before an attachment that can run code is saved. The text is announced as an alert. Escape cancels too. */
 const ExecutableFileWarning = ({
+  cancelRef,
   filename,
   extension,
   onConfirm,
   onCancel,
 }: {
+  cancelRef: Ref<HTMLButtonElement>;
   filename: string;
   extension: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) => {
-  const cancel = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    cancel.current?.focus();
-  }, []);
-
   return (
     <Warning
       render={<div />}
@@ -80,7 +74,7 @@ const ExecutableFileWarning = ({
           >
             Save anyway
           </Button>
-          <Button ref={cancel} variant="ghost" size="sm" onClick={onCancel}>
+          <Button ref={cancelRef} variant="ghost" size="sm" onClick={onCancel}>
             Cancel
           </Button>
         </div>
@@ -126,8 +120,10 @@ const DownloadRow = ({
   extracting,
   warning,
   error,
+  errorExpanded,
   extractStream,
   onDownload,
+  onErrorExpandedChange,
   onWarning,
 }: {
   ref?: Ref<HTMLDivElement>;
@@ -137,13 +133,26 @@ const DownloadRow = ({
   extracting: boolean;
   warning: boolean;
   error: string | undefined;
+  errorExpanded: boolean;
   extractStream: ExtractStream;
   onDownload: () => void;
+  onErrorExpandedChange: (expanded: boolean) => void;
   /** `undefined` toggles from the latest state, so two clicks before a render still close the warning. */
   onWarning: (open?: boolean) => void;
 }) => {
   const button = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const warned = useRef(warning);
   const extension = asset.kind === 'attachment' ? executableExtension(asset.filename) : undefined;
+
+  // A warning that opens moves focus to Cancel, the safe choice. One that was open when the row mounted leaves focus where it is.
+  useEffect(() => {
+    if (warning && !warned.current) {
+      cancel.current?.focus();
+    }
+
+    warned.current = warning;
+  }, [warning]);
 
   return (
     <div
@@ -174,9 +183,16 @@ const DownloadRow = ({
         )}
         <DownloadLabel extracting={extracting}>{asset.kind === 'font' ? 'Download font' : 'Download attachment'}</DownloadLabel>
       </Button>
-      <DownloadSize id={asset.streamId} downloadError={error} extractStream={extractStream} />
+      <DownloadSize
+        id={asset.streamId}
+        downloadError={error}
+        errorExpanded={errorExpanded}
+        extractStream={extractStream}
+        onErrorExpandedChange={onErrorExpandedChange}
+      />
       {warning && extension !== undefined && (
         <ExecutableFileWarning
+          cancelRef={cancel}
           filename={asset.filename}
           extension={extension}
           onConfirm={() => {
@@ -207,20 +223,13 @@ export const EmbeddedDownloads = ({
   expansion?: ListExpansion;
   extractStream: ExtractStream;
 }) => {
-  const showError = (row: string, error: string | undefined) => {
-    setErrors((current) => {
-      return new Map(current).set(row, error);
-    });
-  };
-
   const download = async (asset: EmbeddedDownload) => {
     const token = ++request.current;
     const row = rowKey(asset);
 
-    setConfirming(null);
-
+    notices.setWarning(row, false);
+    notices.setError(row, undefined);
     setPending(asset.streamId);
-    showError(row, undefined);
     try {
       const result = await extractStream(asset.streamId);
 
@@ -244,7 +253,7 @@ export const EmbeddedDownloads = ({
       );
     } catch (reason) {
       if (token === request.current) {
-        showError(row, reason instanceof Error ? reason.message : 'Could not extract the embedded file.');
+        notices.setError(row, reason instanceof Error ? reason.message : 'Could not extract the embedded file.');
       }
     } finally {
       if (token === request.current) {
@@ -255,10 +264,8 @@ export const EmbeddedDownloads = ({
 
   const request = useRef(0);
   const [pending, setPending] = useState<string | null>(null);
-  // By row. An error stays until its own row is used again, so one that was expanded doesn't collapse and move the other rows.
-  const [errors, setErrors] = useState<ReadonlyMap<string, string | undefined>>(new Map());
-  // Tied to the object, so a warning left open doesn't show on the next object's rows.
-  const [confirming, setConfirming] = useState<{ objectId: string; row: string } | null>(null);
+  // An error stays until its own row is used again, so one that was expanded doesn't collapse and move the other rows.
+  const notices = useDownloadNotices(object.id);
 
   useEffect(() => {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- object identity is the trigger that cancels in-flight extractions.
@@ -299,20 +306,19 @@ export const EmbeddedDownloads = ({
             asset={asset}
             busy={pending !== null}
             extracting={pending === asset.streamId}
-            warning={confirming?.objectId === object.id && confirming.row === key}
-            error={errors.get(key)}
+            warning={notices.warning === key}
+            error={notices.errors.get(key)}
+            errorExpanded={notices.expanded.has(key)}
             extractStream={extractStream}
             onDownload={() => {
               return void download(asset);
             }}
+            onErrorExpandedChange={(expanded) => {
+              notices.setExpanded(key, expanded);
+            }}
             onWarning={(open) => {
-              showError(key, undefined);
-
-              setConfirming((current) => {
-                const shown = current?.objectId === object.id && current.row === key;
-
-                return (open ?? !shown) ? { objectId: object.id, row: key } : null;
-              });
+              notices.setError(key, undefined);
+              notices.setWarning(key, open);
             }}
           />
         );
