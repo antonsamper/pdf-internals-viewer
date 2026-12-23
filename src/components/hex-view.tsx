@@ -605,7 +605,11 @@ const HexRows = ({
 const HexScrollArea = (props: Pick<ComponentProps<'div'>, 'aria-describedby' | 'children' | 'onKeyDown' | 'onScroll' | 'ref'>) => {
   return (
     <div
-      className={cn('peer relative min-w-0 flex-1 overflow-auto', '[scrollbar-gutter:stable] outline-none', 'focus-visible:rounded-[4px]')}
+      className={cn(
+        'peer relative min-w-0 flex-1 overflow-auto',
+        '[scrollbar-gutter:stable] outline-none',
+        'focus-visible:rounded-[4px] data-keyboard:rounded-[4px]'
+      )}
       data-hex-viewport=""
       tabIndex={0}
       role="region"
@@ -623,6 +627,7 @@ const HexFocusRing = () => {
         'pointer-events-none absolute inset-0',
         'rounded-[4px] -outline-offset-2',
         'peer-focus-visible:outline-2 peer-focus-visible:outline-ring',
+        'peer-data-keyboard:outline-2 peer-data-keyboard:outline-ring',
         // Set while the bytes have focus only so that Page Down scrolls them.
         'peer-data-scroll-target:outline-none'
       )}
@@ -969,6 +974,42 @@ const usePageScroll = (
   return { hold, release };
 };
 
+/**
+ * Firefox decides on `:focus-visible` only when the grid takes focus, so a key pressed after a mouse click wouldn't outline
+ * it. `data-keyboard` marks that key press until the grid loses focus.
+ */
+const useKeyboardOutline = (viewportRef: RefObject<HTMLDivElement | null>) => {
+  useEffect(() => {
+    const element = viewportRef.current;
+
+    if (!element) {
+      return;
+    }
+
+    const mark = (event: globalThis.KeyboardEvent) => {
+      // A key pressed on a byte bubbles up here, but the grid doesn't have the focus then.
+      if (event.target === element && (CURSOR_MOVES.has(event.key) || SCROLL_KEYS.has(event.key))) {
+        element.dataset.keyboard = '';
+      }
+    };
+
+    const clear = () => {
+      // Switching to another window also sends `blur`, but the grid has focus again when the reader comes back.
+      if (document.activeElement !== element) {
+        delete element.dataset.keyboard;
+      }
+    };
+
+    element.addEventListener('keydown', mark);
+    element.addEventListener('blur', clear);
+
+    return () => {
+      element.removeEventListener('keydown', mark);
+      element.removeEventListener('blur', clear);
+    };
+  }, [viewportRef]);
+};
+
 /** What the view last showed, to tell a new selection from another step on the same object. */
 type ShownStep = Pick<HexViewProps, 'bytes' | 'objectId' | 'revealKey'>;
 
@@ -1209,6 +1250,7 @@ export const HexView = ({
   });
 
   useColumnReflow(viewportRef, grid, selectedRef, scrollPositionRef);
+  useKeyboardOutline(viewportRef);
 
   useEffect(() => {
     return () => {
@@ -1404,6 +1446,8 @@ interface HexViewProps {
 }
 const ROW_HEIGHT = 26;
 const OVERSCAN = 6;
+/** The keys the browser scrolls the grid with. The ones in `CURSOR_MOVES` move or open the selected byte. */
+const SCROLL_KEYS = new Set(['PageDown', 'PageUp']);
 /** Milliseconds. Browsers finish a page scroll in about 250, and a busy one can report its steps late. */
 const PAGE_SCROLL_HOLD = 2000;
 const COPY_LIMIT = 64 * 1024;
