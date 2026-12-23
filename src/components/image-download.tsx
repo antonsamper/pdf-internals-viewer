@@ -14,8 +14,12 @@ import { saveFile } from '@/lib/save-file';
 import { useVisible } from '@/lib/use-visible';
 import { cn } from '@/lib/utils';
 
-const PreviewStatus = ({ children }: { children: ReactNode }) => {
-  return <p className="max-w-[54ch] leading-[1.6]">{children}</p>;
+const PreviewStatus = ({ children, title }: { children: ReactNode; title?: string }) => {
+  return (
+    <p className="line-clamp-7 max-w-[54ch] leading-[1.6] [overflow-wrap:anywhere]" title={title}>
+      {children}
+    </p>
+  );
 };
 
 /** The export plan for an image, or why it cannot be exported. */
@@ -27,7 +31,24 @@ const downloadPlan = (object: PdfObjectRecord) => {
   }
 };
 
-const ImagePreview = ({ error, image, objectId }: { error: string | undefined; image: string | undefined; objectId: string }) => {
+/**
+ * The loading message and an error that replaces it are as tall as the thumbnail. The preview arrives after the download buttons show, so a
+ * change of height would move this image's button and the ones below it, and a click whose press and release straddle that move is lost.
+ * An image known from the start to have no preview never changes, so its message takes only the height it needs.
+ */
+const ImagePreview = ({
+  error,
+  image,
+  objectId,
+  unavailable,
+}: {
+  error: string | undefined;
+  image: string | undefined;
+  objectId: string;
+  unavailable: string | undefined;
+}) => {
+  const reason = unavailable ?? error;
+
   if (image) {
     return (
       <img
@@ -42,15 +63,17 @@ const ImagePreview = ({ error, image, objectId }: { error: string | undefined; i
     <div
       className={cn(
         'my-3 flex items-center gap-2.5 p-3.5',
+        // The message is centred, so its top moves when an error takes more lines. Scroll anchoring would scroll the pane to follow it.
+        !unavailable && 'h-40 [overflow-anchor:none]',
         'bg-sidebar text-detail text-muted-foreground',
         'rounded-md border border-dashed'
       )}
       role="status"
     >
-      {error ? (
+      {reason ? (
         <>
           <ImageOff aria-hidden="true" className="size-4.5 shrink-0" />
-          <PreviewStatus>Preview unavailable: {error}</PreviewStatus>
+          <PreviewStatus title={reason}>Preview unavailable: {reason}</PreviewStatus>
         </>
       ) : (
         <>
@@ -71,7 +94,7 @@ const DownloadSize = ({ failed, object, size }: { failed: boolean; object: PdfOb
 
   return (
     <div
-      className="my-2.5 text-detail leading-[1.6] text-muted-foreground tabular-nums"
+      className="my-2.5 truncate text-detail leading-[1.6] text-muted-foreground tabular-nums"
       data-image-file-size
       title={size !== undefined ? byteLabel(size) : undefined}
     >
@@ -255,7 +278,7 @@ export const ImageDownload = ({
 
   return (
     <div ref={ref}>
-      {showPreview && <ImagePreview error={previewError} image={state.image} objectId={object.id} />}
+      {showPreview && <ImagePreview error={state.previewError} image={state.image} objectId={object.id} unavailable={unavailable} />}
       <DownloadSize failed={Boolean(unavailable || state.exportError)} object={object} size={state.size} />
       <DownloadButton
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
