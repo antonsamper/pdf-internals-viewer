@@ -206,12 +206,11 @@ const currentSelection = (length: number, { range, ranges }: Pick<HexViewProps, 
   return { ...bounds, parts, selectedLength };
 };
 
+/** A byte click, until the step it leads to has rendered, with where the grid was on the screen and how far it was scrolled. */
+type LocalSelection = { bottom: number; bytes: Uint8Array; offset: number; scrollTop: number; top: number };
+
 /** Whether a byte click selected the object around it, so the view keeps its place instead of jumping to the object's start. */
-const keepsLocalSelection = (
-  local: { bytes: Uint8Array; offset: number } | null,
-  bytes: Uint8Array,
-  range: { start?: number; end?: number }
-) => {
+const keepsLocalSelection = (local: LocalSelection | null, bytes: Uint8Array, range: { start?: number; end?: number }) => {
   return (
     local?.bytes === bytes &&
     range.start !== undefined &&
@@ -917,6 +916,25 @@ const scrollRowIntoView = (element: HTMLElement, row: number) => {
 };
 
 /**
+ * A byte click can close a page-text match, and the grid then moves up into the space its note leaves. This scrolls by the
+ * same distance, so the rows stay still. They move only if the status bar wrapped as well and would cover the byte.
+ */
+const keepRowsInPlace = (element: HTMLElement, click: LocalSelection | null, columns: number) => {
+  const { bottom, top } = element.getBoundingClientRect();
+
+  if (!click || top === click.top) {
+    return;
+  }
+
+  // From the position at the click: a taller grid can't scroll as far, so the browser may have changed it since.
+  element.scrollTop = click.scrollTop + top - click.top;
+
+  if (bottom < click.bottom) {
+    scrollRowIntoView(element, Math.floor(click.offset / columns));
+  }
+};
+
+/**
  * Page Up and Page Down use the browser's own smooth scroll. It carries on when an arrow key selects a byte, and in
  * Chromium setting `scrollTop` doesn't stop it, so for a while after that key each step is corrected to keep the byte
  * in view. A time limit ends that because `scrollend` can't: Chromium fires it early once `scrollTop` is set, and
@@ -1074,7 +1092,7 @@ const useSelectionStep = ({
     viewportRef: RefObject<HTMLDivElement | null>;
     onSelectionChange: (keepsCursor: boolean) => void;
   }) => {
-  const localSelection = useRef<{ bytes: Uint8Array; offset: number } | null>(null);
+  const localSelection = useRef<LocalSelection | null>(null);
   const localSelectionFrame = useRef<number | undefined>(undefined);
   const lastStep = useRef<ShownStep | null>(null);
   const cursorRef = useRef(cursor);
@@ -1093,7 +1111,8 @@ const useSelectionStep = ({
     }
 
     const step = { bytes, objectId, revealKey };
-    const kind = stepKind(lastStep.current, step, localSelection.current, { end: rangeEnd, start: rangeStart }, rangeObject);
+    const click = localSelection.current;
+    const kind = stepKind(lastStep.current, step, click, { end: rangeEnd, start: rangeStart }, rangeObject);
     const currentColumns = columnsRef.current;
 
     lastStep.current = step;
@@ -1102,6 +1121,12 @@ const useSelectionStep = ({
     // A byte click may select its enclosing object, whose start can be far
     // above the viewport. Preserve the clicked byte's position and cursor.
     if (kind === 'click') {
+      keepRowsInPlace(viewportElement, click, currentColumns);
+
+      setViewport((current) => {
+        return { ...current, top: viewportElement.scrollTop };
+      });
+
       // A position from a different number of columns is left for `useColumnReflow`.
       if (!reflows(scrollPositionRef.current, currentColumns)) {
         storeScroll(scrollPositionRef, currentColumns, viewportElement);
@@ -1168,7 +1193,12 @@ const useSelectionStep = ({
 
   return useCallback(
     (offset: number) => {
-      localSelection.current = { bytes, offset };
+      if (viewportRef.current) {
+        const { bottom, top } = viewportRef.current.getBoundingClientRect();
+
+        localSelection.current = { bottom, bytes, offset, scrollTop: viewportRef.current.scrollTop, top };
+      }
+
       if (localSelectionFrame.current !== undefined) {
         cancelAnimationFrame(localSelectionFrame.current);
       }
@@ -1180,7 +1210,7 @@ const useSelectionStep = ({
         localSelectionFrame.current = undefined;
       });
     },
-    [bytes]
+    [bytes, viewportRef]
   );
 };
 
