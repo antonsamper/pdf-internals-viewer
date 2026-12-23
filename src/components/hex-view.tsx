@@ -179,6 +179,14 @@ const cursorWithin = (cursor: number | null, length: number) => {
   return cursor !== null && cursor < length ? cursor : null;
 };
 
+/**
+ * `id` when the selected byte is outside the rendered rows, which hold the bytes from `start` up to `end`. A byte in view
+ * gets none: the status bar reads out each move, and a description that changed with it could be read out too.
+ */
+const scrolledAwayId = (id: string, cursor: number | null, start: number, end: number) => {
+  return cursor !== null && (cursor < start || cursor >= end) ? id : undefined;
+};
+
 /** The selected span: the given range, or the byte under the cursor. */
 const selectionBounds = (length: number, range: ByteRange | undefined, cursor: number | null) => {
   const start = Math.max(0, Math.min(length, range?.start ?? cursor ?? 0));
@@ -359,6 +367,18 @@ const OffsetCell = ({ decimal, offset, selected }: { decimal: boolean; offset: n
   );
 };
 
+/**
+ * Focus would be lost with a byte whose row scrolls away, so the grid takes it. React cleans up a ref while its element
+ * is still on the page.
+ */
+const keepFocusInGrid = (row: HTMLDivElement | null) => {
+  return () => {
+    if (row?.contains(document.activeElement)) {
+      row.closest<HTMLElement>('[data-hex-viewport]')?.focus({ preventScroll: true });
+    }
+  };
+};
+
 // Scrolling renders the view on every frame. A row whose props haven't changed is skipped, so only the rows that come into view render.
 const HexRow = memo(function HexRow({
   bytes,
@@ -384,6 +404,7 @@ const HexRow = memo(function HexRow({
 
   return (
     <HexGrid
+      ref={keepFocusInGrid}
       className={cn(
         'absolute left-0 font-mono text-detail leading-[normal] tabular-nums',
         // The hover tint sits below the range shape, which is drawn behind the rows.
@@ -578,6 +599,19 @@ const HexRows = ({
         );
       })}
     </div>
+  );
+};
+
+const HexScrollArea = (props: Pick<ComponentProps<'div'>, 'aria-describedby' | 'children' | 'onKeyDown' | 'onScroll' | 'ref'>) => {
+  return (
+    <div
+      className={cn('peer relative min-w-0 flex-1 overflow-auto', '[scrollbar-gutter:stable] outline-none', 'focus-visible:rounded-[4px]')}
+      data-hex-viewport=""
+      tabIndex={0}
+      role="region"
+      aria-label="Hexadecimal bytes. Use arrow keys to move; Enter to inspect the object containing the byte."
+      {...props}
+    />
   );
 };
 
@@ -948,6 +982,7 @@ export const HexView = ({
   scrollPositionRef,
 }: HexViewProps) => {
   const inputId = useId();
+  const cursorStatusId = useId();
   const viewportRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const widths = useColumnWidths();
@@ -1182,17 +1217,9 @@ export const HexView = ({
       <HexJumpForm id={inputId} value={jump} disabled={!bytes.length} onChange={setJump} onSubmit={jumpToOffset} />
       <HexColumnHead ref={headRef} columns={columns} cursor={cursor} />
       <div className="relative flex min-h-37.5 flex-1">
-        <div
+        <HexScrollArea
           ref={viewportRef}
-          className={cn(
-            'peer relative min-w-0 flex-1 overflow-auto',
-            '[scrollbar-gutter:stable] outline-none',
-            'focus-visible:rounded-[4px]'
-          )}
-          data-hex-viewport=""
-          tabIndex={0}
-          role="region"
-          aria-label="Hexadecimal bytes. Use arrow keys to move; Enter to inspect the object containing the byte."
+          aria-describedby={scrolledAwayId(cursorStatusId, cursor, firstRow * columns, lastRow * columns)}
           onScroll={(event) => {
             const top = event.currentTarget.scrollTop;
 
@@ -1219,12 +1246,13 @@ export const HexView = ({
             widths={widths}
             onSelect={selectByte}
           />
-        </div>
+        </HexScrollArea>
         <HexFocusRing />
       </div>
       <HexStatus
         bytes={bytes}
         cursor={cursor}
+        cursorId={cursorStatusId}
         decimal={decimal}
         message={message}
         ranges={parts}

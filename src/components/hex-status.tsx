@@ -10,9 +10,9 @@ import { cn } from '@/lib/utils';
  * One swatch, label and value in the status bar. It is read out whole when any of it changes, so moving
  * between two line feeds still says which byte it is.
  */
-const StatusPart = ({ label, swatch, value }: { label: string; swatch: string; value: ReactNode }) => {
+const StatusPart = ({ id, label, swatch, value }: { id?: string; label: string; swatch: string; value: ReactNode }) => {
   return (
-    <span className="flex items-baseline gap-1.75" aria-atomic="true">
+    <span id={id} className="flex items-baseline gap-1.75" aria-atomic="true">
       <span className={cn('size-2.5 shrink-0 translate-y-px rounded-[3px]', swatch)} aria-hidden="true" />
       <span>
         <strong className="font-semibold text-foreground">{label}</strong> {value}
@@ -52,6 +52,7 @@ const RangePart = ({
 export const HexStatus = ({
   bytes,
   cursor,
+  cursorId,
   decimal,
   message,
   rangeObject,
@@ -60,6 +61,8 @@ export const HexStatus = ({
 }: {
   bytes: Uint8Array;
   cursor: number | null;
+  /** The `id` of the part that names the selected byte. The grid is described by it once the byte is scrolled away. */
+  cursorId: string;
   decimal: boolean;
   message: string;
   rangeObject: string | undefined;
@@ -84,6 +87,7 @@ export const HexStatus = ({
     >
       {cursor !== null && (
         <StatusPart
+          id={cursorId}
           swatch="bg-byte-cursor forced-colors:bg-[Highlight]"
           label={`${hexByte(bytes[cursor])} ${byteName(bytes[cursor])}`}
           value={`at ${formatOffset(cursor)}`}

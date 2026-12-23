@@ -4818,6 +4818,53 @@ for (const { direction, key } of [
   });
 }
 
+for (const { direction, distance } of [
+  { direction: 'down', distance: 3000 },
+  { direction: 'up', distance: -3000 },
+]) {
+  test(`keeps keyboard focus in the hex view when the selected byte is scrolled ${direction} out of view`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width: 1440 });
+    await page.goto('/');
+    const { hex, hiddenPixels, jump, status, viewport } = await openStatusFixture(page);
+    const cursor = hex.locator('button[data-cursor]');
+
+    await jump(30_000);
+    const byte = hex.getByRole('button', { name: 'Offset 30020,' });
+
+    await byte.click();
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 30020,/);
+    await expect(byte).toBeFocused();
+    await viewport.hover();
+
+    // The byte keeps the focus for as long as its row is on the page.
+    const start = await settledScrollTop(viewport);
+
+    await page.mouse.wheel(0, Math.sign(distance) * 52);
+    await expect
+      .poll(async () => {
+        return ((await settledScrollTop(viewport)) - start) * Math.sign(distance);
+      })
+      .toBeGreaterThan(0);
+    await expect(byte).toBeFocused();
+    await expect(viewport).toHaveAccessibleDescription('');
+
+    await page.mouse.wheel(0, distance);
+    await expect(byte).toHaveCount(0);
+    await expect(viewport).toBeFocused();
+    await expect(viewport).toHaveAccessibleDescription(/ at 0x7544$/);
+    await expect(status).toContainText('at 0x7544');
+    // A mouse alone never outlines the grid.
+    await expect(hex.locator('[data-hex-focus-ring]')).toHaveCSS('outline-style', 'none');
+
+    await page.keyboard.press('ArrowDown');
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 30028,/);
+    await expect(status).toContainText('at 0x754C');
+    await expect(viewport).toHaveAccessibleDescription('');
+    await expect.poll(hiddenPixels).toBe(0);
+    await expect(viewport).toBeFocused();
+  });
+}
+
 /** Makes Copy report that the clipboard is unavailable, the longest message the hex status bar shows. */
 const failCopies = (page: Page) => {
   return page.addInitScript(() => {
