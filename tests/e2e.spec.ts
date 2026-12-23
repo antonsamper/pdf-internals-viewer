@@ -5155,6 +5155,181 @@ test('clears the selected byte for another object after the bytes per row change
   await expect(status).toContainText('Object 3 0');
 });
 
+for (const { columns, width } of [
+  { columns: 8, width: 390 },
+  { columns: 16, width: 800 },
+]) {
+  test(`keeps the selected byte when switching panes at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width });
+    const fixture = await openStatusFixture(page);
+    const { hex, inObject, scrollToBottomRow, status, viewport } = fixture;
+    const heading = documentInspection(page).getByRole('heading', { level: 1 });
+
+    // The click opens the byte's object in the Inspector.
+    await (await scrollToBottomRow(inObject)).click();
+    await expect(heading).toContainText('4 0 obj');
+    await phonePane(page, 'Original bytes').click();
+    await expectKeptByte(fixture, inObject, columns);
+    await expect(status).toContainText('Object 4 0');
+    const top = await scrollTopOf(viewport);
+
+    for (const name of ['Explorer', 'Inspector']) {
+      await phonePane(page, name).click();
+      await expect(viewport).toBeHidden();
+      await phonePane(page, 'Original bytes').click();
+      await expectKeptByte(fixture, inObject, columns);
+      expect(await scrollTopOf(viewport)).toBe(top);
+    }
+
+    await phonePane(page, 'Explorer').click();
+    await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+    await expect(heading).toContainText('3 0 obj');
+    await phonePane(page, 'Original bytes').click();
+    await expect(status).toContainText('Object 3 0');
+    await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+    await expect(status).not.toContainText('end of transmission block');
+    await expect(hex.locator('button[data-selected]').first()).toBeInViewport();
+  });
+}
+
+test('hides the bytes from assistive technology and Tab while another pane shows', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 390 });
+  await openStatusFixture(page);
+  const bytes = page.locator('[data-pane="bytes"]');
+  const exposed = page.getByRole('region', { name: /^(?:Original file bytes|Hexadecimal bytes)/ });
+
+  await expect(exposed).toHaveCount(2);
+
+  for (const name of ['Explorer', 'Inspector']) {
+    await phonePane(page, name).click();
+    await expect(bytes).toHaveAttribute('inert', '');
+    await expect(bytes).toBeHidden();
+    await expect(exposed).toHaveCount(0);
+
+    // Enough steps to go through the pane, the footer and the header.
+    await phonePane(page, name).focus();
+    for (let step = 0; step < 30; step += 1) {
+      await tabToNextControl(page);
+      await expect(bytes.locator(':focus')).toHaveCount(0);
+    }
+  }
+
+  await phonePane(page, 'Original bytes').click();
+  await expect(exposed).toHaveCount(2);
+  await expect(bytes).not.toHaveAttribute('inert');
+});
+
+for (const from of [800, 1440]) {
+  const widths = from === 800 ? [1440, 800, 1440] : [800, 1440, 800];
+  const columnsAt = (width: number) => {
+    return width === 800 ? 16 : 8;
+  };
+
+  test(`keeps the selected byte and focus when a resize from ${from}px crosses 900px`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: from });
+    const fixture = await openStatusFixture(page);
+    const { hex, hiddenPixels, inObject, jump, outsideObjects, scrollToBottomRow, status, viewport } = fixture;
+    // On a small screen a click inside an object would switch to the Inspector.
+    const offset = from === 800 ? outsideObjects : inObject;
+    const byte = hex.getByRole('button', { name: `Offset ${offset},` });
+
+    await (await scrollToBottomRow(offset)).click();
+    await expectKeptByte(fixture, offset, columnsAt(from));
+    // WebKit on macOS doesn't focus a button that is clicked.
+    await byte.focus();
+
+    for (const width of widths) {
+      await page.setViewportSize({ height: 700, width });
+      await expectKeptByte(fixture, offset, columnsAt(width));
+      await expect(byte).toBeFocused();
+    }
+
+    // Go to offset focuses the grid itself.
+    await jump(30_000);
+
+    for (const width of widths.toReversed()) {
+      await page.setViewportSize({ height: 700, width });
+      await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', `${columnsAt(width)}`);
+      await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', /^Offset 30000,/);
+      await expect(status).toContainText('at 0x7530');
+      await expect.poll(hiddenPixels).toBe(0);
+      await expect(viewport).toBeFocused();
+    }
+
+    await page.keyboard.press('ArrowRight');
+    await expect(hex.locator('button[data-cursor]')).toHaveAttribute('aria-label', /^Offset 30001,/);
+  });
+}
+
+test('clears the selected byte for another object after a resize across 900px', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 800 });
+  const fixture = await openStatusFixture(page);
+  const { hex, outsideObjects, scrollToBottomRow, status } = fixture;
+
+  await (await scrollToBottomRow(outsideObjects)).click();
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expectKeptByte(fixture, outsideObjects, 8);
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+
+  await page.setViewportSize({ height: 700, width: 800 });
+  await phonePane(page, 'Original bytes').click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+});
+
+test('keeps a search match in view when a resize changes the bytes per row', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 2000 });
+  const { hex, hiddenPixels, scrollToBottomRow, status } = await openStatusFixture(page);
+  const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+  const selected = hex.locator('button[data-selected]');
+
+  await selectSearchScope(page, 'text');
+  await search.fill('endstream');
+  await search.press('Enter');
+  await expect(status).toContainText('9 bytes selected');
+  await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', '16');
+  const lastByte = Number((await selected.last().getAttribute('aria-label'))!.match(/^Offset (\d+),/)![1]);
+
+  await scrollToBottomRow(lastByte);
+
+  for (const [width, columns] of [
+    [1440, 8],
+    // The match opened Original bytes, so that pane shows here too.
+    [800, 16],
+    [1440, 8],
+  ]) {
+    await page.setViewportSize({ height: 700, width });
+    await expect(hex.locator('[data-hex-spacer]')).toHaveCSS('--hex-columns', `${columns}`);
+    await expect(selected).toHaveCount(9);
+    await expect(status).toContainText('9 bytes selected');
+    await expect.poll(hiddenPixels, `${width}px`).toBe(0);
+  }
+});
+
+test('keeps the pane sizes when a resize goes below 900px and back', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await openStatusFixture(page);
+  const bytes = page.locator('[data-pane="bytes"]');
+  const width = async () => {
+    return Math.round((await bytes.boundingBox())!.width);
+  };
+
+  const before = await width();
+
+  await page.locator('[data-workspace="desktop"]').getByRole('separator').last().focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(width).toBeGreaterThan(before);
+  const resized = await width();
+
+  await page.setViewportSize({ height: 700, width: 800 });
+  await phonePane(page, 'Original bytes').click();
+  await expect.poll(width).toBe(800);
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await expect.poll(width).toBe(resized);
+});
+
 test('keeps a clicked byte in place while selecting its containing object', async ({ page }) => {
   const data = 'x'.repeat(20000);
   const fixture = classicPdf([
