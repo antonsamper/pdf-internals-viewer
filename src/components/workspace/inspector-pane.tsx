@@ -188,8 +188,9 @@ const SelectedObjectView = ({ inspectorContent, objectMap, pageOf, pin, selected
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden [&>section]:flex-1">
       {pinned ? (
-        <ResizablePanelGroup orientation="vertical">
-          <ResizablePanel defaultSize="40%" minSize="20%">
+        // As in the workspace layout, the library's own `touch-action` would stop pinch zoom here.
+        <ResizablePanelGroup className="touch-auto!" orientation="vertical">
+          <ResizablePanel className="touch-auto!" defaultSize="40%" minSize="20%">
             <PanelBoundary label="the comparison" resetKey={`${pinned.id} ${selected!.id}`} moveOn={{ label: 'Unpin', onClick: unpin }}>
               <ObjectComparison
                 pinned={pinned}
@@ -210,7 +211,7 @@ const SelectedObjectView = ({ inspectorContent, objectMap, pageOf, pin, selected
             aria-label="Resize comparison and inspector"
             title="Drag to resize · use arrow keys when focused"
           />
-          <ResizablePanel defaultSize="60%" minSize="25%">
+          <ResizablePanel className="touch-auto!" defaultSize="60%" minSize="25%">
             {inspectorContent}
           </ResizablePanel>
         </ResizablePanelGroup>
