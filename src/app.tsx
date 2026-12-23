@@ -223,6 +223,7 @@ const PdfWorkspace = ({
     <BytePane
       activeResult={search.activeResult}
       bytes={bytes}
+      objectId={selection.id}
       range={exploration.selectedRange}
       rangeObject={exploration.rangeObject}
       revealKey={byteReveal}
