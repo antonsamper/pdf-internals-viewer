@@ -142,6 +142,8 @@ export interface PdfiumRebuild {
    * when PDFium may have read another copy of the object it names before the rebuild.
    */
   unusableAfterRebuild?: 'copy' | 'kept' | 'trailer';
+  /** The number of an object PDFium may have kept another copy of from before a rebuild, when that may change the catalogue it reads. */
+  keptCopy?: number;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
   ids: string[];
   /** All such other object numbers, listed or not. */

@@ -1034,6 +1034,23 @@ function inspectionListedInStream(objectNumber, container) {
     return entry?.type === 'compressed' && entry.streamObjNum !== container;
   }));
 }
+/** The decoded data of an object stream, and where each object in it starts. */
+function inspectionPackedData(stream) {
+  const parser = inspectionUncounted(() => inspectionObjectStreamParser(stream));
+  return { data: parser.decodedData, starts: parser.index.map(({ offset }) => parser.first + offset) };
+}
+/** The numbers of the objects any section lists in an object stream. */
+function inspectionPackedNumbers(container) {
+  const numbers = new Set();
+  for (const { entries, xrefStm } of inspectionReplaySections()) {
+    for (const listed of [entries, xrefStm]) {
+      for (const [objectNumber, entry] of listed ?? []) {
+        if (entry.type === 'compressed' && entry.streamObjNum === container) numbers.add(objectNumber);
+      }
+    }
+  }
+  return numbers;
+}
 /**
  * Every number's entry PDFium ends up with, as inspectionReaderEntry gives it, and whether every section could be read. When the
  * oldest section is a table, oldest has the entries PDFium has at that point and first is the lowest in-use number among them,
@@ -1655,7 +1672,7 @@ const INSPECTION_MAX_READER_OBJECT_NUMBER = 24 * 1024 * 1024;
  * objectStream(number, offset) gives the parsed object stream that starts at offset, or null. objectStream is null when the
  * file's object streams are encrypted:
  * PDFium rebuilds the cross-references before it decrypts the file, so it finds no objects in them, and the result says
- * whether the scan passed any over. irregular says PDFium's scan may find other objects than this one. The scan reads the file once; past a limit it stops adding entries and says which
+ * whether the scan passed any over. encryptedStreams counts those it is sure PDFium reads nothing from. irregular says PDFium's scan may find other objects than this one. The scan reads the file once; past a limit it stops adding entries and says which
  * limit it reached, and after an object stream it can't read it decodes no more. With limits.steps, it passes over one with several filters or a predictor that hasn't been decoded before. Object streams it decodes
  * count towards the document's decoded-data total only while it runs. It gives null when it takes more than limits.steps, if set.
  */
@@ -1673,6 +1690,7 @@ function inspectionRebuildScan(bytes, ranges, objectStream, limits) {
   let streamsRead = 0;
   let decoding = true;
   let skippedStreams = false;
+  let encryptedStreams = 0;
   let current = null;
   const reachLimit = (limit) => { if (!limited.includes(limit)) limited.push(limit); };
   const { steps = Infinity } = limits;
@@ -1729,13 +1747,15 @@ function inspectionRebuildScan(bytes, ranges, objectStream, limits) {
       const container = current.number;
       if ((objectStream && !decoding) || !inspectionMayName(bytes, offset, keywordStart, "ObjStm")) return;
       spend(keywordStart - offset);
-      if (inspectionDictAt(bytes, offset, keywordStart, 3)?.getName('Type')?.value !== 'ObjStm') return;
+      const dict = inspectionDictAt(bytes, offset, keywordStart, 3);
+      if (dict?.getName('Type')?.value !== 'ObjStm') return;
       if (!objectStream) {
         skippedStreams = true;
+        if (!inspectionMayBePlain(bytes, keywordStart, dict)) encryptedStreams++;
         return;
       }
       const numbers = readObjectStream(container, offset);
-      if (numbers) found.streams.push({ after: found.count, container, numbers });
+      if (numbers) found.streams.push({ after: found.count, container, numbers, offset });
     },
   };
   let root;
@@ -1773,7 +1793,29 @@ function inspectionRebuildScan(bytes, ranges, objectStream, limits) {
   } finally {
     inspectionDecodedBytes = decodedBefore;
   }
-  return { entries: (numbers) => inspectionScannedEntries(found, numbers), root, limited, skippedStreams, irregular };
+  const objectStreams = found.streams.map(({ container, offset }) => ({ objectNumber: container, offset }));
+  return { entries: (numbers) => inspectionScannedEntries(found, numbers), objectStreams, encryptedStreams, root, limited, skippedStreams, irregular };
+}
+/** How much of the index of an object stream says whether it is plain. */
+const INSPECTION_PLAIN_INDEX_BYTES = 64;
+/**
+ * Whether PDFium may read the object stream at a keyword without decrypting it. Encrypted data seldom starts as Flate data does, and
+ * seldom has an index of only printable characters. With other filters the data doesn't say.
+ */
+function inspectionMayBePlain(bytes, keywordStart, dict) {
+  const lineEnd = keywordStart + "stream".length;
+  if (bytes[lineEnd] !== 10 && bytes[lineEnd] !== 13) return true;
+  const start = lineEnd + (bytes[lineEnd] === 13 && bytes[lineEnd + 1] === 10 ? 2 : 1);
+  const filter = dict.get("Filter");
+  if (!filter) {
+    const first = dict.get("First");
+    if (!(first instanceof PdfNumber)) return true;
+    const index = bytes.subarray(start, start + Math.min(Math.max(first.value, 0), INSPECTION_PLAIN_INDEX_BYTES));
+    return index.every((byte) => (byte >= 32 && byte < 127) || byte === 0 || (byte >= 9 && byte <= 13));
+  }
+  const only = filter instanceof PdfArray && filter.length === 1 ? filter.at(0) : filter;
+  if (!(only instanceof PdfName) || !["FlateDecode", "Fl"].includes(only.value)) return true;
+  return (bytes[start] & 15) === 8 && (bytes[start] * 256 + bytes[start + 1]) % 31 === 0;
 }
 /**
  * Whether a stream's decoded length says what decoding it takes. A chain of filters can inflate to much more on the way, and a
@@ -2066,7 +2108,7 @@ function inspectionCompressedLocation(stream, index, objectNumber, maxBytes = In
   return { ...location, shifted };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionStreamMemory, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext, inspectionStringCiphertextFaults,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionStreamMemory, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext, inspectionStringCiphertextFaults,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries };
@@ -2502,13 +2544,15 @@ export function inspectionReaderSkippedNumbers():number[];
 export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
 export interface ReaderEntries { entries:Map<number, { entry:XRefEntry; unparsed?:true; from?:'table'|'stream' }>; complete:boolean; first?:{ objectNumber:number; entry:XRefEntry }; oldest:Map<number, XRefEntry>; renumbered:boolean; repeated:boolean; looped:boolean }
 export function inspectionListedInStream(objectNumber:number, container?:number):boolean;
+export function inspectionPackedData(stream:PdfStream):{ data:Uint8Array; starts:number[] };
+export function inspectionPackedNumbers(container:number):Set<number>;
 export function inspectionReaderEntries():ReaderEntries;
 export type XRefStmFault = 'missing'|'stream'|'object-number'|'prev'|'size'|'widths'|'width-sum';
 export function inspectionReaderXRefStmFailure(bytes:Uint8Array, objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{decodedBytes:number}):{ offset:number; fault:XRefStmFault; entry:(objectNumber:number)=>{ entry?:XRefEntry; complete:boolean } }|{ unknown:true }|undefined;
 export const inspectionPdfiumMaxXRefSize:number;
 export type RebuildEntry = { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
 export type RebuildLimit = 'headers'|'objectStreams'|'decodedBytes'|'filters'|'unreadable'|'trailers';
-export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{headers:number;objectStreams:number;decodedBytes:number;steps?:number}):{ entries:(numbers:Set<number>)=>Map<number,RebuildEntry>; root?:{offset:number;ref:{objectNumber:number;generation:number}|null}; limited:RebuildLimit[]; skippedStreams:boolean; irregular:boolean }|null;
+export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end:number}[], objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{headers:number;objectStreams:number;decodedBytes:number;steps?:number}):{ entries:(numbers:Set<number>)=>Map<number,RebuildEntry>; objectStreams:{objectNumber:number;offset:number}[]; encryptedStreams:number; root?:{offset:number;ref:{objectNumber:number;generation:number}|null}; limited:RebuildLimit[]; skippedStreams:boolean; irregular:boolean }|null;
 export const inspectionMaxRecoveryTrailers:number;
 export const inspectionMaxFilters:number;
 export function inspectionEncryptedObjectStreams(securityHandler:object|null):boolean;

@@ -80,7 +80,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "The inspector reads no catalogue, so it lists no pages and no catalogue actions. PDFium still reads one. If none of the entries it applies gives the catalogue, it rebuilds the cross-references by scanning the file and takes the last copy. Because it ignores an xref table's free entry with generation 0 and some /XRefStm entries, it may instead keep an older entry, or one from an /XRefStm stream the inspector couldn't parse. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
+      "The inspector reads no catalogue, so it lists no pages and no catalogue actions. PDFium still reads one. If none of the entries it applies gives the catalogue, it rebuilds the cross-references by scanning the file and takes the last copy. Because it ignores an xref table's free entry with generation 0 and some /XRefStm entries, it may instead keep an older entry, or one from an /XRefStm stream the inspector couldn't parse. It also keeps any copy it read before the rebuild. The evidence gives the copy PDFium reads, and says when it may have kept another. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^Object \d+ \d+: the cross-references give the catalogue no in-use entry/),
     severity: 'warning',
     title: 'Catalogue without a cross-reference entry',
@@ -112,6 +112,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/^Object \d+ \d+: PDFium reads a different catalogue/),
     severity: 'warning',
     title: 'PDFium reads a different catalogue',
+  },
+  {
+    explanation:
+      "PDFium rebuilds the cross-references of this file by scanning it, takes the catalogue from the /Root of the last trailer in the file, and normally uses the last copy of that object with the highest generation. It also keeps any object it read before the rebuild. The catalogue, an object it refers to or the object stream it is packed in may have another copy in this file, which PDFium may have read while it loaded the cross-references and then still uses. The inspector can't tell which one PDFium reads. The evidence says why PDFium rebuilds and gives the copy it normally reads. The inspector uses the cross-reference entries, as other readers do. It doesn't index another copy, so Actions can't list its actions and Keys search doesn't find it.",
+    matches: matching(/^(?:Object \d+ \d+:|PDFium rebuild: after the rebuild,) PDFium may read a different catalogue/),
+    severity: 'warning',
+    title: 'PDFium may read a different catalogue',
   },
   {
     explanation:
