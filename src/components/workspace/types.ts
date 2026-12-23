@@ -3,6 +3,7 @@ import type { BookmarkSelection } from '@/lib/pdf/bookmark-storage';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { ACTION_PAGE_SIZE } from '@/lib/pdf/document-actions';
+import { newDownloadNotices } from '@/lib/use-download-notices';
 import { newListExpansion } from '@/lib/use-list-expansion';
 
 export type Selection = BookmarkSelection;
@@ -17,6 +18,7 @@ export const newViewports = () => {
   return {
     actionLimit: ACTION_PAGE_SIZE,
     bytes: {} as ScrollPosition,
+    downloadNotices: newDownloadNotices(),
     inspector: {} as ScrollPosition,
     inspectorLists: newListExpansion(),
     issueLimit: 50,

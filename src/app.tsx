@@ -34,6 +34,7 @@ import { WorkspaceLayout } from '@/components/workspace/workspace-layout';
 import { WorkspaceToolbar } from '@/components/workspace/workspace-toolbar';
 import { sitePage } from '@/lib/site-content';
 import { replaceSampleParam, useSiteRoute } from '@/lib/site-route';
+import { DownloadNoticesContext } from '@/lib/use-download-notices';
 
 const NO_ACTIONS = { actions: [], notes: [], total: 0 };
 
@@ -234,32 +235,34 @@ const PdfWorkspace = ({
   );
   const inspector = (
     <PanelBoundary label="the inspector" resetKey={`${filename} ${section} ${selection.id}`} moveOn={showOverview}>
-      <WorkspaceInspector
-        actionReport={actionReport}
-        bookmarks={bookmarks}
-        exploration={exploration}
-        loader={loader}
-        notice={notice}
-        objectMap={objectMap}
-        objects={objects}
-        pin={pin}
-        preview={preview}
-        previewPage={previewPage}
-        resourceCategory={resourceCategory}
-        resourceFilter={resourceFilter}
-        resources={resources}
-        search={search}
-        textSource={textSource}
-        onCategoryChange={setResourceCategory}
-        onFilterChange={setResourceFilter}
-        onFollowLink={followLink}
-        onMobilePane={setMobilePane}
-        onNotice={setNotice}
-        onOpenFile={openFile}
-        onPageChange={setPreviewPage}
-        onPin={setPin}
-        onPreviewChange={setPreview}
-      />
+      <DownloadNoticesContext value={viewports.downloadNotices}>
+        <WorkspaceInspector
+          actionReport={actionReport}
+          bookmarks={bookmarks}
+          exploration={exploration}
+          loader={loader}
+          notice={notice}
+          objectMap={objectMap}
+          objects={objects}
+          pin={pin}
+          preview={preview}
+          previewPage={previewPage}
+          resourceCategory={resourceCategory}
+          resourceFilter={resourceFilter}
+          resources={resources}
+          search={search}
+          textSource={textSource}
+          onCategoryChange={setResourceCategory}
+          onFilterChange={setResourceFilter}
+          onFollowLink={followLink}
+          onMobilePane={setMobilePane}
+          onNotice={setNotice}
+          onOpenFile={openFile}
+          onPageChange={setPreviewPage}
+          onPin={setPin}
+          onPreviewChange={setPreview}
+        />
+      </DownloadNoticesContext>
     </PanelBoundary>
   );
 

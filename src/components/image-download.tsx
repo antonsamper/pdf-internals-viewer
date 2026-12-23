@@ -11,8 +11,12 @@ import { byteLabel, fileSize } from '@/lib/file-size';
 import { buildImageFile, ImageCanvasError, imageThumbnail, queueImageWork } from '@/lib/image-export';
 import { imageDownloadPlan } from '@/lib/pdf/image-download';
 import { saveFile } from '@/lib/save-file';
+import { useDownloadNotices } from '@/lib/use-download-notices';
 import { useVisible } from '@/lib/use-visible';
 import { cn } from '@/lib/utils';
+
+/** The row of an image's download notices. It can't match an embedded file's, which holds a stream id. */
+const IMAGE_ROW = 'image';
 
 const PreviewStatus = ({ children, title }: { children: ReactNode; title?: string }) => {
   return (
@@ -88,14 +92,18 @@ const ImagePreview = ({
 /** One line at any width, so Download image and everything below it stay where they are when the size or an error arrives. */
 const DownloadSize = ({
   error,
+  errorExpanded,
   failed,
   object,
   size,
+  onErrorExpandedChange,
 }: {
   error: string | undefined;
+  errorExpanded: boolean;
   failed: boolean;
   object: PdfObjectRecord;
   size: number | undefined;
+  onErrorExpandedChange: (expanded: boolean) => void;
 }) => {
   let text = failed ? 'Download size unavailable' : 'Calculating download size…';
 
@@ -106,7 +114,9 @@ const DownloadSize = ({
   if (error !== undefined) {
     return (
       <div className="my-2.5 text-detail leading-[1.6]" data-image-file-size>
-        <DownloadError>{error}</DownloadError>
+        <DownloadError expanded={errorExpanded} onExpandedChange={onErrorExpandedChange}>
+          {error}
+        </DownloadError>
       </div>
     );
   }
@@ -145,7 +155,7 @@ const exportNote = (plan: ReturnType<typeof imageDownloadPlan> | undefined, unav
 
 /** A failed export's error, unless the preview or the format note already shows it. */
 const downloadErrorText = (
-  clickError: string | null,
+  clickError: string | undefined,
   exportError: string | undefined,
   unavailable: string | undefined,
   previewError: string | undefined
@@ -176,7 +186,7 @@ export const ImageDownload = ({
     const token = ++request.current;
 
     setPending(true);
-    setError(null);
+    notices.setError(IMAGE_ROW, undefined);
 
     setState((current) => {
       return current.retryable ? { ...current, exportError: undefined, retryable: undefined } : current;
@@ -200,7 +210,7 @@ export const ImageDownload = ({
       });
     } catch (reason) {
       if (request.current === token) {
-        setError(message(reason));
+        notices.setError(IMAGE_ROW, message(reason));
       }
     } finally {
       if (request.current === token) {
@@ -211,7 +221,7 @@ export const ImageDownload = ({
 
   const { ref, visible } = useVisible();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const notices = useDownloadNotices(object.id);
   const [state, setState] = useState<{
     size?: number;
     image?: string;
@@ -298,12 +308,26 @@ export const ImageDownload = ({
     };
   }, [state.image]);
 
-  const downloadError = downloadErrorText(error, state.exportError, unavailable, showPreview ? state.previewError : undefined);
+  const downloadError = downloadErrorText(
+    notices.errors.get(IMAGE_ROW),
+    state.exportError,
+    unavailable,
+    showPreview ? state.previewError : undefined
+  );
 
   return (
     <div ref={ref}>
       {showPreview && <ImagePreview error={state.previewError} image={state.image} objectId={object.id} unavailable={unavailable} />}
-      <DownloadSize error={downloadError} failed={Boolean(unavailable || state.exportError)} object={object} size={state.size} />
+      <DownloadSize
+        error={downloadError}
+        errorExpanded={notices.expanded.has(IMAGE_ROW)}
+        failed={Boolean(unavailable || state.exportError)}
+        object={object}
+        size={state.size}
+        onErrorExpandedChange={(expanded) => {
+          notices.setExpanded(IMAGE_ROW, expanded);
+        }}
+      />
       <DownloadButton
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
         // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.

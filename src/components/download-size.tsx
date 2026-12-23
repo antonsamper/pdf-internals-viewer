@@ -13,11 +13,15 @@ import { useVisible } from '@/lib/use-visible';
 export const DownloadSize = function DownloadSize({
   id,
   downloadError,
+  errorExpanded,
   extractStream,
+  onErrorExpandedChange,
 }: {
   id: string;
   downloadError: string | undefined;
+  errorExpanded: boolean;
   extractStream: ExtractStream;
+  onErrorExpandedChange: (expanded: boolean) => void;
 }) {
   const { ref, visible } = useVisible();
   const [size, setSize] = useState<number>();
@@ -64,7 +68,10 @@ export const DownloadSize = function DownloadSize({
               : 'Calculating download size…'}
         </p>
       ) : (
-        <DownloadError>{`Download failed: ${downloadError}`}</DownloadError>
+        <DownloadError
+          expanded={errorExpanded}
+          onExpandedChange={onErrorExpandedChange}
+        >{`Download failed: ${downloadError}`}</DownloadError>
       )}
     </div>
   );

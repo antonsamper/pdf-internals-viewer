@@ -8604,6 +8604,18 @@ for (const { fails, width } of [
   });
 }
 
+/** Makes the next PNG export fail, once. */
+const failNextExport = (page: Page) => {
+  return page.evaluate(() => {
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+
+    HTMLCanvasElement.prototype.toBlob = function (callback) {
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      callback(null);
+    };
+  });
+};
+
 for (const width of [1440, 390, 320]) {
   test(`keeps Download image in place when another export fails during a click at ${width}px`, async ({ page }) => {
     // Tall enough to show every image unscrolled. In a scrolled pane, scroll anchoring can hide most of the move.
@@ -8619,15 +8631,7 @@ for (const width of [1440, 390, 320]) {
     await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
 
     // The previews are done, so only the export below meets a canvas that can't encode.
-    await page.evaluate(() => {
-      const toBlob = HTMLCanvasElement.prototype.toBlob;
-
-      HTMLCanvasElement.prototype.toBlob = function (callback) {
-        HTMLCanvasElement.prototype.toBlob = toBlob;
-        callback(null);
-      };
-    });
-
+    await failNextExport(page);
     await holdStreams(page, 'image');
     await failing.getByRole('button', { exact: true, name: 'Download image' }).click();
     await expect(failing.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeVisible();
@@ -8643,6 +8647,154 @@ for (const width of [1440, 390, 320]) {
     expect(download.suggestedFilename()).toBe('image-5-0.jpg');
   });
 }
+
+/** Resizes across 900px and waits for the panes of the new layout. */
+const crossTo = async (page: Page, width: number) => {
+  await page.setViewportSize({ height: page.viewportSize()!.height, width });
+  await expect(page.locator(`[data-workspace="${width > 900 ? 'desktop' : 'mobile'}"]`)).toBeVisible();
+};
+
+for (const { category, item, kind, object } of [
+  { category: /^Attachments 2$/, item: 'Attachment 5 0', kind: 'attachment', object: '5 0 obj' },
+  { category: /^Fonts 2$/, item: 'Font 9 0', kind: 'font', object: '9 0 obj' },
+  { category: /^Images 3$/, item: 'Image 4 0', kind: 'image', object: '4 0 obj' },
+]) {
+  for (const view of ['Resources', 'the object inspector']) {
+    test(`keeps ${kind === 'font' ? 'a' : 'an'} ${kind} download error in ${view} when a resize crosses 900px`, async ({ page }) => {
+      // Tall enough to show every image, because a background export waits until its image is in view.
+      await page.setViewportSize({ height: 2200, width: 1440 });
+
+      const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
+      let row = resources.getByRole('article', { exact: true, name: item });
+
+      // Every background export is done, so only the click below meets the canvas that can't encode.
+      if (kind === 'image') {
+        await expect(resources.getByRole('img')).toHaveCount(2);
+        await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+      }
+
+      if (view !== 'Resources') {
+        await row.getByRole('button', { exact: true, name: object }).click();
+        row = documentInspection(page);
+        await expect(row.getByRole('heading', { level: 1 })).toContainText(object);
+      }
+
+      const alert = row.getByRole('alert');
+
+      // The object inspector exports the image again.
+      if (kind === 'image') {
+        await expect(row.getByText(/^Download: /)).toBeVisible();
+        await failNextExport(page);
+      }
+
+      await row.getByRole('button', { exact: true, name: `Download ${kind}` }).click();
+
+      const error = `Download failed: ${kind === 'image' ? 'The browser could not encode a PNG.' : UNSUPPORTED_FILTER}`;
+
+      await expect(alert).toHaveText(error);
+
+      for (const width of [390, 1440, 390]) {
+        await crossTo(page, width);
+        await expect(alert).toHaveText(error);
+      }
+    });
+  }
+}
+
+test('keeps a full download error open when a resize crosses 900px', async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 390 });
+
+  const resources = await openResources(page, brokenDownloadsPdf(), /^Attachments 2$/);
+  const button = resources.getByRole('button', { exact: true, name: 'Download attachment' }).first();
+  const toggle = resources.getByRole('button', { exact: true, name: 'Full error' });
+
+  await button.click();
+  await toggle.click();
+
+  for (const width of [1440, 390]) {
+    await crossTo(page, width);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  }
+
+  // Collapsing it keeps the same button, so keyboard focus stays there.
+  await pressButton(toggle);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toBeFocused();
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await button.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('keeps a download error across panes, a selected byte and Back', async ({ page }) => {
+  const resources = await openResources(page, brokenDownloadsPdf(), /^Attachments 2$/);
+  const alert = resources.getByRole('alert');
+
+  await resources.getByRole('button', { exact: true, name: 'Download attachment' }).first().click();
+  await expect(alert).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+
+  // A byte outside every object opens its range as a new visit to Resources.
+  await page.getByRole('button', { name: 'Offset 0,' }).click();
+  await expect(documentInspection(page).getByRole('status').filter({ hasText: 'has no known containing object' })).toBeVisible();
+  await expect(alert).toBeVisible();
+
+  await resources.getByRole('button', { exact: true, name: '5 0 obj' }).click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('5 0 obj');
+  await expect(documentInspection(page).getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(alert).toBeVisible();
+
+  await crossTo(page, 390);
+  await phonePane(page, 'Explorer').click();
+  await expect(resources).toHaveCount(0);
+  await phonePane(page, 'Inspector').click();
+  await expect(alert).toBeVisible();
+});
+
+test('keeps a download error in the object inspector when the tab changes', async ({ page }) => {
+  const resources = await openResources(page, brokenDownloadsPdf(), /^Attachments 2$/);
+
+  await resources.getByRole('button', { exact: true, name: '5 0 obj' }).click();
+
+  const inspection = documentInspection(page);
+  const alert = inspection.getByRole('alert');
+
+  await inspection.getByRole('button', { exact: true, name: 'Download attachment' }).click();
+  await expect(alert).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+  await inspection.getByRole('tab', { name: 'Source' }).click();
+  await expect(inspection.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'true');
+  await expect(alert).toBeVisible();
+  await crossTo(page, 390);
+  await expect(alert).toBeVisible();
+  await crossTo(page, 1440);
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(inspection.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'false');
+  await expect(alert).toBeVisible();
+});
+
+test('keeps an executable file warning open without taking focus when a resize crosses 900px', async ({ page }) => {
+  const resources = await openResources(page, embeddedFilesPdf({ name: 'report.exe' }).bytes, /^Attachments/);
+  const list = resources.getByRole('region', { name: 'Embedded file downloads' }).filter({ hasText: 'report.exe' });
+  const warning = list.getByRole('alert');
+  const cancel = list.getByRole('button', { exact: true, name: 'Cancel' });
+  const byte = page.getByRole('button', { name: 'Offset 0,' });
+
+  await list.getByRole('button', { exact: true, name: 'Download attachment' }).click();
+  await expect(cancel).toBeFocused();
+  await byte.focus();
+
+  // With focus in the bytes, a narrow window shows that pane.
+  await crossTo(page, 390);
+  await expect(byte).toBeFocused();
+  await crossTo(page, 1440);
+  await expect(warning).toContainText('report.exe is a .exe file');
+  await expect(byte).toBeFocused();
+
+  await cancel.click();
+  await expect(warning).toHaveCount(0);
+  await expect(list.getByRole('button', { exact: true, name: 'Download attachment' })).toBeFocused();
+});
 
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);
