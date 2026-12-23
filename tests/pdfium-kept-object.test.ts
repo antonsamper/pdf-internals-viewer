@@ -1638,7 +1638,7 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
   ];
 
   describe.each(ROUTES)('when %s', (_, sections, reason, cause) => {
-    it.each(['42', 'null', 'true', '[ ]', '(text)', '/Name', '<41>', '42 junk', '(text'])(
+    it.each(['42', 'null', 'true', '[ ]', '(text)', '/Name', '<41>'])(
       'says PDFium cannot open the file when the copy is %s',
       async (body) => {
         const { actions, document, offsets } = await inspect(sections(body));
@@ -1657,6 +1657,14 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
         expect(actions.notes.join(' ')).not.toContain('as the catalogue');
       }
     );
+
+    // PDFium can't open these files either, but it recovers from unusual syntax in its own way.
+    it.each(['42 junk', '(text'])('is not certain that PDFium cannot open the file when the copy is %s', async (body) => {
+      const { document } = await inspect(sections(body));
+
+      expect(document.pdfiumRebuild).toMatchObject({ limited: true, reason, unusableCatalogue: 'possible' });
+      expect(document.warnings.join(' ')).toContain('the file has unusual syntax that PDFium may read differently');
+    });
 
     it.each([
       ['names the same object', trailer('1 0 R')],
@@ -1701,8 +1709,8 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
       expect(document.warnings.join(' ')).not.toContain("PDFium can't open the file");
     });
 
-    it('says the check is incomplete when the copy is a reference, which PDFium follows', async () => {
-      const { document } = await inspect(sections('9 0 R'));
+    it('says the check is incomplete when the copy is a reference to a dictionary, which PDFium follows', async () => {
+      const { document } = await inspect(sections('9 0 R'), `9 0 obj\n${USABLE}\nendobj\n`);
 
       expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], limited: true, reason });
       expect(document.warnings.at(-1)).toContain('is incomplete');
@@ -1893,6 +1901,9 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
       return ['catalogue', 1, `<< /Type /Catalog /Pages 2 ${generation} R >>`];
     };
 
+    // PDFium can't open the encrypted files either, but the inspector is never certain of that for one.
+    const unusable = encrypt ? { limited: true, unusableCatalogue: 'possible' } : { unusableCatalogue: 'certain' };
+
     // PDFium skips the oldest section's /XRefStm stream, the only one to list page 5. The string in object 2 decrypts only with
     // the object's own generation.
     const oldest = (body: string) => {
@@ -1924,10 +1935,10 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
         count: 0,
         ids: [],
         reason: 'generation-root',
-        unusableCatalogue: 'certain',
+        ...unusable,
       });
       expect(document.warnings.join(' ')).toContain(
-        `Object 1 0: PDFium can't open the file. ${HIGHER}, at offset ${offsets.kept}, generation 1. ${NOT_A_DICTIONARY}`
+        `Object 1 0: PDFium ${encrypt ? 'may not' : "can't"} open the file. ${HIGHER}, at offset ${offsets.kept}, generation 1. ${NOT_A_DICTIONARY}`
       );
       expect(document.warnings.join(' ')).not.toContain(PAGES_REBUILD);
     });
@@ -2017,7 +2028,7 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
         { objects: [['kept', 1, '42']], stream: { id: 12, keys: '/W [1 4 2]', rows: { 1: 'kept' } } },
       ]);
 
-      expect(document.pdfiumRebuild).toMatchObject({ reason: 'unparsed-root', unusableCatalogue: 'certain' });
+      expect(document.pdfiumRebuild).toMatchObject({ reason: 'unparsed-root', ...unusable });
     });
 
     it.each([

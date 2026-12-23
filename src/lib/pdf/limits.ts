@@ -76,6 +76,16 @@ export const MAX_REBUILD_HEADERS = 1_000_000;
 /** Object streams the PDFium rebuild check reads the contents of. Past this, it says the check is incomplete. */
 export const MAX_REBUILD_OBJECT_STREAMS = 10_000;
 /**
+ * Bytes parsed of an object packed in an object stream to find what PDFium takes it for. A longer one counts as unreadable. It can
+ * be 32 MiB, and take many times that in memory.
+ */
+export const MAX_PACKED_OBJECT_BYTES = 256 * 1024;
+/**
+ * Memory for the object streams the PDFium check keeps to read again: their decoded data, indexes and dictionaries. One that
+ * doesn't fit with the others is read once, and what only a second read would give counts as unknown.
+ */
+export const MAX_KEPT_STREAM_BYTES = 128 * 1024 * 1024;
+/**
  * Copies at different offsets that the PDFium rebuild check compares byte by byte. Past this, a different offset counts as a
  * different object, and the check says it may list identical copies.
  */
@@ -85,6 +95,15 @@ export const MAX_REBUILD_COMPARISONS = 10_000;
  * inspector's. Many entries can share one large object. Past this, it says the check is incomplete.
  */
 export const MAX_KEPT_OBJECT_BYTES = 32 * 1024 * 1024;
+/**
+ * Bytes read or compared to check that a whole file has plain syntax, before the inspector says for certain that PDFium can't open
+ * it. Most stream data costs no steps. Past this, it says that PDFium may not open the file.
+ */
+export const MAX_PLAIN_FILE_STEPS = 8 * 1024 * 1024;
+/** Bytes read or compared to check the syntax of the last trailer. Past this, PDFium may read it otherwise. */
+export const MAX_PLAIN_PART_STEPS = 1024 * 1024;
+/** Keys held to find repeated ones, in one dictionary and those around it. Past this, the syntax doesn't count as plain. */
+export const MAX_PLAIN_KEYS = 10_000;
 /** Trailers a recovery checks for a usable `/Root`, newest first. The parser adapter sets the same limit, and a test keeps them equal. */
 export const MAX_RECOVERY_TRAILERS = 1000;
 /**
