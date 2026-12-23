@@ -9717,6 +9717,30 @@ const dividerLefts = (page: Page) => {
   });
 };
 
+const comparisonDivider = (page: Page) => {
+  return page.getByRole('separator', { name: 'Resize comparison and inspector' });
+};
+
+/** Pins the first page to compare it with itself, and gives the middle of the divider under the comparison. */
+const openComparison = async (page: Page) => {
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+  const { height, width, x, y } = (await comparisonDivider(page).boundingBox())!;
+
+  return { x: x + width / 2, y: y + height / 2 };
+};
+
+const expectZoomedIn = async (page: Page) => {
+  await expect
+    .poll(() => {
+      return page.evaluate(() => {
+        return window.visualViewport!.scale;
+      });
+    })
+    .toBeGreaterThan(1.5);
+};
+
 /** Every `touch-action` that applies to a touch on the point. The page zooms only if none of them rules it out. */
 const touchActionsAt = (page: Page, point: Point) => {
   return page.evaluate(({ x, y }) => {
@@ -9758,13 +9782,7 @@ for (const width of [1200, 390]) {
 
         expect(before).toHaveLength(width === 390 ? 0 : 2);
         await pinchOutwards(page, middle);
-        await expect
-          .poll(() => {
-            return page.evaluate(() => {
-              return window.visualViewport!.scale;
-            });
-          })
-          .toBeGreaterThan(1.5);
+        await expectZoomedIn(page);
         expect(await dividerLefts(page)).toEqual(before);
       });
 
@@ -9772,6 +9790,47 @@ for (const width of [1200, 390]) {
         expect(await touchActionsAt(page, await openPane(page))).toEqual(['auto']);
       });
     }
+
+    for (const { name, offset } of [
+      { name: 'comparison', offset: -60 },
+      { name: 'object below the comparison', offset: 80 },
+    ]) {
+      const pointBesideDivider = async (page: Page) => {
+        const { x, y } = await openComparison(page);
+
+        return { x, y: y + offset };
+      };
+
+      test(`zooms the ${name}`, async ({ browserName, page }) => {
+        test.skip(browserName !== 'chromium', 'Playwright can only send a pinch to Chromium');
+        await pinchOutwards(page, await pointBesideDivider(page));
+        await expectZoomedIn(page);
+      });
+
+      test(`lets a touch on the ${name} zoom the page`, async ({ page }) => {
+        expect(await touchActionsAt(page, await pointBesideDivider(page))).toEqual(['auto']);
+      });
+    }
+
+    test('drags the comparison divider by touch', async ({ browserName, page }) => {
+      test.skip(browserName !== 'chromium', 'Playwright can only send a touch drag to Chromium');
+      const { x } = await openComparison(page);
+      const divider = comparisonDivider(page);
+
+      for (const { distance, offset } of [
+        { distance: 50, offset: -8 },
+        { distance: -50, offset: 8 },
+      ]) {
+        const start = await middleOf(divider);
+
+        await swipe(page, { x: x + 60, y: start + offset }, { y: distance });
+        await expect
+          .poll(async () => {
+            return Math.abs((await middleOf(divider)) - start - distance);
+          })
+          .toBeLessThan(2);
+      }
+    });
   });
 }
 
