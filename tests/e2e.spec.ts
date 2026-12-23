@@ -9709,25 +9709,71 @@ test('leaves the strip beside the pane dividers to the panes without a touch scr
   }
 });
 
-test.describe('pinch zoom on a phone', () => {
-  test.use({ hasTouch: true, viewport: { height: 844, width: 390 } });
-
-  for (const pane of ['Explorer', 'Inspector', 'Original bytes']) {
-    test(`zooms the ${pane} pane`, async ({ browserName, page }) => {
-      test.skip(browserName !== 'chromium', 'Playwright can only send a pinch to Chromium');
-      await openMinimal(page);
-      await phonePane(page, pane).click();
-      await pinchOutwards(page, { x: 195, y: 500 });
-      await expect
-        .poll(() => {
-          return page.evaluate(() => {
-            return window.visualViewport!.scale;
-          });
-        })
-        .toBeGreaterThan(1.5);
+const dividerLefts = (page: Page) => {
+  return page.getByRole('separator').evaluateAll((dividers) => {
+    return dividers.map((divider) => {
+      return divider.getBoundingClientRect().x;
     });
-  }
-});
+  });
+};
+
+/** Every `touch-action` that applies to a touch on the point. The page zooms only if none of them rules it out. */
+const touchActionsAt = (page: Page, point: Point) => {
+  return page.evaluate(({ x, y }) => {
+    const actions = new Set<string>();
+
+    for (let element = document.elementFromPoint(x, y); element; element = element.parentElement) {
+      actions.add(getComputedStyle(element).touchAction);
+    }
+
+    return [...actions];
+  }, point);
+};
+
+for (const width of [1200, 390]) {
+  test.describe(`pinch zoom at ${width}px`, () => {
+    test.use({ hasTouch: true, viewport: { height: 1000, width } });
+
+    for (const { name, pane } of [
+      { name: 'Explorer', pane: 'explorer' },
+      { name: 'Inspector', pane: 'inspector' },
+      { name: 'Original bytes', pane: 'bytes' },
+    ]) {
+      const openPane = async (page: Page) => {
+        await openMinimal(page);
+
+        if (width === 390) {
+          await phonePane(page, name).click();
+        }
+
+        const box = (await page.locator(`[data-pane="${pane}"]`).boundingBox())!;
+
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      };
+
+      test(`zooms the ${name} pane`, async ({ browserName, page }) => {
+        test.skip(browserName !== 'chromium', 'Playwright can only send a pinch to Chromium');
+        const middle = await openPane(page);
+        const before = await dividerLefts(page);
+
+        expect(before).toHaveLength(width === 390 ? 0 : 2);
+        await pinchOutwards(page, middle);
+        await expect
+          .poll(() => {
+            return page.evaluate(() => {
+              return window.visualViewport!.scale;
+            });
+          })
+          .toBeGreaterThan(1.5);
+        expect(await dividerLefts(page)).toEqual(before);
+      });
+
+      test(`lets a touch on the ${name} pane zoom the page`, async ({ page }) => {
+        expect(await touchActionsAt(page, await openPane(page))).toEqual(['auto']);
+      });
+    }
+  });
+}
 
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
   const bytes = Buffer.from(imageExportPdf().bytes);

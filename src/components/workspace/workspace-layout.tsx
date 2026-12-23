@@ -50,7 +50,7 @@ const Pane = ({
     <ResizablePanel
       id={name}
       // The library allows touches to pan in one direction only, which also stops pinch zoom.
-      className={cn(narrow && 'touch-auto!')}
+      className="touch-auto!"
       data-pane={name}
       inert={!shown}
       {...(!narrow && sizes)}
@@ -101,7 +101,7 @@ export const WorkspaceLayout = ({
       {narrow && <PaneSwitcher shown={mobilePane} onShow={onMobilePane} />}
       <div className="min-h-0 flex-1" data-workspace={narrow ? 'mobile' : 'desktop'} {...steadyScroll} {...(narrow && pressFocus)}>
         <ResizablePanelGroup
-          className={cn(narrow && 'relative touch-auto! [&>[data-pane]]:absolute [&>[data-pane]]:inset-0 [&>[inert]]:invisible')}
+          className={cn('touch-auto!', narrow && 'relative [&>[data-pane]]:absolute [&>[data-pane]]:inset-0 [&>[inert]]:invisible')}
           orientation="horizontal"
           disabled={narrow}
         >
