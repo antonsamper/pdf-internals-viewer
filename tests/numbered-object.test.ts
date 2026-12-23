@@ -2,7 +2,14 @@ import type { ParsedDocument } from 'pdf-internals-viewer/inspection';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { namesOtherRoot, numberedObjectReader } from '../src/lib/pdf/numbered-object';
+import {
+  hasLaterRoot,
+  hasOtherHeader,
+  hasUnreadHeader,
+  isReferenced,
+  namesOtherRoot,
+  numberedObjectReader,
+} from '../src/lib/pdf/numbered-object';
 
 const noLengths = {
   getObject: () => {
@@ -71,6 +78,96 @@ describe('a search for another /Root', () => {
 
     expect(namesOtherRoot(bytes, 1)).toBe(true);
     expect(read.mock.calls.length).toBeLessThan(20);
+  });
+
+  it('stops once there are a great many names', () => {
+    expect(namesOtherRoot(bytesOf('/Root 1 0 R'.repeat(1000)), 1)).toBe(false);
+    expect(namesOtherRoot(bytesOf('/Root 1 0 R'.repeat(30_000)), 1)).toBe(true);
+  });
+
+  it('makes no text of other names', () => {
+    const bytes = bytesOf('/R/#/Ro/R#6f#6'.repeat(1000));
+    const read = vi.spyOn(bytes, 'subarray');
+
+    expect(namesOtherRoot(bytes, 1)).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('a search for a reference that is not a /Root', () => {
+  it.each([
+    ['<< /Length 9 0 R >>', true],
+    ['<< /Prev % note\n9 0 R >>', true],
+    ['[ 9 0 R ]', true],
+    ['<< /Root 9 0 R >> << /Root\n9 0 R >>', false],
+    ['1 1 obj\n9 0 R\nendobj', false],
+    ['1 1 obj\n[ 9 0 R ]\nendobj', true],
+    ['<< /Length 9 >> << /Length 8 0 R >> 9 0 obj << >> endobj 19 0 R', false],
+  ])('answers for %j', (text, found) => {
+    expect(isReferenced(bytesOf(text), 9)).toBe(found);
+  });
+
+  it('reads all of a file with many short streams', () => {
+    const streams = '<</Length 1>>stream x endstream\n7 0 obj<</Length 8 0 R>>stream x endstream endobj 8 0 obj 1 endobj\n'.repeat(60_000);
+
+    expect(isReferenced(bytesOf(streams), 9)).toBe(false);
+    expect(isReferenced(bytesOf(`${streams}/Length 9 0 R`), 9)).toBe(true);
+  });
+});
+
+describe('a search for another header', () => {
+  it.each([
+    ['7 0 obj 1 endobj 7 0 obj 2 endobj', true],
+    ['7 0 obj 1 endobj 8 0 obj 7 0 R endobj 17 0 obj 2 endobj', false],
+  ])('answers for %j', (text, found) => {
+    // bytesOf puts a line break first.
+    expect(hasOtherHeader(bytesOf(text), 7, 1)).toBe(found);
+  });
+});
+
+describe('a search for a /Root after a trailer', () => {
+  it.each<[string, number | null, boolean]>([
+    ['trailer << /Root 9 0 R >>', 9, false],
+    ['trailer << /Root 9 0 R >> [ trailer << /Root 1 0 R >>', 9, true],
+    ['trailer << /Root 9 0 R >> [ trailer << /Root 5 >>', 9, true],
+    ['trailer << /Root 5 >> trailer << /Root null >>', null, false],
+    ['trailer << /Root 5 >> [ trailer << /Root 9 0 R >>', null, true],
+  ])('answers for %j', (text, number, found) => {
+    expect(hasLaterRoot(bytesOf(`/Root 7 0 R ${text}`), 12, number)).toBe(found);
+  });
+});
+
+describe('a search for a header the scan may miss', () => {
+  // The copy the scan found starts at offset 1.
+  it.each([
+    ['9 0 obj 42 endobj', false],
+    ['9 0 obj 42 endobj 8 0 obj 42 endobj 19 0 obj 42 endobj', false],
+    ['9 0 obj 42 endobj +9 0 obj 42 endobj', true],
+    ['9 0 obj 42 endobj 9\x800\xffobj 42 endobj', true],
+    ['9 2 obj 42 endobj (9 1 obj)', false],
+    ['9 0 obj 42 endobj 9 0 R', false],
+  ])('answers for %j', (text, found) => {
+    const generation = Number(text[2]);
+
+    expect(hasUnreadHeader(bytesOf(text), 9, { generation, offset: 1 })).toBe(found);
+  });
+
+  it('counts any header when the scan found none', () => {
+    expect(hasUnreadHeader(bytesOf('% 9 0 obj'), 9)).toBe(true);
+    expect(hasUnreadHeader(bytesOf('8 0 obj'), 9)).toBe(false);
+  });
+
+  it('gives up once comments after many numbers have cost as much as the file', () => {
+    // No header is there to find, so only giving up answers yes.
+    expect(hasUnreadHeader(bytesOf('9%'.repeat(200_000)), 9)).toBe(true);
+  });
+
+  it('copies no bytes for other numbers', () => {
+    const bytes = bytesOf('12.5 300 0 '.repeat(20_000));
+    const read = vi.spyOn(bytes, 'subarray');
+
+    expect(hasUnreadHeader(bytes, 9)).toBe(false);
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

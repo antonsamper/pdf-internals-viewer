@@ -1762,7 +1762,20 @@ const rebuildCatalogue = (rebuild: PdfiumRebuild) => {
   ];
 };
 
-/** What PDFium does with a catalogue copy it keeps that isn't a dictionary. */
+/** Why PDFium has no usable catalogue, as the start of a sentence. */
+const unusableCause = ({ unusableAfterRebuild }: PdfiumRebuild) => {
+  if (unusableAfterRebuild === 'trailer') {
+    return "The /Root of the last trailer in the file doesn't lead to a dictionary";
+  }
+
+  if (unusableAfterRebuild === 'kept') {
+    return 'It may keep another copy of the object the last trailer in the file names as the catalogue, or of one that object refers to';
+  }
+
+  return `${unusableAfterRebuild ? 'It then reads' : 'That entry leads to'} a copy that isn't a dictionary`;
+};
+
+/** What PDFium does when the catalogue it ends up with isn't a dictionary. */
 const unusableNote = (rebuild: PdfiumRebuild) => {
   const { count, reason, unusableCatalogue } = rebuild;
   const others = count ? `read a different object for ${objectNumbers(rebuild)} and ` : '';
@@ -1771,7 +1784,7 @@ const unusableNote = (rebuild: PdfiumRebuild) => {
       ? "PDFium can't open the file"
       : `PDFium may not open the file. The check is incomplete, so PDFium may also ${others}run actions that are not listed. Issues says why`;
 
-  return `${REBUILD_CAUSE[reason]}. That entry leads to a copy that isn't a dictionary, so ${opens}. Actions are read from the cross-reference entries.`;
+  return `${REBUILD_CAUSE[reason]}. ${unusableCause(rebuild)}, so ${opens}. Actions are read from the cross-reference entries.`;
 };
 
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */

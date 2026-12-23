@@ -232,6 +232,18 @@ describe('diagnostic classification', () => {
       expect.stringContaining('opens the file only when the last trailer names another object that is a dictionary'),
     ],
     [
+      "Object 1 0: PDFium can't open the file after it rebuilds the cross-references. That copy isn't a dictionary.",
+      'warning',
+      'PDFium finds no usable catalogue',
+      expect.stringContaining('takes the catalogue from the /Root of the last trailer in the file'),
+    ],
+    [
+      'PDFium rebuild: PDFium may not open the file after it rebuilds the cross-references. The last trailer names object 88 0.',
+      'warning',
+      'PDFium may find no usable catalogue',
+      expect.stringContaining("the inspector can't tell for certain"),
+    ],
+    [
       'Page tree: /Kids is not an array.',
       'warning',
       'Page tree could not be read',

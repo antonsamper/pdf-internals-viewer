@@ -103,7 +103,7 @@ describe('the PDFium rebuild check limit', () => {
 
     expect(document.pdfiumRebuild).toMatchObject({ count: 1, limited: true, reason: 'root' });
     expect(document.warnings.at(-1)).toBe(
-      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 byte comparisons, so some copies listed may be identical.'
+      'PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because it reached the inspection limit of 1 byte comparisons, or compared as many bytes as the file has, so some copies listed may be identical.'
     );
   });
 
