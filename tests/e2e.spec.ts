@@ -10733,6 +10733,103 @@ test('keeps the scroll position when a resize moves focus within the header', as
   ).toBeLessThan(100);
 });
 
+/** A static page scrolls the document, and a page in the app scrolls its reading page. */
+const readingScroll = (page: Page) => {
+  return page.evaluate(() => {
+    return Math.round(window.scrollY + document.querySelector('[data-reading-page]')!.scrollTop);
+  });
+};
+
+const scrollReadingPage = async (page: Page) => {
+  await page.evaluate(async () => {
+    // A late font would move the text, and scroll anchoring the page with it.
+    await document.fonts.ready;
+    window.scrollTo(0, 1500);
+    document.querySelector('[data-reading-page]')!.scrollTop = 1500;
+  });
+
+  const scroll = await readingScroll(page);
+
+  expect(scroll).toBeGreaterThan(1000);
+
+  return scroll;
+};
+
+const identityLink = (page: Page) => {
+  return page.getByRole('banner').getByRole('link', { exact: true, name: 'PDF Internals' });
+};
+
+const wideHeader = [
+  identityLink,
+  mainLink('Overview'),
+  mainLink('Guides'),
+  mainLink('Examples'),
+  mainLink('Open the inspector →'),
+  themeButton,
+];
+
+for (const path of ['/guide', '/features', '/limitations']) {
+  test(`keeps the scroll position of ${path} opened directly while tabbing through the header`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: 920 });
+    await page.goto(path);
+    const scroll = await scrollReadingPage(page);
+
+    for (const control of wideHeader) {
+      await tabToNextControl(page);
+      await expect(control(page)).toBeFocused();
+      expect(await readingScroll(page)).toBe(scroll);
+    }
+  });
+}
+
+test('keeps the scroll position of a page in the app while tabbing through the header', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 920 });
+  await openGuide['in the app'](page);
+  await focusFromKeyboard(page, identityLink(page));
+  const scroll = await scrollReadingPage(page);
+
+  for (const control of wideHeader.slice(1)) {
+    await tabToNextControl(page);
+    await expect(control(page)).toBeFocused();
+    expect(await readingScroll(page)).toBe(scroll);
+  }
+});
+
+test('keeps the scroll position of a static page while tabbing through the open header menu', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 390 });
+  await page.goto('/guide');
+  await focusFromKeyboard(page, headerMenu(page));
+  await page.keyboard.press('Enter');
+  await expect(mainLink('Overview')(page)).toBeVisible();
+  const scroll = await scrollReadingPage(page);
+
+  for (const name of ['Overview', 'Guides', 'Examples']) {
+    await tabToNextControl(page);
+    await expect(mainLink(name)(page)).toBeFocused();
+    expect(await readingScroll(page)).toBe(scroll);
+  }
+});
+
+test('keeps article links on static pages clear of the sticky header while tabbing', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 920 });
+  await page.goto('/guide');
+  // The header's own controls lift the scroll padding, so leave from there.
+  await focusFromKeyboard(page, themeButton(page));
+  const links = page.getByRole('article').getByRole('link');
+  const count = await links.count();
+
+  expect(count).toBeGreaterThan(10);
+  await links.last().focus();
+  const banner = (await page.getByRole('banner').boundingBox())!;
+
+  // Backwards, so each link comes into view from behind the header.
+  for (let index = count - 2; index >= 0; index -= 1) {
+    await pressTab(page, 'Shift+Tab');
+    await expect(links.nth(index)).toBeFocused();
+    expect((await links.nth(index).boundingBox())!.y).toBeGreaterThan(banner.y + banner.height);
+  }
+});
+
 test('keeps the site header in view while scrolling public pages, direct or followed', async ({ page }) => {
   const checkScrolled = async (width: number) => {
     const header = page.getByRole('banner');
