@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 
-import { Warning } from '@/components/inspector/warning';
+import { DownloadError } from '@/components/download-error';
 import { Button } from '@/components/ui/button';
 import { byteLabel, fileSize } from '@/lib/file-size';
 import { buildImageFile, ImageCanvasError, imageThumbnail, queueImageWork } from '@/lib/image-export';
@@ -85,11 +85,30 @@ const ImagePreview = ({
   );
 };
 
-const DownloadSize = ({ failed, object, size }: { failed: boolean; object: PdfObjectRecord; size: number | undefined }) => {
+/** One line at any width, so Download image and everything below it stay where they are when the size or an error arrives. */
+const DownloadSize = ({
+  error,
+  failed,
+  object,
+  size,
+}: {
+  error: string | undefined;
+  failed: boolean;
+  object: PdfObjectRecord;
+  size: number | undefined;
+}) => {
   let text = failed ? 'Download size unavailable' : 'Calculating download size…';
 
   if (size !== undefined) {
     text = `Download: ${fileSize(size)}`;
+  }
+
+  if (error !== undefined) {
+    return (
+      <div className="my-2.5 text-detail leading-[1.6]" data-image-file-size>
+        <DownloadError>{error}</DownloadError>
+      </div>
+    );
   }
 
   return (
@@ -124,14 +143,20 @@ const exportNote = (plan: ReturnType<typeof imageDownloadPlan> | undefined, unav
     : 'PNG · full image dimensions, without page transforms. Up to 4 megapixels / 4096 pixels per side.';
 };
 
-/** Whether an export error says something the preview and the format note don't already show. */
-const showsDownloadError = (
-  downloadError: string | null | undefined,
+/** A failed export's error, unless the preview or the format note already shows it. */
+const downloadErrorText = (
+  clickError: string | null,
+  exportError: string | undefined,
   unavailable: string | undefined,
-  previewError: string | undefined,
-  showPreview: boolean
+  previewError: string | undefined
 ) => {
-  return !!downloadError && downloadError !== unavailable && (!showPreview || downloadError !== previewError);
+  const reason = clickError ?? exportError;
+
+  if (!reason || reason === unavailable || reason === previewError) {
+    return undefined;
+  }
+
+  return `${clickError ? 'Download failed' : 'Download unavailable'}: ${reason}`;
 };
 
 export const ImageDownload = ({
@@ -273,13 +298,12 @@ export const ImageDownload = ({
     };
   }, [state.image]);
 
-  const previewError = unavailable ?? state.previewError;
-  const downloadError = error ?? state.exportError;
+  const downloadError = downloadErrorText(error, state.exportError, unavailable, showPreview ? state.previewError : undefined);
 
   return (
     <div ref={ref}>
       {showPreview && <ImagePreview error={state.previewError} image={state.image} objectId={object.id} unavailable={unavailable} />}
-      <DownloadSize failed={Boolean(unavailable || state.exportError)} object={object} size={state.size} />
+      <DownloadSize error={downloadError} failed={Boolean(unavailable || state.exportError)} object={object} size={state.size} />
       <DownloadButton
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
         // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.
@@ -290,11 +314,6 @@ export const ImageDownload = ({
         }}
       />
       <p className="mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground">{exportNote(plan, unavailable)}</p>
-      {showsDownloadError(downloadError, unavailable, previewError, showPreview) && (
-        <Warning role="alert" className="max-w-[54ch] leading-[1.6]">
-          {downloadError}
-        </Warning>
-      )}
     </div>
   );
 };

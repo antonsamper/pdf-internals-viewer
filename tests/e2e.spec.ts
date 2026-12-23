@@ -8133,6 +8133,8 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
 
+const UNSUPPORTED_FILTER = 'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.';
+
 test('reports an attachment that cannot be decoded without saving a file', async ({ page }) => {
   const data = Buffer.from('not LZW data');
   const attachment = Buffer.concat([
@@ -8168,15 +8170,13 @@ test('reports an attachment that cannot be decoded without saving a file', async
 
   await expect(downloads.getByRole('alert')).toHaveCount(0);
   await button.click();
-  await expect(downloads.getByRole('alert')).toHaveText(
-    'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.'
-  );
+  await expect(downloads.getByRole('alert')).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
   await expect(button).toBeEnabled();
   expect(await saves()).toBe(0);
 });
 
 /** Holds the parser's stream requests made for one purpose until `releaseStreams`. */
-const holdStreams = (page: Page, purpose: 'image' | 'size') => {
+const holdStreams = (page: Page, purpose: 'download' | 'image' | 'size') => {
   return page.evaluate((held) => {
     const postMessage = Worker.prototype.postMessage;
     const pending: { worker: Worker; message: unknown }[] = [];
@@ -8203,6 +8203,23 @@ const releaseStreams = (page: Page) => {
   return page.evaluate(() => {
     window.dispatchEvent(new Event('release-streams'));
   });
+};
+
+/** Presses the mouse on a button without releasing it and returns where the button is. */
+const holdButton = async (page: Page, button: Locator) => {
+  await button.hover();
+  await page.mouse.down();
+
+  // A pressed button shifts by a pixel of its own accord.
+  await button.evaluate((element) => {
+    return Promise.all(
+      element.getAnimations().map((animation) => {
+        return animation.finished;
+      })
+    );
+  });
+
+  return button.boundingBox();
 };
 
 test('keeps an attachment download button in place when sizes arrive during a click', async ({ page }) => {
@@ -8246,10 +8263,132 @@ test('keeps an attachment download button in place when sizes arrive during a cl
 
   await expect(downloads.getByText('Download size unavailable')).toHaveCount(2);
   await page.mouse.up();
-  await expect(downloads.getByRole('alert')).toHaveText(
-    'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.'
-  );
+  await expect(downloads.getByRole('alert')).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
 });
+
+/** Two attachments and two fonts, each a resource of its own. The first of each kind can't be decoded. */
+const brokenDownloadsPdf = (name = 'broken.txt') => {
+  const broken = '<< /Filter /LZWDecode /Length 12 >>\nstream\nnot LZW data\nendstream';
+  const valid = '<< /Length 3 >>\nstream\nabc\nendstream';
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /A 9 0 R /B 10 0 R >> >> >>'],
+    [4, `<< /Names [(${name}) 5 0 R (valid.txt) 6 0 R] >>`],
+    [5, `<< /Type /Filespec /F (${name}) /EF << /F 7 0 R >> >>`],
+    [6, '<< /Type /Filespec /F (valid.txt) /EF << /F 8 0 R >> >>'],
+    [7, broken],
+    [8, valid],
+    [9, '<< /Type /Font /Subtype /TrueType /BaseFont /Broken /FontDescriptor 11 0 R >>'],
+    [10, '<< /Type /Font /Subtype /TrueType /BaseFont /Valid /FontDescriptor 12 0 R >>'],
+    [11, '<< /Type /FontDescriptor /FontName /Broken /FontFile2 13 0 R >>'],
+    [12, '<< /Type /FontDescriptor /FontName /Valid /FontFile2 14 0 R >>'],
+    [13, broken],
+    [14, valid],
+  ]).bytes;
+};
+
+const openResources = async (page: Page, bytes: Uint8Array, category: RegExp) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'downloads.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await chooseSection(page, /^Resources/);
+
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await resources.getByRole('group', { name: 'Resource categories' }).getByRole('button', { name: category }).click();
+
+  return resources;
+};
+
+for (const { height, kind, width } of [
+  { height: 1000, kind: 'attachment', width: 1440 },
+  { height: 1000, kind: 'attachment', width: 390 },
+  { height: 1000, kind: 'attachment', width: 320 },
+  // Short enough to scroll the failed row partly off the top, where scroll anchoring could move the pane.
+  { height: 500, kind: 'attachment', width: 390 },
+  { height: 1000, kind: 'font', width: 1440 },
+  { height: 1000, kind: 'font', width: 390 },
+]) {
+  test(`keeps download buttons in place when ${kind === 'font' ? 'a font' : 'an attachment'} download fails during a click at ${width}x${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height, width });
+
+    const resources = await openResources(page, brokenDownloadsPdf(), kind === 'font' ? /^Fonts 2$/ : /^Attachments 2$/);
+    const buttons = resources.getByRole('button', { exact: true, name: `Download ${kind}` });
+
+    // A size loads once its row is in view.
+    await buttons.first().scrollIntoViewIfNeeded();
+    await expect(resources.getByText(/^Download size unavailable/)).toHaveCount(1);
+    await buttons.last().scrollIntoViewIfNeeded();
+    await expect(resources.getByText('Download: 3 B')).toHaveCount(1);
+    await holdStreams(page, 'download');
+    await buttons.first().click();
+    await expect(resources.getByRole('button', { exact: true, name: 'Extracting…' })).toBeVisible();
+
+    if (height === 500) {
+      await resources.evaluate((pane) => {
+        const row = pane.querySelector('[aria-label="Embedded file downloads"]')!;
+
+        pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top + 20;
+      });
+    }
+
+    const button = resources.getByRole('button', { exact: true, name: `Download ${kind}` });
+    const before = await holdButton(page, button);
+
+    await releaseStreams(page);
+    await expect(resources.getByRole('alert')).toContainText(UNSUPPORTED_FILTER);
+    expect(await buttons.last().boundingBox()).toEqual(before);
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.mouse.up()]);
+
+    expect(download.suggestedFilename()).toBe(kind === 'font' ? 'Valid.ttf' : 'valid.txt');
+  });
+}
+
+for (const name of ['broken.txt', 'a-name-too-long-to-leave-room-for-the-download-button-beside-it.txt']) {
+  test(`shows all of a long download error on request for ${name}`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width: 390 });
+
+    const resources = await openResources(page, brokenDownloadsPdf(name), /^Attachments 2$/);
+    const button = resources.getByRole('button', { exact: true, name: 'Download attachment' }).first();
+    const alert = resources.getByRole('alert');
+    const toggle = resources.getByRole('button', { exact: true, name: 'Full error' });
+    const cutOff = () => {
+      return alert.evaluate((element) => {
+        return element.scrollWidth > element.clientWidth;
+      });
+    };
+
+    await button.click();
+    await expect(alert).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(await cutOff()).toBe(true);
+
+    await centre(toggle);
+    expect((await tapArea(toggle)).side).toBeGreaterThanOrEqual(TAP_AREA);
+    await expectWholeWidth(button);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(await cutOff()).toBe(false);
+
+    // The same failure comes back as one line, so it can't move the rows below.
+    await button.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    // With room for the whole error there is nothing to expand.
+    await page.setViewportSize({ height: 1000, width: 880 });
+    await expect(toggle).toHaveCount(0);
+    expect(await cutOff()).toBe(false);
+  });
+}
 
 const imageObject = (dictionary: string, data: string) => {
   return Buffer.from(
@@ -8296,20 +8435,9 @@ for (const { fails, width } of [
     const image = page.getByRole('article', { exact: true, name: fails ? 'Image 5 0' : 'Image 6 0' });
     const button = image.getByRole('button', { exact: true, name: 'Download image' });
 
-    await button.hover();
     await expect(image.getByText('Loading image preview…')).toBeVisible();
-    await page.mouse.down();
 
-    // A pressed button shifts by a pixel of its own accord.
-    await button.evaluate((element) => {
-      return Promise.all(
-        element.getAnimations().map((animation) => {
-          return animation.finished;
-        })
-      );
-    });
-
-    const before = await button.boundingBox();
+    const before = await holdButton(page, button);
 
     await releaseStreams(page);
 
@@ -8325,6 +8453,46 @@ for (const { fails, width } of [
     const [download] = await Promise.all([page.waitForEvent('download'), page.mouse.up()]);
 
     expect(download.suggestedFilename()).toBe(fails ? 'image-5-0.jpg' : 'image-6-0.png');
+  });
+}
+
+for (const width of [1440, 390, 320]) {
+  test(`keeps Download image in place when another export fails during a click at ${width}px`, async ({ page }) => {
+    // Tall enough to show every image unscrolled. In a scrolled pane, scroll anchoring can hide most of the move.
+    await page.setViewportSize({ height: 2200, width });
+
+    const resources = await openResources(page, imagePreviewsPdf(), /^Images 3$/);
+    const failing = resources.getByRole('article', { exact: true, name: 'Image 4 0' });
+    const button = resources
+      .getByRole('article', { exact: true, name: 'Image 5 0' })
+      .getByRole('button', { exact: true, name: 'Download image' });
+
+    await expect(resources.getByRole('img')).toHaveCount(2);
+    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+
+    // The previews are done, so only the export below meets a canvas that can't encode.
+    await page.evaluate(() => {
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+
+      HTMLCanvasElement.prototype.toBlob = function (callback) {
+        HTMLCanvasElement.prototype.toBlob = toBlob;
+        callback(null);
+      };
+    });
+
+    await holdStreams(page, 'image');
+    await failing.getByRole('button', { exact: true, name: 'Download image' }).click();
+    await expect(failing.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeVisible();
+
+    const before = await holdButton(page, button);
+
+    await releaseStreams(page);
+    await expect(failing.getByRole('alert')).toContainText('The browser could not encode a PNG.');
+    expect(await button.boundingBox()).toEqual(before);
+
+    const [download] = await Promise.all([page.waitForEvent('download'), page.mouse.up()]);
+
+    expect(download.suggestedFilename()).toBe('image-5-0.jpg');
   });
 }
 
