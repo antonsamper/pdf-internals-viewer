@@ -10,6 +10,7 @@ import {
   inspectionReadOnce,
   inspectionResolveDecodeParms,
   inspectionTruncatedCiphertext,
+  inspectionTruncatedStringCiphertext,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
@@ -275,6 +276,16 @@ const truncatedCiphertextWarning = (stream: PdfStream, bytes: number) => {
   return `${leftOut} The blocks before them decrypt with valid padding, so the left-out bytes are probably extra data after the encrypted stream, such as an end-of-line that /Length counts.`;
 };
 
+const truncatedStringsWarning = ({ bytes, strings }: { bytes: number; strings: number }) => {
+  const leftOut =
+    strings === 1 ? `its last ${plural(bytes, 'byte was', 'bytes were')}` : `the ${plural(bytes, 'byte')} after their whole blocks were`;
+
+  return (
+    `Encrypted string data truncated: the AES ciphertext of ${plural(strings, 'string')} in this object isn't a whole number of ` +
+    `16-byte blocks, so ${leftOut} left out and not decrypted.`
+  );
+};
+
 // The parser gives equal references and names one object, wherever they are in the file, and so for booleans and nulls.
 const INTERNED_TYPES = new Set(['bool', 'name', 'null', 'ref']);
 
@@ -327,6 +338,12 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
 
   if (truncated) {
     warnings.push(truncatedCiphertextWarning(object, truncated));
+  }
+
+  const truncatedStrings = inspectionTruncatedStringCiphertext(object);
+
+  if (truncatedStrings) {
+    warnings.push(truncatedStringsWarning(truncatedStrings));
   }
 
   return {

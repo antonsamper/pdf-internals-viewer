@@ -174,6 +174,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     title: 'Encrypted stream data truncated',
   },
   {
+    explanation:
+      "The encrypted data of a string in this object doesn't end on a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them. The evidence gives how many strings and bytes this affects.",
+    matches: matching(/^Encrypted string data truncated:/),
+    severity: 'warning',
+    title: 'Encrypted string data truncated',
+  },
+  {
     explanation: 'The parser could not read this object. Content or relationships depending on it may be missing.',
     matches: matching(/could not be resolved|container is unavailable/),
     severity: 'warning',

@@ -638,8 +638,10 @@ const Limitations = function Limitations() {
         tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches. For
         RC4 and AES-128 files, a password with accented letters is tried both as UTF-8 and as Latin-1, since writers encode it either way.
         If neither works, any accent stored separately from its letter is joined to it and the password is tried again. When an
-        AES-encrypted stream doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after them and
-        warns that the stream’s encrypted data is truncated.
+        AES-encrypted stream or string doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
+        them and warns on that stream, or on the object that holds the string, that its encrypted data is truncated. When those whole blocks
+        don’t end in valid padding, as is usual when the data was cut short, the object can’t be decrypted. It’s then missing from All
+        objects, and Issues shows the decryption error instead of the warning.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
