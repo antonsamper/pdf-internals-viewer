@@ -1,15 +1,20 @@
+import { deflateSync } from 'node:zlib';
 import {
   InspectionDocumentParser,
   InspectionScanner,
   PdfRef,
   inspectionClearObjectLocations,
+  inspectionCompressedLocation,
   inspectionDecodeAttemptCount,
+  inspectionDecodeWithin,
   inspectionMaxFilters,
   inspectionMaxPageTreeEntries,
   inspectionMaxRepeatedPageTreeEntries,
   inspectionPdfiumMaxPageLevel,
   inspectionObjectLocation,
   inspectionPageWalk,
+  inspectionReadIndirect,
+  inspectionStreamMemory,
 } from 'pdf-internals-viewer/inspection';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -539,6 +544,135 @@ describe('read-only PDF inspection', () => {
       return stream.getDecodedData();
     }).toThrow(`Unsupported inspection stream filter: /${filter}`);
     expect(inspectionDecodeAttemptCount()).toBe(attempts);
+  });
+
+  it('gives up on a stream that inflates to more than a read allows, and can still decode it later', async () => {
+    const { bytes, content } = flateChainPdf(1);
+    const parsed = new InspectionDocumentParser(new InspectionScanner(bytes)).parse();
+    const stream = parsed.getObject(PdfRef.of(4, 0)) as unknown as Parameters<typeof inspectionDecodeWithin>[0];
+
+    expect(inspectionDecodeWithin(stream, content.length - 1)).toBeNull();
+    expect(Buffer.from(inspectionDecodeWithin(stream, content.length) ?? []).toString('latin1')).toBe(content);
+    expect(Buffer.from(stream.getDecodedData()).toString('latin1')).toBe(content);
+  });
+
+  it('passes a long run of whitespace once when the /Length of many streams points into it', () => {
+    const header = '5 0 obj << /Length 40000 >>\nstream\nx\nendstream endobj\n';
+    const text = `${header.repeat(100)}${' '.repeat(100_000)}\nx`;
+    let reads = 0;
+    const bytes = new Proxy(new Uint8Array(Buffer.from(text)), {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+
+        reads += typeof key === 'string' && /^\d+$/.test(key) ? 1 : 0;
+
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+    for (let index = 0; index < 100; index++) {
+      const { value } = inspectionReadIndirect(bytes, index * header.length);
+
+      expect(Buffer.from((value as PdfStream).data).toString()).toBe('x');
+    }
+
+    expect(reads).toBeLessThan(500_000);
+  });
+
+  describe('a read of a packed object with a limit', () => {
+    it.each([
+      ['a long index', '7 0 '.repeat(300_000), 0],
+      ['a lot of data', '7 0 ', 9_000_000],
+    ])('gives up on an object stream with %s before it reads the index', (_, index, padding) => {
+      const data = deflateSync(Buffer.from(`${index}42${' '.repeat(padding)}`)).toString('latin1');
+      const keys = `/Type /ObjStm /N ${index.length / 4} /First ${index.length} /Filter /FlateDecode /Length ${data.length}`;
+      const file = new Uint8Array(Buffer.from(`4 0 obj << ${keys} >>\nstream\n${data}\nendstream endobj`, 'latin1'));
+      const stream = inspectionReadIndirect(file, 0).value as Parameters<typeof inspectionCompressedLocation>[0];
+
+      expect(() => {
+        return inspectionCompressedLocation(stream, 0, 7, 100);
+      }).toThrow('The object stream is longer than this read allows');
+      expect(inspectionStreamMemory(stream)).toBeLessThan(2_000_000);
+      expect(Buffer.from(inspectionCompressedLocation(stream, 0, 7).bytes).toString()).toBe('42');
+    });
+
+    const readerOf = (packed: string) => {
+      const text = `7 0 ${packed}`;
+      const { bytes } = classicPdf([[4, `<< /Type /ObjStm /N 1 /First 4 /Length ${text.length} >>\nstream\n${text}\nendstream`]]);
+      const { value } = inspectionReadIndirect(bytes, Buffer.from(bytes).indexOf('4 0 obj'));
+
+      return (maxBytes?: number) => {
+        const { bytes: read } = inspectionCompressedLocation(value as Parameters<typeof inspectionCompressedLocation>[0], 0, 7, maxBytes);
+
+        return Buffer.from(read).toString('latin1');
+      };
+    };
+
+    it.each([
+      ['an array', `[ ${'1 '.repeat(50)}]`],
+      ['a dictionary', `<< /A 1 /B 2 /C [ 1 2 ] /D (text) >>`],
+      ['an unclosed dictionary', `<< /A 1 /B 2 /C 3 /D 4 /E 5`],
+      ['a string', `(${'x'.repeat(50)})`],
+      ['a hex string', `<${'41'.repeat(50)}>`],
+      ['a name', `/${'x'.repeat(50)}`],
+      ['a number', '1'.repeat(50)],
+      ['nothing within the limit', `${' '.repeat(50)}42`],
+    ])('gives up on %s that is longer', (_, packed) => {
+      const read = readerOf(packed);
+
+      expect(() => {
+        return read(20);
+      }).toThrow();
+    });
+
+    it.each([
+      '9 0 R',
+      `9${' '.repeat(40)}0 R`,
+      `9 0${' '.repeat(40)}R`,
+      `9 % ${'x'.repeat(30)}\n0 R (after)`,
+      '1234567 65535 R /After',
+      '42 7 8 9 (after)',
+      '42 (after) 0 R',
+      '-1.5 0 R',
+      '[ 9 0 R 42 ] 0 R',
+      '<< /A 9 0 R /B [ 1 ] /C (text) >> 0 R',
+      '/Name 0 R',
+      'null 0 R',
+      '(text) 0 R',
+      '<41424344> 0 R',
+    ])('gives up on %s or gives all of it, wherever the limit is', (packed) => {
+      const full = readerOf(packed)();
+
+      for (let limit = 1; limit < packed.length; limit++) {
+        let read = full;
+
+        try {
+          read = readerOf(packed)(limit);
+        } catch {
+          // Giving up is fine.
+        }
+
+        expect(read).toBe(full);
+      }
+    });
+
+    it('can be followed by one without a limit', () => {
+      const packed = `[ ${'1 '.repeat(50)}]`;
+      const read = readerOf(packed);
+
+      expect(() => {
+        return read(20);
+      }).toThrow();
+      expect(read()).toBe(packed);
+      expect(read(20)).toBe(packed);
+    });
+
+    it.each(['9 0 R', '42', '/Name', '(text)', '[ 1 ]', '<< /A 1 >>', 'null'])('reads %s before a long object', (packed) => {
+      const followed = `${packed} (${'x'.repeat(100)})`;
+
+      expect(readerOf(followed)(20)).toBe(packed);
+      expect(readerOf(followed)()).toBe(packed);
+    });
   });
 
   it('keeps a size-limit failure with its message until the document is opened again', async () => {

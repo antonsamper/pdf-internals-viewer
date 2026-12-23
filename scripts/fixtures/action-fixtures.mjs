@@ -321,7 +321,7 @@ const freedCatalogStream = (writer, { catalogs, index, others, section, trailer 
         ...others.map(([id, offset]) => { return [id, [1, offset, 0]]; }),
     ];
 
-    return addRowsStream(writer, 9 + index, rows, ` /Type /XRef${trailer}`);
+    return addRowsStream(writer, 9 + index, rows, trailer);
 };
 
 /** An xref table section of `freedCatalogPdf`, with an /XRefStm stream for a `hybrid` one. */

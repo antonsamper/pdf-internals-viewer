@@ -14,6 +14,12 @@ export interface NumberedObject {
   body?: Uint8Array;
 }
 
+/** Where an object's header starts, and its generation. */
+interface Location {
+  generation: number;
+  offset: number;
+}
+
 /** PDFium's whitespace, which has two more bytes than the PDF specification's. */
 const isSpace = (byte: number) => {
   return [0, 9, 10, 12, 13, 32, 0x80, 0xff].includes(byte);
@@ -44,14 +50,25 @@ const tokenStart = (bytes: Uint8Array, offset: number) => {
   return at;
 };
 
-/** The next word, which ends at whitespace or a delimiter, and is empty when a delimiter comes first. */
-const wordAt = (bytes: Uint8Array, offset: number) => {
+/** Which bytes end a word: whitespace and delimiters. */
+const ENDS_WORD = Array.from({ length: 256 }, (_, byte) => {
+  return isSpace(byte) || isDelimiter(byte);
+});
+
+/** Where the next word starts and ends. It ends at whitespace or a delimiter, and is empty when a delimiter comes first. */
+const wordRange = (bytes: Uint8Array, offset: number) => {
   const start = tokenStart(bytes, offset);
   let end = start;
 
-  while (end < bytes.length && !isSpace(bytes[end]) && !isDelimiter(bytes[end])) {
+  while (end < bytes.length && !ENDS_WORD[bytes[end]]) {
     end++;
   }
+
+  return { end, start };
+};
+
+const wordAt = (bytes: Uint8Array, offset: number) => {
+  const { end, start } = wordRange(bytes, offset);
 
   // PDFium keeps the first 256 bytes of a word.
   return { end, start, text: String.fromCharCode(...bytes.subarray(start, Math.min(end, start + 256))) };
@@ -121,33 +138,224 @@ export const valueKind = (bytes: Uint8Array, offset: number): 'dictionary' | 're
     : 'other';
 };
 
+/** The number of the object a reference at an offset leads to, or null when there is no reference there. */
+export const referencedNumber = (bytes: Uint8Array, offset: number) => {
+  return valueKind(bytes, offset) === 'reference' ? (integerOf(wordAt(bytes, offset).text) ?? null) : null;
+};
+
+/** The digits a word starts with, as a number, or undefined when it starts with something else. A plus sign may come first. */
+const leadingNumber = (bytes: Uint8Array, offset: number) => {
+  const start = bytes[offset] === 0x2b ? offset + 1 : offset;
+  let at = start;
+  let value = 0;
+
+  while (bytes[at] >= 0x30 && bytes[at] <= 0x39) {
+    value = value * 10 + bytes[at] - 0x30;
+    at++;
+  }
+
+  return at === start ? undefined : value;
+};
+
+/** Whether the third word at an offset is "obj", as in a header, and how far the bytes were read to find out. */
+const looksLikeHeader = (bytes: Uint8Array, offset: number) => {
+  const { end, start } = wordRange(bytes, wordRange(bytes, wordRange(bytes, offset).end).end);
+
+  return { header: end - start === 3 && bytes[start] === 0x6f && bytes[start + 1] === 0x62 && bytes[start + 2] === 0x6a, reached: end };
+};
+
+/** The generation in the header at an offset. PDFium keeps its low 16 bits. */
+const headerGeneration = (bytes: Uint8Array, offset: number) => {
+  return (integerOf(wordAt(bytes, wordRange(bytes, offset).end).text) ?? 0) & 0xffff;
+};
+
+/** Whether a scan gives a number the copy at `next` over the one at `found`: the later one, unless its generation is lower. */
+const replaces = (next: Location, found: Location | undefined) => {
+  return !found || next.generation > found.generation || (next.generation === found.generation && next.offset > found.offset);
+};
+
 /**
- * Whether a /Root anywhere in the bytes refers to an object other than the numbered one, in or out of a trailer. A name may
- * spell its letters as #52. Long comments after many such names could make each read cost the whole file, so once the reads add
- * up to the file's length, it says yes.
+ * Whether any header the file has for a number passes a test, wherever it is. Long comments after many numbers could make each read
+ * cost the whole file, so once the reads add up to the file's length, it says yes.
  */
-export const namesOtherRoot = (bytes: Uint8Array, objectNumber: number) => {
+const someHeader = (bytes: Uint8Array, objectNumber: number, test: (header: Location) => boolean) => {
   let remaining = bytes.length;
 
-  for (let at = bytes.indexOf(0x2f); at !== -1; at = bytes.indexOf(0x2f, at + 1)) {
-    // Only an R or an escape can start the name, so most names cost no more than this.
-    const { end, text } = bytes[at + 1] === 0x52 || bytes[at + 1] === 0x23 ? wordAt(bytes, at + 1) : { end: at, text: '' };
-    const name = text.replace(/#([\da-f]{2})/gi, (_, code: string) => {
-      return String.fromCharCode(Number.parseInt(code, 16));
-    });
+  for (let at = 0; at < bytes.length; at++) {
+    if ((at > 0 && !ENDS_WORD[bytes[at - 1]]) || leadingNumber(bytes, at) !== objectNumber) {
+      continue;
+    }
 
-    if (name === 'Root') {
-      const number = wordAt(bytes, end);
+    const { header, reached } = looksLikeHeader(bytes, at);
 
-      remaining -= wordAt(bytes, wordAt(bytes, number.end).end).end - end;
+    remaining -= reached - at;
 
-      if (remaining < 0 || (valueKind(bytes, end) === 'reference' && integerOf(number.text) !== objectNumber)) {
+    if (remaining < 0 || (header && test({ generation: headerGeneration(bytes, at), offset: at }))) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+/**
+ * Whether the file has a header for a number that would replace `found`, the copy the inspector's scan ends up with, if PDFium's
+ * scan reads it. The inspector's scan passes over headers in strings, comments and stream data, and those with unusual bytes.
+ * PDFium may read some of them.
+ */
+export const hasUnreadHeader = (bytes: Uint8Array, objectNumber: number, found?: Location) => {
+  return someHeader(bytes, objectNumber, (header) => {
+    return replaces(header, found);
+  });
+};
+
+/** Whether the file has a header for a number besides the one at an offset. */
+export const hasOtherHeader = (bytes: Uint8Array, objectNumber: number, offset: number) => {
+  return someHeader(bytes, objectNumber, (header) => {
+    return header.offset !== offset;
+  });
+};
+
+/** The value of a hexadecimal digit, or NaN for another byte. */
+const hexDigit = (byte: number) => {
+  return byte >= 0x30 && byte <= 0x39 ? byte - 0x30 : (byte | 0x20) >= 0x61 && (byte | 0x20) <= 0x66 ? (byte | 0x20) - 0x57 : Number.NaN;
+};
+
+const bytesOfName = (name: string) => {
+  return [...name].map((letter) => {
+    return letter.charCodeAt(0);
+  });
+};
+
+const ROOT = bytesOfName('Root');
+
+/** Where the name Root at an offset ends, or undefined when there is another name. A name may spell its letters as #52. */
+const rootNameEnd = (bytes: Uint8Array, offset: number) => {
+  let at = offset;
+
+  for (const letter of ROOT) {
+    if (bytes[at] === letter) {
+      at++;
+    } else if (bytes[at] === 0x23 && hexDigit(bytes[at + 1]) * 16 + hexDigit(bytes[at + 2]) === letter) {
+      at += 3;
+    } else {
+      return undefined;
+    }
+  }
+
+  return at >= bytes.length || ENDS_WORD[bytes[at]] ? at : undefined;
+};
+
+/**
+ * Bytes that reading one reference counts for, besides its length, and what a short file may use on top of its own length.
+ */
+const KEY_READ = { reference: 50, spare: 1024 * 1024 };
+
+/** The bytes the words of a reference can start with. */
+const REFERENCE_STARTS = ['0123456789+-.', '0123456789+-.', 'R'].map((bytes) => {
+  return new Set(bytesOfName(bytes));
+});
+
+/** The object a reference at an offset leads to, or null when there is none, and what reading it counts for. */
+const readReference = (bytes: Uint8Array, offset: number) => {
+  let at = offset;
+
+  for (const starts of REFERENCE_STARTS) {
+    const { end, start } = wordRange(bytes, at);
+
+    if (!starts.has(bytes[start])) {
+      return { cost: end - offset, named: null };
+    }
+
+    at = end;
+  }
+
+  return { cost: at - offset + KEY_READ.reference, named: referencedNumber(bytes, offset) };
+};
+
+/**
+ * Whether what any /Root from an offset on leads to passes a test, in or out of a trailer. The test gets the number of the object
+ * it refers to, or null when it isn't a reference. Many such names, or long comments after them, could make this take much longer
+ * than a pass over the file, so past a limit it says yes.
+ */
+const someRoot = (bytes: Uint8Array, from: number, test: (objectNumber: number | null) => boolean) => {
+  let remaining = bytes.length + KEY_READ.spare;
+
+  for (let at = bytes.indexOf(0x2f, from); at !== -1; at = bytes.indexOf(0x2f, at + 1)) {
+    const end = rootNameEnd(bytes, at + 1);
+
+    if (end !== undefined) {
+      const { cost, named } = readReference(bytes, end);
+
+      remaining -= cost;
+
+      if (remaining < 0 || test(named)) {
         return true;
       }
     }
   }
 
   return false;
+};
+
+/** What comes before a reference that PDFium doesn't look up while it loads the cross-references: a /Root, or the start of an object. */
+const PASSED_OVER = ['/Root', 'obj'].map(bytesOfName);
+
+/** Whether the bytes before an offset, without the space there, end in one of `PASSED_OVER`. */
+const isPassedOver = (bytes: Uint8Array, offset: number) => {
+  let end = offset;
+
+  while (end > 0 && isSpace(bytes[end - 1])) {
+    end--;
+  }
+
+  return PASSED_OVER.some((word) => {
+    return word.every((byte, index) => {
+      return bytes[end - word.length + index] === byte;
+    });
+  });
+};
+
+/**
+ * Whether PDFium may look up an object through a reference while it loads the cross-references, going by any reference wherever it is in
+ * the bytes. A /Root doesn't count, and neither does an object that is only a reference: PDFium doesn't follow a reference to one
+ * further. Past the same limit as for a /Root it says yes.
+ */
+export const isReferenced = (bytes: Uint8Array, objectNumber: number) => {
+  let remaining = bytes.length + KEY_READ.spare;
+
+  for (let at = 0; at < bytes.length; at++) {
+    if ((at > 0 && !ENDS_WORD[bytes[at - 1]]) || leadingNumber(bytes, at) !== objectNumber) {
+      continue;
+    }
+
+    const { cost, named } = readReference(bytes, at);
+
+    remaining -= cost;
+
+    if (remaining < 0 || (named === objectNumber && !isPassedOver(bytes, at))) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+/** Whether a /Root anywhere in the bytes refers to an object other than the numbered one. */
+export const namesOtherRoot = (bytes: Uint8Array, objectNumber: number) => {
+  return someRoot(bytes, 0, (named) => {
+    return named !== null && named !== objectNumber;
+  });
+};
+
+/**
+ * Whether a /Root after the trailer at an offset could change the catalogue PDFium reads from that of the trailer, which names
+ * the numbered object, or none when the number is null.
+ */
+export const hasLaterRoot = (bytes: Uint8Array, offset: number, objectNumber: number | null) => {
+  return someRoot(bytes, offset, (named) => {
+    return named !== objectNumber;
+  });
 };
 
 /** The numbers /Length references lead to, by object number, for each parsed file. */
@@ -293,18 +501,23 @@ const parsesCleanly = (bytes: Uint8Array, start: number, lengthOf: ReturnType<ty
 };
 
 /** Where an object is in an object stream, or undefined when PDFium finds another object at that index. */
-export const packedIn = (stream: Parameters<typeof inspectionCompressedLocation>[0], index: number, objectNumber: number) => {
-  const location = inspectionCompressedLocation(stream, index, objectNumber);
+export const packedIn = (
+  stream: Parameters<typeof inspectionCompressedLocation>[0],
+  index: number,
+  objectNumber: number,
+  maxBytes?: number
+) => {
+  const location = inspectionCompressedLocation(stream, index, objectNumber, maxBytes);
 
   return location?.shifted ? undefined : location;
 };
 
 /** Where an object packed in an object stream is, or undefined when PDFium finds another object at that index. */
-export const packedLocation = (parsed: ParsedDocument, objectNumber: number, streamNumber: number, index: number) => {
+export const packedLocation = (parsed: ParsedDocument, objectNumber: number, streamNumber: number, index: number, maxBytes?: number) => {
   try {
     const stream = parsed.getObject(PdfRef.of(streamNumber, 0)) ?? undefined;
 
-    return isStream(stream) ? packedIn(stream, index, objectNumber) : undefined;
+    return isStream(stream) ? packedIn(stream, index, objectNumber, maxBytes) : undefined;
   } catch {
     return undefined;
   }
@@ -387,6 +600,12 @@ export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Ar
         ...(object && { value: object.value }),
         ...(object?.stop === undefined ? {} : { body: withoutSpaceAround(bytes.subarray(header.end, object.stop)) }),
       };
+    },
+    /** The number of the object that a reference at the offset leads to, or null when no such object there is a reference. */
+    referenced: (offset: number, objectNumber: number) => {
+      const header = locate(offset, objectNumber);
+
+      return header ? referencedNumber(bytes, header.end) : null;
     },
     /** Counts bytes read elsewhere for the same check, such as from an object stream. */
     spend: (count: number) => {

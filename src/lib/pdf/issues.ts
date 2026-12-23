@@ -86,7 +86,21 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium keeps another entry for the catalogue than the inspector: an older one that a later section doesn't replace, or one from an /XRefStm stream. The copy that entry leads to isn't a dictionary, so PDFium can't use it as the catalogue. It then rebuilds the cross-references by scanning the file, but keeps that copy, so it opens the file only when the last trailer names another object that is a dictionary. The evidence gives the copy. The inspector uses the cross-reference entries, as other readers do.",
+      "PDFium rebuilds the cross-references of this file by scanning it, and then takes the catalogue from the /Root of the last trailer in the file. It normally uses the last copy of that object with the highest generation, and follows it once when it is a reference. PDFium may not get a catalogue that way, but the inspector can't tell for certain. PDFium may read another trailer or another copy of an object than the inspector finds, or keep a copy it read before the rebuild, and then open the file. The evidence says why PDFium rebuilds and what the inspector finds, and Inspection limited says why it isn't certain. The inspector uses the cross-reference entries, as other readers do.",
+    matches: matching(/^(?:Object \d+ \d+|PDFium rebuild): PDFium may not open the file after/),
+    severity: 'warning',
+    title: 'PDFium may find no usable catalogue',
+  },
+  {
+    explanation:
+      "PDFium rebuilds the cross-references of this file by scanning it, and then takes the catalogue from the /Root of the last trailer in the file. It uses the last copy of that object with the highest generation, and follows it once when it is a reference. Here the /Root isn't a reference, or it leads to no dictionary, so PDFium has no catalogue. The evidence says why PDFium rebuilds and what it finds. The inspector uses the cross-reference entries, as other readers do.",
+    matches: matching(/^(?:Object \d+ \d+|PDFium rebuild): PDFium can't open the file after/),
+    severity: 'warning',
+    title: 'PDFium finds no usable catalogue',
+  },
+  {
+    explanation:
+      "PDFium keeps another entry for the catalogue than the inspector: an older one that a later section doesn't replace, or one from an /XRefStm stream. The copy that entry leads to isn't a dictionary, or a reference to one, so PDFium can't use it as the catalogue. It then rebuilds the cross-references by scanning the file, but keeps that copy, so it opens the file only when the last trailer names another object that is a dictionary. The evidence gives the copy. The inspector uses the cross-reference entries, as other readers do.",
     matches: matching(/^Object \d+ \d+: PDFium (?:can't|may not) open the file/),
     severity: 'warning',
     title: "PDFium can't use the catalogue it keeps",
