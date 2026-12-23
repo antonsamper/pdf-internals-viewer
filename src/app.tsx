@@ -1,5 +1,5 @@
 import { CSPProvider } from '@base-ui/react/csp-provider';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import type { Pin } from '@/components/object-comparison';
 import type { Selection } from '@/components/workspace/types';
@@ -22,6 +22,7 @@ import { useDocumentLoader } from '@/components/workspace/use-document-loader';
 import { useDocumentSearch } from '@/components/workspace/use-document-search';
 import { useExploration } from '@/components/workspace/use-exploration';
 import { useFileDrop } from '@/components/workspace/use-file-drop';
+import { useMobilePane } from '@/components/workspace/use-mobile-pane';
 import { useOpeningFocus } from '@/components/workspace/use-opening-focus';
 import { useResourceIndex } from '@/components/workspace/use-resource-index';
 import { useSourceReveal } from '@/components/workspace/use-source-reveal';
@@ -35,27 +36,6 @@ import { sitePage } from '@/lib/site-content';
 import { replaceSampleParam, useSiteRoute } from '@/lib/site-route';
 
 const NO_ACTIONS = { actions: [], notes: [], total: 0 };
-const useNarrow = () => {
-  // Match the build-time render; adapt after hydration on narrow screens.
-  const [narrow, setNarrow] = useState(false);
-
-  useEffect(() => {
-    // Same range as the `w900` breakpoint token: widths below 901px.
-    const query = window.matchMedia('(width < 901px)');
-    const update = () => {
-      return setNarrow(query.matches);
-    };
-
-    update();
-    query.addEventListener('change', update);
-
-    return () => {
-      return query.removeEventListener('change', update);
-    };
-  }, []);
-
-  return narrow;
-};
 
 const App = ({ initialPath = '/' }: { initialPath?: SitePath }) => {
   const [session, setSession] = useState({ id: 0, path: initialPath });
@@ -91,13 +71,12 @@ const PdfWorkspace = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [previewPage, setPreviewPage] = useState(1);
-  const [mobilePane, setMobilePane] = useState('inspector');
   const [pageTreeState, setPageTreeState] = useState(emptyPageTree);
   const [objectScroll, setObjectScroll] = useState(0);
   const [pin, setPin] = useState<Pin | null>(null);
   const [resourceCategory, setResourceCategory] = useState<ResourceCategory>('All');
   const [resourceFilter, setResourceFilter] = useState('');
-  const narrow = useNarrow();
+  const { mobilePane, narrow, setMobilePane } = useMobilePane();
   const reveal = useSourceReveal();
   const bookmarks = useBookmarks();
   const loader = useDocumentLoader({

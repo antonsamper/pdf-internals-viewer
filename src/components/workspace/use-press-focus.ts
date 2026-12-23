@@ -6,7 +6,7 @@ import { useEffectEvent, useLayoutEffect, useState } from 'react';
  * Pressing a control from the keyboard can replace, reuse or disable it, which loses keyboard focus or leaves it on something
  * else. Spread the result on an element around such controls: when a press inside it changes `shown`, `moveFocus` runs once
  * the change is on the page. A pointer click never runs it, so Page Down still scrolls the view that was clicked. If that
- * click removes or disables what was clicked, Page Down has nothing to scroll, so `replaceScrollTarget` runs instead.
+ * click removes, disables or hides what was clicked, Page Down has nothing to scroll, so `replaceScrollTarget` runs instead.
  */
 export const usePressFocus = (shown: string, moveFocus: () => void, replaceScrollTarget?: () => void) => {
   const [press, setPress] = useState<{ clicked?: Element; shown: string } | null>(null);
@@ -17,7 +17,7 @@ export const usePressFocus = (shown: string, moveFocus: () => void, replaceScrol
 
     if (!clicked) {
       moveFocus();
-    } else if (!clicked.isConnected || clicked.closest(':disabled')) {
+    } else if (!clicked.isConnected || clicked.closest(':disabled, [data-pane][inert]')) {
       replaceScrollTarget?.();
     }
   });

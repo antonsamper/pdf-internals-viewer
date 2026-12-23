@@ -768,7 +768,8 @@ const useViewport = (viewportRef: RefObject<HTMLDivElement | null>) => {
       setViewport((current) => {
         return {
           ...current,
-          height: entry.contentRect.height,
+          // Not `contentRect`, which can be a fraction shorter: the bottom row would then count as cut off.
+          height: viewportElement.clientHeight,
           width: entry.contentRect.width,
         };
       });

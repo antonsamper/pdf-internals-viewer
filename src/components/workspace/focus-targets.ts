@@ -7,10 +7,18 @@ export const focusInspectorTitle = () => {
   inspectorTitle()?.focus({ preventScroll: true });
 };
 
+/** On a phone the bytes stay on the page while another pane shows, but they are inert. */
+const SHOWN_BYTES = '[data-pane]:not([inert]) [data-hex-viewport]';
+
+/** Whether anything in the bytes pane, such as a byte or Go to offset, has keyboard focus. */
+export const bytesHaveFocus = () => {
+  return Boolean(document.activeElement?.closest('[data-pane="bytes"]'));
+};
+
 /** The open tab of an object, a section or the page preview. The bytes count only on a phone, where they replace the Inspector. */
 const openedView = () => {
   // While tabs change, the one being closed can still be on the page, but it is inert.
-  return document.querySelector<HTMLElement>('main [data-pane-scroll-area]:not([inert]), [data-workspace="mobile"] [data-hex-viewport]');
+  return document.querySelector<HTMLElement>(`main [data-pane-scroll-area]:not([inert]), [data-workspace="mobile"] ${SHOWN_BYTES}`);
 };
 
 /**
@@ -26,8 +34,14 @@ export const scrollOpenedView = () => {
     return;
   }
 
-  // WebKit focuses the view or the toolbar itself when a button in it is clicked. A button that the click disabled can still have focus.
-  if (focused && focused !== document.body && focused !== view && !focused.matches('[data-document-toolbar], :disabled')) {
+  // WebKit focuses the view or the toolbar itself when a button in it is clicked. A button that the click disabled, or whose
+  // pane it hid, can still have focus.
+  if (
+    focused &&
+    focused !== document.body &&
+    focused !== view &&
+    !focused.matches('[data-document-toolbar], :disabled, [data-pane][inert] *')
+  ) {
     return;
   }
 
@@ -65,9 +79,9 @@ export const focusToolbar = () => {
   document.querySelector<HTMLElement>('[data-document-toolbar]')?.focus({ preventScroll: true });
 };
 
-/** For a phone, where only one pane is on the page. A pane that failed to show has neither target, so focus goes to the toolbar. */
+/** For a phone, where only one pane shows. A pane that failed to show has neither target, so focus goes to the toolbar. */
 export const focusPhonePane = () => {
-  const target = inspectorTitle() ?? document.querySelector<HTMLElement>('[data-hex-viewport]');
+  const target = inspectorTitle() ?? document.querySelector<HTMLElement>(SHOWN_BYTES);
 
   if (target) {
     target.focus({ preventScroll: true });
