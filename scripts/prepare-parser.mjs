@@ -157,6 +157,22 @@ function inspectionDecryptStream(securityHandler, obj, objNum, genNum) {
 function inspectionTruncatedCiphertext(stream) {
   return inspectionTruncatedStreams.get(stream) ?? 0;
 }
+/** The strings that lost bytes this way in the object being decrypted, then in each decrypted object, by that object. */
+let inspectionShortStrings = { strings: 0, bytes: 0 };
+const inspectionTruncatedStrings = new WeakMap();
+function inspectionDecryptString(securityHandler, data, objNum, genNum) {
+  inspectionAesDroppedBytes = 0;
+  const bytes = securityHandler.decryptString(data, objNum, genNum);
+  if (inspectionAesDroppedBytes) {
+    inspectionShortStrings.strings++;
+    inspectionShortStrings.bytes += inspectionAesDroppedBytes;
+  }
+  return bytes;
+}
+/** How many of a decrypted object's strings lost trailing AES ciphertext bytes, and how many bytes in all, or undefined. */
+function inspectionTruncatedStringCiphertext(object) {
+  return inspectionTruncatedStrings.get(object);
+}
 /**
  * Each failed decode, with its error, so a later request for the same stream throws that error again instead of decoding it.
  * A failure at the document total also keeps that total: the rebuild scan lowers the total when it finishes, and a stream
@@ -1869,7 +1885,9 @@ function inspectionDecryptShared(shared, copied, ref, decrypt) {
   }
   // Decrypting can fail part of the way through, which costs the same for the next number.
   shared.differs = true;
+  inspectionShortStrings = { strings: 0, bytes: 0 };
   const decrypted = decrypt(value);
+  if (inspectionShortStrings.strings) inspectionTruncatedStrings.set(decrypted, inspectionShortStrings);
   shared.differs = decrypted !== value;
   return decrypted;
 }
@@ -1998,7 +2016,7 @@ function inspectionCompressedLocation(stream, index, objectNumber, maxBytes = In
   return { ...location, shifted };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionStreamMemory, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionStreamMemory, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext, inspectionTruncatedStringCiphertext,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries };
@@ -2032,7 +2050,7 @@ const decryptFallback = 'console.warn(`Failed to decrypt object ${objNum} ${genN
 if (browserSource.split(decryptFallback).length !== 2) { throw new Error('Unexpected decryption fallback'); }
 
 browserSource = browserSource.replace(decryptFallback, 'throw new Error(`Failed to decrypt object ${objNum} ${genNum}: ${error instanceof Error ? error.message : "decryption failed"}`);');
-// Record the AES ciphertext bytes the engine drops for not filling a block, so the stream can say its data is truncated.
+// Record the AES ciphertext bytes the engine drops for not filling a block, so the stream or the object that holds the string can say its data is truncated.
 for (const [shape, replacement] of [
   ['\t\tconsole.warn(`AES ciphertext length (${ciphertext.length}) is not a multiple of 16, truncating ${remainder} trailing bytes`);\n', '\t\tinspectionAesDroppedBytes = remainder;\n'],
   ['const newStream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));', 'const newStream = inspectionDecryptStream(securityHandler, obj, objNum, genNum);'],
@@ -2118,7 +2136,7 @@ for (const [shape, replacement] of [
   // The Identity crypt filter gives the same bytes back.
   [
     'if (obj instanceof PdfString) return new PdfString(securityHandler.decryptString(obj.bytes, objNum, genNum), obj.format);',
-    'if (obj instanceof PdfString) {\n\t\t\t\t\tconst bytes = securityHandler.decryptString(obj.bytes, objNum, genNum);\n\t\t\t\t\treturn bytes === obj.bytes ? obj : new PdfString(bytes, obj.format);\n\t\t\t\t}',
+    'if (obj instanceof PdfString) {\n\t\t\t\t\tconst bytes = inspectionDecryptString(securityHandler, obj.bytes, objNum, genNum);\n\t\t\t\t\treturn bytes === obj.bytes ? obj : new PdfString(bytes, obj.format);\n\t\t\t\t}',
   ],
   [
     '\t\t\t\t\t\tif (decryptedValue !== value) newStream.set(key.value, decryptedValue);\n\t\t\t\t\t}\n\t\t\t\t\treturn newStream;',
@@ -2457,6 +2475,7 @@ export function inspectionStreamMemory(stream:PdfStream):number;
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number,maxBytes?:number):{start:number;end:number;bytes:Uint8Array;shifted:boolean;read:number};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
 export function inspectionTruncatedCiphertext(stream:PdfStream):number;
+export function inspectionTruncatedStringCiphertext(object:PdfObject):{ strings:number; bytes:number }|undefined;
 export { PdfRef } from '@libpdf/core';
 `);
 console.log(`Prepared LibPDF 0.5.4 inspection adapter (sha256 ${digest})`);

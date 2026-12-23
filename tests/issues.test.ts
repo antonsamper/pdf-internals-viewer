@@ -200,6 +200,12 @@ describe('diagnostic classification', () => {
       "The stream's encrypted data doesn't end on a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them. Those bytes are usually extra data after the encrypted stream, such as an end-of-line that /Length counts. The evidence gives how many bytes were left out.",
     ],
     [
+      "Encrypted string data truncated: the AES ciphertext of 1 string in this object isn't a whole number of 16-byte blocks, so its last 3 bytes were left out and not decrypted.",
+      'warning',
+      'Encrypted string data truncated',
+      "The encrypted data of a string in this object doesn't end on a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them. The evidence gives how many strings and bytes this affects.",
+    ],
+    [
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
       'warning',
       'Damaged cross-references recovered',
