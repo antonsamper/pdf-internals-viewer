@@ -27,7 +27,12 @@ export const useMobilePane = () => {
       const focused = document.activeElement;
 
       // The dividers and the pane buttons are each on one side of 900px only, and a removed control no longer shows how it got focus.
-      crossing.current = { focused, fromKeyboard: Boolean(focused?.matches(':focus-visible')) };
+      // Without a workspace there are none to remove. A home page button can still go in the render that sets `narrow`, when it
+      // opens a PDF as the page hydrates, and `useOpeningFocus` moves focus then.
+      crossing.current = document.querySelector('[data-workspace]') && {
+        focused,
+        fromKeyboard: Boolean(focused?.matches(':focus-visible')),
+      };
       setNarrow(query.matches);
     };
 

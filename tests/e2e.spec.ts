@@ -3009,15 +3009,21 @@ const holdHydration = async (page: Page) => {
   };
 };
 
-test('opens a sample when its button is pressed before the home page hydrates', async ({ page }) => {
-  const hydrate = await holdHydration(page);
+for (const width of [1440, 390]) {
+  test.describe(`home page before it hydrates at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
 
-  // The key press makes React hydrate at once, between the browser's keydown and the click that follows it.
-  await pressButton(page.getByRole('button', { name: /^A simple page/ }));
-  await hydrate();
-  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
-  await expect(documentToolbar(page)).toBeFocused();
-});
+    test('opens a sample when its button is pressed, and moves focus to the toolbar', async ({ page }) => {
+      const hydrate = await holdHydration(page);
+
+      // The key press makes React hydrate at once, between the browser's keydown and the click that follows it.
+      await pressButton(page.getByRole('button', { name: /^A simple page/ }));
+      await hydrate();
+      await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+      await expect(documentToolbar(page)).toBeFocused();
+    });
+  });
+}
 
 test('keeps focus on a home page button while the page hydrates', async ({ page }) => {
   const hydrate = await holdHydration(page);
