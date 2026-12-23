@@ -181,6 +181,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     title: 'Encrypted string data truncated',
   },
   {
+    explanation:
+      "The encrypted data of a string in this object fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector shows all the decrypted blocks, so the end of the string may be wrong or missing. PDFium may show less of it. The evidence gives how many strings this affects.",
+    matches: matching(/^Encrypted string padding invalid:/),
+    severity: 'warning',
+    title: 'Encrypted string padding invalid',
+  },
+  {
     explanation: 'The parser could not read this object. Content or relationships depending on it may be missing.',
     matches: matching(/could not be resolved|container is unavailable/),
     severity: 'warning',

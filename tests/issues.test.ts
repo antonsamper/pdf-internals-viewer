@@ -206,6 +206,12 @@ describe('diagnostic classification', () => {
       "The encrypted data of a string in this object doesn't end on a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them. The evidence gives how many strings and bytes this affects.",
     ],
     [
+      "Encrypted string padding invalid: the AES ciphertext of 1 string in this object doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are shown.",
+      'warning',
+      'Encrypted string padding invalid',
+      "The encrypted data of a string in this object fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector shows all the decrypted blocks, so the end of the string may be wrong or missing. PDFium may show less of it. The evidence gives how many strings this affects.",
+    ],
+    [
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
       'warning',
       'Damaged cross-references recovered',
