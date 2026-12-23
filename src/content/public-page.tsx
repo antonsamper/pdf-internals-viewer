@@ -639,9 +639,11 @@ const Limitations = function Limitations() {
         RC4 and AES-128 files, a password with accented letters is tried both as UTF-8 and as Latin-1, since writers encode it either way.
         If neither works, any accent stored separately from its letter is joined to it and the password is tried again. When an
         AES-encrypted stream or string doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
-        them and warns on that stream, or on the object that holds the string, that its encrypted data is truncated. When those whole blocks
-        don’t end in valid padding, as is usual when the data was cut short, the object can’t be decrypted. It’s then missing from All
-        objects, and Issues shows the decryption error instead of the warning.
+        them and warns on that stream, or on the object that holds the string, that its encrypted data is truncated. Data that was cut short
+        usually doesn’t end in valid padding. The inspector still shows a string’s whole blocks and warns about it, but a stream like that
+        can’t be decrypted. Its object is then missing from All objects, and Issues shows the decryption error. An AES-encrypted string
+        under 16 bytes is shown as empty. A <code>/Contents</code> string written in a signature dictionary isn’t encrypted, so it’s shown
+        as stored.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>

@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 
-import { ENCRYPT_TRAILER, ENCRYPT_TRAILER_256, PLAIN_STRINGS_TRAILER, encryptBody } from '../scripts/fixtures/encrypt-fixture.mjs';
+import {
+  ENCRYPT_TRAILER,
+  ENCRYPT_TRAILER_256,
+  ENCRYPT_TRAILER_RC4,
+  PLAIN_STRINGS_TRAILER,
+  encryptBody,
+} from '../scripts/fixtures/encrypt-fixture.mjs';
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
@@ -207,6 +213,41 @@ const oneString = (bytes: string) => {
   return `Encrypted string data truncated: the AES ciphertext of 1 string in this object isn't a whole number of 16-byte blocks, so its last ${bytes} left out and not decrypted.`;
 };
 
+/** Opens a file with the given body as object 3. `header` replaces the number and generation in the object's header. */
+const openedWith = async (body: string, trailer: string, header = '3 0') => {
+  const objects = [
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    [3, body],
+  ];
+  const bytes = Buffer.from(classicPdf(objects, { trailer }).bytes);
+
+  bytes.write(header, bytes.indexOf('3 0 obj'), 'latin1');
+
+  const inspector = new PdfInspector();
+  const document = await inspector.open(bytes);
+
+  expect(document.locked).toBe(false);
+  expect(document.recovered).toBe(false);
+
+  return {
+    document,
+    inspector,
+    record: document.objects.find((object) => {
+      return object.id === '3 0';
+    })!,
+    warned: document.objects.flatMap((object) => {
+      return object.warnings.map((warning) => {
+        return [object.id, warning];
+      });
+    }),
+  };
+};
+
+const hex = (text: string) => {
+  return Buffer.from(text, 'latin1').toString('hex');
+};
+
 describe.each([
   ['AES-128', ENCRYPT_TRAILER],
   ['AES-256', ENCRYPT_TRAILER_256],
@@ -215,29 +256,8 @@ describe.each([
     return encryptBody(3, 0, body, { algorithm, ...options });
   };
 
-  const opened = async (body: string, encryption = trailer) => {
-    const objects = [
-      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
-      [3, body],
-    ];
-    const inspector = new PdfInspector();
-    const document = await inspector.open(classicPdf(objects, { trailer: encryption }).bytes);
-
-    expect(document.locked).toBe(false);
-    expect(document.recovered).toBe(false);
-
-    return {
-      inspector,
-      record: document.objects.find((object) => {
-        return object.id === '3 0';
-      })!,
-      warned: document.objects.flatMap((object) => {
-        return object.warnings.map((warning) => {
-          return [object.id, warning];
-        });
-      }),
-    };
+  const opened = (body: string, encryption = trailer) => {
+    return openedWith(body, encryption);
   };
 
   it.each([
@@ -271,7 +291,102 @@ describe.each([
     const { record, warned } = await opened(`<< /S <${'11'.repeat(20)}> >>`);
 
     expect(record.value.text).toContain('/S <>');
-    expect(warned).toEqual([['3 0', oneString('4 bytes were')]]);
+    expect(warned).toEqual([['3 0', `${oneString('4 bytes were')} The decrypted string is empty.`]]);
+  });
+
+  // 41 characters, so 64 bytes with the IV and the padding. The first two blocks hold 32 characters.
+  const LONG = '(a longer secret that spans several blocks)';
+  const TWO_BLOCKS = hex('a longer secret that spans sever');
+
+  it.each([
+    [11, '5 bytes were'],
+    [15, '1 byte was'],
+  ])('shows the whole blocks of a string with %i bytes cut off its end', async (cut, bytes) => {
+    const short = encrypted(LONG, { extraStringBytes: -cut });
+    const { document, record, warned } = await opened(`<< /S [${short}] /Other ${encrypted('(other)')} >>`);
+
+    expect(record.value.text).toContain(`<${TWO_BLOCKS}>`);
+    expect(record.value.text).toContain(`/Other <${hex('other')}>`);
+    expect(warned).toEqual([
+      ['3 0', `${oneString(bytes)} The whole blocks don't end in valid padding, so the string was probably cut off.`],
+    ]);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.objectId === '3 0';
+      })?.title
+    ).toBe('Encrypted string data truncated');
+  });
+
+  it('shows the whole blocks of a string cut off at the end of a block, and says its padding is invalid', async () => {
+    const { record, warned } = await opened(encrypted(`<< /S ${LONG} >>`, { extraStringBytes: -16 }));
+
+    expect(record.value.text).toContain(`/S <${TWO_BLOCKS}>`);
+    expect(warned).toEqual([
+      [
+        '3 0',
+        "Encrypted string padding invalid: the AES ciphertext of 1 string in this object doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are shown.",
+      ],
+    ]);
+  });
+
+  it.each([
+    ['is 5, but the bytes before it are not', `${'a'.repeat(31)}\u0005`],
+    ['is 16, but the bytes before it are not', `${'a'.repeat(31)}\u0010`],
+    ['is 0, in a string of zeros', '\0'.repeat(32)],
+  ])('shows all the blocks of a string whose last byte %s, and says its padding is invalid', async (_, text) => {
+    // The text fills its blocks, so the 16 bytes cut off are the whole padding block.
+    const { record, warned } = await opened(encrypted(`<< /S (${text}) >>`, { extraStringBytes: -16 }));
+
+    expect(record.value.text).toContain(`/S <${hex(text)}>`);
+    expect(warned).toEqual([['3 0', expect.stringMatching(/^Encrypted string padding invalid: the AES ciphertext of 1 string /)]]);
+  });
+
+  it('removes a whole block of valid padding without a warning', async () => {
+    const { record, warned } = await opened(encrypted('<< /S (sixteen letters!) >>'));
+
+    expect(record.value.text).toContain(`/S <${hex('sixteen letters!')}>`);
+    expect(warned).toEqual([]);
+  });
+
+  it.each([
+    ['()', '()'],
+    ['<>', '<>'],
+  ])('shows an empty string stored as %s without a warning', async (stored, shown) => {
+    const { record, warned } = await opened(`<< /S ${stored} /Other ${encrypted('(other)')} >>`);
+
+    expect(record.value.text).toContain(`/S ${shown}`);
+    expect(record.value.text).toContain(`/Other <${hex('other')}>`);
+    expect(warned).toEqual([]);
+  });
+
+  it.each([
+    [1, '1 byte was'],
+    [15, '15 bytes were'],
+  ])('shows a string of %i bytes as empty, with a warning', async (length, bytes) => {
+    const { record, warned } = await opened(`<< /S <${'11'.repeat(length)}> /Other ${encrypted('(other)')} >>`);
+
+    expect(record.value.text).toContain('/S <>');
+    expect(record.value.text).toContain(`/Other <${hex('other')}>`);
+    expect(warned).toEqual([['3 0', `${oneString(bytes)} The decrypted string is empty.`]]);
+  });
+
+  it('counts the empty and cut-off strings among several', async () => {
+    const { warned } = await opened(`[<11> <1111> ${encrypted(LONG, { extraStringBytes: -11 })}]`);
+
+    expect(warned).toEqual([
+      [
+        '3 0',
+        "Encrypted string data truncated: the AES ciphertext of 3 strings in this object isn't a whole number of 16-byte blocks, so the 8 bytes after their whole blocks were left out and not decrypted. The whole blocks of 1 of them don't end in valid padding, so the data was probably cut off. 2 of the decrypted strings are empty.",
+      ],
+    ]);
+  });
+
+  it.each(['3 1', '4 0'])('takes invalid padding for a wrong key when the header says %s, unless the key is the same', async (header) => {
+    // An AES-128 key depends on the object's number and generation. An AES-256 key doesn't.
+    const body = encrypted(LONG, { extraStringBytes: -11 });
+    const { record } = await openedWith(body, trailer, header);
+
+    expect(record?.value.text).toBe(algorithm === 'AES-256' ? `<${TWO_BLOCKS}>` : undefined);
   });
 
   it("keeps a stream's own bytes apart from those of the strings in its dictionary", async () => {
@@ -292,6 +407,59 @@ describe.each([
     expect(record.value.text).toContain('11'.repeat(20));
     expect(warned).toEqual([]);
   });
+});
+
+describe.each([
+  ['RC4-128', ENCRYPT_TRAILER_RC4],
+  ['AES-128', ENCRYPT_TRAILER],
+  ['AES-256', ENCRYPT_TRAILER_256],
+])('%s signature /Contents', (algorithm, trailer) => {
+  const stored = `3082${'00'.repeat(62)}`;
+
+  const opened = (body: string) => {
+    return openedWith(encryptBody(3, 0, body, { algorithm }), trailer);
+  };
+
+  it.each([
+    ['with a /Type', '/Type /Sig /ByteRange [0 1 2 3]'],
+    ['without a /ByteRange', '/Type /Sig'],
+    ['without a /Type', '/ByteRange [0 1 2 3]'],
+    ['that is a timestamp', '/Type /DocTimeStamp /ByteRange [0 1 2 3]'],
+  ])('is shown as stored in a signature %s, and its other strings are decrypted', async (_, entries) => {
+    const signature = `<< ${entries} /Contents <${stored}> /Reason (why) >>`;
+    const indirect = await opened(signature);
+    const direct = await opened(`<< /FT /Sig /T (field) /V ${signature} >>`);
+
+    for (const { record, warned } of [indirect, direct]) {
+      expect(record.value.text).toContain(`/Contents <${stored}>`);
+      expect(record.value.text).toContain(`/Reason <${hex('why')}>`);
+      expect(warned).toEqual([]);
+    }
+
+    expect(direct.record.value.text).toContain(`/T <${hex('field')}>`);
+  });
+
+  it.each([
+    '/Type /Annot /Subtype /Text',
+    '/Type /Annot /Subtype /Text /ByteRange [0 1 2 3]',
+    '/Subtype /Text',
+    '/Type /Annot /Subtype /Widget /FT /Sig',
+    '/Subtype /Widget /FT /Sig',
+  ])('is decrypted in a dictionary with %s', async (entries) => {
+    const { record, warned } = await opened(`<< ${entries} /Contents (note) >>`);
+
+    expect(record.value.text).toContain(`/Contents <${hex('note')}>`);
+    expect(warned).toEqual([]);
+  });
+});
+
+it.each(['3 0 R', '3 1 R'])('shows an encryption dictionary named as %s as stored', async (reference) => {
+  const [, dictionary, id] = /^\/Encrypt (<<.*>>) (\/ID.*)$/.exec(ENCRYPT_TRAILER)!;
+  const owner = /\/O <(\w+)>/.exec(dictionary)![1];
+  const { record, warned } = await openedWith(dictionary, `/Encrypt ${reference} ${id}`);
+
+  expect(record.value.text).toContain(`/O <${owner}>`);
+  expect(warned).toEqual([]);
 });
 
 it('gives no string warning in an object stream, where only the stream is encrypted', async () => {

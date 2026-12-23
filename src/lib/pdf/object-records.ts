@@ -9,8 +9,8 @@ import {
   inspectionReadIndirect,
   inspectionReadOnce,
   inspectionResolveDecodeParms,
+  inspectionStringCiphertextFaults,
   inspectionTruncatedCiphertext,
-  inspectionTruncatedStringCiphertext,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
@@ -90,15 +90,12 @@ const invalidOffsetWarning = (entry: InUseEntry, id: string, length: number) => 
 };
 
 const resolveObject = (index: ObjectIndex, number: number, entry: InUseEntry) => {
-  const generation = entryGeneration(entry);
-  const { encryptRef } = index;
-
-  // The encryption dictionary itself is never encrypted.
-  if (entry.type === 'uncompressed' && encryptRef?.objectNumber === number && encryptRef.generation === generation) {
+  // The encryption dictionary itself is never encrypted. The engine finds it by number, whatever generation /Encrypt gives.
+  if (entry.type === 'uncompressed' && index.encryptRef?.objectNumber === number) {
     return inspectionReadIndirect(index.bytes, entry.offset).value;
   }
 
-  return index.parsed.getObject(PdfRef.of(number, generation));
+  return index.parsed.getObject(PdfRef.of(number, entryGeneration(entry)));
 };
 
 const loadObject = (index: ObjectIndex, [number, entry]: IndexedEntry) => {
@@ -276,13 +273,33 @@ const truncatedCiphertextWarning = (stream: PdfStream, bytes: number) => {
   return `${leftOut} The blocks before them decrypt with valid padding, so the left-out bytes are probably extra data after the encrypted stream, such as an end-of-line that /Length counts.`;
 };
 
-const truncatedStringsWarning = ({ bytes, strings }: { bytes: number; strings: number }) => {
-  const leftOut =
-    strings === 1 ? `its last ${plural(bytes, 'byte was', 'bytes were')}` : `the ${plural(bytes, 'byte')} after their whole blocks were`;
+type StringFaults = NonNullable<ReturnType<typeof inspectionStringCiphertextFaults>>;
 
-  return (
+const truncatedStringsWarning = ({ bytes, cut, empty, strings }: StringFaults) => {
+  const one = strings === 1;
+  const leftOut = one
+    ? `its last ${plural(bytes, 'byte was', 'bytes were')}`
+    : `the ${plural(bytes, 'byte')} after their whole blocks were`;
+  const cutOff = one
+    ? "The whole blocks don't end in valid padding, so the string was probably cut off."
+    : `The whole blocks of ${cut} of them don't end in valid padding, so the data was probably cut off.`;
+  const nothing = one
+    ? 'The decrypted string is empty.'
+    : `${plural(empty, 'of the decrypted strings is', 'of the decrypted strings are')} empty.`;
+
+  return [
     `Encrypted string data truncated: the AES ciphertext of ${plural(strings, 'string')} in this object isn't a whole number of ` +
-    `16-byte blocks, so ${leftOut} left out and not decrypted.`
+      `16-byte blocks, so ${leftOut} left out and not decrypted.`,
+    ...(cut ? [cutOff] : []),
+    ...(empty ? [nothing] : []),
+  ].join(' ');
+};
+
+// The data may have been cut off at the end of a block, or never encrypted, so the warning doesn't say which.
+const unpaddedStringsWarning = ({ unpadded }: StringFaults) => {
+  return (
+    `Encrypted string padding invalid: the AES ciphertext of ${plural(unpadded, 'string')} in this object doesn't end in valid ` +
+    `padding, so the data may be cut off or damaged. All the decrypted blocks are shown.`
   );
 };
 
@@ -340,10 +357,14 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
     warnings.push(truncatedCiphertextWarning(object, truncated));
   }
 
-  const truncatedStrings = inspectionTruncatedStringCiphertext(object);
+  const stringFaults = inspectionStringCiphertextFaults(object);
 
-  if (truncatedStrings) {
-    warnings.push(truncatedStringsWarning(truncatedStrings));
+  if (stringFaults?.strings) {
+    warnings.push(truncatedStringsWarning(stringFaults));
+  }
+
+  if (stringFaults?.unpadded) {
+    warnings.push(unpaddedStringsWarning(stringFaults));
   }
 
   return {
