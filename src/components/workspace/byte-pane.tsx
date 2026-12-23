@@ -10,6 +10,7 @@ import { TextSourceBytes } from '@/components/text-source-bytes';
 export const BytePane = ({
   activeResult,
   bytes,
+  objectId,
   range,
   rangeObject,
   revealKey,
@@ -19,6 +20,8 @@ export const BytePane = ({
 }: {
   activeResult: number | null;
   bytes: Uint8Array;
+  /** The object open in the Inspector, or null when none is. */
+  objectId: string | null;
   range: ByteRange | undefined;
   /** The object `range` covers, or undefined when the range isn't an object. */
   rangeObject: string | undefined;
@@ -46,6 +49,7 @@ export const BytePane = ({
       ) : (
         <HexView
           bytes={bytes}
+          objectId={objectId}
           revealKey={revealKey}
           scrollPositionRef={scrollPositionRef}
           range={range}
