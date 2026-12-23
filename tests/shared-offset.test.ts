@@ -34,21 +34,31 @@ const references = (count: number) => {
     .join(' ');
 };
 
-/** Sends a document as the worker does, and counts what crosses to the page. */
-const transferred = (document: PdfDocumentInfo) => {
+/** Sends a document as the worker does. */
+const sent = (document: PdfDocumentInfo, onBatch?: (items: unknown[]) => void) => {
   const sender = new DocumentTransfer(document);
   const receiver = new DocumentReceiver();
-  let characters = 0;
 
   for (let done = false; !done;) {
     const batch = sender.next();
 
-    characters += JSON.stringify(batch.items).length;
+    onBatch?.(batch.items);
     receiver.accept(structuredClone(batch.items));
     done = batch.done;
   }
 
-  return { characters, document: receiver.finish() };
+  return receiver.finish();
+};
+
+/** Counts what crosses to the page when a document is sent. */
+const transferred = (document: PdfDocumentInfo) => {
+  let characters = 0;
+
+  const received = sent(document, (items) => {
+    characters += JSON.stringify(items).length;
+  });
+
+  return { characters, document: received };
 };
 
 const opened = async (bytes: Uint8Array) => {
@@ -227,6 +237,21 @@ const longTexts: [string, (text: string) => string][] = [
   ],
 ];
 
+/** A text V8 hashes by its length alone, which only its end tells apart from the others. */
+const longText = (number: number) => {
+  return `${'A'.repeat(17_000)}${String(number).padStart(6, 'B')}`;
+};
+
+/** Adds `count` objects, each with a long warning of its own. */
+const withLongWarnings = (document: PdfDocumentInfo, count: number): PdfDocumentInfo => {
+  const [object] = document.objects;
+  const added = numbers(count).map((number) => {
+    return { ...object, id: `${number} 0`, objectNumber: number, value: { ...object.value }, warnings: [longText(number)] };
+  });
+
+  return { ...document, objects: [...document.objects, ...added] };
+};
+
 describe('object numbers that share an offset', () => {
   it('shows every number, as if each were read on its own', async () => {
     const { document } = await opened(sharedOffsetPdf(400).bytes);
@@ -310,35 +335,41 @@ describe('object numbers that share an offset', () => {
     expect(await searched(document, 'objects', 'aaab')).toEqual([]);
   });
 
-  // V8 hashes texts of over 16,383 characters by their length alone, so a map keyed by such texts is slow.
-  it.each(longTexts)('sends and lists many long %s in time that grows with their count', async (_name, value) => {
+  // V8 hashes texts of over 16,383 characters by their length alone, so a map keyed by such texts is slow. Newer versions do part of
+  // that work only the first time a text is looked up, so each round gets a document of its own. Sending and listing are timed apart,
+  // as the linear work of one would hide some of the growth of the other.
+  it.each(longTexts)('sends many long %s in time that grows with their count', async (_name, value) => {
+    const files = new Map(
+      [250, 1000].map((count): [number, Uint8Array] => {
+        const objects = numbers(count).map((number) => {
+          return [number, value(longText(number))];
+        });
+
+        return [count, sameOffsetPdf({ objects: [[4, '<< /Length 1 >>\nstream\nx\nendstream'], ...objects], sameOffset: [] }).bytes];
+      })
+    );
+
     const open = (count: number) => {
-      const objects = numbers(count).map((number) => {
-        return [number, value(`${'A'.repeat(17_000)}${String(number).padStart(6, 'B')}`)];
-      });
-
-      return new PdfInspector().open(
-        sameOffsetPdf({ objects: [[4, '<< /Length 1 >>\nstream\nx\nendstream'], ...objects], sameOffset: [] }).bytes
-      );
-    };
-
-    const documents = new Map([
-      [250, await open(250)],
-      [1000, await open(1000)],
-    ]);
-    const send = (document: PdfDocumentInfo) => {
-      documentIssues(transferred(document).document);
+      return new PdfInspector().open(files.get(count)!);
     };
 
     expect(
-      await growth(
-        1000,
-        (count) => {
-          return documents.get(count)!;
-        },
-        send
-      )
+      await growth(1000, open, (document) => {
+        return sent(document);
+      })
     ).toBeLessThan(LINEAR_GROWTH);
+  });
+
+  it('lists many long warnings in time that grows with their count', async () => {
+    const document = await new PdfInspector().open(sameOffsetPdf({ objects: [], sameOffset: [] }).bytes);
+
+    const prepare = (count: number) => {
+      return sent(withLongWarnings(document, count));
+    };
+
+    expect(documentIssues(prepare(10))).toHaveLength(10);
+    // With fewer warnings, comparing each with all the others takes no longer than the linear work, and can stay below the limit.
+    expect(await growth(4000, prepare, documentIssues)).toBeLessThan(LINEAR_GROWTH);
   });
 
   it.each([

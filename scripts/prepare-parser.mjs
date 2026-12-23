@@ -157,21 +157,70 @@ function inspectionDecryptStream(securityHandler, obj, objNum, genNum) {
 function inspectionTruncatedCiphertext(stream) {
   return inspectionTruncatedStreams.get(stream) ?? 0;
 }
-/** The strings that lost bytes this way in the object being decrypted, then in each decrypted object, by that object. */
-let inspectionShortStrings = { strings: 0, bytes: 0 };
-const inspectionTruncatedStrings = new WeakMap();
+/**
+ * Whether the string being decrypted may keep whole blocks that don't end in valid padding, and whether its blocks didn't.
+ * Like PDFium, the inspector shows a cut-off string's whole blocks. A stream's padding is always checked.
+ */
+let inspectionKeepBlocks = false;
+let inspectionPaddingInvalid = false;
+function inspectionDecryptBlocks(key, iv, ciphertext) {
+  if (!inspectionKeepBlocks) return cbc(key, iv).decrypt(ciphertext);
+  const blocks = cbc(key, iv, { disablePadding: true }).decrypt(ciphertext);
+  const padding = blocks[blocks.length - 1];
+  inspectionPaddingInvalid = padding < 1 || padding > 16 || blocks.subarray(-padding).some((byte) => byte !== padding);
+  return inspectionPaddingInvalid ? blocks : blocks.subarray(0, -padding);
+}
+/**
+ * What went wrong with the AES strings in the object being decrypted, then in each decrypted object, by that object:
+ * - strings: strings that end in a partial block, and bytes: how many bytes of them were left out;
+ * - empty: those of them that are empty once decrypted;
+ * - cut: those of them whose whole blocks don't end in valid padding;
+ * - unpadded: strings that fill their blocks but don't end in valid padding.
+ */
+let inspectionStringFaults = inspectionNoStringFaults();
+const inspectionFaultyStrings = new WeakMap();
+function inspectionNoStringFaults() {
+  return { bytes: 0, cut: 0, empty: 0, strings: 0, unpadded: 0 };
+}
+/**
+ * Whether the object being decrypted is read by the number and generation in its own header. An RC4 or AES-128 key depends on
+ * them, and with the wrong key the padding is invalid too, so only then can invalid padding mean that the data was cut off.
+ */
+let inspectionOwnNumber = false;
 function inspectionDecryptString(securityHandler, data, objNum, genNum) {
-  inspectionAesDroppedBytes = 0;
-  const bytes = securityHandler.decryptString(data, objNum, genNum);
-  if (inspectionAesDroppedBytes) {
-    inspectionShortStrings.strings++;
-    inspectionShortStrings.bytes += inspectionAesDroppedBytes;
+  if (!data.length) return data;
+  const { algorithm } = securityHandler.handlers.stringHandler;
+  // Too short for the initialisation vector that comes before the ciphertext, so it's empty whatever the key.
+  const short = algorithm.startsWith('AES') && data.length < 16;
+  inspectionAesDroppedBytes = short ? data.length : 0;
+  inspectionPaddingInvalid = false;
+  // AES-256 uses the file's key for every object.
+  inspectionKeepBlocks = inspectionOwnNumber || algorithm === 'AES-256';
+  let bytes;
+  try {
+    bytes = short ? new Uint8Array(0) : securityHandler.decryptString(data, objNum, genNum);
+  } finally {
+    inspectionKeepBlocks = false;
   }
+  if (inspectionAesDroppedBytes) {
+    inspectionStringFaults.strings++;
+    inspectionStringFaults.bytes += inspectionAesDroppedBytes;
+    if (!bytes.length) inspectionStringFaults.empty++;
+    if (inspectionPaddingInvalid) inspectionStringFaults.cut++;
+  } else if (inspectionPaddingInvalid) inspectionStringFaults.unpadded++;
   return bytes;
 }
-/** How many of a decrypted object's strings lost trailing AES ciphertext bytes, and how many bytes in all, or undefined. */
-function inspectionTruncatedStringCiphertext(object) {
-  return inspectionTruncatedStrings.get(object);
+/** What went wrong with a decrypted object's AES strings, or undefined. */
+function inspectionStringCiphertextFaults(object) {
+  return inspectionFaultyStrings.get(object);
+}
+/**
+ * Whether a dictionary is a signature, whose /Contents is stored unencrypted. /Type is optional in one, and only signatures have
+ * a /ByteRange. A signature field (/FT /Sig) isn't one: its /Contents is an annotation's text.
+ */
+function inspectionIsSignature(dict) {
+  const type = dict.get('Type');
+  return type instanceof PdfName ? type.value === 'Sig' || type.value === 'DocTimeStamp' : dict.has('ByteRange');
 }
 /**
  * Each failed decode, with its error, so a later request for the same stream throws that error again instead of decoding it.
@@ -1873,7 +1922,7 @@ function inspectionPackedObject(parser, index) {
 const INSPECTION_MAX_DECRYPTED_COPIES = 8 * 1024 * 1024;
 /** Decrypts an object read at an offset for one of the numbers that share it. The number in its header always gets the object. */
 function inspectionDecryptShared(shared, copied, ref, decrypt) {
-  const { objNum, value } = shared.result;
+  const { genNum, objNum, value } = shared.result;
   // Without a string or stream to decrypt, the object is the same for every number.
   if (shared.differs === false) return value;
   if (shared.differs && objNum !== ref.objectNumber) {
@@ -1885,9 +1934,10 @@ function inspectionDecryptShared(shared, copied, ref, decrypt) {
   }
   // Decrypting can fail part of the way through, which costs the same for the next number.
   shared.differs = true;
-  inspectionShortStrings = { strings: 0, bytes: 0 };
+  inspectionStringFaults = inspectionNoStringFaults();
+  inspectionOwnNumber = objNum === ref.objectNumber && genNum === ref.generation;
   const decrypted = decrypt(value);
-  if (inspectionShortStrings.strings) inspectionTruncatedStrings.set(decrypted, inspectionShortStrings);
+  if (inspectionStringFaults.strings || inspectionStringFaults.unpadded) inspectionFaultyStrings.set(decrypted, inspectionStringFaults);
   shared.differs = decrypted !== value;
   return decrypted;
 }
@@ -2016,7 +2066,7 @@ function inspectionCompressedLocation(stream, index, objectNumber, maxBytes = In
   return { ...location, shifted };
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionStreamMemory, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext, inspectionTruncatedStringCiphertext,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionStreamMemory, inspectionCompressedLocation, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionTruncatedCiphertext, inspectionStringCiphertextFaults,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries };
@@ -2054,6 +2104,8 @@ browserSource = browserSource.replace(decryptFallback, 'throw new Error(`Failed 
 for (const [shape, replacement] of [
   ['\t\tconsole.warn(`AES ciphertext length (${ciphertext.length}) is not a multiple of 16, truncating ${remainder} trailing bytes`);\n', '\t\tinspectionAesDroppedBytes = remainder;\n'],
   ['const newStream = new PdfStream(obj, securityHandler.decryptStream(obj.data, objNum, genNum));', 'const newStream = inspectionDecryptStream(securityHandler, obj, objNum, genNum);'],
+  // Keep the whole blocks of a cut-off string, as PDFium does. The engine dropped the whole object that holds it.
+  ['\treturn cbc(key, iv).decrypt(ciphertext);\n', '\treturn inspectionDecryptBlocks(key, iv, ciphertext);\n'],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected decryption shape: ${shape.trim().slice(0, 40)}`); }
 
@@ -2146,7 +2198,7 @@ for (const [shape, replacement] of [
   ['\t\t\t\t\treturn new PdfArray(decryptedItems);', '\t\t\t\t\treturn decryptedItems.every((item, i) => item === obj.at(i)) ? obj : new PdfArray(decryptedItems);'],
   [
     '\t\t\t\t\tfor (const [key, value] of obj) decryptedDict.set(key.value, decryptObject(value, objNum, genNum));\n\t\t\t\t\treturn decryptedDict;',
-    '\t\t\t\t\tlet inspectionSame = true;\n\t\t\t\t\tfor (const [key, value] of obj) {\n\t\t\t\t\t\tconst decryptedValue = decryptObject(value, objNum, genNum);\n\t\t\t\t\t\tif (decryptedValue !== value) inspectionSame = false;\n\t\t\t\t\t\tdecryptedDict.set(key.value, decryptedValue);\n\t\t\t\t\t}\n\t\t\t\t\treturn inspectionSame ? obj : decryptedDict;',
+    '\t\t\t\t\tlet inspectionSame = true;\n\t\t\t\t\tfor (const [key, value] of obj) {\n\t\t\t\t\t\tconst decryptedValue = key.value === "Contents" && inspectionIsSignature(obj) ? value : decryptObject(value, objNum, genNum);\n\t\t\t\t\t\tif (decryptedValue !== value) inspectionSame = false;\n\t\t\t\t\t\tdecryptedDict.set(key.value, decryptedValue);\n\t\t\t\t\t}\n\t\t\t\t\treturn inspectionSame ? obj : decryptedDict;',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected shared object shape: ${shape.trim().slice(0, 40)}`); }
@@ -2475,7 +2527,7 @@ export function inspectionStreamMemory(stream:PdfStream):number;
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number,maxBytes?:number):{start:number;end:number;bytes:Uint8Array;shifted:boolean;read:number};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
 export function inspectionTruncatedCiphertext(stream:PdfStream):number;
-export function inspectionTruncatedStringCiphertext(object:PdfObject):{ strings:number; bytes:number }|undefined;
+export function inspectionStringCiphertextFaults(object:PdfObject):{ bytes:number; cut:number; empty:number; strings:number; unpadded:number }|undefined;
 export { PdfRef } from '@libpdf/core';
 `);
 console.log(`Prepared LibPDF 0.5.4 inspection adapter (sha256 ${digest})`);
