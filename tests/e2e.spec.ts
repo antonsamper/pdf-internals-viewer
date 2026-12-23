@@ -3668,6 +3668,7 @@ test('leaves focus alone when a clicked link stays on the page, so Page Down scr
       })
     ).toBeGreaterThan(0);
   }).toPass();
+  await expect(inspector.getByRole('tabpanel')).toBeInViewport();
 });
 
 const phonePane = (page: Page, name: string) => {
@@ -9099,6 +9100,15 @@ for (const [from, to] of [
   }
 }
 
+/** Long enough for a scroll to be reported, and for the panes to reach their widths, which is when a view would move. */
+const waitFrames = (page: Page) => {
+  return page.evaluate(async () => {
+    for (let frame = 0; frame < 10; frame += 1) {
+      await new Promise(requestAnimationFrame);
+    }
+  });
+};
+
 for (const [from, to] of [
   [1440, 390],
   [390, 1440],
@@ -9137,21 +9147,126 @@ for (const [from, to] of [
       })
       .toBe(20_000);
 
-    // Long enough for a scroll to be reported, and for the panes to reach their widths, which is when the view would move.
-    const settle = () => {
-      return page.evaluate(async () => {
-        for (let frame = 0; frame < 10; frame += 1) {
-          await new Promise(requestAnimationFrame);
-        }
-      });
-    };
-
-    await settle();
+    await waitFrames(page);
 
     for (const width of [to, from]) {
       await crossTo(page, width);
-      await settle();
+      await waitFrames(page);
       expect(await scrollTopOf(decoded)).toBe(20_000);
+    }
+  });
+}
+
+/** Opens page 1's object from the Explorer's list and returns the view that holds its heading, tabs and tab content. */
+const openListedPage = async (page: Page) => {
+  await openMinimal(page);
+
+  if (page.viewportSize()!.width < 901) {
+    await phonePane(page, 'Explorer').click();
+  }
+
+  await page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ }).click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+
+  return page.getByRole('region', { exact: true, name: 'Object inspector' });
+};
+
+const setScrollTop = async (area: Locator, top: number) => {
+  await area.evaluate((element, value) => {
+    element.scrollTop = value;
+  }, top);
+
+  await expect
+    .poll(() => {
+      return scrollTopOf(area);
+    })
+    .toBe(top);
+};
+
+for (const { height, width } of [
+  { height: 390, width: 844 },
+  { height: 360, width: 1440 },
+]) {
+  test(`scrolls to an object's tab content and back to its heading at ${width} × ${height}`, async ({ browserName, page }) => {
+    await page.setViewportSize({ height, width });
+    const view = await openListedPage(page);
+    const box = (await view.boundingBox())!;
+
+    const wheelTo = async (target: Locator, distance: number) => {
+      await expect(async () => {
+        await page.mouse.wheel(0, distance);
+        await expect(target).toBeInViewport({ ratio: 0.9, timeout: 150 });
+        // Firefox keeps sending the wheel to the area it scrolled last until the wheel has rested for 1.5 seconds.
+      }).toPass({ intervals: [browserName === 'firefox' ? 1600 : 100] });
+    };
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await wheelTo(view.getByRole('button', { name: /^Pages · 2 0 obj/ }), 300);
+    await expect(view.getByRole('tab', { exact: true, name: 'Properties' })).toBeInViewport({ ratio: 0.9 });
+    await wheelTo(view.getByRole('heading', { level: 1 }), -300);
+    expect(await scrollTopOf(view.getByRole('tabpanel'))).toBe(0);
+  });
+}
+
+test('keeps an object heading and tabs in place while its tab content scrolls at 1440 × 900', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 1440 });
+  const view = await openListedPage(page);
+  const fixedParts = [view.getByRole('heading', { level: 1 }), view.getByRole('tablist')];
+  const places = () => {
+    return Promise.all(
+      fixedParts.map((part) => {
+        return part.boundingBox();
+      })
+    );
+  };
+
+  const before = await places();
+
+  await setScrollTop(view.getByRole('tabpanel'), 100);
+  expect(await places()).toEqual(before);
+  expect(
+    await view.evaluate((element) => {
+      return element.scrollHeight - element.clientHeight;
+    })
+  ).toBe(0);
+});
+
+test('starts each object at its heading in a short window, and keeps the place on a tab change and Back', async ({ page }) => {
+  await page.setViewportSize({ height: 360, width: 1440 });
+  const view = await openListedPage(page);
+
+  await setScrollTop(view, 150);
+  await view.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(view.getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+  expect(await scrollTopOf(view)).toBe(150);
+
+  await page.locator('[data-object-list]').getByRole('button', { name: /^4 0/ }).click();
+  await expect(view.getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+  expect(await scrollTopOf(view)).toBe(0);
+
+  await toolbarButton(page, 'Back').click();
+  await expect(view.getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+  expect(await scrollTopOf(view)).toBe(150);
+});
+
+for (const [from, to] of [
+  [1440, 844],
+  [844, 1440],
+]) {
+  test(`keeps a short object view's scroll positions when a resize goes from ${from}px to ${to}px and back`, async ({ page }) => {
+    await page.setViewportSize({ height: 390, width: from });
+    const view = await openListedPage(page);
+    const panel = view.getByRole('tabpanel');
+
+    await setScrollTop(view, 100);
+    await setScrollTop(panel, 200);
+    await waitFrames(page);
+
+    for (const width of [to, from]) {
+      await crossTo(page, width);
+      await waitFrames(page);
+      expect(await scrollTopOf(view)).toBe(100);
+      expect(await scrollTopOf(panel)).toBe(200);
     }
   });
 }
