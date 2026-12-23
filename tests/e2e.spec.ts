@@ -7176,6 +7176,35 @@ test('uses pane navigation at mobile widths without horizontal page overflow', a
   });
 });
 
+test('leaves pinch zoom on in every pane at mobile widths', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await openMinimal(page);
+
+  for (const name of ['Explorer', 'Inspector', 'Original bytes']) {
+    await phonePane(page, name).click();
+    const shown = page.locator('[data-pane]:not([inert])');
+
+    await expect(shown).toHaveAttribute('data-pane', name === 'Original bytes' ? 'bytes' : name.toLowerCase());
+    // Any element around the touch can turn the gesture off, so this checks the pane's own box and everything outside it.
+    expect(
+      await shown.locator('> *').evaluate((element) => {
+        const blocked: string[] = [];
+
+        for (let current: Element | null = element; current; current = current.parentElement) {
+          const { touchAction } = getComputedStyle(current);
+
+          if (touchAction !== 'auto') {
+            blocked.push(touchAction);
+          }
+        }
+
+        return blocked;
+      }),
+      name
+    ).toEqual([]);
+  }
+});
+
 test('keeps the explorer object list visible on a short mobile screen', async ({ page }) => {
   await page.setViewportSize({ height: 664, width: 390 });
   await openMinimal(page);
