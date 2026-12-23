@@ -671,14 +671,17 @@ const Limitations = function Limitations() {
         When the copy PDFium keeps for the catalogue isn’t a dictionary, or a reference to one, PDFium can’t open the file unless the last
         trailer names another catalogue, and Issues and Actions say so. They also say so when PDFium rebuilds the cross-references and the
         copy it then finds, or the object the last trailer names, isn’t one either. When the file is encrypted, has unusual syntax or takes
-        too much work to check, they say that PDFium may not open it. The same generation rule applies to every other object: PDFium reads
-        the copy an older in-use entry with a higher generation gives, or no object when that entry holds none. Issues gives the offset it
-        reads and Actions notes it, but the inspector doesn’t index that copy, so the pages and actions it leads to aren’t listed. PDFium
-        also reads an <code>/XRefStm</code> stream without <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the
-        inspector leaves out of its index. When that stream frees the catalogue or points it at another copy, Issues and Actions say which
-        copy PDFium reads. When PDFium can’t load the <code>/XRefStm</code> stream of a section other than the oldest, for example one whose{' '}
-        <code>/W</code> array has fewer than three widths, it rebuilds the cross-references whether or not the inspector could parse that
-        stream, and Issues and Actions list the objects it reads differently.
+        too much work to check, they say that PDFium may not open it. PDFium also keeps every object it read before a rebuild, and while it
+        loads the cross-references it follows references in keys such as <code>/Length</code> and <code>/W</code>. When the file has another
+        copy of the catalogue and refers to it anywhere but in <code>/Root</code>, Issues and Actions say that PDFium may read a different
+        copy from the last one. The same generation rule applies to every other object: PDFium reads the copy an older in-use entry with a
+        higher generation gives, or no object when that entry holds none. Issues gives the offset it reads and Actions notes it, but the
+        inspector doesn’t index that copy, so the pages and actions it leads to aren’t listed. PDFium also reads an <code>/XRefStm</code>{' '}
+        stream without <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index.
+        When that stream frees the catalogue or points it at another copy, Issues and Actions say which copy PDFium reads. When PDFium can’t
+        load the <code>/XRefStm</code> stream of a section other than the oldest, for example one whose <code>/W</code> array has fewer than
+        three widths, it rebuilds the cross-references whether or not the inspector could parse that stream, and Issues and Actions list the
+        objects it reads differently.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}

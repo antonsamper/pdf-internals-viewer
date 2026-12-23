@@ -1787,6 +1787,23 @@ const unusableNote = (rebuild: PdfiumRebuild) => {
   return `${REBUILD_CAUSE[reason]}. ${unusableCause(rebuild)}, so ${opens}. Actions are read from the cross-reference entries.`;
 };
 
+/** Says that PDFium may have kept another copy from before the rebuild that changes the catalogue, as a sentence, or nothing. */
+const keptNote = ({ keptCopy }: PdfiumRebuild) => {
+  return keptCopy === undefined
+    ? ''
+    : ` PDFium may have read another copy of object ${keptCopy} before the rebuild, and it then keeps that one, so it may read a different catalogue, or have none if it finds no dictionary there.`;
+};
+
+/** Says that other objects may differ when the check is incomplete. A copy PDFium may have kept leaves that open without stopping it. */
+const limitedNote = ({ keptCopy, limited }: PdfiumRebuild) => {
+  return limited ? ` The check ${keptCopy === undefined ? 'stopped early' : 'is incomplete'}, so other objects may differ too.` : '';
+};
+
+/** Points to Issues, unless PDFium may only have kept another copy, which Issues gives no offset for. */
+const offsetsNote = ({ keptCopy }: PdfiumRebuild, read: string[]) => {
+  return read.length || keptCopy === undefined ? ' Issues gives their offsets.' : '';
+};
+
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
 const rebuildNote = (rebuild: PdfiumRebuild) => {
   if (rebuild.withoutCatalogue === 'certain') {
@@ -1804,15 +1821,15 @@ const rebuildNote = (rebuild: PdfiumRebuild) => {
     ...(rebuild.unread ? [`no object for ${objectNumbers(rebuild.unread)}`] : []),
   ];
   const found = read.length ? ` and reads ${NUMBER_LIST.format(read)}` : '';
-  const limited = rebuild.limited ? ' The check stopped early, so other objects may differ too.' : '';
+  const limited = limitedNote(rebuild);
 
   if (rebuild.unread && read.length === 1) {
-    return `${REBUILD_CAUSE[rebuild.reason]}${found}. Actions are read from the cross-reference entries, so PDFium may not run every action listed.${limited} Issues gives the entries PDFium uses.`;
+    return `${REBUILD_CAUSE[rebuild.reason]}${found}.${keptNote(rebuild)} Actions are read from the cross-reference entries, so PDFium may not run every action listed.${limited} Issues gives the entries PDFium uses.`;
   }
 
   return (
-    `${REBUILD_CAUSE[rebuild.reason]}${found}. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
-    "The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+    `${REBUILD_CAUSE[rebuild.reason]}${found}.${keptNote(rebuild)} Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
+    `The objects PDFium reads aren't indexed, so Keys search doesn't find them either.${offsetsNote(rebuild, read)}`
   );
 };
 

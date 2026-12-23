@@ -5,6 +5,7 @@ import { inspectionDecodeAttemptCount } from 'pdf-internals-viewer/inspection';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as Limits from '../src/lib/pdf/limits';
+import type * as NumberedObjects from '../src/lib/pdf/numbered-object';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { KEPT_OBJECT_BODIES, keptObjectPdf, xrefSectionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
@@ -24,6 +25,18 @@ vi.mock('pdf-internals-viewer/inspection', async (importOriginal) => {
   readIndirect.mockImplementation(original.inspectionReadIndirect);
 
   return { ...original, inspectionReadIndirect: readIndirect, inspectionRebuildScan: scan };
+});
+
+const referencedNumbers = vi.hoisted(() => {
+  return vi.fn();
+});
+
+vi.mock('../src/lib/pdf/numbered-object', async (importOriginal) => {
+  const original = await importOriginal<typeof NumberedObjects>();
+
+  referencedNumbers.mockImplementation(original.referencedNumbers);
+
+  return { ...original, referencedNumbers };
 });
 
 const limits = vi.hoisted(() => {
@@ -96,6 +109,7 @@ describe('a rebuild scan that does not give every object', () => {
           return new Map();
         },
         limited,
+        objectStreams: [],
         skippedStreams: false,
       });
 
@@ -106,6 +120,102 @@ describe('a rebuild scan that does not give every object', () => {
       expect(document.warnings[0]).toContain(reason);
     });
   });
+});
+
+describe('a large last copy of the catalogue', () => {
+  it.each([
+    ['near its start', 6, ''],
+    ['only at its end', 2, ''],
+    ['after a string with "endobj"', 6, '/Lang (endobj)'],
+    ['only at its end, after a string with "endobj"', 2, '/Lang (endobj)'],
+  ])('is not parsed when it differs from the first %s', async (_, tree, start) => {
+    const { inspectionRebuildScan } = await vi.importActual<typeof Inspection>('pdf-internals-viewer/inspection');
+
+    scan.mockImplementation(inspectionRebuildScan);
+    readIndirect.mockClear();
+
+    const names = `/Names [ ${'(name) '.repeat(1000)}]`;
+    const last = `1 0 obj\n<< /Type /Catalog ${start} /Pages ${tree} 0 R ${names} /Version /1.7 >>\nendobj\n`;
+    const build = (tail: string) => {
+      return xrefSectionsPdf({
+        sections: [
+          {
+            objects: [
+              ['catalogue', 1, `<< /Type /Catalog ${start} /Pages 2 0 R ${names} >>`],
+              ['tree', 2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+              ['page', 3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+            ],
+            table: { 1: 'catalogue', 2: 'tree', 3: 'page' },
+          },
+          { objects: [], stream: { id: 20, keys: '/Size 60 /W 1 0 R', rows: {} }, table: {} },
+        ],
+        tail,
+      }) as { bytes: Uint8Array };
+    };
+
+    const { bytes: file } = build('');
+    // Readers look for the last startxref near the end of the file.
+    const startxref = /startxref\s+\d+\s+%%EOF\s*$/.exec(new TextDecoder().decode(file))?.[0];
+    const { bytes } = build(`${last}${startxref}`);
+    const document = await new PdfInspector().open(bytes, 'large.pdf');
+
+    expect(document.pdfiumRebuild).toMatchObject({ keptCopy: 1, reason: 'xrefstm-rebuild' });
+    expect(
+      readIndirect.mock.calls.filter(([, offset]) => {
+        return offset === file.length;
+      })
+    ).toHaveLength(0);
+  });
+});
+
+it('looks for every reference to a packed catalogue and the object it leads to in one pass over the file', async () => {
+  const { inspectionRebuildScan } = await vi.importActual<typeof Inspection>('pdf-internals-viewer/inspection');
+
+  scan.mockImplementation(inspectionRebuildScan);
+  referencedNumbers.mockClear();
+
+  const keys = '/Size 60 /W [1 4 2]';
+
+  const catalogueWith = (tree: number) => {
+    return `<< /Type /Catalog /Pages ${tree} 0 R >>`;
+  };
+
+  const { bytes } = xrefSectionsPdf({
+    sections: [
+      {
+        format: 'stream',
+        objects: [
+          ['tree', 2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+          ['page', 3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+          ['one', 1, '9 0 R'],
+          ['nine', 9, catalogueWith(2)],
+          ['first', 30, [[1, '9 0 R']]],
+          ['second', 31, [[9, catalogueWith(2)]]],
+        ],
+        stream: { id: 21, keys, rows: { 1: 'first.1', 2: 'tree', 3: 'page', 9: 'second.9', 30: 'first', 31: 'second' } },
+      },
+      {
+        objects: [
+          ['newerSecond', 31, [[9, catalogueWith(6)]]],
+          ['newerFirst', 30, [[1, ' 9 0 R']]],
+        ],
+        stream: { id: 20, keys: '/Size 60 /W [1 4]', rows: {} },
+        table: {},
+      },
+    ],
+  }) as { bytes: Uint8Array };
+
+  await new PdfInspector().open(bytes, 'packed.pdf');
+
+  const searches = referencedNumbers.mock.calls.filter(([read]) => {
+    return read.length === bytes.length;
+  });
+
+  expect(
+    searches.map(([, objectNumbers]) => {
+      return [...objectNumbers].toSorted();
+    })
+  ).toEqual([[1, 30, 31, 9]]);
 });
 
 describe('a kept catalogue packed in an object stream that the inspector does not index', () => {

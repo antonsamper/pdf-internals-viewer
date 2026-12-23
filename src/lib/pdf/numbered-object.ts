@@ -25,8 +25,15 @@ const isSpace = (byte: number) => {
   return [0, 9, 10, 12, 13, 32, 0x80, 0xff].includes(byte);
 };
 
+const DELIMITERS = new Set('()<>[]{}/%');
+
+/** Which bytes are delimiters. A table takes less time than a search for each byte of a large file. */
+const DELIMITER = Uint8Array.from({ length: 256 }, (_, byte) => {
+  return Number(DELIMITERS.has(String.fromCharCode(byte)));
+});
+
 const isDelimiter = (byte: number) => {
-  return '()<>[]{}/%'.includes(String.fromCharCode(byte));
+  return DELIMITER[byte] === 1;
 };
 
 const commentEnd = (bytes: Uint8Array, offset: number) => {
@@ -51,20 +58,36 @@ const tokenStart = (bytes: Uint8Array, offset: number) => {
 };
 
 /** Which bytes end a word: whitespace and delimiters. */
-const ENDS_WORD = Array.from({ length: 256 }, (_, byte) => {
-  return isSpace(byte) || isDelimiter(byte);
+const ENDS_WORD = Uint8Array.from({ length: 256 }, (_, byte) => {
+  return Number(isSpace(byte) || isDelimiter(byte));
 });
 
-/** Where the next word starts and ends. It ends at whitespace or a delimiter, and is empty when a delimiter comes first. */
-const wordRange = (bytes: Uint8Array, offset: number) => {
-  const start = tokenStart(bytes, offset);
-  let end = start;
+/** Whether a word before an offset ends there: a space, a delimiter or the end of the bytes follows it. */
+export const endsWord = (bytes: Uint8Array, offset: number) => {
+  return offset >= bytes.length || ENDS_WORD[bytes[offset]] === 1;
+};
+
+/** Whether a word that may be a number starts at an offset. */
+const mayStartNumber = (bytes: Uint8Array, offset: number) => {
+  return bytes[offset] >= 0x2b && bytes[offset] <= 0x39 && (offset === 0 || ENDS_WORD[bytes[offset - 1]] === 1);
+};
+
+/** Where the regular characters from an offset on end. */
+const regularEnd = (bytes: Uint8Array, offset: number) => {
+  let end = offset;
 
   while (end < bytes.length && !ENDS_WORD[bytes[end]]) {
     end++;
   }
 
-  return { end, start };
+  return end;
+};
+
+/** Where the next word starts and ends. It ends at whitespace or a delimiter, and is empty when a delimiter comes first. */
+const wordRange = (bytes: Uint8Array, offset: number) => {
+  const start = tokenStart(bytes, offset);
+
+  return { end: regularEnd(bytes, start), start };
 };
 
 const wordAt = (bytes: Uint8Array, offset: number) => {
@@ -74,9 +97,20 @@ const wordAt = (bytes: Uint8Array, offset: number) => {
   return { end, start, text: String.fromCharCode(...bytes.subarray(start, Math.min(end, start + 256))) };
 };
 
+/** The object number PDFium makes of digits after a minus sign. It negates within 32 bits, so -4294967295 is object 1. */
+const negated = (value: number) => {
+  return value > 0 && value < 2 ** 32 ? 2 ** 32 - value : value;
+};
+
 /** PDFium counts any run of digits, signs and points as a number, and reads an object number from the digits it starts with. */
 const integerOf = (text: string) => {
-  return /^[\d+\-.]+$/.test(text) ? Number.parseInt(/^\+?\d+/.exec(text)?.[0] ?? '0', 10) : undefined;
+  if (!/^[\d+\-.]+$/.test(text)) {
+    return undefined;
+  }
+
+  const value = Number.parseInt(/^[+-]?(\d+)/.exec(text)?.[1] ?? '0', 10);
+
+  return text.startsWith('-') ? negated(value) : value;
 };
 
 /** The "N G obj" at an offset, if there is one, and how far the bytes were read to find out. */
@@ -143,9 +177,10 @@ export const referencedNumber = (bytes: Uint8Array, offset: number) => {
   return valueKind(bytes, offset) === 'reference' ? (integerOf(wordAt(bytes, offset).text) ?? null) : null;
 };
 
-/** The digits a word starts with, as a number, or undefined when it starts with something else. A plus sign may come first. */
+/** The object number a word starts with, or undefined when it starts with something else. A sign may come first. */
 const leadingNumber = (bytes: Uint8Array, offset: number) => {
-  const start = bytes[offset] === 0x2b ? offset + 1 : offset;
+  const isNegative = bytes[offset] === 0x2d;
+  const start = isNegative || bytes[offset] === 0x2b ? offset + 1 : offset;
   let at = start;
   let value = 0;
 
@@ -154,7 +189,11 @@ const leadingNumber = (bytes: Uint8Array, offset: number) => {
     at++;
   }
 
-  return at === start ? undefined : value;
+  if (at === start) {
+    return undefined;
+  }
+
+  return isNegative ? negated(value) : value;
 };
 
 /** Whether the third word at an offset is "obj", as in a header, and how far the bytes were read to find out. */
@@ -182,7 +221,7 @@ const someHeader = (bytes: Uint8Array, objectNumber: number, test: (header: Loca
   let remaining = bytes.length;
 
   for (let at = 0; at < bytes.length; at++) {
-    if ((at > 0 && !ENDS_WORD[bytes[at - 1]]) || leadingNumber(bytes, at) !== objectNumber) {
+    if (!mayStartNumber(bytes, at) || leadingNumber(bytes, at) !== objectNumber) {
       continue;
     }
 
@@ -209,16 +248,20 @@ export const hasUnreadHeader = (bytes: Uint8Array, objectNumber: number, found?:
   });
 };
 
-/** Whether the file has a header for a number besides the one at an offset. */
-export const hasOtherHeader = (bytes: Uint8Array, objectNumber: number, offset: number) => {
+/** Whether the file has a header for a number besides the one at an offset, leaving out those where `isSame` finds the same object. */
+export const hasOtherHeader = (bytes: Uint8Array, objectNumber: number, offset: number, isSame: (offset: number) => boolean) => {
   return someHeader(bytes, objectNumber, (header) => {
-    return header.offset !== offset;
+    return header.offset !== offset && !isSame(header.offset);
   });
 };
 
 /** The value of a hexadecimal digit, or NaN for another byte. */
 const hexDigit = (byte: number) => {
   return byte >= 0x30 && byte <= 0x39 ? byte - 0x30 : (byte | 0x20) >= 0x61 && (byte | 0x20) <= 0x66 ? (byte | 0x20) - 0x57 : Number.NaN;
+};
+
+const ascending = (a: number, b: number) => {
+  return a - b;
 };
 
 const bytesOfName = (name: string) => {
@@ -228,12 +271,20 @@ const bytesOfName = (name: string) => {
 };
 
 const ROOT = bytesOfName('Root');
+const DECODE_PARMS = bytesOfName('DecodeParms');
+const OBJECT_STREAM = bytesOfName('ObjStm');
+const REFERENCE = bytesOfName('R');
 
-/** Where the name Root at an offset ends, or undefined when there is another name. A name may spell its letters as #52. */
-const rootNameEnd = (bytes: Uint8Array, offset: number) => {
+/** Where the next name starts, or -1. A search is slow to start, so it isn't used for one name right after another. */
+const nextName = (bytes: Uint8Array, offset: number) => {
+  return bytes[offset] === 0x2f ? offset : bytes.indexOf(0x2f, offset);
+};
+
+/** Where a name at an offset ends, or undefined when there is another name. A name may spell its letters as #52. */
+const afterName = (bytes: Uint8Array, offset: number, name: number[]) => {
   let at = offset;
 
-  for (const letter of ROOT) {
+  for (const letter of name) {
     if (bytes[at] === letter) {
       at++;
     } else if (bytes[at] === 0x23 && hexDigit(bytes[at + 1]) * 16 + hexDigit(bytes[at + 2]) === letter) {
@@ -247,9 +298,10 @@ const rootNameEnd = (bytes: Uint8Array, offset: number) => {
 };
 
 /**
- * Bytes that reading one reference counts for, besides its length, and what a short file may use on top of its own length.
+ * Bytes that reading one reference counts for, besides its length, what a short file may use on top of its own length, and how many
+ * bytes after a number may show for free that it starts no reference. Only comments and long gaps take more.
  */
-const KEY_READ = { reference: 50, spare: 1024 * 1024 };
+const KEY_READ = { reference: 50, spare: 1024 * 1024, unread: 32 };
 
 /** The bytes the words of a reference can start with. */
 const REFERENCE_STARTS = ['0123456789+-.', '0123456789+-.', 'R'].map((bytes) => {
@@ -274,15 +326,15 @@ const readReference = (bytes: Uint8Array, offset: number) => {
 };
 
 /**
- * Whether what any /Root from an offset on leads to passes a test, in or out of a trailer. The test gets the number of the object
+ * Whether what any key with a name leads to passes a test, from an offset on, wherever it is. The test gets the number of the object
  * it refers to, or null when it isn't a reference. Many such names, or long comments after them, could make this take much longer
  * than a pass over the file, so past a limit it says yes.
  */
-const someRoot = (bytes: Uint8Array, from: number, test: (objectNumber: number | null) => boolean) => {
+const someKey = (bytes: Uint8Array, name: number[], from: number, test: (objectNumber: number | null) => boolean) => {
   let remaining = bytes.length + KEY_READ.spare;
 
-  for (let at = bytes.indexOf(0x2f, from); at !== -1; at = bytes.indexOf(0x2f, at + 1)) {
-    const end = rootNameEnd(bytes, at + 1);
+  for (let at = nextName(bytes, from); at !== -1; at = nextName(bytes, at + 1)) {
+    const end = afterName(bytes, at + 1, name);
 
     if (end !== undefined) {
       const { cost, named } = readReference(bytes, end);
@@ -298,52 +350,466 @@ const someRoot = (bytes: Uint8Array, from: number, test: (objectNumber: number |
   return false;
 };
 
-/** What comes before a reference that PDFium doesn't look up while it loads the cross-references: a /Root, or the start of an object. */
-const PASSED_OVER = ['/Root', 'obj'].map(bytesOfName);
+/** How many times the bytes have the name of an object stream's /Type, wherever it is. */
+export const countObjectStreamNames = (bytes: Uint8Array) => {
+  let count = 0;
 
-/** Whether the bytes before an offset, without the space there, end in one of `PASSED_OVER`. */
-const isPassedOver = (bytes: Uint8Array, offset: number) => {
+  for (let at = nextName(bytes, 0); at !== -1; at = nextName(bytes, at + 1)) {
+    count += afterName(bytes, at + 1, OBJECT_STREAM) === undefined ? 0 : 1;
+  }
+
+  return count;
+};
+
+const isWord = (bytes: Uint8Array, { end, start }: { end: number; start: number }, word: number[]) => {
+  return (
+    end - start === word.length &&
+    word.every((byte, index) => {
+      return bytes[start + index] === byte;
+    })
+  );
+};
+
+const [OBJ, TRAILER, END_OBJECT, STREAM, ...VALUES] = ['obj', 'trailer', 'endobj', 'stream', 'true', 'false', 'null'].map(bytesOfName);
+
+const ROOT_KEY = bytesOfName('/Root');
+
+/** Whether the bytes before an offset, without the space there, end in a word. */
+const comesAfter = (bytes: Uint8Array, offset: number, word: number[]) => {
   let end = offset;
 
   while (end > 0 && isSpace(bytes[end - 1])) {
     end--;
   }
 
-  return PASSED_OVER.some((word) => {
-    return word.every((byte, index) => {
-      return bytes[end - word.length + index] === byte;
+  return isWord(bytes, { end, start: end - word.length }, word);
+};
+
+/** What reading a number counts for, whether a reference starts there or not. */
+const readingCost = ({ cost, named }: ReturnType<typeof readReference>) => {
+  return named === null ? Math.max(0, cost - KEY_READ.unread) : cost;
+};
+
+/** Where PDFium may start to read an object: after any "obj" or "trailer", as an entry can point into a string or a comment. */
+const objectStarts = function* (bytes: Uint8Array) {
+  for (let at = 1; at < bytes.length; at++) {
+    if ((bytes[at] === OBJ[0] || bytes[at] === TRAILER[0]) && ENDS_WORD[bytes[at - 1]]) {
+      const word = wordRange(bytes, at);
+
+      if (isWord(bytes, word, OBJ) || isWord(bytes, word, TRAILER)) {
+        yield word.end;
+      }
+    }
+  }
+};
+
+/** Where the literal string whose content starts at an offset ends. */
+const literalEnd = (bytes: Uint8Array, offset: number) => {
+  let depth = 1;
+  let at = offset;
+
+  for (; at < bytes.length && depth > 0; at++) {
+    if (bytes[at] === 0x5c) {
+      at++;
+    } else if (bytes[at] === 0x28) {
+      depth++;
+    } else if (bytes[at] === 0x29) {
+      depth--;
+    }
+  }
+
+  return at;
+};
+
+type Token = '[' | ']' | '<<' | '>>' | 'name' | 'number' | 'value' | 'endobj' | 'stream' | 'word';
+
+interface TokenRead {
+  end: number;
+  token: Token;
+}
+
+const isNumber = (bytes: Uint8Array, { end, start }: { end: number; start: number }) => {
+  for (let at = start; at < end; at++) {
+    if (!REFERENCE_STARTS[0].has(bytes[at])) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const KEYWORDS: [number[], Token][] = [
+  [END_OBJECT, 'endobj'],
+  [STREAM, 'stream'],
+  ...VALUES.map((value): [number[], Token] => {
+    return [value, 'value'];
+  }),
+];
+
+/**
+ * The word at an offset. The R of a reference is a value, and comes after at least two numbers. A look ahead from every number would
+ * take much longer.
+ */
+const plainToken = (bytes: Uint8Array, start: number, numbers: number): TokenRead => {
+  const word = wordRange(bytes, start);
+
+  if (isNumber(bytes, word)) {
+    return { end: word.end, token: 'number' };
+  }
+
+  if (numbers > 1 && isWord(bytes, word, REFERENCE)) {
+    return { end: word.end, token: 'value' };
+  }
+
+  const keyword = KEYWORDS.find(([text]) => {
+    return isWord(bytes, word, text);
+  });
+
+  return { end: word.end, token: keyword?.[1] ?? 'word' };
+};
+
+const hexEnd = (bytes: Uint8Array, offset: number) => {
+  const close = bytes.indexOf(0x3e, offset);
+
+  return close === -1 ? bytes.length : close + 1;
+};
+
+/** The string that starts at a delimiter, or the delimiter on its own. Where a dictionary has a key, PDFium doesn't read a string. */
+const stringToken = (bytes: Uint8Array, start: number, atKey: boolean): TokenRead => {
+  const one = bytes[start];
+
+  if (atKey || (one !== 0x28 && one !== 0x3c)) {
+    return { end: start + 1, token: 'word' };
+  }
+
+  return { end: one === 0x28 ? literalEnd(bytes, start + 1) : hexEnd(bytes, start + 1), token: 'value' };
+};
+
+/** The token that starts with a delimiter, as PDFium splits it. */
+const delimiterToken = (bytes: Uint8Array, start: number, atKey: boolean): TokenRead => {
+  const one = bytes[start];
+
+  if (one === 0x5b || one === 0x5d) {
+    return { end: start + 1, token: one === 0x5b ? '[' : ']' };
+  }
+
+  if (one === 0x2f) {
+    return { end: regularEnd(bytes, start + 1), token: 'name' };
+  }
+
+  if ((one === 0x3c || one === 0x3e) && bytes[start + 1] === one) {
+    return { end: start + 2, token: one === 0x3c ? '<<' : '>>' };
+  }
+
+  return stringToken(bytes, start, atKey);
+};
+
+/** What PDFium is reading: the items of an array, or a key, a value or the /Root of a dictionary. */
+type Reading = 'item' | 'key' | 'value' | 'root';
+
+/**
+ * Changes what is open for a token PDFium reads where a dictionary has a key, and says whether it reads the token again. It passes
+ * over anything but a name.
+ */
+const takeKey = (open: Reading[], token: Token, isRoot: boolean) => {
+  if (token === '>>' || token === 'endobj') {
+    open.pop();
+  } else if (token === 'name') {
+    open[open.length - 1] = isRoot ? 'root' : 'value';
+  }
+
+  return token === 'endobj';
+};
+
+/**
+ * Changes what is open for a token PDFium reads as a value, and says whether it reads the token again. One that isn't a value ends an
+ * array, but not a dictionary.
+ */
+const takeValue = (open: Reading[], token: Token) => {
+  const last = open.length - 1;
+  const inDictionary = last >= 0 && open[last] !== 'item';
+
+  if (inDictionary) {
+    open[last] = 'key';
+  }
+
+  if (token === '[' || token === '<<') {
+    open.push(token === '[' ? 'item' : 'key');
+  } else if (!inDictionary && !isValueToken(token)) {
+    open.pop();
+  }
+
+  return token === '>>';
+};
+
+/** Changes what is open for a token PDFium reads, and says whether it reads the token again. */
+const takeToken = (open: Reading[], token: Token, isRoot: () => boolean) => {
+  return open.at(-1) === 'key' ? takeKey(open, token, token === 'name' && isRoot()) : takeValue(open, token);
+};
+
+/** PDFium reads no value nested deeper than this. */
+const MAX_NESTED = 64;
+
+/** Reads one token after another, and keeps count of the numbers right before each. */
+const tokenReader = (bytes: Uint8Array) => {
+  let numbers = 0;
+
+  return (start: number, reading?: Reading) => {
+    const read = isDelimiter(bytes[start]) ? delimiterToken(bytes, start, reading === 'key') : plainToken(bytes, start, numbers);
+
+    numbers = read.token === 'number' ? numbers + 1 : 0;
+
+    return read;
+  };
+};
+
+/** Whether a token is a value on its own. */
+const isValueToken = (token: Token) => {
+  return token === 'number' || token === 'name' || token === 'value';
+};
+
+/** What opens the array or dictionary a token closes. */
+const OPENERS: Partial<Record<Token, Token>> = { '>>': '<<', ']': '[' };
+
+/** What an object is like after a token: still open, ended by its "endobj", or no longer clear. */
+type WalkState = 'open' | 'ended' | 'unclear';
+
+/** Changes what is open for a token of an object whose arrays and dictionaries all have to close, and gives the state after it. */
+const walkToken = (open: Token[], token: Token): WalkState => {
+  if (token === '[' || token === '<<') {
+    open.push(token);
+
+    return open.length > MAX_NESTED ? 'unclear' : 'open';
+  }
+
+  if (token === 'endobj' && !open.length) {
+    return 'ended';
+  }
+
+  const opener = OPENERS[token];
+  const isExpected = opener ? open.pop() === opener : isValueToken(token);
+
+  return isExpected ? 'open' : 'unclear';
+};
+
+/**
+ * Follows the syntax of the object at an offset, only as far as it is asked to. What it gives reads on to a limit, and says how far that
+ * is and the state there. It is "unclear" after syntax that PDFium may take for an end elsewhere, or a stream.
+ */
+export const objectWalk = (bytes: Uint8Array, offset: number) => {
+  const open: Token[] = [];
+  let at = wordRange(bytes, wordRange(bytes, wordRange(bytes, offset).end).end).end;
+  let state: WalkState = 'open';
+  const readToken = tokenReader(bytes);
+
+  return (limit: number) => {
+    while (state === 'open' && at < limit) {
+      const start = tokenStart(bytes, at);
+      const { end, token }: TokenRead = start < bytes.length ? readToken(start) : { end: start, token: 'word' };
+
+      state = walkToken(open, token);
+      at = end;
+    }
+
+    return { at, state };
+  };
+};
+
+/** What may still be read. Many starts can lead to the same bytes, so a small file could take much longer than a pass over it. */
+export const readBudget = () => {
+  let remaining = KEY_READ.spare;
+
+  return {
+    /** Allows for a pass over a number of bytes. */
+    allow: (count: number) => {
+      remaining += count;
+    },
+    /** Counts bytes read, and says whether there may be more. */
+    spend: (count: number) => {
+      remaining -= count;
+
+      return remaining >= 0;
+    },
+  };
+};
+
+type ReadBudget = ReturnType<typeof readBudget>;
+
+/** Whether what PDFium reads next isn't clear: it stops at a depth, and passes over the data of a stream inside another object. */
+const isUnclear = (open: Reading[], token: Token) => {
+  return open.length > MAX_NESTED || (open.length > 0 && token === 'stream');
+};
+
+/** References that may lead PDFium to a numbered object: those that do, by the number, and the places of those yet to be settled. */
+interface References {
+  found: Set<number>;
+  places: Map<number, number>;
+}
+
+/** Counts the reference at a place, if there is one, as one that PDFium takes for a value. */
+const settle = ({ found, places }: References, place: number) => {
+  const named = places.get(place);
+
+  if (named !== undefined) {
+    found.add(named);
+  }
+};
+
+/**
+ * Settles the references that PDFium takes for an item of an array, or for a value of a dictionary besides its /Root, when it reads the
+ * object at an offset. It ends an array at any word that isn't a value, and goes on in the one around it. Gives false when that
+ * isn't clear, and past the budget.
+ */
+const settleValues = (bytes: Uint8Array, offset: number, references: References, budget: ReadBudget) => {
+  const readToken = tokenReader(bytes);
+  const open: Reading[] = [];
+  let at = offset;
+
+  do {
+    const start = tokenStart(bytes, at);
+    const reading = open[open.length - 1] as Reading | undefined;
+
+    if (start >= bytes.length) {
+      return budget.spend(start - at);
+    }
+
+    const { end, token } = readToken(start, reading);
+
+    if (token === 'number' && (reading === 'item' || reading === 'value')) {
+      settle(references, start);
+    }
+
+    if (!budget.spend(end - at) || isUnclear(open, token)) {
+      return false;
+    }
+
+    const again = takeToken(open, token, () => {
+      return afterName(bytes, start + 1, ROOT) !== undefined;
     });
+
+    at = again ? start : end;
+  } while (open.length);
+
+  return true;
+};
+
+/** Where the objects packed in some bytes start, if any are, and whether PDFium follows an object that is only a reference. */
+interface ObjectPlaces {
+  isFollowed: () => boolean;
+  starts: Set<number>;
+}
+
+/**
+ * The references to the numbered objects, or null past the budget. One after /Root, or that is all an object has, is left to settle, as
+ * the word before it may be something else.
+ */
+const referencesTo = (bytes: Uint8Array, objectNumbers: Set<number>, { isFollowed, starts }: ObjectPlaces, budget: ReadBudget) => {
+  const references: References = { found: new Set(), places: new Map() };
+
+  const isValue = (at: number) => {
+    return starts.has(at) || comesAfter(bytes, at, OBJ) ? isFollowed() : !comesAfter(bytes, at, ROOT_KEY);
+  };
+
+  for (let at = 0; at < bytes.length && references.found.size < objectNumbers.size; at++) {
+    const first = mayStartNumber(bytes, at) ? leadingNumber(bytes, at) : undefined;
+
+    if (first === undefined || !objectNumbers.has(first) || references.found.has(first)) {
+      continue;
+    }
+
+    const reference = readReference(bytes, at);
+
+    if (!budget.spend(readingCost(reference))) {
+      return null;
+    }
+
+    if (reference.named === first) {
+      if (isValue(at)) {
+        references.found.add(first);
+      } else {
+        references.places.set(at, first);
+      }
+    }
+  }
+
+  return references;
+};
+
+/** Settles the references in every object PDFium may read from one of the offsets. What isn't clear counts as found. */
+const settleAll = (bytes: Uint8Array, starts: Iterable<number>, { found, places }: References, budget: ReadBudget) => {
+  // Those to a number that is found already make no difference.
+  const open = new Map(
+    [...places].filter(([, objectNumber]) => {
+      return !found.has(objectNumber);
+    })
+  );
+  const numbers = new Set(open.values());
+  const last = [...open.keys()].at(-1) ?? -1;
+  const settled = new Set<number>();
+
+  for (const start of starts) {
+    if (start > last || settled.size === numbers.size) {
+      break;
+    }
+
+    if (!settleValues(bytes, start, { found: settled, places: open }, budget)) {
+      return new Set([...found, ...numbers]);
+    }
+  }
+
+  return new Set([...found, ...settled]);
+};
+
+/** Where the first token of each object packed in the bytes starts, or null past the budget. */
+const packedStarts = (bytes: Uint8Array, packed: number[], budget: ReadBudget) => {
+  const starts = new Set<number>();
+
+  for (const offset of packed) {
+    const start = tokenStart(bytes, offset);
+
+    if (!budget.spend(start - offset)) {
+      return null;
+    }
+
+    starts.add(start);
+  }
+
+  return starts;
+};
+
+/**
+ * Whether PDFium follows an object that is only a reference one step further while it loads the cross-references. It does so for a
+ * /DecodeParms that is a reference to such an object, and for no other key.
+ */
+export const followsReferences = (bytes: Uint8Array) => {
+  return someKey(bytes, DECODE_PARMS, 0, (named) => {
+    return named !== null;
   });
 };
 
 /**
- * Whether PDFium may look up an object through a reference while it loads the cross-references, going by any reference wherever it is in
- * the bytes. A /Root doesn't count, and neither does an object that is only a reference: PDFium doesn't follow a reference to one
- * further. Past the same limit as for a /Root it says yes.
+ * Which of the numbered objects PDFium may look up through a reference while it loads the cross-references, going by any reference
+ * wherever it is in the bytes. A /Root in a dictionary doesn't count, and an object that is only a reference counts when
+ * `isFollowed` says so. `packed` has the offsets where the objects start in the data of an object stream. Past the budget it gives
+ * them all.
  */
-export const isReferenced = (bytes: Uint8Array, objectNumber: number) => {
-  let remaining = bytes.length + KEY_READ.spare;
+export const referencedNumbers = (
+  bytes: Uint8Array,
+  objectNumbers: Set<number>,
+  { budget = readBudget(), isFollowed, packed }: { budget?: ReadBudget; isFollowed: () => boolean; packed?: number[] }
+) => {
+  // One pass looks for the references, and one reads the objects.
+  budget.allow(2 * bytes.length);
 
-  for (let at = 0; at < bytes.length; at++) {
-    if ((at > 0 && !ENDS_WORD[bytes[at - 1]]) || leadingNumber(bytes, at) !== objectNumber) {
-      continue;
-    }
+  const starts = packedStarts(bytes, packed ?? [], budget);
+  const references = starts && referencesTo(bytes, objectNumbers, { isFollowed, starts }, budget);
 
-    const { cost, named } = readReference(bytes, at);
-
-    remaining -= cost;
-
-    if (remaining < 0 || (named === objectNumber && !isPassedOver(bytes, at))) {
-      return true;
-    }
-  }
-
-  return false;
+  return references ? settleAll(bytes, packed ? [...starts].toSorted(ascending) : objectStarts(bytes), references, budget) : objectNumbers;
 };
 
 /** Whether a /Root anywhere in the bytes refers to an object other than the numbered one. */
 export const namesOtherRoot = (bytes: Uint8Array, objectNumber: number) => {
-  return someRoot(bytes, 0, (named) => {
+  return someKey(bytes, ROOT, 0, (named) => {
     return named !== null && named !== objectNumber;
   });
 };
@@ -353,7 +819,7 @@ export const namesOtherRoot = (bytes: Uint8Array, objectNumber: number) => {
  * the numbered object, or none when the number is null.
  */
 export const hasLaterRoot = (bytes: Uint8Array, offset: number, objectNumber: number | null) => {
-  return someRoot(bytes, offset, (named) => {
+  return someKey(bytes, ROOT, offset, (named) => {
     return named !== objectNumber;
   });
 };

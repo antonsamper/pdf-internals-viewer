@@ -645,13 +645,14 @@ export const attachmentScanPdf = (variant, { typed = false, files = 1000, levels
 };
 
 /**
- * Writes `[key, number, body, generation]` objects, recording where each starts and where packed objects sit. `encrypt`
- * encrypts their strings and stream data as `ENCRYPT_TRAILER` describes.
+ * Writes `[key, number, body, generation]` objects, recording where each starts and where packed objects sit. An object stream
+ * has `[key, number, members, 0, compress, plain]`. `encrypt` encrypts their strings and stream data as `ENCRYPT_TRAILER` describes,
+ * except in a `plain` object stream.
  */
 const layoutObjects = (writer, objects, at, packed, encrypt) => {
     const sealed = (id, generation, body) => { return encrypt ? encryptBody(id, generation, body) : body; };
 
-    for (const [key, id, body, generation = 0] of objects) {
+    for (const [key, id, body, generation = 0, compress = false, plain = false] of objects) {
         at.set(key, { generation, offset: writer.bytes.length });
 
         if (Array.isArray(body)) {
@@ -666,7 +667,9 @@ const layoutObjects = (writer, objects, at, packed, encrypt) => {
 
             const first = `${header.join(' ')} `;
 
-            writer.add(id, sealed(id, 0, stream(first + data, `/Type /ObjStm /N ${body.length} /First ${first.length}`)));
+            const packedStream = stream(first + data, `/Type /ObjStm /N ${body.length} /First ${first.length}`, compress);
+
+            writer.add(id, plain ? packedStream : sealed(id, 0, packedStream));
         } else {
             writer.append(`${id} ${generation} obj\n${sealed(id, generation, body)}\nendobj\n`);
         }
@@ -855,7 +858,7 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
 /**
  * A file with any number of xref table sections, oldest first, for what PDFium reads while it loads them. Each section has
  * `objects`, laid out as in `hybridLayoutPdf`, a `table` of object numbers to keys, and an optional `stream` for its /XRefStm:
- * its object number `id`, the `keys` of its dictionary as text and its `rows`. `xrefStm` replaces the offset the trailer gives
+ * its object number `id`, the `keys` of its dictionary as text, its `rows` and whether to `compress` them. `xrefStm` replaces the offset the trailer gives
  * for it, and `prev` the trailer's /Prev. With `format` `stream` the section is its `stream` itself, without a table. `tail` is
  * appended after the end of the file.
  */
@@ -881,7 +884,7 @@ export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
             const data = Buffer.concat(Object.values(rows).map((key) => { return xrefRow(layoutRow(key, at, packed)); }));
             const ranges = Object.keys(rows).map((id) => { return `${id} 1`; }).join(' ');
 
-            writer.add(entries.id, Buffer.concat([ascii(`<< /Type /XRef /Index [${ranges}] ${entries.keys}${format === 'stream' ? ` ${trailer(xrefStm)}` : ''} /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
+            writer.add(entries.id, stream(data, `/Type /XRef /Index [${ranges}] ${entries.keys}${format === 'stream' ? ` ${trailer(xrefStm)}` : ''}`, entries.compress));
             keys[entries.id] = `stream ${entries.id}`;
             offset ??= own;
 
