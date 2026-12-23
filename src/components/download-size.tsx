@@ -4,6 +4,11 @@ import type { ExtractStream } from '@/lib/pdf/types';
 
 import { byteLabel, fileSize } from '@/lib/file-size';
 import { useVisible } from '@/lib/use-visible';
+
+/**
+ * One line at any width, with the full text in the tooltip. The size arrives after the download buttons show, so a line that wrapped would
+ * move the ones below it, and a click whose press and release straddle that move is lost.
+ */
 export const DownloadSize = function DownloadSize({ id, extractStream }: { id: string; extractStream: ExtractStream }) {
   const { ref, visible } = useVisible();
   const [size, setSize] = useState<number>();
@@ -42,7 +47,7 @@ export const DownloadSize = function DownloadSize({ id, extractStream }: { id: s
   return (
     <div
       ref={ref}
-      className="text-detail leading-[1.6] text-muted-foreground tabular-nums"
+      className="basis-full truncate text-detail leading-[1.6] text-muted-foreground tabular-nums"
       title={error ?? (size !== undefined ? byteLabel(size) : undefined)}
     >
       {error ? `Download size unavailable: ${error}` : size !== undefined ? `Download: ${fileSize(size)}` : 'Calculating download size…'}

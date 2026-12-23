@@ -4247,6 +4247,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
     const cursor = hex.locator('button[data-cursor]');
     const textCursor = hex.locator('[data-hex-text][data-cursor]');
+    // The byte's swatch comes before its object's.
+    const swatch = hex.locator('[data-hex-status] [aria-hidden="true"]').first();
     const system = await page.evaluate(() => {
       const probe = document.createElement('span');
 
@@ -4267,6 +4269,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
         // Without this the browser paints the page's colour behind the character.
         await expect(cell).toHaveCSS('forced-color-adjust', system.adjust);
       }
+
+      await expect(swatch).toHaveCSS('background-color', system.backgroundColor);
     };
 
     // Inside the range of the object around the clicked byte.
@@ -8132,6 +8136,78 @@ test('reports an attachment that cannot be decoded without saving a file', async
   );
   await expect(button).toBeEnabled();
   expect(await saves()).toBe(0);
+});
+
+test('keeps an attachment download button in place when sizes arrive during a click', async ({ page }) => {
+  await page.addInitScript(() => {
+    const postMessage = Worker.prototype.postMessage;
+    const pending: {
+      worker: Worker;
+      message: unknown;
+    }[] = [];
+    let released = false;
+
+    Worker.prototype.postMessage = function (message) {
+      if (!released && message?.purpose === 'size') {
+        pending.push({ message, worker: this });
+      } else {
+        postMessage.call(this, message, []);
+      }
+    };
+
+    window.addEventListener('release-sizes', () => {
+      released = true;
+      for (const { worker, message } of pending) {
+        postMessage.call(worker, message, []);
+      }
+    });
+  });
+
+  await page.reload();
+
+  const attachment = '<< /Type /EmbeddedFile /Length 12 /Filter /LZWDecode >>\nstream\nnot LZW data\nendstream';
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+        [4, '<< /Names [(broken.txt) 5 0 R] >>'],
+        [5, '<< /Type /Filespec /F (broken.txt) /EF << /F 6 0 R /UF 7 0 R >> >>'],
+        [6, attachment],
+        [7, attachment],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'broken-attachments.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'Document catalogue' })
+    .click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('button', { exact: true, name: '5 0 R' }).first().click();
+
+  const downloads = page.getByRole('region', { name: 'Embedded file downloads' });
+  const button = downloads.getByRole('button', { exact: true, name: 'Download attachment' }).last();
+
+  await expect(downloads.getByText('Calculating download size…')).toHaveCount(2);
+
+  // The last button also moves if the size of an earlier attachment takes more lines.
+  await button.hover();
+  await page.mouse.down();
+
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('release-sizes'));
+  });
+
+  await expect(downloads.getByText('Download size unavailable')).toHaveCount(2);
+  await page.mouse.up();
+  await expect(downloads.getByRole('alert')).toHaveText(
+    'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.'
+  );
 });
 
 test('reports an image that cannot be decoded and disables its download', async ({ page }) => {
