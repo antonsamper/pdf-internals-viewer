@@ -1,7 +1,8 @@
 import type { PdfDocumentInfo } from './types';
 
 import { WORKER_FAILED } from './failure';
-import { PDFIUM_MAX_PAGE_DEPTH } from './limits.ts';
+import { MAX_HASHED_TEXT, PDFIUM_MAX_PAGE_DEPTH } from './limits.ts';
+import { TextPlaces } from './text-places';
 
 // Diagnostics quote names from the PDF, often without their slash ("Missing value for key Limit"), so a lone word
 // such as "limit" or "unsupported" may come from the file. Only the viewer's and the parser's own wording counts.
@@ -225,23 +226,41 @@ export const documentIssues = function documentIssues(document: PdfDocumentInfo)
     })
   );
   const issues: PdfIssue[] = [];
-  const listed = new Map<string | undefined, Set<string>>();
+  const listed = new Map<string | undefined, Set<number | string>>();
   // Object numbers that share an offset can share a warning as long as the file, so each long text is classified once.
   const classified: PdfIssue[] = [];
   const classify = (evidence: string, longText: number | undefined) => {
     return longText === undefined ? diagnosticIssue(evidence) : (classified[longText] ??= diagnosticIssue(evidence));
   };
 
+  const places = new TextPlaces();
+  const placeOfLongText: number[] = [];
+  let placeCount = 0;
+  // A number stands for a text past `MAX_HASHED_TEXT`, which can't be a key (see `TextPlaces`). Objects that share a long warning also
+  // share its number, so the text is read once.
+  const keyOf = (evidence: string, longText: number | undefined) => {
+    if (evidence.length <= MAX_HASHED_TEXT) {
+      return evidence;
+    }
+
+    const place = () => {
+      return places.find(evidence, placeCount) ?? placeCount++;
+    };
+
+    return longText === undefined ? place() : (placeOfLongText[longText] ??= place());
+  };
+
   const addIssue = (evidence: string, objectId?: string, longText?: number) => {
     const texts = listed.get(objectId) ?? new Set();
+    const key = keyOf(evidence, longText);
 
-    if (texts.has(evidence)) {
+    if (texts.has(key)) {
       return;
     }
 
     // The id leaves the evidence out, as every issue has its own copy of it.
     issues.push({ ...classify(evidence, longText), id: JSON.stringify([objectId ?? null, texts.size]), objectId });
-    listed.set(objectId, texts.add(evidence));
+    listed.set(objectId, texts.add(key));
   };
 
   for (const evidence of document.warnings) {
