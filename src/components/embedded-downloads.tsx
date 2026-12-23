@@ -89,7 +89,7 @@ const ExecutableFileWarning = ({
   );
 };
 
-const DownloadDetails = ({ asset, extractStream }: { asset: EmbeddedDownload; extractStream: ExtractStream }) => {
+const DownloadDetails = ({ asset }: { asset: EmbeddedDownload }) => {
   return (
     <div className="flex min-w-0 flex-col gap-0.75">
       <strong className="text-small font-medium [overflow-wrap:anywhere]">{asset.filename}</strong>
@@ -97,7 +97,6 @@ const DownloadDetails = ({ asset, extractStream }: { asset: EmbeddedDownload; ex
       <span className="text-caption text-muted-foreground">
         {asset.kind === 'font' ? (asset.subset ? 'Embedded font · subset indicated' : 'Embedded font') : 'Embedded attachment'}
       </span>
-      <DownloadSize id={asset.streamId} extractStream={extractStream} />
     </div>
   );
 };
@@ -136,11 +135,11 @@ const DownloadRow = ({
       ref={ref}
       tabIndex={tabIndex}
       className={cn(
-        'flex flex-wrap items-center justify-between gap-2.5 not-first:mt-3',
+        'flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 not-first:mt-3',
         'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
       )}
     >
-      <DownloadDetails asset={asset} extractStream={extractStream} />
+      <DownloadDetails asset={asset} />
       <Button
         ref={button}
         variant="outline"
@@ -158,6 +157,7 @@ const DownloadRow = ({
         )}
         {extracting ? 'Extracting…' : asset.kind === 'font' ? 'Download font' : 'Download attachment'}
       </Button>
+      <DownloadSize id={asset.streamId} extractStream={extractStream} />
       {warning && extension !== undefined && (
         <ExecutableFileWarning
           filename={asset.filename}
