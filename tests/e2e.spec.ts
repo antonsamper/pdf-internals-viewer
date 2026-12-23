@@ -5367,6 +5367,107 @@ test('clears the selected byte for another object after a resize across 900px', 
   await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
 });
 
+test('keeps the selected byte and the scroll position when another tab of the same object is chosen', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 1440 });
+  await upload(page, 'oversized-image.pdf');
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const viewport = hex.locator('[data-hex-viewport]');
+  const status = hex.locator('[data-hex-status]');
+  const cursor = hex.locator('button[data-cursor]');
+  const inspection = documentInspection(page);
+  const input = hex.getByRole('textbox', { exact: true, name: 'Go to offset' });
+
+  await input.fill('30000');
+  await input.press('Enter');
+  await hex.getByRole('button', { name: 'Offset 30000,' }).click();
+  await expect(inspection.getByRole('heading', { level: 1 })).toContainText('6 0 obj');
+  await expect(status).toContainText('Object 6 0');
+
+  // Off the top row, so a view that scrolls to the byte again is noticed too.
+  await viewport.evaluate((element) => {
+    element.scrollTop -= 78;
+  });
+
+  const top = await scrollTopOf(viewport);
+  const expectKept = async () => {
+    await expect(cursor).toHaveAttribute('aria-label', /^Offset 30000,/);
+    await expect(cursor).toBeInViewport();
+    await expect(status).toContainText('at 0x7530');
+    await expect(status).toContainText('Object 6 0');
+    expect(await scrollTopOf(viewport)).toBe(top);
+  };
+
+  for (const name of ['Source', 'Raw stream', 'Properties']) {
+    await inspection.getByRole('tab', { exact: true, name }).click();
+    await expect(inspection.getByRole('tabpanel', { exact: true, name })).toBeVisible();
+    await expectKept();
+  }
+
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(inspection.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).toBeVisible();
+  await expectKept();
+
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await expect(status).toContainText('Object 3 0');
+  await expect(cursor).toHaveCount(0);
+  await expect(status).not.toContainText('at 0x');
+  await expect(hex.locator('button[data-selected]').first()).toBeInViewport();
+
+  // Without a selected byte the scroll position stays too, and the byte doesn't come back.
+  await viewport.evaluate((element) => {
+    element.scrollTop = 2600;
+  });
+
+  await inspection.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(inspection.getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+  await expect(cursor).toHaveCount(0);
+  expect(await scrollTopOf(viewport)).toBe(2600);
+});
+
+test('keeps a selected byte outside every object when another tab of the open object is chosen', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  const fixture = await openStatusFixture(page);
+  const { outsideObjects, scrollToBottomRow, viewport } = fixture;
+  const inspection = documentInspection(page);
+
+  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await (await scrollToBottomRow(outsideObjects)).click();
+  await expect(inspection.getByRole('heading', { level: 1 })).toContainText('3 0 obj');
+  await expectKeptByte(fixture, outsideObjects, 8);
+  const top = await scrollTopOf(viewport);
+
+  await inspection.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(inspection.getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+  await expectKeptByte(fixture, outsideObjects, 8);
+  expect(await scrollTopOf(viewport)).toBe(top);
+});
+
+test('clears the selected byte for another object in the same object stream', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await upload(page, 'compressed.pdf');
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const cursor = hex.locator('button[data-cursor]');
+  const status = hex.locator('[data-hex-status]');
+  const explorer = page.getByRole('complementary', { name: 'Structure explorer' });
+  const inspection = documentInspection(page);
+
+  await explorer.getByRole('button', { name: /^1 0/ }).click();
+  await expect(status).toContainText('Object ');
+  // Both objects select the bytes of the stream that holds them, so the ranges are the same.
+  const container = /Object \d+ 0/.exec(await status.innerText())![0];
+
+  expect(container).not.toBe('Object 1 0');
+  await hex.locator('[data-hex-viewport]').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(cursor).toHaveCount(1);
+  await inspection.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await expect(cursor).toHaveCount(1);
+  await explorer.getByRole('button', { name: /^2 0/ }).click();
+  await expect(inspection.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
+  await expect(status).toContainText(container);
+  await expect(cursor).toHaveCount(0);
+});
+
 test('keeps a search match in view when a resize changes the bytes per row', async ({ page }) => {
   await page.setViewportSize({ height: 700, width: 2000 });
   const { hex, hiddenPixels, scrollToBottomRow, status } = await openStatusFixture(page);
