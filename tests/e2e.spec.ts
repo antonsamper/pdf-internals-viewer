@@ -6688,6 +6688,8 @@ test('restores inspector tabs and byte viewports per history visit', async ({ pa
     el.scrollTop = 900;
   });
 
+  // If the window narrows in the same frame, Firefox's scroll anchoring moves the text before the app hears of the scroll.
+  await waitFrames(page);
   await page.setViewportSize({ height: 844, width: 390 });
   await expect(raw).toContainText('q Q');
   await expect
