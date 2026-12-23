@@ -7,6 +7,7 @@ import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
+import type { StartXrefPlace } from '@/lib/pdf/start-xref';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
@@ -23,8 +24,9 @@ import { Input } from '@/components/ui/input';
 import { ValueView } from '@/components/value-view';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { pageRotationSummary } from '@/lib/pdf/page-rotation';
+import { plural } from '@/lib/pdf/plural';
 import { recoveredTrailerNote } from '@/lib/pdf/recovered-catalog';
-import { startXrefRange } from '@/lib/pdf/start-xref';
+import { startXrefPlace } from '@/lib/pdf/start-xref';
 import { triageSummary } from '@/lib/pdf/triage';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { cn } from '@/lib/utils';
@@ -38,7 +40,7 @@ export interface OverviewPaneProps {
   attachmentGaps: string[];
   /** The download index stopped at its row limit, so the attachment count is a minimum. */
   downloadsTruncated: boolean;
-  byteCount: number;
+  bytes: Uint8Array;
   document: PdfDocumentInfo | null;
   downloadIndex: Map<string, EmbeddedDownload[]>;
   filename: string;
@@ -82,7 +84,7 @@ const Fact = ({ children, label }: { children: ReactNode; label: string }) => {
   );
 };
 
-const DocumentFacts = ({ byteCount, document, objectMap, objects }: DocumentProps) => {
+const DocumentFacts = ({ bytes, document, objectMap, objects }: DocumentProps) => {
   const pageRotation = useMemo(() => {
     return document.locked ? 'Locked' : pageRotationSummary(document.pages, objectMap);
   }, [document, objectMap]);
@@ -93,7 +95,7 @@ const DocumentFacts = ({ byteCount, document, objectMap, objects }: DocumentProp
         {document.version}
         {document.catalogVersion ? ` (catalogue ${document.catalogVersion})` : ''}
       </Fact>
-      <Fact label="File size">{size(byteCount)}</Fact>
+      <Fact label="File size">{size(bytes.length)}</Fact>
       <Fact label="Pages">{document.locked ? 'Locked' : document.pages.length}</Fact>
       <Fact label="Page rotation">{pageRotation}</Fact>
       <Fact label="Indirect objects">{document.locked ? 'Locked' : objects.length}</Fact>
@@ -176,50 +178,146 @@ const EncryptionNotice = (props: DocumentProps) => {
   return null;
 };
 
-const XrefEntryPoint = ({
-  byteCount,
-  startXref,
-  onSelectRange,
-}: Pick<DocumentProps, 'byteCount' | 'onSelectRange'> & { startXref: number | undefined }) => {
-  if (startXref === undefined) {
-    return <OverviewText>No reliable startxref location available.</OverviewText>;
-  }
+const NoteCode = ({ children }: { children: ReactNode }) => {
+  return <code className="text-caption leading-[inherit]">{children}</code>;
+};
 
-  const range = startXrefRange(startXref, byteCount);
-
-  if (!range) {
-    return (
-      <OverviewText>
-        {/* A larger number was rounded when it was read, so its digits wouldn't match the file. */}
-        {Number.isSafeInteger(startXref) ? (
-          <code>startxref → {hexOffset(startXref)}</code>
-        ) : (
-          'The startxref offset is too large to show and'
-        )}{' '}
-        is outside the file. The last byte is at <code>{hexOffset(byteCount - 1)}</code>.
-      </OverviewText>
-    );
-  }
-
+const NoHeaderNote = ({ range, section }: Pick<StartXrefPlace, 'range' | 'section'>) => {
   return (
-    <Button
-      variant="outline"
-      className="font-mono text-small"
-      onClick={() => {
-        onSelectRange(range);
-      }}
-    >
-      startxref → {hexOffset(startXref)}
-      <ArrowUpRight size={14} />
-    </Button>
+    range &&
+    !section && (
+      <Note className="mt-2">
+        The first 1,024 bytes have no <NoteCode>%PDF</NoteCode> header, and the inspector finds no cross-reference section at this offset.
+      </Note>
+    )
   );
 };
 
-const StructureSection = ({ byteCount, document, onFollowReference, onSelectRange }: DocumentProps) => {
+const TwoSectionsNote = ({
+  children,
+  inFile,
+  inHeader,
+  selected,
+}: {
+  children: ReactNode;
+  inFile: number;
+  inHeader: number;
+  selected: number;
+}) => {
+  return (
+    <Note className="mt-2">
+      {children} This offset leads to a cross-reference section whichever way it counts: the one at <NoteCode>{hexOffset(inFile)}</NoteCode>{' '}
+      when it counts from the start of the file, and the one at <NoteCode>{hexOffset(inHeader)}</NoteCode> when it counts from the header,
+      as PDFium does. The button selects the one at <NoteCode>{hexOffset(selected)}</NoteCode>.
+    </Note>
+  );
+};
+
+/** Says what `startxref` counts from when bytes before the header make that matter, and when the inspector finds no section there. */
+const XrefPlaceNote = ({ from, headerOffset, otherSection, range, section }: StartXrefPlace) => {
+  if (headerOffset === 0) {
+    return null;
+  }
+
+  if (headerOffset === undefined) {
+    return <NoHeaderNote range={range} section={section} />;
+  }
+
+  const before = (
+    <>
+      The file has {plural(headerOffset, 'byte')} before its <NoteCode>%PDF</NoteCode> header.
+    </>
+  );
+
+  if (range && otherSection !== undefined) {
+    const [inFile, inHeader] = from === 'file' ? [range.start, otherSection] : [otherSection, range.start];
+
+    return (
+      <TwoSectionsNote inFile={inFile} inHeader={inHeader} selected={range.start}>
+        {before}
+      </TwoSectionsNote>
+    );
+  }
+
+  if (from === 'file') {
+    return (
+      <Note className="mt-2">
+        {before} This offset counts from the start of the file, but PDFium counts it from the header and looks{' '}
+        {plural(headerOffset, 'byte')} further on.
+      </Note>
+    );
+  }
+
+  if (!range) {
+    return <Note className="mt-2">{before} PDFium counts this offset from the header, which gives a place past the end of the file.</Note>;
+  }
+
+  return (
+    <Note className="mt-2">
+      {before}{' '}
+      {section ? (
+        <>
+          This offset counts from the header, so the section is at <NoteCode>{hexOffset(range.start)}</NoteCode> in the file.
+        </>
+      ) : (
+        <>
+          PDFium counts this offset from the header, which gives <NoteCode>{hexOffset(range.start)}</NoteCode> in the file, but the
+          inspector finds no cross-reference section there.
+        </>
+      )}
+    </Note>
+  );
+};
+
+const XrefEntryPoint = ({ bytes, document, onSelectRange }: Pick<DocumentProps, 'bytes' | 'document' | 'onSelectRange'>) => {
+  const { recovered, startXref } = document;
+  const place = useMemo(() => {
+    return startXref === undefined ? undefined : startXrefPlace(bytes, startXref, recovered);
+  }, [bytes, recovered, startXref]);
+
+  if (startXref === undefined || !place) {
+    return <OverviewText>No reliable startxref location available.</OverviewText>;
+  }
+
+  const { range } = place;
+  // Counted from the header, an offset can be past the end when the number in the file isn't. The note says so.
+  const writtenInside = startXref < bytes.length;
+
+  return (
+    <>
+      {range ? (
+        <Button
+          variant="outline"
+          className="font-mono text-small"
+          onClick={() => {
+            onSelectRange(range);
+          }}
+        >
+          startxref → {hexOffset(startXref)}
+          <ArrowUpRight size={14} />
+        </Button>
+      ) : (
+        <OverviewText>
+          {/* A larger number was rounded when it was read, so its digits wouldn't match the file. */}
+          {Number.isSafeInteger(startXref) ? (
+            <code>startxref → {hexOffset(startXref)}</code>
+          ) : (
+            'The startxref offset is too large to show and'
+          )}{' '}
+          is {writtenInside ? 'outside the file when it counts from the header' : 'outside the file'}. The last byte is at{' '}
+          <code>{hexOffset(bytes.length - 1)}</code>.
+        </OverviewText>
+      )}
+      <XrefPlaceNote {...place} />
+    </>
+  );
+};
+
+const StructureSection = ({ bytes, document, onFollowReference, onSelectRange }: DocumentProps) => {
   return (
     <>
       <SectionHeading>Cross-reference entry point</SectionHeading>
-      <XrefEntryPoint byteCount={byteCount} startXref={document.startXref} onSelectRange={onSelectRange} />
+      <XrefEntryPoint bytes={bytes} document={document} onSelectRange={onSelectRange} />
       <SectionHeading className="flex items-center gap-2">
         Trailer dictionary
         {document.recovered && <Badge variant="outline">Rebuilt</Badge>}

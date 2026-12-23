@@ -24,6 +24,7 @@ import {
   embeddedFilesPdf,
   flateChainPdf,
   imageExportPdf,
+  incrementalPdf,
   inheritedNamesPdf,
   INHERITED_NAMES,
   LONG_NUMBER_DIGITS,
@@ -6514,6 +6515,95 @@ for (const { name, startXref, text } of [
     await expect(page.getByRole('button', { exact: true, name: 'Bookmark' })).toHaveCount(0);
   });
 }
+
+/** The bytes selected in Original bytes, as text. */
+const selectedText = async (page: Page) => {
+  const cells = await page.locator('button[data-hex-byte][data-selected]').allInnerTexts();
+
+  return Buffer.from(cells.join(''), 'hex').toString('latin1');
+};
+
+for (const { countFrom, name, note, startXref } of [
+  {
+    countFrom: 'header',
+    name: 'from the header',
+    note: 'The file has 20 bytes before its %PDF header. This offset counts from the header, so the section is at 0x1B9 in the file.',
+    startXref: undefined,
+  },
+  {
+    countFrom: 'file',
+    name: 'from the start of the file',
+    note: 'The file has 20 bytes before its %PDF header. This offset counts from the start of the file, but PDFium counts it from the header and looks 20 bytes further on.',
+    startXref: undefined,
+  },
+  {
+    countFrom: 'header',
+    name: 'to other bytes',
+    note: 'The file has 20 bytes before its %PDF header. PDFium counts this offset from the header, which gives 0x78 in the file, but the inspector finds no cross-reference section there.',
+    startXref: 100,
+  },
+]) {
+  test(`says what startxref counts from when it leads ${name} in a file with bytes before its header`, async ({ page }) => {
+    const { bytes, xref } = minimalPdf({ before: `${'x'.repeat(19)}\n`, countFrom, startXref });
+
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(bytes),
+      mimeType: 'application/pdf',
+      name: 'bytes-before-header.pdf',
+    });
+    await chooseSection(page, /^File structure/);
+
+    await expect(page.getByText('before its %PDF header')).toHaveText(note);
+    await startXrefLink(page).click();
+    await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+
+    const start = startXref === undefined ? xref : startXref + 20;
+
+    expect(await selectedText(page)).toBe(Buffer.from(bytes.subarray(start, start + 32)).toString('latin1'));
+  });
+}
+
+test('says startxref leads to a section whichever way it counts', async ({ page }) => {
+  const newest = Buffer.from(incrementalPdf().bytes);
+  const older = newest.indexOf('\nxref\n') + 1;
+  const gap = newest.lastIndexOf('\nxref\n') + 1 - older;
+  const hex = (offset: number) => {
+    return `0x${offset.toString(16).toUpperCase()}`;
+  };
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.concat([Buffer.from('x'.repeat(gap)), newest]),
+    mimeType: 'application/pdf',
+    name: 'two-sections.pdf',
+  });
+  await chooseSection(page, /^File structure/);
+
+  await expect(page.getByText('before its %PDF header')).toHaveText(
+    `The file has ${gap} bytes before its %PDF header. This offset leads to a cross-reference section whichever way it counts: the one at ${hex(gap + older)} when it counts from the start of the file, and the one at ${hex(gap * 2 + older)} when it counts from the header, as PDFium does. The button selects the one at ${hex(gap + older)}.`
+  );
+  await startXrefLink(page).click();
+  await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
+  expect(await selectedText(page)).toMatch(/^xref/);
+});
+
+test('says a startxref offset is outside the file only when it counts from the header', async ({ page }) => {
+  const before = `${'x'.repeat(19)}\n`;
+  const { length } = minimalPdf({ before }).bytes;
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(minimalPdf({ before, startXref: length - 10 }).bytes),
+    mimeType: 'application/pdf',
+    name: 'startxref-outside-from-header.pdf',
+  });
+  await chooseSection(page, /^File structure/);
+
+  await expect(page.getByText('outside the file when it counts from the header')).toBeVisible();
+  await expect(page.getByText('which gives a place past the end of the file')).toBeVisible();
+  await expect(startXrefLink(page)).toHaveCount(0);
+});
 
 test('selects the last byte of the file when startxref points at it', async ({ page }) => {
   await page.goto('/');
