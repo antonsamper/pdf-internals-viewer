@@ -690,6 +690,38 @@ test('shows document status only in an active PDF workspace', async ({ page }) =
   }
 });
 
+test('keeps the object count and the file size apart in the status bar', async ({ page }) => {
+  await openMinimal(page);
+  const statusBar = page.getByRole('contentinfo');
+
+  for (const width of [481, 844, 900, 901, 1440]) {
+    await page.setViewportSize({ height: 844, width });
+    await expect(statusBar.getByText('605 bytes')).toBeVisible();
+    // Measures the text itself, because the count has no element of its own.
+    const gap = await statusBar.evaluate((bar) => {
+      const textBox = (text: string) => {
+        const walker = document.createTreeWalker(bar, NodeFilter.SHOW_TEXT);
+
+        while (walker.nextNode()) {
+          if (walker.currentNode.textContent === text) {
+            const range = document.createRange();
+
+            range.selectNodeContents(walker.currentNode);
+
+            return range.getBoundingClientRect();
+          }
+        }
+
+        throw new Error(`"${text}" isn't in the status bar`);
+      };
+
+      return textBox('605 bytes').left - textBox('5 objects indexed').right;
+    });
+
+    expect(gap, `gap at ${width}px`).toBeGreaterThanOrEqual(5);
+  }
+});
+
 test('ends sample sessions without reopening them and preserves the current public route', async ({ page }) => {
   await page.goto('/?sample=compressed');
   await expect(page.locator('[data-filename]')).toContainText('compressed.pdf');
@@ -10713,6 +10745,237 @@ for (const compressed of [false, true]) {
     await expect(results).toContainText('0 pages');
     await expect(page.locator('[data-text-source-bytes]')).toHaveCount(0);
     await expect(preview.locator('[data-pdf-search-highlights]')).toHaveCount(0);
+  });
+}
+
+const topOf = (byte: Locator) => {
+  return byte.evaluate((element) => {
+    return element.getBoundingClientRect().top;
+  });
+};
+
+/**
+ * Searches a PDF's page text and shows the match in Original bytes. `clickByte` clicks the byte nearest the middle of the grid,
+ * then checks that it is selected and still where it was once the match has closed.
+ */
+const openMatchInOriginalBytes = async (page: Page, compressed: boolean, bytes: Uint8Array = pageTextSearchPdf(compressed).bytes) => {
+  await cacheEngineAssets(page);
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'split-text.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('1 text match');
+  await page.keyboard.press('Escape');
+
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const viewport = hex.locator('[data-hex-viewport]');
+  const cursor = hex.locator('button[data-cursor]');
+  const match = page.locator('[data-text-source-bytes]');
+
+  if (compressed) {
+    await match.getByRole('button', { exact: true, name: 'Original bytes' }).click();
+  }
+
+  await expect(match.locator('[data-text-source-note]')).toContainText(
+    compressed ? 'Containing stream only' : 'Highlighted original bytes'
+  );
+  await expect(hex.locator('button[data-selected]').first()).toBeInViewport();
+
+  const clickByte = async () => {
+    const label = await viewport.evaluate((element) => {
+      const { height, top } = element.getBoundingClientRect();
+      const middle = Array.from(element.querySelectorAll('button[data-hex-byte]')).find((byte) => {
+        return byte.getBoundingClientRect().top > top + height / 2;
+      });
+
+      return middle!.getAttribute('aria-label')!;
+    });
+    const byte = hex.getByRole('button', { exact: true, name: label });
+    const top = await topOf(byte);
+
+    await byte.click();
+    await expect(match).toHaveCount(0);
+    await expect(cursor).toHaveAttribute('aria-label', label);
+    await expect(byte).toBeFocused();
+    // The note's height isn't a whole number of pixels, and a scroll position can be rounded to one.
+    await expect
+      .poll(async () => {
+        return Math.abs((await topOf(byte)) - top);
+      })
+      .toBeLessThan(1);
+
+    return label;
+  };
+
+  return { clickByte, cursor, hex, match, viewport };
+};
+
+for (const compressed of [false, true]) {
+  const stream = compressed ? 'a compressed' : 'an uncompressed';
+
+  test(`selects an original byte in place while a page-text match in ${stream} stream is showing`, async ({ page }) => {
+    const { clickByte, cursor, hex, viewport } = await openMatchInOriginalBytes(page, compressed);
+    const label = await clickByte();
+
+    await expect(hex.locator('[data-hex-status]')).toContainText('Object ');
+
+    // The bytes are the usual view again, so another tab of the object keeps them in place.
+    const scrollTop = await scrollTopOf(viewport);
+
+    await documentInspection(page).getByRole('tab', { exact: true, name: 'Source' }).click();
+    await expect(documentInspection(page).getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
+    await expect(cursor).toHaveAttribute('aria-label', label);
+    expect(await scrollTopOf(viewport)).toBe(scrollTop);
+  });
+}
+
+test('selects an original byte in place at the end of the file while a page-text match is showing', async ({ page }) => {
+  const { clickByte, viewport } = await openMatchInOriginalBytes(page, false);
+
+  // The grid gets taller when the match closes, so its last scroll position is a smaller one.
+  await viewport.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+
+  await expect(viewport.locator('button[data-hex-byte]').last()).toBeInViewport();
+  await clickByte();
+});
+
+test('keeps a byte in view when its click closes a page-text match and wraps the hex status bar', async ({ page }) => {
+  // The status bar's longest byte name is the one for 0x17.
+  const content = `BT /F1 12 Tf 72 700 Td (Hello) Tj ET\n%${'\x17'.repeat(2000)}`;
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R >> >> >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+    [4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+  ]);
+  const { cursor, hex, match, viewport } = await openMatchInOriginalBytes(page, false, bytes);
+  const barHeight = () => {
+    return hex.locator('[data-hex-status]').evaluate((element) => {
+      return element.getBoundingClientRect().height;
+    });
+  };
+
+  await page.setViewportSize({ height: 700, width: 1024 });
+
+  // The bottom row, which the taller bar would cover.
+  await viewport.evaluate((element) => {
+    element.scrollTop = 126 * 26 - element.clientHeight;
+  });
+
+  const byte = hex.getByRole('button', { name: 'Offset 1000,' });
+
+  await expect(byte).toBeInViewport({ ratio: 0.99 });
+  const height = await barHeight();
+
+  await byte.click();
+  await expect(match).toHaveCount(0);
+  await expect(cursor).toHaveAttribute('aria-label', /^Offset 1000,/);
+  await expect.poll(barHeight).toBeGreaterThan(height);
+  await expect(byte).toBeInViewport({ ratio: 0.99 });
+});
+
+/** Opens a PDF with one content stream and searches its page text for `term`. The font `/F2` can't be mapped to bytes. */
+const searchContentStream = async (page: Page, content: string, compressed: boolean, term: string) => {
+  await cacheEngineAssets(page);
+  await page.setViewportSize({ height: 700, width: 1440 });
+  const data = compressed ? (await import('node:zlib')).deflateSync(Buffer.from(content)) : Buffer.from(content);
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+    [
+      4,
+      Buffer.concat([
+        Buffer.from(`<< /Length ${data.length}${compressed ? ' /Filter /FlateDecode' : ''} >>\nstream\n`),
+        data,
+        Buffer.from('\nendstream'),
+      ]),
+    ],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    [6, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [32 /space] >> >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'content-stream.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('6 objects indexed');
+  await selectSearchScope(page, 'pageText');
+
+  const search = async (next: string) => {
+    await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill(next);
+    await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+    await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('1 text match');
+    await expect(page.locator('[data-search-result]')).toContainText(next);
+    await page.keyboard.press('Escape');
+  };
+
+  await search(term);
+
+  return { matchOffset: Buffer.from(bytes).indexOf(`(${term})`) + 1, search };
+};
+
+test('opens a page-text match on its original bytes, far from the start of their object', async ({ page }) => {
+  const content = `%${'padding '.repeat(1000)}\nBT /F1 12 Tf 72 700 Td (Hello) Tj ET\n%${'padding '.repeat(1000)}`;
+  const { matchOffset, search } = await searchContentStream(page, content, false, 'Hello');
+  const hex = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+  const status = hex.locator('[data-hex-status]');
+  const selected = hex.locator('button[data-selected]');
+  const expectMatch = async () => {
+    await expect(selected).toHaveCount(5);
+    await expect(selected.first()).toHaveAttribute('aria-label', new RegExp(`^Offset ${matchOffset},`));
+    await expect(selected.first()).toBeInViewport();
+    await expect(status).toContainText('5 bytes selected');
+    await expect(status).not.toContainText('Object');
+  };
+
+  await expectMatch();
+
+  // The same view shows the next match too, so one that opens after a click elsewhere has to scroll back.
+  await hex.locator('[data-hex-viewport]').evaluate((element) => {
+    element.scrollTop = 0;
+  });
+
+  await hex.getByRole('button', { name: 'Offset 40,' }).click();
+  await expect(status).toContainText('Object 1 0');
+  await search('Hello');
+  await expectMatch();
+  await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
+});
+
+for (const compressed of [false, true]) {
+  test(`shows an exact ${compressed ? 'decoded' : 'original'} match after a candidate one in the same stream`, async ({ page }) => {
+    const content = 'BT /F2 12 Tf 72 700 Td (World) Tj ET\nBT /F1 12 Tf 72 600 Td (Hello) Tj ET';
+    const { search } = await searchContentStream(page, content, compressed, 'World');
+    const match = page.locator('[data-text-source-bytes]');
+    const decoded = page.getByRole('region', { exact: true, name: 'Decoded stream bytes' });
+    const original = page.getByRole('region', { exact: true, name: 'Original file bytes' });
+
+    // A candidate opens on its original bytes. Choosing the decoded ones must not carry over to the exact match.
+    await expect(match.locator('[data-text-source-note]')).toContainText('Exact text bytes could not be mapped');
+    await expect(original).toBeVisible();
+    await match.getByRole('button', { exact: true, name: 'Decoded bytes' }).click();
+    await expect(decoded.locator('button[data-hex-byte]').first()).toBeVisible();
+    await expect(decoded.locator('button[data-selected]')).toHaveCount(0);
+
+    await search('Hello');
+    const exact = compressed ? decoded : original;
+
+    await expect(match.locator('[data-text-source-note]')).toContainText('encode matching source text');
+    await expect(compressed ? original : decoded).toHaveCount(0);
+    await expect(exact.locator('button[data-selected]')).toHaveCount(5);
+    await expect(exact.locator('button[data-selected]').first()).toBeInViewport();
+    await expect(exact.locator('[data-hex-status]')).toContainText('5 bytes selected');
   });
 }
 
