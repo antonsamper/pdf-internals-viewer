@@ -10,8 +10,8 @@ type ObjectNotices = {
 };
 
 /**
- * What the download rows show after a click, by object id, so it outlasts the pane. Crossing 900px builds the pane again, and a phone removes
- * it while another pane shows. Mutable visit-local storage, like ListExpansion.
+ * What the download rows show after a click, by object id, so it outlasts the view. Opening another object removes the view, and Back
+ * builds it again. Mutable visit-local storage, like ListExpansion.
  */
 export type DownloadNotices = Map<string, ObjectNotices>;
 
