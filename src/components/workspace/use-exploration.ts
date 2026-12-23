@@ -90,13 +90,14 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
 
     const entry = newViewports();
 
-    // Changing section or byte range keeps the same object in the inspector, so its expanded lists carry over.
+    // Changing section or byte range keeps the same object in the inspector, so its expanded lists and scroll position carry over.
     if (next.id && next.id === selection.id) {
       const lists = viewports.inspectorLists;
 
       entry.inspectorLists = {
         arrays: new Map(lists.arrays),
         downloads: new Map(lists.downloads),
+        objectViewScroll: { ...lists.objectViewScroll },
         warnings: lists.warnings,
         warningsScroll: { ...lists.warningsScroll },
       };

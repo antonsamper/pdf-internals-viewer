@@ -1,7 +1,7 @@
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
 import { ArrowUpRight, Braces, FileCode2, LoaderCircle } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep, PageListing } from '@/lib/pdf/exploration-trail';
@@ -665,6 +665,21 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
   );
 };
 
+/**
+ * Restores how far the whole object view is scrolled, which only happens in a pane too short for the heading and tabs. Page Down
+ * scrolls the tab content while focus is in it, so that content then comes into view, whatever position was restored.
+ */
+const useObjectViewScroll = (position: ScrollPosition) => {
+  const scroll = useScrollRestoration(position);
+  const { ref } = scroll;
+
+  useLayoutEffect(() => {
+    ref.current?.querySelector('[role="tabpanel"]:focus-within')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [position, ref]);
+
+  return scroll;
+};
+
 export const ObjectInspector = function ObjectInspector({
   object,
   scrollPositionRef,
@@ -699,12 +714,13 @@ export const ObjectInspector = function ObjectInspector({
   // An object without a stream has no stream tabs, so a stream tab carried over from another object falls back to its properties.
   const safeTab = object.stream ? tab : nonStreamTab(tab);
   const scroll = useScrollRestoration(scrollPositionRef, !isStreamTab(safeTab) || Boolean(stream || error));
+  const viewScroll = useObjectViewScroll(useListExpansion(listExpansion).store.objectViewScroll);
   const scrollFor = (value: InspectorTab) => {
     return safeTab === value ? scroll : {};
   };
 
   return (
-    <section className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Object inspector">
+    <section {...viewScroll} className="flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto" aria-label="Object inspector">
       <ObjectHeader copy={{ objects: known, pages, readStream, relationships, repeatedKids, trail }} object={object} summary={summary} />
       <ObjectDownloads
         attachmentGaps={attachmentGaps}
@@ -723,7 +739,9 @@ export const ObjectInspector = function ObjectInspector({
         onValueChange={(value) => {
           return onTabChange(value as InspectorTab);
         }}
-        className="min-h-0 flex-1 gap-0"
+        // When the pane is too short for this, the whole view scrolls. The tabs are never taller than the pane, so Page Down
+        // skips no content.
+        className="min-h-[min(15rem,100%)] flex-1 gap-0"
       >
         <TabsList variant="line" className="w-full shrink-0 justify-start gap-3.25 border-b px-4.5 py-0 group-data-horizontal/tabs:h-9.25">
           <ObjectTab value="properties">Properties</ObjectTab>
