@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 
+import { ENCRYPT_TRAILER, ENCRYPT_TRAILER_256, PLAIN_STRINGS_TRAILER, encryptBody } from '../scripts/fixtures/encrypt-fixture.mjs';
+import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
 import { recoveredTrailerNote } from '../src/lib/pdf/recovered-catalog';
@@ -199,6 +201,109 @@ describe.each(['AES-128', 'AES-256'])('%s ciphertext that is not block-aligned',
     expect(document.locked).toBe(false);
     expect(truncatedWarning(document)).toEqual([]);
   });
+});
+
+const oneString = (bytes: string) => {
+  return `Encrypted string data truncated: the AES ciphertext of 1 string in this object isn't a whole number of 16-byte blocks, so its last ${bytes} left out and not decrypted.`;
+};
+
+describe.each([
+  ['AES-128', ENCRYPT_TRAILER],
+  ['AES-256', ENCRYPT_TRAILER_256],
+])('%s string ciphertext that is not block-aligned', (algorithm, trailer) => {
+  const encrypted = (body: string, options = {}) => {
+    return encryptBody(3, 0, body, { algorithm, ...options });
+  };
+
+  const opened = async (body: string, encryption = trailer) => {
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, body],
+    ];
+    const inspector = new PdfInspector();
+    const document = await inspector.open(classicPdf(objects, { trailer: encryption }).bytes);
+
+    expect(document.locked).toBe(false);
+    expect(document.recovered).toBe(false);
+
+    return {
+      inspector,
+      record: document.objects.find((object) => {
+        return object.id === '3 0';
+      })!,
+      warned: document.objects.flatMap((object) => {
+        return object.warnings.map((warning) => {
+          return [object.id, warning];
+        });
+      }),
+    };
+  };
+
+  it.each([
+    ['in a dictionary', '<< /S (secret) >>'],
+    ['in an array', '[1 (secret)]'],
+    ['in nested arrays and dictionaries', '<< /A [1 << /D [(secret)] >>] >>'],
+    ['on its own', '(secret)'],
+  ])('warns on the object that holds a string %s, and still decrypts its whole blocks', async (_, body) => {
+    const intact = await opened(encrypted(body));
+    const { record, warned } = await opened(encrypted(body, { extraStringBytes: 3 }));
+
+    expect(intact.record.value.text).toContain('736563726574');
+    expect(intact.warned).toEqual([]);
+    expect(record.value).toEqual(intact.record.value);
+    expect(warned).toEqual([['3 0', oneString('3 bytes were')]]);
+  });
+
+  it('counts the strings that lost bytes, and leaves out the whole ones', async () => {
+    const short = encrypted('[(one) (two)]', { extraStringBytes: 1 });
+    const { warned } = await opened(`<< /Short ${short} /Whole ${encrypted('(three)')} >>`);
+
+    expect(warned).toEqual([
+      [
+        '3 0',
+        "Encrypted string data truncated: the AES ciphertext of 2 strings in this object isn't a whole number of 16-byte blocks, so the 2 bytes after their whole blocks were left out and not decrypted.",
+      ],
+    ]);
+  });
+
+  it('warns when the ciphertext has no whole block', async () => {
+    const { record, warned } = await opened(`<< /S <${'11'.repeat(20)}> >>`);
+
+    expect(record.value.text).toContain('/S <>');
+    expect(warned).toEqual([['3 0', oneString('4 bytes were')]]);
+  });
+
+  it("keeps a stream's own bytes apart from those of the strings in its dictionary", async () => {
+    const body = '<< /Length 0 /S (secret) >>\nstream\ncontent\nendstream';
+    const strings = await opened(encrypted(body, { extraStringBytes: 3 }));
+    const data = await opened(encrypted(body, { extraStreamBytes: 5 }));
+    const both = await opened(encrypted(body, { extraStreamBytes: 5, extraStringBytes: 3 }));
+
+    expect(strings.warned).toEqual([['3 0', oneString('3 bytes were')]]);
+    expect(data.warned).toEqual([['3 0', expect.stringMatching(/^Encrypted stream data truncated:.+ last 5 bytes were/)]]);
+    expect(both.warned).toEqual([data.warned[0], strings.warned[0]]);
+    expect(both.inspector.readStream('3 0', 'decoded').text).toBe('content');
+  });
+
+  it('gives no warning for strings that are not encrypted', async () => {
+    const { record, warned } = await opened(`<< /S <${'11'.repeat(20)}> >>`, PLAIN_STRINGS_TRAILER);
+
+    expect(record.value.text).toContain('11'.repeat(20));
+    expect(warned).toEqual([]);
+  });
+});
+
+it('gives no string warning in an object stream, where only the stream is encrypted', async () => {
+  const document = await new PdfInspector().open(compressedFixture('AES-128-compressed.pdf'), 'compressed.pdf', 'secret');
+
+  // 17 bytes, so this would leave one over if it were ciphertext.
+  expect(message(document)).toBe('Compressed secret');
+  expect(
+    document.objects.flatMap((object) => {
+      return object.warnings;
+    })
+  ).toEqual([]);
 });
 
 it('accepts signed as well as unsigned R6 permission bits', async () => {
