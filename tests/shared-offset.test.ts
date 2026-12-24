@@ -1,3 +1,4 @@
+import { InspectionScanner } from 'pdf-internals-viewer/inspection';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PdfDocumentInfo, PdfValue } from '../src/lib/pdf/types';
@@ -64,6 +65,21 @@ const transferred = (document: PdfDocumentInfo) => {
 
 const opened = async (bytes: Uint8Array) => {
   return transferred(await new PdfInspector().open(bytes));
+};
+
+/** How many times opening a file reads the index of its object stream. Each read has a scanner of its own over the index alone. */
+const countIndexReads = async (bytes: Uint8Array, index: string) => {
+  const peek = vi.spyOn(InspectionScanner.prototype, 'peek');
+
+  try {
+    await new PdfInspector().open(bytes);
+
+    return [...new Set(peek.mock.contexts)].filter((scanner) => {
+      return Buffer.from(scanner.bytes).toString('latin1') === index;
+    }).length;
+  } finally {
+    peek.mockRestore();
+  }
 };
 
 const objectOf = (document: PdfDocumentInfo, id: string) => {
@@ -386,6 +402,7 @@ describe('object numbers that share an offset', () => {
     expect(many.characters - one.characters).toBeLessThan(100_000);
   });
 
+  // None of the packed objects load, so nothing looks up where they are, and only the document parser reads the index.
   it("reads an object stream's index once when it doesn't parse", async () => {
     const prepare = (count: number) => {
       const bytes = Buffer.from(sharedPackedOffsetPdf(count).bytes);
@@ -404,6 +421,7 @@ describe('object numbers that share an offset', () => {
       })
     ).toBe(false);
     expect(document.warnings.join(' ')).toContain('Invalid object stream index');
+    expect(await countIndexReads(prepare(40), `${numbers(39).join(' 0 ')} 0 49 x `)).toBe(1);
     expect(
       await growth(8000, prepare, (bytes) => {
         return new PdfInspector().open(bytes);
@@ -412,16 +430,23 @@ describe('object numbers that share an offset', () => {
   });
 
   // PDFium keeps the older entry of a number whose generation is higher, so each number is looked up in the newer object stream.
+  // The lookups keep a failed read apart from the document parser's, so the index is read once for each.
   it("reads an object stream's index once when it doesn't parse and an older table lists the same numbers", async () => {
+    const indexOf = (count: number) => {
+      return numbers(count)
+        .map((number, i) => {
+          return `${number} ${i === count - 1 ? 'x' : i * 2} `;
+        })
+        .join('');
+    };
+
     const prepare = (count: number) => {
       const packed = numbers(count);
+      const index = indexOf(count);
       const copies = packed.map((number) => {
         return `${number} 1 obj\n5\nendobj\n`;
       });
-      const index = packed.map((number, i) => {
-        return `${number} ${i === count - 1 ? 'x' : i * 2} `;
-      });
-      const data = index.join('') + '1 '.repeat(count);
+      const data = index + '1 '.repeat(count);
 
       const build = (start: number) => {
         let offset = start;
@@ -436,7 +461,7 @@ describe('object numbers that share an offset', () => {
         const objects = [
           [1, '<< /Type /Catalog /Pages 2 0 R >>'],
           [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
-          [3, `<< /Type /ObjStm /N ${count} /First ${index.join('').length} /Length ${data.length} >>\nstream\n${data}\nendstream`],
+          [3, `<< /Type /ObjStm /N ${count} /First ${index.length} /Length ${data.length} >>\nstream\n${data}\nendstream`],
           [4, `<< /Length ${older.length} >>\nstream\n${older}\nendstream`],
         ];
 
@@ -449,6 +474,7 @@ describe('object numbers that share an offset', () => {
     const { document } = await opened(prepare(40));
 
     expect(document.warnings.join(' ')).toContain('Invalid object stream index');
+    expect(await countIndexReads(prepare(40), indexOf(40))).toBe(2);
     expect(
       await growth(4000, prepare, (bytes) => {
         return new PdfInspector().open(bytes);
