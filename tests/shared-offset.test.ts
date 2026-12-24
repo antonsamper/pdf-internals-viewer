@@ -405,7 +405,7 @@ describe('object numbers that share an offset', () => {
     ).toBe(false);
     expect(document.warnings.join(' ')).toContain('Invalid object stream index');
     expect(
-      await growth(2000, prepare, (bytes) => {
+      await growth(8000, prepare, (bytes) => {
         return new PdfInspector().open(bytes);
       })
     ).toBeLessThan(LINEAR_GROWTH);
