@@ -72,6 +72,8 @@ export interface PdfDocumentInfo {
    * and after that visit to the array.
    */
   repeatedKids?: Int32Array;
+  /** The first page found that `pages` leaves out because it is past the number of pages PDFium counts: its object, or its place. */
+  uncountedPage?: string;
   objects: PdfObjectRecord[];
   indexes?: InspectionIndexes;
   trailer: PdfValue;

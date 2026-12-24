@@ -1,6 +1,7 @@
 import type { SeenValues } from './seen-values';
 import type { PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
+import { directPageOwner, isDirectPage } from './direct-page';
 import { property } from './navigation';
 import { recoveredCatalogFallback } from './recovered-catalog';
 import { seenValues } from './seen-values';
@@ -107,6 +108,9 @@ type NoteCause =
   | 'undecoded'
   | 'xfa'
   | 'none'
+  | 'direct'
+  | 'nodes'
+  | 'uncounted'
   | 'error';
 /** One partial-read note is kept per source and cause, so a crafted file can add only a fixed number of them. */
 type PartialKey = `${NoteSource}:${NoteCause}`;
@@ -815,10 +819,103 @@ const addPage = (walk: Walk, id: string, pageNumber: number) => {
   addAnnotations(walk, page, pageNumber);
 };
 
-const addPages = (walk: Walk) => {
+/** Notes the pages written directly in /Kids arrays once, as a file can hold thousands and each has the same problem. */
+const noteDirectPages = (walk: Walk) => {
+  const direct = [...walk.pagesByObject.values()].filter(({ id }) => {
+    return isDirectPage(id);
+  });
+
+  if (!direct.length) {
+    return;
+  }
+
+  const [{ id, number }] = direct;
+  const others = direct.length - 1;
+
+  addPartialNote(
+    walk,
+    'pages:direct',
+    others
+      ? `Page ${number} and ${others} other ${others === 1 ? 'page' : 'pages'} are written directly in the page tree, not as objects of their own, so their actions are not listed.`
+      : `Page ${number} is written directly in ${directPageOwner(id)} obj, not as an object of its own, so its actions are not listed.`
+  );
+};
+
+const isPageNode = (value: PdfValue, objects: Objects) => {
+  const type = property(value, 'Kids') && resolve(property(value, 'Type'), objects).value;
+
+  return type?.type === 'name' && type.value === 'Page';
+};
+
+/** How many /Type /Page dictionaries with /Kids an object holds: its own value, and ones written directly in its /Kids arrays. */
+const pageNodesIn = (own: PdfValue, objects: Objects) => {
+  const left = [own];
+  let count = 0;
+
+  while (left.length) {
+    const value = left.pop()!;
+    const kids = value.type === 'array' ? value : isDictionary(value) ? property(value, 'Kids') : undefined;
+
+    count += isDictionary(value) && isPageNode(value, objects) ? 1 : 0;
+    if (kids?.type === 'array') {
+      for (const kid of kids.items) {
+        if (isDictionary(kid)) {
+          left.push(kid);
+        }
+      }
+    }
+  }
+
+  return count;
+};
+
+/** A /Type /Page dictionary with /Kids is read as a node, as in PDFium, but another reader may show it as a page and run its actions. */
+const notePageNodes = (walk: Walk) => {
+  let first: string | undefined;
+  let count = 0;
+
+  // Object numbers that share an offset share one value, which can be a long array.
+  const seen = new Set<PdfValue>();
+
+  for (const object of walk.objects.values()) {
+    // A page tree root can have a /Kids that isn't an array and be listed itself.
+    if (seen.has(object.value) || walk.pagesByObject.has(String(object.objectNumber))) {
+      continue;
+    }
+
+    seen.add(object.value);
+    const found = pageNodesIn(object.value, walk.objects);
+
+    first ??= found ? object.id : undefined;
+    count += found;
+  }
+
+  if (first) {
+    addPartialNote(
+      walk,
+      'pages:nodes',
+      count > 1
+        ? `${count} dictionaries with /Type /Page and /Kids, the first in ${first} obj, are not listed as pages, so their actions are not listed.`
+        : `A dictionary with /Type /Page and /Kids in ${first} obj is not listed as a page, so its actions are not listed.`
+    );
+  }
+};
+
+const addPages = (walk: Walk, uncounted: string | undefined) => {
   if (!walk.pagesByObject.size) {
     addPartialNote(walk, 'pages:none', 'No pages were read from the page tree, so page and annotation actions are not listed. See Issues.');
   }
+
+  if (uncounted) {
+    addPartialNote(
+      walk,
+      'pages:uncounted',
+      `At least one page in the page tree (${uncounted}) is past the page count, so Pages leaves it out and its actions are not listed.`
+    );
+  }
+
+  noteDirectPages(walk);
+  notePageNodes(walk);
 
   // A page listed more than once has the same actions each time, so it's read once, under its first number.
   for (const { id, number } of walk.pagesByObject.values()) {
@@ -826,7 +923,9 @@ const addPages = (walk: Walk) => {
       break;
     }
 
-    addPage(walk, id, number);
+    if (!isDirectPage(id)) {
+      addPage(walk, id, number);
+    }
   }
 };
 
@@ -1639,7 +1738,7 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
 
   // The catalogue's script tree can fill the list on its own, so later sources are named in a note instead of vanishing.
   if (!isUnread(walk, 'pages with their annotations', document.pages.length > 0)) {
-    addPages(walk);
+    addPages(walk, document.uncountedPage);
   }
 
   if (!catalog) {
@@ -1945,16 +2044,16 @@ const reportNotes = (walk: Walk) => {
 
 /**
  * The listed pages by object number, as PDFium ignores a reference's generation. A page listed more than once keeps its first
- * number.
+ * number. A page written directly in a /Kids array has no object number, so its place is its key.
  */
 const pagesByObject = (pages: string[]) => {
   const listed = new Map<string, PdfDestinationPage>();
 
   pages.forEach((id, index) => {
-    const objectNumber = objectNumberOf(id);
+    const key = isDirectPage(id) ? id : objectNumberOf(id);
 
-    if (!listed.has(objectNumber)) {
-      listed.set(objectNumber, { id, number: index + 1 });
+    if (!listed.has(key)) {
+      listed.set(key, { id, number: index + 1 });
     }
   });
 

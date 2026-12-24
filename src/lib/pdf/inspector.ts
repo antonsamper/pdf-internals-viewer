@@ -36,6 +36,7 @@ import {
   MAX_OBJECTS,
   MAX_DECODED_BYTES,
   MAX_FILTER_CHAIN,
+  MAX_DIRECT_PAGES,
   MAX_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_WARNINGS,
@@ -70,6 +71,7 @@ interface OpenedDocument {
   recoveredTrailer?: RecoveredTrailer;
   records: Map<string, PdfObjectRecord>;
   startXref: number | undefined;
+  uncountedPage?: string;
   warnings: string[];
   xrefConflicts?: XRefConflicts;
   xrefFormat: PdfDocumentInfo['xrefFormat'];
@@ -240,24 +242,46 @@ const pdfiumDepthWarning = (pages: string[], pdfiumPages: number | null) => {
 /** Page numbers one repeated-page warning gives before it counts the rest. */
 const REPEATED_PAGE_NUMBERS = 5;
 
+/** The pages the page tree lists more than once, in the order it first lists them. */
+const repeatedPages = (pages: string[]) => {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+
+  for (const id of pages) {
+    if (seen.has(id)) {
+      repeated.add(id);
+    } else {
+      seen.add(id);
+    }
+  }
+
+  return repeated.size
+    ? new Set(
+        [...seen].filter((id) => {
+          return repeated.has(id);
+        })
+      )
+    : repeated;
+};
+
 /** Names each page the page tree lists more than once, with its page numbers. */
-const repeatedPageWarnings = (pages: string[]) => {
-  const numbers = new Map<string, number[]>();
+const repeatedPageWarnings = (pages: string[], repeated: Set<string>) => {
+  if (!repeated.size) {
+    return [];
+  }
+
+  // A small file can repeat 100,000 pages, so only the ones named here get a list of their numbers.
+  const numbers = new Map(
+    [...repeated].slice(0, MAX_REPEATED_PAGE_WARNINGS).map((id): [string, number[]] => {
+      return [id, []];
+    })
+  );
 
   pages.forEach((id, index) => {
-    const listed = numbers.get(id);
-
-    if (listed) {
-      listed.push(index + 1);
-    } else {
-      numbers.set(id, [index + 1]);
-    }
+    numbers.get(id)?.push(index + 1);
   });
 
-  const repeated = [...numbers].filter(([, listed]) => {
-    return listed.length > 1;
-  });
-  const warnings = repeated.slice(0, MAX_REPEATED_PAGE_WARNINGS).map(([id, listed]) => {
+  const warnings = [...numbers].map(([id, listed]) => {
     const shown = listed.slice(0, REPEATED_PAGE_NUMBERS).map((number) => {
       return number.toLocaleString('en-US');
     });
@@ -267,20 +291,53 @@ const repeatedPageWarnings = (pages: string[]) => {
     return `Object ${id}: the page tree lists this page ${listed.length.toLocaleString('en-US')} times, as pages ${shown.join(', ')} and ${last}.`;
   });
 
-  if (repeated.length > warnings.length) {
-    warnings.push(`Repeated pages not listed: ${(repeated.length - warnings.length).toLocaleString('en-US')}.`);
+  if (repeated.size > warnings.length) {
+    warnings.push(`Repeated pages not listed: ${(repeated.size - warnings.length).toLocaleString('en-US')}.`);
   }
 
   return warnings;
 };
 
-/** The parser's /Kids entries for repeated pages, in the form of `PdfDocumentInfo.repeatedKids`. */
-const repeatedKids = (pages: string[], { kidsEntries, kidsVisits }: ReturnType<typeof inspectionPageWalk>) => {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
+const unlistedFaults = (what: string, { count, first }: { count: number; first: unknown[] }) => {
+  return count > first.length ? [`${what} not listed: ${(count - first.length).toLocaleString('en-US')}.`] : [];
+};
 
-  for (const id of pages) {
-    (seen.has(id) ? repeated : seen).add(id);
+const kidsFault = (reference: boolean) => {
+  return reference ? 'leads to another reference instead of an array' : "isn't an array and doesn't lead to one";
+};
+
+/** What PDFium makes of the /Kids entries and nodes it reads differently. `certain` is false when it may read other copies of them. */
+const kidsWarnings = ({ indirectEntries, pageNodes, rootPage, unreadKids }: ReturnType<typeof inspectionPageWalk>, certain: boolean) => {
+  const cannot = certain ? "can't" : 'may not';
+  const finds = certain ? 'finds' : 'may find';
+
+  return [
+    ...(rootPage
+      ? [
+          `Object ${rootPage.place}: /Kids ${kidsFault(rootPage.reference)}. This page tree root is a /Type /Page object, so Pages lists the object itself.${rootPage.empty ? ` PDFium ${finds} no pages, because /Count doesn't give any.` : ''}`,
+        ]
+      : []),
+    ...indirectEntries.first.map(({ page, place, target, through }) => {
+      const listed = page === null ? '' : ` (page ${page.toLocaleString('en-US')} in Pages)`;
+
+      return `Object ${place}: ${through} leads to ${target} through another reference. PDFium follows only one reference here, so it ${cannot} load any page from this entry${listed}.`;
+    }),
+    ...unlistedFaults('/Kids entries that lead through another reference', indirectEntries),
+    ...unreadKids.first.map(({ place, reference }) => {
+      return `Object ${place}: /Kids ${kidsFault(reference)}, so Pages lists no page from it. PDFium may not load it either.`;
+    }),
+    ...unlistedFaults('/Pages nodes without a readable /Kids array', unreadKids),
+    ...pageNodes.first.map((place) => {
+      return `Object ${place}: this /Type /Page object has /Kids, so it is read as a /Pages node and not listed as a page.`;
+    }),
+    ...unlistedFaults('/Type /Page objects read as /Pages nodes', pageNodes),
+  ];
+};
+
+/** The parser's /Kids entries for repeated pages, in the form of `PdfDocumentInfo.repeatedKids`. */
+const repeatedKids = (pages: string[], repeated: Set<string>, { kidsEntries, kidsVisits }: ReturnType<typeof inspectionPageWalk>) => {
+  if (!repeated.size) {
+    return {};
   }
 
   const listed = pages
@@ -305,35 +362,67 @@ const repeatedKids = (pages: string[], { kidsEntries, kidsVisits }: ReturnType<t
   return entries.length ? { repeatedKids: entries } : {};
 };
 
-const pageTree = (parsed: ParsedDocument, locked: boolean, warnings: string[]): Pick<OpenedDocument, 'pages' | 'repeatedKids'> => {
+/** Says where the walk stopped or left pages out. */
+const walkLimitWarnings = ({ directStopped, repeatsStopped, stopped }: ReturnType<typeof inspectionPageWalk>) => {
+  return [
+    ...(stopped
+      ? [
+          `Page tree: the walk stopped at the inspection limit of ${MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} /Kids entries, so the page list may be incomplete.`,
+        ]
+      : []),
+    ...(repeatsStopped
+      ? [
+          `Page tree: the walk reached the inspection limit of ${MAX_REPEATED_PAGE_TREE_ENTRIES.toLocaleString('en-US')} /Kids entries in /Pages nodes or /Kids arrays used more than once, so the page list leaves out some repeated pages, and the pages after them may have different numbers in other readers.`,
+        ]
+      : []),
+    ...(directStopped
+      ? [
+          `Page tree: the walk reached the inspection limit of ${MAX_DIRECT_PAGES.toLocaleString('en-US')} pages written directly in /Kids arrays, so the page list leaves out the rest of them, and the pages after them may have different numbers in other readers.`,
+        ]
+      : []),
+  ];
+};
+
+/**
+ * Whether PDFium reads the same copies of the page tree's objects, as far as the inspector can tell. Before the walk, a warning names
+ * PDFium only where it may read others. It may also rebuild cross-references that are damaged or don't count from the header.
+ */
+const readsSameCopies = (parsed: ParsedDocument, warnings: string[]) => {
+  return (
+    !parsed.recoveredViaBruteForce &&
+    ![...warnings, ...parsed.warnings].some((warning) => {
+      return /PDFium|PDF header|xref/i.test(warning);
+    })
+  );
+};
+
+const pageTree = (
+  parsed: ParsedDocument,
+  locked: boolean,
+  warnings: string[]
+): Pick<OpenedDocument, 'pages' | 'repeatedKids' | 'uncountedPage'> => {
   if (locked) {
     return { pages: [] };
   }
 
   try {
-    const pages = parsed.getPages().map(refId);
+    const refs = parsed.getPages();
     const walk = inspectionPageWalk();
+    // A page written directly in a /Kids array has no object number, so its place stands in for one.
+    const pages = refs.map((ref, index) => {
+      return walk.directPages.get(index) ?? refId(ref);
+    });
     const pdfium = pdfiumDepthWarning(pages, walk.pdfiumPages);
+    const certain = readsSameCopies(parsed, warnings);
+    const repeated = repeatedPages(pages);
 
-    if (walk.stopped) {
-      warnings.push(
-        `Page tree: the walk stopped at the inspection limit of ${MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} /Kids entries, so the page list may be incomplete.`
-      );
-    }
-
-    if (walk.repeatsStopped) {
-      warnings.push(
-        `Page tree: the walk reached the inspection limit of ${MAX_REPEATED_PAGE_TREE_ENTRIES.toLocaleString('en-US')} /Kids entries in /Pages nodes or /Kids arrays used more than once, so the page list leaves out some repeated pages, and the pages after them may have different numbers in other readers.`
-      );
-    }
-
-    warnings.push(...repeatedPageWarnings(pages));
+    warnings.push(...walkLimitWarnings(walk), ...repeatedPageWarnings(pages, repeated), ...kidsWarnings(walk, certain));
 
     if (pdfium) {
       warnings.push(pdfium);
     }
 
-    return { pages, ...repeatedKids(pages, walk) };
+    return { pages, ...repeatedKids(pages, repeated, walk), ...(walk.uncountedPage ? { uncountedPage: walk.uncountedPage } : {}) };
   } catch (error) {
     warnings.push(`Page tree: ${errorMessage(error)}`);
 
@@ -374,6 +463,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     startXref: opened.startXref,
     trailer,
     trailingData: trailingData(bytes),
+    uncountedPage: opened.uncountedPage,
     version: parsed.version,
     warnings: [...new Set([...opened.warnings, ...parsed.warnings])],
     ...(opened.xrefConflicts ? { xrefConflicts: opened.xrefConflicts } : {}),

@@ -55,10 +55,10 @@ describe('pages PDFium cannot load', () => {
 
   it('says why the preview and page text search show no page', () => {
     expect(unloadablePreviewMessage(3)).toBe(
-      'PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page, so it can’t show any page of this one. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing or leads back up the tree, or when a /Pages node with /Kids is 1,024 levels below the root.'
+      'PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page, so it can’t show any page of this one. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing, leads back up the tree or reaches its page through another reference, or when a /Pages node with /Kids is 1,024 levels below the root.'
     );
     expect(unloadableSearchMessage(1)).toBe(
-      'PDFium can’t load page 1 of this PDF. Page text search runs only when PDFium loads every page, so it can’t search this file. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing or leads back up the tree, or when a /Pages node with /Kids is 1,024 levels below the root. Other search modes still work.'
+      'PDFium can’t load page 1 of this PDF. Page text search runs only when PDFium loads every page, so it can’t search this file. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing, leads back up the tree or reaches its page through another reference, or when a /Pages node with /Kids is 1,024 levels below the root. Other search modes still work.'
     );
   });
 });

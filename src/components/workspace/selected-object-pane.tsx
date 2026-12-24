@@ -54,6 +54,9 @@ export const SelectedObjectPane = ({
   onNavigate: (id: string, tab?: InspectorTab, section?: undefined, page?: number) => void;
   onTabChange: (tab: InspectorTab) => void;
 }) => {
+  // A page in the page tree can lack /Type /Page.
+  const isPage = selected.kind === 'Page' || pageNumberOf(selected.id, pages ?? []) !== undefined;
+
   return (
     <ObjectInspector
       onFollowLink={onFollowLink}
@@ -62,7 +65,7 @@ export const SelectedObjectPane = ({
       scrollPositionRef={scrollPositionRef}
       listExpansion={listExpansion}
       tab={tab}
-      resources={selected.kind === 'Page' ? effectiveResources(selected, objectMap) : undefined}
+      resources={isPage ? effectiveResources(selected, objectMap) : undefined}
       onTabChange={onTabChange}
       onNavigate={onFollowReference}
       onInspect={(id) => {

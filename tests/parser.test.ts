@@ -9,6 +9,7 @@ import {
   inspectionDecodeWithin,
   inspectionMaxFilters,
   inspectionMaxPageTreeEntries,
+  inspectionMaxDirectPages,
   inspectionMaxRepeatedPageTreeEntries,
   inspectionPdfiumMaxPageLevel,
   inspectionObjectLocation,
@@ -59,6 +60,7 @@ import {
   MAX_DISPLAY_BYTES,
   MAX_FILTER_CHAIN,
   MAX_OBJECT_VALUES,
+  MAX_DIRECT_PAGES,
   MAX_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_WARNINGS,
@@ -1169,6 +1171,7 @@ describe('page tree', () => {
     expect(PDFIUM_MAX_PAGE_DEPTH).toBe(inspectionPdfiumMaxPageLevel);
     expect(MAX_PAGE_TREE_ENTRIES).toBe(inspectionMaxPageTreeEntries);
     expect(MAX_REPEATED_PAGE_TREE_ENTRIES).toBe(inspectionMaxRepeatedPageTreeEntries);
+    expect(MAX_DIRECT_PAGES).toBe(inspectionMaxDirectPages);
   });
 
   it('lists a page under a /Kids chain 20,000 levels deep and says PDFium does not load it', async () => {
@@ -1371,7 +1374,7 @@ describe('page tree', () => {
   it('lists a page each time the tree leads to it, and reports a node inside itself once', async () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 2 0 R 5 0 R 3 0 R 2 0 R] /Count 5 >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 2 0 R 5 0 R 3 0 R 2 0 R] /Count 6 >>'],
       [3, '<< /Type /Page /Parent 2 0 R >>'],
       [4, '<< /Type /Pages /Kids [<< /Type /Pages /Kids [3 0 R 6 0 R] >> << /Type /Page >>] /Parent 2 0 R >>'],
       [5, '<< /Type /Page /Parent 2 0 R >>'],
@@ -1379,13 +1382,13 @@ describe('page tree', () => {
     ]);
     const document = await new PdfInspector().open(fixture.bytes);
 
-    expect(document.pages).toEqual(['3 0', '3 0', '6 0', '5 0', '3 0']);
+    expect(document.pages).toEqual(['3 0', '3 0', '6 0', '4 0 /Kids[1]', '5 0', '3 0']);
     expect(
       document.warnings.filter((warning) => {
         return warning.startsWith('Circular reference in page tree:');
       })
     ).toEqual(['Circular reference in page tree: 2 0']);
-    expect(document.warnings).toContain('Object 3 0: the page tree lists this page 3 times, as pages 1, 2 and 5.');
+    expect(document.warnings).toContain('Object 3 0: the page tree lists this page 3 times, as pages 1, 2 and 6.');
     expect(pdfiumWarnings(document)).toEqual([]);
   });
 

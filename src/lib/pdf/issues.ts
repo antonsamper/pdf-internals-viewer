@@ -172,16 +172,43 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation: `PDFium reads the page tree in page order and stops when it reaches a /Pages node with /Kids ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root. It doesn't load the pages from that point on, even ones higher in the tree. The inspector lists every page, but readers built on PDFium may show fewer pages or none. The page preview and page text search use PDFium too.`,
-    matches: matching(/^Object \d+ \d+: PDFium stops reading the page tree at a \/Pages node /),
+    matches: matching(/^Object \d+ \d+(?: \S+)?: PDFium stops reading the page tree at a \/Pages node /),
     severity: 'warning',
     title: 'Pages PDFium does not load',
   },
   {
     explanation:
       'A page tree should list each page once. PDFium counts a page every time the tree lists it, and so does the inspector, so this page has several numbers and later pages have higher numbers than in a reader that counts it once. The evidence gives the numbers. If the root /Count is lower than the number of pages listed, PDFium loads only that many, and the page preview shows fewer pages than Pages.',
-    matches: matching(/^(?:Object \d+ \d+: the page tree lists this page |Repeated pages not listed: )/),
+    matches: matching(/^(?:Object \d+ \d+(?: \S+)?: the page tree lists this page |Repeated pages not listed: )/),
     severity: 'warning',
     title: 'Page listed more than once',
+  },
+  {
+    explanation:
+      'An object can hold nothing but a reference to another object. The inspector follows it to the page and lists the page. PDFium follows only the /Kids entry\'s own reference, so this entry takes up a page number and gives no page. The page preview and page text search open a file only when PDFium loads every page it counts, so they usually fail. PDFium can still load the same page through another entry, and it never gets here when it has found all the pages /Count gives. The evidence says "may not" when PDFium may read other copies of these objects.',
+    matches: matching(
+      /^(?:Object \d+ \d+ \S+: \d+ \d+ leads to \d+ \d+ through another reference\.|\/Kids entries that lead through another reference not listed:)/
+    ),
+    severity: 'warning',
+    title: 'Page behind another reference',
+  },
+  {
+    explanation:
+      "A /Pages node lists its pages in its /Kids array, which can be written in the node or be an object it refers to. PDFium and the inspector follow one reference to it. This node's /Kids doesn't give an array that way, so Pages lists nothing from it, and PDFium may not load it either. If this is the root of the page tree, that leaves no pages, except when the root is a /Type /Page object. Then Pages lists the root itself, and PDFium loads it as page 1 when its /Count is above 0.",
+    matches: matching(
+      /^(?:Object \d+ \d+(?: \S+)?: \/Kids (?:leads to another reference|isn't an array)|\/Pages nodes without a readable \/Kids array not listed:)/
+    ),
+    severity: 'warning',
+    title: '/Kids is not an array',
+  },
+  {
+    explanation:
+      'Only /Pages nodes should have /Kids. PDFium reads any dictionary with /Kids in the page tree as a /Pages node, whatever its /Type says, and the inspector does the same. Pages lists the pages under this object, if there are any, but not the object itself, and Actions leaves out its actions. Another reader may show it as a page.',
+    matches: matching(
+      /^(?:Object \d+ \d+(?: \S+)?: this \/Type \/Page object has \/Kids|\/Type \/Page objects read as \/Pages nodes not listed:)/
+    ),
+    severity: 'warning',
+    title: 'Page object with /Kids',
   },
   {
     explanation: 'The page list may be incomplete. Inspect the page-tree objects to investigate.',

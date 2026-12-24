@@ -35,6 +35,11 @@ export const MAX_PAGE_TREE_ENTRIES = 1_000_000;
  * twice double the pages at each level, so a small file can list millions. The parser adapter sets the same limit, and a test keeps them equal.
  */
 export const MAX_REPEATED_PAGE_TREE_ENTRIES = 100_000;
+/**
+ * Pages written directly in `/Kids` arrays that the page list gives, not counting the times it repeats one. They have no object
+ * number, so `MAX_OBJECTS` doesn't limit them. The parser adapter sets the same limit, and a test keeps them equal.
+ */
+export const MAX_DIRECT_PAGES = MAX_OBJECTS;
 /** Repeated pages listed one by one as warnings. Past this, one warning counts the rest. */
 export const MAX_REPEATED_PAGE_WARNINGS = 100;
 export const OPERATION_TIMEOUT_MS = 15_000;
