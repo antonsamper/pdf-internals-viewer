@@ -8,6 +8,7 @@ import type { PdfPreviewProps } from '@/components/pdf-preview';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
+import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
@@ -60,7 +61,7 @@ export interface InspectorPaneProps {
   overview: ReactNode;
   pin: PinnedObject | null;
   preview: boolean;
-  previewPage: number;
+  previewPage: PreviewPage;
   previewPassword: string | undefined;
   previewSearch: PdfPreviewProps['search'];
   resourceCategory: ResourceCategory;
@@ -237,14 +238,26 @@ const LoadingView = () => {
   );
 };
 
-const PreviewView = ({ bytes, filename, previewPage, previewPassword, previewSearch, onPageChange, onPreviewShow }: InspectorPaneProps) => {
+const NO_PAGES: string[] = [];
+
+const PreviewView = ({
+  bytes,
+  document,
+  filename,
+  previewPage,
+  previewPassword,
+  previewSearch,
+  onPageChange,
+  onPreviewShow,
+}: InspectorPaneProps) => {
   return (
     <Suspense fallback={<LoadingMessage>Loading EmbedPDF…</LoadingMessage>}>
       <PdfPreview
         bytes={bytes}
         fileName={filename}
+        listedPages={document?.pages ?? NO_PAGES}
         password={previewPassword}
-        pageNumber={previewPage}
+        page={previewPage}
         onPageChange={onPageChange}
         onShow={onPreviewShow}
         search={previewSearch}

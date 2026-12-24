@@ -640,7 +640,9 @@ const Limitations = function Limitations() {
         <code>/Colors</code> and <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded
         view reports an error. With the TIFF predictor, <code>/BitsPerComponent</code> must also be 1, 2, 4, 8 or 16. A predictor row longer
         than the data is an error too. When the data ends partway through its last row, the decoded view shows the whole rows and a note
-        about the bytes left out. Preview uses an independent renderer with different capabilities.
+        about the bytes left out. An attachment, font or image is saved without them too, and the line with its size says so. An image that
+        is then short of pixels can’t be exported, and the error gives the reason. Issues lists each cross-reference and object stream with
+        such a row that the inspector read. Preview uses an independent renderer with different capabilities.
       </p>
       <p>
         When Flate data is cut off or damaged, the decoded view shows what comes before that point and warns that some of it may be missing
@@ -732,9 +734,12 @@ const Limitations = function Limitations() {
         page the tree lists more than once appears each time with its own number, as in PDFium, and Issues gives its numbers. In{' '}
         <code>/Pages</code> nodes or <code>/Kids</code> arrays used more than once, the inspector reads up to{' '}
         {MAX_REPEATED_PAGE_TREE_ENTRIES.toLocaleString('en-US')} entries again, then leaves the other repeats out. If the root{' '}
-        <code>/Count</code> is lower than the number of pages listed, PDFium loads only that many. PDFium reads the tree in page order and
-        stops at the first <code>/Pages</code> node with <code>/Kids</code> {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the
-        root, so it doesn’t load any page from there on. Issues names the first such page and counts the rest.
+        <code>/Count</code> is above 0 but lower than the number of pages listed, PDFium loads only that many. If the root gives no such
+        number, PDFium adds up the counts below it, so a <code>/Count</code> that is too low in another <code>/Pages</code> node can also
+        leave pages out. When you select a page listed in Pages that PDFium doesn’t load, and other pages do preview, the preview says so
+        instead of showing another page. PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with{' '}
+        <code>/Kids</code> {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on.
+        Issues names the first such page and counts the rest.
       </p>
       <p>
         A dictionary in the page tree counts as a page when it has no <code>/Kids</code>, whatever its <code>/Type</code> says, as in

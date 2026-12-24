@@ -266,9 +266,11 @@ const encodeTiffBytes = (data, { bitsPerComponent, colors = 1, columns }) => {
     };
 };
 
+const cutEnd = (data, count = 0) => { return data.subarray(0, data.length - count); };
+
 /**
  * Flate-encodes `data` with PNG predictor rows of `settings.columns` bytes, or TIFF ones when `settings` gives
- * `bitsPerComponent`. `parms` replaces the /DecodeParms entries of PNG rows.
+ * `bitsPerComponent`. `parms` replaces the /DecodeParms entries of PNG rows, and `settings.cut` leaves out that many bytes at their end.
  */
 const encodePredicted = (data, settings, parms) => {
     if (settings?.bitsPerComponent) {
@@ -278,7 +280,7 @@ const encodePredicted = (data, settings, parms) => {
     const params = parms ?? (settings ? `/Predictor 12 /Columns ${settings.columns}` : '');
 
     return {
-        data: deflateSync(settings ? pngRows(data, settings.columns, settings.extra ?? 0) : data),
+        data: deflateSync(settings ? cutEnd(pngRows(data, settings.columns, settings.extra ?? 0), settings.cut) : data),
         dict: `/Filter /FlateDecode${params ? ` /DecodeParms << ${params} >>` : ''}`,
     };
 };
@@ -286,7 +288,7 @@ const encodePredicted = (data, settings, parms) => {
 /**
  * A page whose catalogue, page tree and page sit in an object stream (object 4), found through a cross-reference stream
  * (object 5). `objStm` and `xref` each take PNG predictor `/Columns` and an `extra` count of bytes left after the last
- * whole row, or TIFF predictor `bitsPerComponent`, `columns` and `colors`. `xrefParms` replaces the cross-reference stream's /DecodeParms entries.
+ * whole row or a `cut` count of bytes missing from it, or TIFF predictor `bitsPerComponent`, `columns` and `colors`. `xrefParms` replaces the cross-reference stream's /DecodeParms entries.
  */
 export const predictedStreamsPdf = ({ objStm, xref, xrefParms } = {}) => {
     const compressed = [
@@ -842,14 +844,14 @@ export const pageGenerationPdf = ({ reference, header = 0, entry = 0, body = '<<
 
 /**
  * Pages 3, 4 and 5, which are 300, 400 and 500 points high and each name their object number, listed by the root as `kids`. PDFium
- * reads `count` pages. `nodes` adds more `/Pages` nodes, from object 6 on.
+ * reads `count` pages, or counts them itself when it is left out. `nodes` adds more `/Pages` nodes, from object 6 on.
  */
 export const repeatedPagesPdf = ({ kids, count, nodes = [] }) => {
     const text = (id) => { return `BT /F1 24 Tf 30 150 Td (Object ${id}) Tj ET`; };
 
     return classicPdf([
         [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-        [2, `<< /Type /Pages /Kids ${kids} /Count ${count} >>`],
+        [2, `<< /Type /Pages /Kids ${kids}${count === undefined ? '' : ` /Count ${count}`} >>`],
         ...[3, 4, 5].map((id) => { return [id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 ${id}00] /Contents 1${id} 0 R /Resources << /Font << /F1 12 0 R >> >> >>`]; }),
         ...nodes,
         [12, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],

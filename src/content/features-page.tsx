@@ -260,8 +260,8 @@ const PreviewSection = function PreviewSection() {
         <dt>Page preview</dt>
         <dd>
           Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected. A very
-          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. See the{' '}
-          <a href="/limitations">preview size limit</a>.
+          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If you select a page
+          listed in Pages that PDFium doesn’t load, the preview says so. See the <a href="/limitations">preview size limit</a>.
         </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>
@@ -295,6 +295,11 @@ const ResourcesSection = function ResourcesSection() {
           Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so
           and shows the stored name. A file that can run code when opened, such as an <code>.exe</code> or <code>.html</code> file, shows a
           warning first, and Save anyway saves it unchanged.
+        </dd>
+        <dt>Cut-off data</dt>
+        <dd>
+          When a stream’s data ends partway through its last predictor row, a font, image or attachment is saved without that row, and the
+          line with its size says so. An image that is then short of pixels can’t be exported, and the error gives the reason.
         </dd>
       </dl>
       <p>
