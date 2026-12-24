@@ -108,7 +108,7 @@ const PdfWorkspace = ({
   const actionReport = useMemo(() => {
     return document?.indexes?.actions ?? NO_ACTIONS;
   }, [document]);
-  const onArrive = useArrival({ document, reveal, setNotice, setObjectScroll, setPreview, setPreviewPage });
+  const onArrive = useArrival({ document, objectMap, reveal, setNotice, setObjectScroll, setPreview, setPreviewPage });
   const exploration = useExploration({
     document,
     objectMap,

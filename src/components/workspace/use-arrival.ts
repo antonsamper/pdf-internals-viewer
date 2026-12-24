@@ -1,13 +1,14 @@
 import type { PreviewPage } from '@/lib/pdf/preview-page';
-import type { PdfDocumentInfo } from '@/lib/pdf/types';
+import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
-import { pageNumberOf } from '@/lib/pdf/exploration-trail';
+import { selectedPreviewPage } from '@/lib/pdf/preview-page';
 
 import type { Section, Selection } from './types';
 import type { useSourceReveal } from './use-source-reveal';
 
 interface ArrivalDeps {
   document: PdfDocumentInfo | null;
+  objectMap: Map<string, PdfObjectRecord>;
   reveal: ReturnType<typeof useSourceReveal>;
   setNotice: (notice: string | null) => void;
   setObjectScroll: (top: number) => void;
@@ -16,7 +17,7 @@ interface ArrivalDeps {
 }
 
 /** View state to reset whenever the user arrives at a new selection. */
-export const useArrival = ({ document, reveal, setNotice, setObjectScroll, setPreview, setPreviewPage }: ArrivalDeps) => {
+export const useArrival = ({ document, objectMap, reveal, setNotice, setObjectScroll, setPreview, setPreviewPage }: ArrivalDeps) => {
   return (next: Selection, previousSection: Section) => {
     reveal.clear();
     if (next.section !== previousSection) {
@@ -25,10 +26,10 @@ export const useArrival = ({ document, reveal, setNotice, setObjectScroll, setPr
 
     setNotice(next.notice ?? null);
     setPreview(false);
-    const page = pageNumberOf(next.id, document?.pages ?? [], next.trail);
+    const page = selectedPreviewPage(next, document, objectMap);
 
-    if (next.id && page) {
-      setPreviewPage({ id: next.id, number: page });
+    if (page) {
+      setPreviewPage(page);
     }
   };
 };

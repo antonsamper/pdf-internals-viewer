@@ -260,8 +260,8 @@ const PreviewSection = function PreviewSection() {
         <dt>Page preview</dt>
         <dd>
           Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected. A very
-          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If you select a page
-          listed in Pages that PDFium doesn’t load, the preview says so. See the <a href="/limitations">preview size limit</a>.
+          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If you select a page that
+          PDFium doesn’t load, the preview says so. See the <a href="/limitations">preview size limit</a>.
         </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>
