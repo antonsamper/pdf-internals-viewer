@@ -7146,6 +7146,68 @@ test('does not preview another page when PDFium has one under the number of a pa
   await expectImage(2, 400);
 });
 
+for (const [name, target, options] of [
+  ['the page tree does not list', '5 0', { kids: '[3 0 R 4 0 R]' }],
+  [
+    'Pages leaves out past the root /Count',
+    '6 0',
+    { kids: '[3 0 R 4 0 R 6 0 R]', nodes: [[6, '<< /MediaBox [0 0 300 200] >>']] as [number, string][] },
+  ],
+] as const) {
+  test(`says the preview can't show a page object ${name}, however it is opened`, async ({ page }) => {
+    test.setTimeout(120000);
+    await cacheEngineAssets(page);
+    const { expectImage, preview, rows, warning } = await openCountedPages(page, 2, options);
+    const sections = page.getByRole('navigation', { name: 'Document sections' });
+    const message = `Pages doesn’t list ${target} obj and PDFium doesn’t load it as a page, so the preview can’t show it.`;
+    const openObject = async (id: string) => {
+      await page
+        .getByRole('complementary', { exact: true, name: 'Structure explorer' })
+        .getByRole('button', { name: new RegExp(`^${id} `) })
+        .click();
+      await expect(page.getByRole('heading', { name: new RegExp(`^${id}\\s+obj`) })).toBeVisible();
+    };
+
+    await expect(rows).toHaveText(['Page 13 0 obj', 'Page 24 0 obj']);
+    await rows.nth(1).click();
+    await sections.getByRole('button', { exact: true, name: 'All objects' }).click();
+
+    // A font isn't a page, so the preview stays on the page before it.
+    await openObject('12 0');
+    await previewButton(page).click();
+    await expectImage(2, 400);
+    await expect(warning).toHaveCount(0);
+
+    await openObject(target);
+    await previewButton(page).click();
+    await expect(warning).toContainText(message, { timeout: 60000 });
+    await expect(preview.getByRole('img')).toHaveCount(0);
+    await expect(preview.getByText('2 pages', { exact: true })).toBeVisible();
+    await expect(preview.getByRole('button', { exact: true, name: 'Next preview page' })).toBeDisabled();
+    await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
+    await expectImage(2, 400);
+
+    await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+    await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    await sections.getByRole('button', { name: /^Pages/ }).click();
+    await rows.nth(0).click();
+    await previewButton(page).click();
+    await expectImage(1, 300);
+
+    // Back to the object in Pages, then in All objects.
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await previewButton(page).click();
+    await expect(warning).toContainText(message, { timeout: 60000 });
+    await page.getByRole('button', { exact: true, name: 'Forward' }).click();
+    await previewButton(page).click();
+    await expectImage(1, 300);
+
+    await savedBookmark(page).click();
+    await previewButton(page).click();
+    await expect(warning).toContainText(message, { timeout: 60000 });
+  });
+}
+
 test('lists a page written directly in the page tree, and previews the page after it', async ({ page }) => {
   test.setTimeout(90000);
   await cacheEngineAssets(page);
