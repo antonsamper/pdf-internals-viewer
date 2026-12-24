@@ -842,14 +842,14 @@ export const pageGenerationPdf = ({ reference, header = 0, entry = 0, body = '<<
 
 /**
  * Pages 3, 4 and 5, which are 300, 400 and 500 points high and each name their object number, listed by the root as `kids`. PDFium
- * reads `count` pages. `nodes` adds more `/Pages` nodes, from object 6 on.
+ * reads `count` pages, or counts them itself when it is left out. `nodes` adds more `/Pages` nodes, from object 6 on.
  */
 export const repeatedPagesPdf = ({ kids, count, nodes = [] }) => {
     const text = (id) => { return `BT /F1 24 Tf 30 150 Td (Object ${id}) Tj ET`; };
 
     return classicPdf([
         [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-        [2, `<< /Type /Pages /Kids ${kids} /Count ${count} >>`],
+        [2, `<< /Type /Pages /Kids ${kids}${count === undefined ? '' : ` /Count ${count}`} >>`],
         ...[3, 4, 5].map((id) => { return [id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 ${id}00] /Contents 1${id} 0 R /Resources << /Font << /F1 12 0 R >> >> >>`]; }),
         ...nodes,
         [12, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
