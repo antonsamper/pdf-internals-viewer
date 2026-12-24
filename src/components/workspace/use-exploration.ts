@@ -5,6 +5,7 @@ import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
+import { directPageOwner } from '@/lib/pdf/direct-page';
 import { extendExplorationTrail, pageNumberOf, referencePathOwners } from '@/lib/pdf/exploration-trail';
 import { referencedPage } from '@/lib/pdf/page-listing';
 
@@ -144,7 +145,13 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
   /** `page` is the number to open a page under, for one the page tree lists more than once. */
   const navigate = (id: string | null, tab: InspectorTab = 'properties', nextSection: Section = section, page?: number) => {
     if (id && !objectMap.has(id)) {
-      setNotice(`Reference ${id} R has no available object in the current object set.`);
+      const owner = directPageOwner(id);
+
+      setNotice(
+        owner
+          ? `This page is written directly in ${owner} obj, so it has no object of its own to open.`
+          : `Reference ${id} R has no available object in the current object set.`
+      );
 
       return;
     }

@@ -7018,6 +7018,45 @@ test('previews the selected page after a page the page tree lists twice, and Iss
   await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 2 of 4.');
 });
 
+test('lists a page written directly in the page tree, and previews the page after it', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  const inline = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>';
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      repeatedPagesPdf({ count: 4, kids: `[${inline} 3 0 R 6 0 R 5 0 R]`, nodes: [[6, '<< /MediaBox [0 0 300 200] >>']] }).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'inline-page.pdf',
+  });
+  await page.getByRole('button', { name: /^First page/ }).click();
+  await expect(page.getByText('This page is written directly in 2 0 obj, so it has no object of its own to open.')).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+  const tree = page.getByRole('navigation', { name: 'Page relationships' });
+  const rows = tree.getByRole('button', { name: /^Page \d/ });
+
+  await expect(tree).toContainText('Page 12 0 /Kids[0]');
+  await expect(tree).toContainText('Written directly in 2 0 obj, so it has no object to open');
+  await expect(rows).toHaveText(['Page 23 0 obj', 'Page 36 0 obj', 'Page 45 0 obj']);
+  await rows.nth(2).click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  const image = page.getByRole('img', { exact: true, name: 'inline-page.pdf, page 4' });
+
+  await expect(page.getByText('4 / 4', { exact: true })).toBeVisible({ timeout: 60000 });
+  // Only page 5 0 is 300 by 500 points.
+  await expect
+    .poll(() => {
+      return image.evaluate((element: HTMLImageElement) => {
+        return element.naturalHeight / element.naturalWidth;
+      });
+    })
+    .toBeCloseTo(500 / 300, 1);
+});
+
 for (const [name, kids] of [
   ['the same reference', '[4 0 R 3 0 R 3 0 R 5 0 R]'],
   ['another generation', '[4 0 R 3 1 R 3 0 R 5 0 R]'],

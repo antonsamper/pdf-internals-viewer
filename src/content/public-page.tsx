@@ -27,6 +27,7 @@ import {
   MARKDOWN_HEX_BYTES,
   MAX_OBJECT_VALUES,
   MAX_NESTING_DEPTH,
+  MAX_DIRECT_PAGES,
   MAX_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_TREE_ENTRIES,
   MAX_RENDER_PIXELS,
@@ -736,10 +737,22 @@ const Limitations = function Limitations() {
         root, so it doesn’t load any page from there on. Issues names the first such page and counts the rest.
       </p>
       <p>
+        A dictionary in the page tree counts as a page when it has no <code>/Kids</code>, whatever its <code>/Type</code> says, as in
+        PDFium. After the number of pages PDFium counts, Pages lists only ordinary page objects, and Actions says when it leaves any others
+        out. A <code>/Type /Page</code> object that has <code>/Kids</code> isn’t listed as a page, unless it is the root and its{' '}
+        <code>/Kids</code> can’t be read. Issues names it, and Actions says its actions aren’t listed. A page written directly in a{' '}
+        <code>/Kids</code> array has no object of its own. Pages shows where it is written, but you can’t open it and its actions aren’t
+        listed. Pages lists up to {MAX_DIRECT_PAGES.toLocaleString('en-US')} different ones. Page text search leaves out matches on those
+        pages and on pages without <code>/Type /Page</code>. PDFium follows one reference from a <code>/Kids</code> entry or to a{' '}
+        <code>/Kids</code> array. When it takes more, Issues names the entry or node, as PDFium may not load a page from it. An entry that
+        is missing or isn’t a dictionary also stops PDFium from loading every page, but Issues doesn’t name it.
+      </p>
+      <p>
         Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
         can’t load one page, neither feature works for the file, and both name the first page that failed. PDFium can fail this way when the
-        page tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing or leads
-        back up the tree, or when the tree reaches the depth where PDFium stops. The rest of the inspector still reads the file.
+        page tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing, leads back
+        up the tree or reaches its page through another reference, or when the tree reaches the depth where PDFium stops. The rest of the
+        inspector still reads the file.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is

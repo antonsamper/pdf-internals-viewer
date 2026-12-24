@@ -91,7 +91,8 @@ const StructureSection = function StructureSection() {
         <dt>Page tree</dt>
         <dd>
           Expand a page to see its content streams, resources and annotations. Resources inherited from a parent page node are labelled as
-          inherited, and shared references are marked. A page the page tree lists more than once appears under each of its page numbers.
+          inherited, and shared references are marked. A page the page tree lists more than once appears under each of its page numbers. A
+          page written directly in the page tree, without an object of its own, shows where it is written.
         </dd>
         <dt>File structure</dt>
         <dd>

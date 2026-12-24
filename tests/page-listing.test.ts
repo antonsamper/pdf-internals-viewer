@@ -142,9 +142,7 @@ describe('the page number a reference leads to', () => {
   });
 
   it('skips the entries the parser skips', async () => {
-    const { number, pages } = await openTree(
-      repeatedPagesPdf({ count: 2, kids: '[6 0 R 3 0 R 3 0 R]', nodes: [[6, '<< /Kids [3 0 R] >>']] })
-    );
+    const { number, pages } = await openTree(repeatedPagesPdf({ count: 2, kids: '[6 0 R 3 0 R 3 0 R]', nodes: [[6, '[3 0 R]']] }));
 
     expect(pages).toEqual(['3 0', '3 0']);
     expect(number('2 0', ['/Kids', '[1]'])).toBe(1);
@@ -166,7 +164,7 @@ describe('the page number a reference leads to', () => {
       return `/K${index} 0`;
     }).join(' ');
     const { number, pages } = await openTree(
-      repeatedPagesPdf({ count: 2, kids: `[${'6 0 R '.repeat(5000)}3 0 R 3 0 R]`, nodes: [[6, `<< ${keys} >>`]] })
+      repeatedPagesPdf({ count: 2, kids: `[${'6 0 R '.repeat(5000)}3 0 R 3 0 R]`, nodes: [[6, `<< ${keys} /Kids 0 >>`]] })
     );
 
     expect(pages).toEqual(['3 0', '3 0']);

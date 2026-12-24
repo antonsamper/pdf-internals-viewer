@@ -789,7 +789,8 @@ describe('object numbers that share an offset', () => {
     ]);
   });
 
-  it('walks a /Pages dictionary written inline once for each number, and names the page it repeats', async () => {
+  // PDFium doesn't list these pages: 21 0 leads to an object whose header says 20 0, so it can't load page 2.
+  it("lists the inspector's own pages for a /Pages dictionary written inline in an object two numbers share", async () => {
     const fixture = sameOffsetPdf({
       objects: [[20, '<< /Type /Pages /Count 1 /Kids [<< /Type /Pages /Count 1 /Kids [3 0 R] >>] >>']],
       pages: '<< /Type /Pages /Count 2 /Kids [20 0 R 21 0 R] >>',

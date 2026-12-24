@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
+import { directPageOwner } from '@/lib/pdf/direct-page';
 import { connectionLabel } from '@/lib/pdf/name-labels';
 import { effectiveResources, property } from '@/lib/pdf/navigation';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
@@ -217,6 +218,11 @@ const childNode = (child: TreeChild, index: number, parent: { key: string; owner
   };
 };
 
+/** A direct page's place isn't a reference, so it has no `R`. */
+const MissingObjectId = ({ id }: { id: string }) => {
+  return <code className="text-caption text-muted-foreground">{directPageOwner(id) ? id : `${id} R`}</code>;
+};
+
 const NodeRow = ({
   expanded,
   label,
@@ -264,7 +270,7 @@ const NodeRow = ({
       ) : (
         <NodeLabel>
           <span>{label}</span>
-          {refId && <code className="text-caption text-muted-foreground">{refId} R</code>}
+          {refId && <MissingObjectId id={refId} />}
         </NodeLabel>
       )}
     </div>
@@ -321,11 +327,17 @@ const NodeChildren = ({
   );
 };
 
+const missingObject = (ref: string) => {
+  const owner = directPageOwner(ref);
+
+  return owner ? `Written directly in ${owner} obj, so it has no object to open` : 'Unavailable reference';
+};
+
 const nodeDetails = ({ cycle, object, ref, resolved }: ReturnType<typeof resolveNode>, bounded: boolean, pageRoot: boolean) => {
   return [
     kindDetail(object, ref, resolved),
     cycle ? 'Already in this path' : '',
-    ref && !object ? 'Unavailable reference' : '',
+    ref && !object ? missingObject(ref) : '',
     bounded ? 'Expansion limit · inspect the containing object to continue' : '',
     object && object.referencedBy.length > 1 && !pageRoot ? 'Shared reference' : '',
   ]

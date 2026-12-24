@@ -16,7 +16,7 @@ export const unloadablePage = (error: unknown): number | undefined => {
   return details?.pageObjectNumber === 0 && typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index + 1 : undefined;
 };
 
-const CAUSES = `PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing or leads back up the tree, or when a /Pages node with /Kids is ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root.`;
+const CAUSES = `PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing, leads back up the tree or reaches its page through another reference, or when a /Pages node with /Kids is ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root.`;
 
 export const unloadablePreviewMessage = (pageNumber: number) => {
   return `PDFium can’t load page ${pageNumber} of this PDF. The preview opens a file only when PDFium loads every page, so it can’t show any page of this one. ${CAUSES}`;
