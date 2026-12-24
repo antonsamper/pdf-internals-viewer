@@ -228,6 +228,8 @@ export interface StreamResult {
   warning?: string;
   /** True when the decoded bytes come from encrypted or Flate data that is cut off or damaged. */
   incomplete?: true;
+  /** True when a check used data that was already decoded, so it took no work. */
+  alreadyDecoded?: true;
 }
 export type ParserRequest =
   | {
@@ -243,7 +245,7 @@ export type ParserRequest =
       type: 'stream';
       objectId: string;
       mode: 'raw' | 'decoded';
-      purpose?: 'preview' | 'download' | 'image' | 'size';
+      purpose?: 'preview' | 'download' | 'image' | 'size' | 'check';
     };
 export type ParserResponse =
   | {

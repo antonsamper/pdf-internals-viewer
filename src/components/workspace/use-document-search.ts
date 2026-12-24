@@ -20,7 +20,7 @@ interface SearchDeps {
   reveal: ReturnType<typeof useSourceReveal>;
   navigate: (id: string | null, tab?: InspectorTab, section?: Section, page?: number) => void;
   objectStep: (id: string) => ExplorationStep;
-  readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
+  readStream: (id: string, mode: 'raw' | 'decoded', purpose?: 'check') => Promise<StreamResult>;
   selectRange: (range: { start: number; end: number }) => void;
   setMobilePane: (pane: string) => void;
   setPreview: (preview: boolean) => void;
@@ -278,6 +278,9 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     try {
       const outcome = await runDocumentSearch({
         bytes: deps.bytes,
+        checkStream: (id) => {
+          return deps.readStream(id, 'decoded', 'check');
+        },
         document,
         isCurrent: () => {
           return token === requestId.current;

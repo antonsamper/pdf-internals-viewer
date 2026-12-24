@@ -1,10 +1,14 @@
 import { localEngine } from '@embedpdf/engine';
 import { describe, expect, it } from 'vitest';
 
+import type { PdfValue } from '../src/lib/pdf/types';
+
+// @ts-expect-error Node ESM fixture generators have no declaration file.
+import { KEPT_OBJECT_BODIES, keptObjectPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { deepKidsPdf, repeatedPagesPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { pageNotLoadedMessage, previewPosition } from '../src/lib/pdf/preview-page';
+import { pageNotLoadedMessage, previewPosition, selectedPreviewPage } from '../src/lib/pdf/preview-page';
 
 const INLINE = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>';
 
@@ -107,6 +111,146 @@ describe('the page the preview shows', () => {
     );
     expect(pageNotLoadedMessage({ id: '5 0', number: 1200 }, 1)).toContain(
       'page 1,200 (5 0 obj), so the preview can’t show it. PDFium loads 1 page from'
+    );
+  });
+});
+
+const UNTYPED = '<< /MediaBox [0 0 300 200] >>';
+
+/** The page to preview after selecting each object, by object number. */
+const selectedIn = async (bytes: Uint8Array) => {
+  const document = await new PdfInspector().open(bytes);
+  const objects = new Map(
+    document.objects.map((object) => {
+      return [object.id, object];
+    })
+  );
+
+  return {
+    document,
+    select: (number: number) => {
+      return selectedPreviewPage({ id: `${number} 0` }, document, objects);
+    },
+  };
+};
+
+describe('the page to preview for a selected object', () => {
+  it('is a page Pages lists, with its number', async () => {
+    const { select } = await selectedIn(repeatedPagesPdf({ count: 3, kids: THREE }).bytes);
+
+    expect([3, 4, 5].map(select)).toEqual([
+      { id: '3 0', number: 1 },
+      { id: '4 0', number: 2 },
+      { id: '5 0', number: 3 },
+    ]);
+  });
+
+  it('is a page object the page tree does not list', async () => {
+    const nodes = [
+      [6, '<< /Parent 2 0 R /MediaBox [0 0 300 200] >>'],
+      [7, UNTYPED],
+    ];
+    const { select } = await selectedIn(repeatedPagesPdf({ count: 2, kids: '[3 0 R 4 0 R]', nodes }).bytes);
+
+    expect([5, 6].map(select)).toEqual([{ id: '5 0' }, { id: '6 0' }]);
+    // Nothing says this dictionary is a page.
+    expect(select(7)).toBeUndefined();
+  });
+
+  it('is an untyped object whose /Parent is a node without /Type, or has another generation', async () => {
+    const nodes = [
+      [6, '<< /Parent 2 1 R /MediaBox [0 0 300 200] >>'],
+      [7, '<< /Parent 8 0 R /MediaBox [0 0 300 200] >>'],
+      [8, '<< /Parent 2 0 R /Kids [4 0 R] >>'],
+      // A page isn't a node, so naming one as /Parent doesn't make this a page.
+      [9, '<< /Parent 4 0 R >>'],
+    ];
+    const { document, select } = await selectedIn(repeatedPagesPdf({ count: 2, kids: '[3 0 R 8 0 R]', nodes }).bytes);
+
+    expect(document.pages).toEqual(['3 0', '4 0']);
+    expect([6, 7, 9].map(select)).toEqual([{ id: '6 0' }, { id: '7 0' }, undefined]);
+  });
+
+  it.each<[string, string, [number, string][]]>([
+    ['directly', '[3 0 R 4 0 R 6 0 R 7 0 R]', []],
+    ['in an inline node', '[3 0 R 4 0 R << /Type /Pages /Kids [6 0 R 7 0 R] >>]', []],
+    ['in an array of its own', '8 0 R', [[8, '[3 0 R 4 0 R 6 0 R 7 0 R]']]],
+    ['with another generation', '[3 0 R 4 0 R 8 1 R]', [[8, '<< /Kids [6 1 R 7 1 R] >>']]],
+    ['beside a loop', '[3 0 R 4 0 R 8 0 R 6 0 R 7 0 R]', [[8, '<< /Kids [8 0 R] >>']]],
+  ])('is every page Pages leaves out past the /Count, listed %s', async (_, kids, extra) => {
+    const nodes = [[6, UNTYPED], [7, UNTYPED], ...extra];
+    const { document, select } = await selectedIn(repeatedPagesPdf({ count: 2, kids, nodes }).bytes);
+
+    expect(document.pages).toEqual(['3 0', '4 0']);
+    expect([6, 7].map(select)).toEqual([{ id: '6 0' }, { id: '7 0' }]);
+  });
+
+  it('is found by reading a page the tree lists many times only once', async () => {
+    const kids = `[3 0 R 4 0 R ${'6 0 R '.repeat(100)}]`;
+    const { document, select } = await selectedIn(repeatedPagesPdf({ count: 2, kids, nodes: [[6, UNTYPED]] }).bytes);
+    const page = document.objects.find(({ id }) => {
+      return id === '6 0';
+    })!.value as Extract<PdfValue, { type: 'dictionary' }>;
+    const { entries } = page;
+    let reads = 0;
+
+    Object.defineProperty(page, 'entries', {
+      get: () => {
+        reads++;
+
+        return entries;
+      },
+    });
+    // The font isn't in the tree, so the whole tree is read.
+    expect([12, 12].map(select)).toEqual([undefined, undefined]);
+    expect(reads).toBe(1);
+  });
+
+  it('is not another kind of object, or no object', async () => {
+    const nodes = [
+      [6, UNTYPED],
+      [7, '<< /Type /Pages /Parent 2 0 R /Kids [] >>'],
+      [8, '<< /T (Field) /Kids [9 0 R] >>'],
+      [9, '<< /Parent 8 0 R /Subtype /Widget >>'],
+    ];
+    const { document, select } = await selectedIn(repeatedPagesPdf({ count: 2, kids: '[3 0 R 4 0 R 7 0 R 6 0 R]', nodes }).bytes);
+
+    expect(document.uncountedPage).toBe('6 0');
+    // The catalogue, two page tree nodes, a form field, its widget, a font, a content stream and a missing object.
+    expect([1, 2, 7, 8, 9, 12, 13, 99].map(select)).toEqual(Array(8).fill(undefined));
+    expect(selectedPreviewPage({ id: null }, document, new Map())).toBeUndefined();
+    expect(selectedPreviewPage({ id: '3 0' }, null, new Map())).toBeUndefined();
+  });
+});
+
+describe('a page object Pages does not list', () => {
+  it('is shown when PDFium loads it from the page tree it reads', async () => {
+    const { bytes } = keptObjectPdf({
+      sections: [
+        { entries: { 2: 'older' }, format: 'table', objects: [['older', 2, KEPT_OBJECT_BODIES.smallTree, 1]] },
+        { entries: { 2: 'newer' }, format: 'table', objects: [['newer', 2, KEPT_OBJECT_BODIES.letterTree]] },
+      ],
+    });
+    const { document, select } = await selectedIn(bytes);
+    const loaded = await loadedPages(bytes);
+
+    expect(document.pages).toEqual(['5 0']);
+    expect(select(3)).toEqual({ id: '3 0' });
+    expect(previewPosition(select(3)!, document.pages, loaded).current).toBe(1);
+    expect(previewPosition(select(5)!, document.pages, loaded).current).toBeUndefined();
+  });
+
+  it('comes after the last page when PDFium does not load it', () => {
+    expect(previewPosition({ id: '9 0' }, ['3 0', '4 0'], refs(3, 4))).toEqual({ current: undefined, next: 3, previous: 2 });
+  });
+
+  it('is page 1 until PDFium has listed its pages', () => {
+    expect(previewPosition({ id: '9 0' }, ['3 0'], []).current).toBe(1);
+  });
+
+  it('is named in the message', () => {
+    expect(pageNotLoadedMessage({ id: '5 0' }, 2)).toBe(
+      'Pages doesn’t list 5 0 obj and PDFium doesn’t load it as a page, so the preview can’t show it. PDFium loads 2 pages from this PDF. This can happen when no /Kids entry in the page tree leads to the page, when the page comes after the number of pages in the page tree’s /Count, or when it has /Kids of its own.'
     );
   });
 });

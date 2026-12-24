@@ -6,12 +6,14 @@ import {
   InspectionScanner,
   InspectionXRefParser,
   inspectionClearObjectLocations,
+  inspectionDescribeDecoded,
   inspectionOtherCryptFilter,
   inspectionPageWalk,
   inspectionRecoveryReport,
   inspectionReadDecoded,
   inspectionResetDecodedCache,
   inspectionShortRowMessage,
+  inspectionStreamCiphertextFaults,
   inspectionStreamFlateFault,
   inspectionXRefConflictList,
 } from 'pdf-internals-viewer/inspection';
@@ -41,7 +43,9 @@ import {
   MAX_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_WARNINGS,
+  MAX_STREAM_CHECK_STEP_BYTES,
   PDFIUM_MAX_PAGE_DEPTH,
+  STREAM_CHECK_MS,
 } from './limits.ts';
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
@@ -56,6 +60,13 @@ export { MAX_INPUT_BYTES } from './limits.ts';
 
 type StreamMode = 'raw' | 'decoded';
 type StreamPurpose = 'preview' | 'download' | 'image' | 'size';
+
+const MAYBE_LOST = "The stream's encrypted data may be cut off or damaged.";
+const ONLY_VECTOR = 'The stream has no encrypted data after its initialisation vector, so it may be cut off.';
+
+/** What the parser and pako say about Flate data that nothing could be inflated from. PDFium reads such a stream as empty. */
+const NOTHING_INFLATED =
+  /^(?:Flate decoding failed$|header crc mismatch$|incorrect |invalid (?:bit|block|code|distance|literal|stored|window)|too many length or distance symbols$|unknown (?:compression method|header flags set)$)/;
 
 /** Details of one opening operation that end up in the document summary. */
 interface OpenedDocument {
@@ -78,7 +89,8 @@ interface OpenedDocument {
   xrefFormat: PdfDocumentInfo['xrefFormat'];
 }
 
-const SUPPORTED_DECODE_FILTERS = new Set(['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85']);
+const ASCII_FILTERS = new Set(['ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85']);
+const SUPPORTED_DECODE_FILTERS = new Set(['FlateDecode', 'Fl', ...ASCII_FILTERS]);
 
 /** The filters that change a stream's data. A /Crypt filter only says how it's encrypted, which is dealt with before decoding. */
 const decodeFilters = (stream: PdfStream) => {
@@ -529,7 +541,7 @@ const assertWhole = (object: PdfStream, purpose: StreamPurpose) => {
   }
 
   if (hasOnlyVector(object)) {
-    throw new Error(`The stream has no encrypted data after its initialisation vector, so it may be cut off.${outcome}`);
+    throw new Error(`${ONLY_VECTOR}${outcome}`);
   }
 };
 
@@ -554,6 +566,93 @@ const decodedNotes = (object: PdfStream) => {
   ];
 
   return { ...(lost ? { incomplete: true as const } : {}), ...(notes.length ? { warning: notes.join(' ') } : {}) };
+};
+
+/** Data of an ASCII filter that decodes to nothing: at most its end marker. */
+const EMPTY_ASCII = /^\s*(?:~?>)?\s*$/;
+
+const isEmptyAscii = (object: PdfStream) => {
+  const [first] = decodeFilters(object);
+
+  if (!ASCII_FILTERS.has(first)) {
+    return false;
+  }
+
+  // White space can come first. When there is nothing else, -1 leaves the last byte of it.
+  const data = object.data.subarray(
+    object.data.findIndex((byte) => {
+      return byte > 32;
+    })
+  );
+
+  return data.length <= 8 && EMPTY_ASCII.test(byteText(data));
+};
+
+const isLineEnd = (data: Uint8Array) => {
+  return (
+    data.length <= 2 &&
+    data.every((byte) => {
+      return byte === 10 || byte === 13;
+    })
+  );
+};
+
+/**
+ * Whether a stream was written without data. Its /Length can still count an end-of-line, which isn't valid Flate data. In an
+ * encrypted file, that can be in the original bytes, `raw`, or in the decrypted ones. An ASCII filter can add its end marker.
+ */
+const isBlank = (object: PdfStream, raw: Uint8Array | undefined) => {
+  return (raw && isLineEnd(raw)) || (!inspectionStreamCiphertextFaults(object)?.lost && (isLineEnd(object.data) || isEmptyAscii(object)));
+};
+
+/**
+ * Whether encrypted data without valid padding says too little: a filter given by a reference can be Flate, and a crypt filter the
+ * inspector doesn't support can have been decrypted with the wrong key.
+ */
+const hasUnreadFilter = (object: PdfStream) => {
+  return decodeFilters(object).some((filter) => {
+    return filter === 'Crypt' || filter === 'Unsupported indirect filter';
+  });
+};
+
+/**
+ * What decoding a stream shows, without its bytes: its size, the notes a preview would have, and `incomplete` also when nothing could
+ * be inflated from its data. A stream that may or may not be cut off gives an error without `incomplete`. Checking leaves nothing
+ * behind, so it can go through all of a document's streams.
+ */
+const checkedStream = (object: PdfStream, raw: Uint8Array | undefined): Partial<StreamResult> => {
+  if (hasOnlyVector(object)) {
+    return { error: ONLY_VECTOR };
+  }
+
+  if (isBlank(object, raw)) {
+    return { byteLength: 0 };
+  }
+
+  try {
+    assertDecodable(decodeFilters(object));
+
+    return inspectionDescribeDecoded(
+      object,
+      (data, alreadyDecoded) => {
+        return { byteLength: data.length, ...(alreadyDecoded ? { alreadyDecoded } : {}), ...decodedNotes(object) };
+      },
+      { ms: STREAM_CHECK_MS, stepBytes: MAX_STREAM_CHECK_STEP_BYTES }
+    );
+  } catch (error) {
+    const message = errorMessage(error);
+
+    if (NOTHING_INFLATED.test(message)) {
+      return { error: message, incomplete: true };
+    }
+
+    if (lostData(object) === 'encrypted' && !hasUnreadFilter(object)) {
+      return { error: lostDataNote(object, 'encrypted'), incomplete: true };
+    }
+
+    // The data can be whole despite this, but only decoding it would tell.
+    return { error: inspectionStreamCiphertextFaults(object)?.lost ? MAYBE_LOST : message };
+  }
 };
 
 const deliveredBytes = (data: Uint8Array, purpose: StreamPurpose) => {
@@ -673,7 +772,7 @@ export class PdfInspector {
       xrefFormat: xrefFormat(parsed),
     });
   }
-  readStream(objectId: string, mode: StreamMode, purpose: StreamPurpose = 'preview'): StreamResult {
+  readStream(objectId: string, mode: StreamMode, purpose: StreamPurpose | 'check' = 'preview'): StreamResult {
     const object = this.streams.get(objectId);
     const result: StreamResult = {
       bytes: new Uint8Array(),
@@ -685,6 +784,10 @@ export class PdfInspector {
 
     if (!isStream(object)) {
       return { ...result, error: 'This object is not an available stream.' };
+    }
+
+    if (purpose === 'check') {
+      return { ...result, ...checkedStream(object, this.rawStreams.get(objectId)) };
     }
 
     try {

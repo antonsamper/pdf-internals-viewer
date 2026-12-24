@@ -233,7 +233,8 @@ const SearchSection = function SearchSection() {
         <dt>Page text</dt>
         <dd>
           Words as they appear on the page, grouped by page. Where the font and stream allow it, each match maps back to the bytes that draw
-          it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream.
+          it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream. If a searched page has a
+          content stream that is cut off or damaged, the results say they may be partial, even when nothing matches.
         </dd>
         <dt>File text</dt>
         <dd>The original file bytes, read as Latin-1 text.</dd>
@@ -260,8 +261,8 @@ const PreviewSection = function PreviewSection() {
         <dt>Page preview</dt>
         <dd>
           Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected. A very
-          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If you select a page
-          listed in Pages that PDFium doesn’t load, the preview says so. See the <a href="/limitations">preview size limit</a>.
+          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If you select a page that
+          PDFium doesn’t load, the preview says so. See the <a href="/limitations">preview size limit</a>.
         </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>
