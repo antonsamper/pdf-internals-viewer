@@ -6,10 +6,13 @@ import type { PageTextHit } from '../src/lib/pdf/page-text-search';
 import type { PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared plain JS fixture generator
+import { ENCRYPT_TRAILER, ENCRYPT_TRAILER_RC4, encryptBody } from '../scripts/fixtures/encrypt-fixture.mjs';
+// @ts-expect-error shared plain JS fixture generator
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { runDocumentSearch } from '../src/lib/pdf/document-search';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { PAGE_TEXT_MAPPING_MS } from '../src/lib/pdf/limits';
+import { MAX_ARRAY_ITEMS, MAX_OBJECT_VALUES, PAGE_TEXT_MAPPING_MS } from '../src/lib/pdf/limits';
+import { property } from '../src/lib/pdf/navigation';
 
 const engineSearch = vi.hoisted(() => {
   return vi.fn();
@@ -26,6 +29,9 @@ const PAGE_TEXT_NOTE =
 const request = (scope: string, overrides: Partial<SearchRequest>): SearchRequest => {
   return {
     bytes: new Uint8Array(),
+    checkStream: async () => {
+      throw new Error('not used');
+    },
     document: null,
     isCurrent: () => {
       return true;
@@ -452,32 +458,25 @@ describe('original byte search', () => {
   });
 });
 
-const stream = (content: string) => {
-  const data = deflateSync(Buffer.from(content, 'latin1'));
+const stream = (content: string, lost = 0) => {
+  const whole = deflateSync(Buffer.from(content, 'latin1'));
+  const data = whole.subarray(0, whole.length - lost);
 
   return Buffer.concat([Buffer.from(`<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`), data, Buffer.from('\nendstream')]);
 };
 
-/** Two pages that share content stream 6, which draws the term; page 1 also draws stream 4, which doesn't. */
-const pageTextFile = async () => {
-  const file = classicPdf([
-    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-    [2, '<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 /Resources << /Font << /F1 5 0 R >> >> >>'],
-    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 6 0 R] >>'],
-    [4, stream('BT /F1 12 Tf 72 700 Td (Nothing here) Tj ET')],
-    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
-    [6, stream('BT /F1 12 Tf 72 680 Td (Find the term) Tj ET')],
-    [7, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>'],
-    [8, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>'],
-  ]);
+const opened = async (bytes: Uint8Array) => {
   const inspector = new PdfInspector();
-  const document = await inspector.open(file.bytes);
+  const document = await inspector.open(bytes);
   const readStream = vi.fn(async (id: string, mode: 'raw' | 'decoded') => {
     return inspector.readStream(id, mode);
   });
 
   return {
-    bytes: file.bytes as Uint8Array,
+    bytes,
+    checkStream: vi.fn(async (id: string) => {
+      return inspector.readStream(id, 'decoded', 'check');
+    }),
     document,
     objectMap: new Map(
       document.objects.map((object) => {
@@ -489,16 +488,45 @@ const pageTextFile = async () => {
   };
 };
 
+/** Two pages that share content stream 6, which draws the term; page 1 also draws stream 4, which doesn't. */
+const pageTextFile = async (replaced: Record<number, Buffer | string> = {}) => {
+  const objects: [number, Buffer | string][] = [
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 /Resources << /Font << /F1 5 0 R >> >> >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 6 0 R] >>'],
+    [4, stream('BT /F1 12 Tf 72 700 Td (Nothing here) Tj ET')],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    [6, stream('BT /F1 12 Tf 72 680 Td (Find the term) Tj ET')],
+    [7, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>'],
+    [8, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>'],
+  ];
+  const file = classicPdf(
+    objects.map(([number, body]) => {
+      return [number, replaced[number] ?? body];
+    })
+  );
+
+  return opened(file.bytes);
+};
+
+const direct = (contents: number) => {
+  return `<< /Type /Page /MediaBox [0 0 612 792] /Contents ${contents} 0 R >>`;
+};
+
+const kids = (list: string) => {
+  return `<< /Type /Pages /Kids ${list} /Count 2 /Resources << /Font << /F1 5 0 R >> >> >>`;
+};
+
 const hit = (objectNumber: number, fields: Partial<PageTextHit> = {}): PageTextHit => {
   return { count: 1, matches: [], objectNumber, snippet: 'Find the term', ...fields };
 };
 
 /** The engine's answer; like the real engine, it reports when it has loaded. */
-const engineFinds = (hits: PageTextHit[], pages: [number, number][] = [], limited = false) => {
+const engineFinds = (hits: PageTextHit[], pages: [number, number][] = [], limited = false, repeated = false) => {
   engineSearch.mockImplementationOnce(async (...args: unknown[]) => {
     (args[4] as { onEngineReady?: () => void } | undefined)?.onEngineReady?.();
 
-    return { hits, limited, pages: new Map(pages) };
+    return { hits, limited, pages: new Map(pages), repeated };
   });
 };
 
@@ -736,7 +764,296 @@ describe('page text search', () => {
     const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
 
     expect(outcome?.found).toHaveLength(1);
-    expect(outcome?.message).toMatch(/^\d+ streams? on these pages (is|are) cut off or damaged, so results may be partial\. /);
+    expect(outcome?.message).toBe(`2 streams on the pages searched are cut off or damaged, so results may be partial. ${PAGE_TEXT_NOTE}`);
+  });
+
+  describe('on pages without a match', () => {
+    const CUT = `1 stream on the pages searched is cut off or damaged, so results may be partial. ${PAGE_TEXT_NOTE}`;
+    const UNCHECKED = `Not every page was checked for cut-off or damaged streams, so results may be partial. ${PAGE_TEXT_NOTE}`;
+    const drawn = Array.from({ length: 40 }, (_, line) => {
+      return `BT /F1 12 Tf 72 ${760 - line * 13} Td (line ${line * 7919}) Tj ET\n`;
+    }).join('');
+    const bothPages: [number, number][] = [
+      [3, 1],
+      [7, 2],
+    ];
+    const messageFor = async (
+      replaced: Record<number, Buffer | string>,
+      hits: PageTextHit[] = [],
+      pages = bothPages,
+      { limited = false, repeated = false, ...overrides }: Partial<SearchRequest> & { limited?: boolean; repeated?: boolean } = {}
+    ) => {
+      const file = await pageTextFile(replaced);
+
+      engineFinds(hits, pages, limited, repeated);
+      const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term', ...overrides }));
+
+      return { file, message: outcome?.message };
+    };
+
+    it('says the results may be partial when a content stream lost its end, from a check that gives no bytes', async () => {
+      const { file, message } = await messageFor({ 4: stream(drawn, 60) });
+
+      expect(message).toBe(CUT);
+      expect(file.readStream).not.toHaveBeenCalled();
+      expect(await file.checkStream('4 0')).toMatchObject({ bytes: new Uint8Array(), incomplete: true, text: '' });
+    });
+
+    it('says so when another page has a match', async () => {
+      expect((await messageFor({ 4: stream(drawn, 60) }, [hit(7)])).message).toBe(CUT);
+    });
+
+    it.each([
+      ['damaged so that nothing inflates', '<< /Length 16 /Filter /FlateDecode >>\nstream\nnot flate at all\nendstream'],
+      ['cut off after its first 2 bytes', '<< /Length 2 /Filter /FlateDecode >>\nstream\nx\x9c\nendstream'],
+    ])('says so for a stream %s', async (_, body) => {
+      expect((await messageFor({ 4: Buffer.from(body, 'latin1') })).message).toBe(CUT);
+    });
+
+    it('counts a damaged stream that two pages share once', async () => {
+      expect((await messageFor({ 6: stream(drawn, 60) })).message).toBe(CUT);
+    });
+
+    it.each([
+      ['whole streams', { 4: stream(drawn) }],
+      ['an empty stream', { 4: '<< /Length 0 /Filter /FlateDecode >>\nstream\n\nendstream' }],
+      ['an empty stream whose /Length counts the end-of-line', { 4: '<< /Length 1 /Filter /FlateDecode >>\nstream\n\nendstream' }],
+      ['a filter the inspector cannot decode', { 4: '<< /Length 3 /Filter /LZWDecode >>\nstream\nabc\nendstream' }],
+      ['a damaged stream that no page draws', { 8: stream(drawn, 60) }],
+    ])('leaves the note out for %s', async (_, replaced: Record<number, Buffer | string>) => {
+      expect((await messageFor(replaced)).message).toBe(PAGE_TEXT_NOTE);
+    });
+
+    it('checks only the pages the engine searched', async () => {
+      const replaced = { 4: stream(drawn, 60) };
+
+      // Page object 3 isn't in the page tree the engine read.
+      expect((await messageFor(replaced, [], [[7, 1]])).message).toBe(PAGE_TEXT_NOTE);
+      // The search reached its match limit on page 1 (object 7), before object 3.
+      expect(
+        (
+          await messageFor(
+            replaced,
+            [hit(7)],
+            [
+              [3, 2],
+              [7, 1],
+            ],
+            { limited: true }
+          )
+        ).message
+      ).toBe(`Showing 1 page for the first 500 text matches. ${PAGE_TEXT_NOTE}`);
+    });
+
+    // PDFium gives a page written in /Kids a number the file doesn't use.
+    const directFirst: [number, number][] = [
+      [9, 1],
+      [7, 2],
+    ];
+
+    it.each<[string, Record<number, string>, [number, number][]]>([
+      ['without /Type /Page', { 3: '<< /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>' }, bothPages],
+      ['written directly in /Kids', { 2: kids(`[${direct(4)} 7 0 R]`) }, directFirst],
+      ['written in a node directly in /Kids', { 2: kids(`[<< /Count 1 /Kids [${direct(4)}] >> 7 0 R]`) }, directFirst],
+      ['written in a /Kids array that is an object', { 2: kids('8 0 R'), 8: `[${direct(4)} 7 0 R]` }, directFirst],
+    ])('checks a page %s', async (_, replaced, pages) => {
+      expect((await messageFor({ ...replaced, 4: stream(drawn, 60) }, [], pages)).message).toBe(CUT);
+      expect((await messageFor(replaced, [], pages)).message).toBe(PAGE_TEXT_NOTE);
+    });
+
+    it.each<[string, Record<number, string>, [number, number][]]>([
+      ['a page the inspector does not list', {}, [[20, 3]]],
+      [
+        'a content stream that is not indexed',
+        { 3: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 12 0 R >>' },
+        bothPages,
+      ],
+    ])('says it did not check every page for %s', async (_, replaced, pages) => {
+      expect((await messageFor(replaced, [], pages)).message).toBe(UNCHECKED);
+    });
+
+    it('says it did not check every page when PDFium leaves out a page and one is written directly in /Kids', async () => {
+      const replaced = { 2: kids(`[${direct(4)} ${direct(8)} 7 0 R]`), 8: stream(drawn, 60) };
+
+      expect((await messageFor(replaced, [], directFirst)).message).toBe(UNCHECKED);
+
+      // The number PDFium makes up can be that of another object, such as the font or a page outside the page tree.
+      const [, second] = directFirst;
+
+      expect((await messageFor(replaced, [], [[5, 1], second])).message).toBe(UNCHECKED);
+      expect((await messageFor(replaced, [], [[3, 1], second])).message).toBe(UNCHECKED);
+    });
+
+    it('says it did not check a cut-off stream whose filter is a reference', async () => {
+      const cut = stream(drawn, 60).toString('latin1').replace('/Filter /FlateDecode', '/Filter 8 0 R');
+
+      expect(cut).toContain('/Filter 8 0 R');
+      expect((await messageFor({ 4: Buffer.from(cut, 'latin1'), 8: '/FlateDecode' })).message).toBe(UNCHECKED);
+    });
+
+    it.each([
+      ['leaves the note out for an empty stream', '', 0, 32, PAGE_TEXT_NOTE],
+      ['leaves the note out for an empty stream whose /Length counts the end-of-line', '', 2, 34, PAGE_TEXT_NOTE],
+      ['gives the note for a stream cut to the length of an empty one', drawn, 'cut', 32, CUT],
+      ['says it did not check a stream with only an initialisation vector, which may be empty,', drawn, 'cut', 16, UNCHECKED],
+    ])('%s in an AES-encrypted file', async (_, content, extra, length, message) => {
+      const body = content ? stream(content) : '<< /Length 0 /Filter /FlateDecode /Title 40 0 R >>\nstream\n\nendstream';
+      const whole = Number(/\/Length (\d+)/.exec(encryptBody(4, 0, body))![1]);
+      const file = await opened(
+        classicPdf(
+          [
+            [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+            [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+            [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+            [4, encryptBody(4, 0, body, { extraStreamBytes: extra === 'cut' ? length - whole : extra })],
+          ],
+          { trailer: ENCRYPT_TRAILER }
+        ).bytes
+      );
+
+      expect(file.document.encrypted).toBe(true);
+      expect(file.objectMap.get('4 0')?.stream?.length).toBe(length);
+      engineFinds([], [[3, 1]]);
+      expect((await runDocumentSearch(request('pageText', file)))?.message).toBe(message);
+    });
+
+    it('gives the note for a stream cut to 32 bytes in an RC4-encrypted file', async () => {
+      // RC4 keeps the length, so data cut before it's encrypted is the same as data cut after.
+      const cut = stream(drawn, deflateSync(Buffer.from(drawn)).length - 32);
+      const file = await opened(
+        classicPdf(
+          [
+            [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+            [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+            [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+            [4, encryptBody(4, 0, cut, { algorithm: 'RC4-128' })],
+          ],
+          { trailer: ENCRYPT_TRAILER_RC4 }
+        ).bytes
+      );
+
+      expect(file.objectMap.get('4 0')?.stream?.length).toBe(32);
+      engineFinds([], [[3, 1]]);
+      expect((await runDocumentSearch(request('pageText', file)))?.message).toBe(CUT);
+    });
+
+    it.each([
+      ['the page tree lists a page twice', '[7 0 R 3 0 R 7 0 R]'],
+      ['only PDFium lists a page twice', '[7 0 R 3 0 R]'],
+    ])('checks every page when a search stopped at its limit and %s', async (_, listed) => {
+      // The last match can be on page 3, after the page with the cut-off stream.
+      const { message } = await messageFor(
+        { 2: kids(listed), 4: stream(drawn, 60) },
+        [hit(7)],
+        [
+          [7, 1],
+          [3, 2],
+        ],
+        { limited: true, repeated: true }
+      );
+
+      expect(message).toBe(`Showing 1 page for the first 500 text matches. ${CUT}`);
+    });
+
+    it("checks the object PDFium names when the inspector's page list has another page at that number", async () => {
+      // Page object 3 also draws stream 4, and the page the inspector lists first doesn't.
+      const replaced = { 2: kids('[7 0 R]'), 4: stream(drawn, 60) };
+
+      expect((await messageFor(replaced, [], [[3, 1]])).message).toBe(CUT);
+    });
+
+    it('checks a page written directly in /Kids when PDFium gives it the number of another object', async () => {
+      const { message } = await messageFor(
+        { 2: kids(`[${direct(4)} 7 0 R]`), 4: stream(drawn, 60) },
+        [],
+        [
+          [5, 1],
+          [7, 2],
+        ]
+      );
+
+      expect(message).toBe(CUT);
+    });
+
+    it('says it did not check a page written in a /Kids array that the value limits cut short', async () => {
+      const values = `[${'0 '.repeat(MAX_ARRAY_ITEMS)}]`.repeat(Math.ceil(MAX_OBJECT_VALUES / MAX_ARRAY_ITEMS));
+      const root = `<< /Type /Pages /Count 3 /Resources << /Font << /F1 5 0 R >> >> /Other [${values}] /Kids [7 0 R ${direct(4)} 3 0 R] >>`;
+      const file = await opened((await pageTextFile({ 2: root, 4: stream(drawn, 60) })).bytes);
+      const listed = file.objectMap.get('2 0')?.value;
+
+      // The dictionary is dropped from the array, so the entry after it has its index.
+      expect(listed && property(listed, 'Kids')).toMatchObject({ items: [{ ref: '7 0' }, { ref: '3 0' }], omitted: expect.any(Number) });
+      expect(file.document.pages).toEqual(['7 0', '2 0 /Kids[1]', '3 0']);
+      engineFinds(
+        [],
+        [
+          [7, 1],
+          [9, 2],
+        ]
+      );
+      expect((await runDocumentSearch(request('pageText', file)))?.message).toBe(UNCHECKED);
+    });
+
+    it('says it did not check a page written too deep in /Kids for its place to give every step', async () => {
+      const deep = Array.from({ length: 12 }).reduce<string>((node) => {
+        return `<< /Type /Pages /Count 1 /Kids [${node}] >>`;
+      }, direct(4));
+      // Page object 8 isn't in the page tree, and PDFium can make up its number for the deep page.
+      const file = await pageTextFile({ 2: kids(`[${deep} 7 0 R]`), 4: stream(drawn, 60), 8: direct(6) });
+
+      expect(file.document.pages[0]).toContain('…');
+
+      for (const madeUp of [8, 9]) {
+        engineFinds(
+          [],
+          [
+            [madeUp, 1],
+            [7, 2],
+          ]
+        );
+        // oxlint-disable-next-line react-doctor/async-await-in-loop -- each search takes the engine's next answer.
+        expect((await runDocumentSearch(request('pageText', file)))?.message).toBe(UNCHECKED);
+      }
+    });
+
+    it('leaves room to open other large streams after several searches of a large file', async () => {
+      const large = deflateSync(Buffer.alloc(31 * 1024 * 1024, 32));
+      const body = Buffer.concat([
+        Buffer.from(`<< /Length ${large.length} /Filter /FlateDecode >>\nstream\n`),
+        large,
+        Buffer.from('\nendstream'),
+      ]);
+      const contents = [4, 6, 9];
+      const others = [10, 11, 12, 13];
+      const file = await opened(
+        classicPdf([
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+          [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [${contents.join(' 0 R ')} 0 R] >>`],
+          ...[...contents, ...others].map((number) => {
+            return [number, body];
+          }),
+        ]).bytes
+      );
+
+      for (let search = 0; search < 3; search++) {
+        engineFinds([], [[3, 1]]);
+        expect((await runDocumentSearch(request('pageText', file)))?.found).toEqual([]);
+      }
+
+      // The most the document can hold: four of these streams come to 124 of its 128 MiB.
+      for (const number of others) {
+        expect(await file.readStream(`${number} 0`, 'decoded')).toMatchObject({ byteLength: 31 * 1024 * 1024 });
+      }
+
+      expect((await file.readStream('4 0', 'decoded')).error).toContain('128 MiB total decoded-data limit');
+    });
+
+    it('says when it could not check every page', async () => {
+      const checkStream = vi.fn().mockRejectedValue(new Error('PDF inspection was cancelled.'));
+
+      expect((await messageFor({}, [], bothPages, { checkStream })).message).toBe(UNCHECKED);
+    });
   });
 
   it('stops mapping at the time budget, keeps every page and says the results may be partial', async () => {

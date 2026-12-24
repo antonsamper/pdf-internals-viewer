@@ -352,6 +352,79 @@ describe.each([
     }
   });
 
+  const surelyDamaged = "The stream's encrypted data is cut off or damaged, so some of its decoded data may be missing or wrong.";
+  const maybeDamaged = "The stream's encrypted data may be cut off or damaged.";
+
+  // Only decoding Flate data shows whether it's whole despite the damage.
+  it.each<[string, string, true | undefined]>([
+    ['/LZWDecode', surelyDamaged, true],
+    ['[/LZWDecode /FlateDecode]', maybeDamaged, undefined],
+    ['[/FlateDecode /LZWDecode]', maybeDamaged, undefined],
+  ])('finds cut-off encrypted data in a check when the filter %s is not supported', async (filter, error, incomplete) => {
+    const check = async (extraStreamBytes: number) => {
+      const body = encrypted(streamOf(text, `/Filter ${filter}`), { extraStreamBytes });
+
+      return (await openedWith(body, trailer)).inspector.readStream('3 0', 'decoded', 'check');
+    };
+
+    const cut = await check(-11);
+
+    expect([cut.error, cut.incomplete]).toEqual([error, incomplete]);
+
+    const whole = await check(0);
+
+    expect(whole.error).toBe('Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.');
+    expect(whole.incomplete).toBeUndefined();
+  });
+
+  describe('with whole Flate data and other bytes after it, which leave no valid padding', () => {
+    const cryptParms = '<< /Name /StdCF >>';
+    const readers = async (data: string, entries: string) => {
+      const body = encrypted(streamOf(data, entries), { extraStreamBytes: -16 });
+      const { inspector } = await openedWith(body, trailer);
+
+      return (purpose: 'check' | 'preview') => {
+        const { byteLength, error, incomplete, warning } = inspector.readStream('3 0', 'decoded', purpose);
+
+        return { byteLength, error, incomplete, warning };
+      };
+    };
+
+    it('finds nothing wrong in a check through a chain with a /Crypt filter', async () => {
+      const hex = `${deflateSync(text).toString('hex')}>`;
+      const data = `${Buffer.from(hex).toString('hex')}>${' '.repeat(40)}`;
+      const read = await readers(data, `/Filter [/AHx /AHx /Fl /Crypt] /DecodeParms [null null null ${cryptParms}]`);
+      const whole = { byteLength: text.length, error: undefined, incomplete: undefined, warning: undefined };
+
+      expect(read('check')).toEqual(whole);
+      expect(read('preview')).toEqual(whole);
+    });
+
+    it.each([
+      ['a filter given by a reference', '/Filter 1 0 R'],
+      ['a crypt filter the inspector does not support', '/Filter [/Crypt] /DecodeParms [<< /Name /Other >>]'],
+    ])('does not call it damaged in a check of a stream with %s', async (_, entries) => {
+      const read = await readers(`${deflateSync(text).toString('latin1')}${' '.repeat(40)}`, entries);
+
+      expect(read('check')).toEqual({ byteLength: undefined, error: maybeDamaged, incomplete: undefined, warning: undefined });
+    });
+
+    it('does not call it damaged in a check that stops at the size limit', async () => {
+      const data = `${deflateSync(Buffer.alloc(33 * 1024 * 1024, 32)).toString('latin1')}${' '.repeat(40)}`;
+      const read = await readers(data, `/Filter [/FlateDecode /Crypt] /DecodeParms [null ${cryptParms}]`);
+
+      expect(read('check')).toEqual({ byteLength: undefined, error: maybeDamaged, incomplete: undefined, warning: undefined });
+      expect(read('preview').error).toContain('exceeds the 32 MiB inspection limit');
+    });
+  });
+
+  it.each(['\n', '\r\n'])('finds nothing wrong in a check of a stream with only the end-of-line %j', async (data) => {
+    const { inspector } = await openedWith(streamOf(data, '/Filter /FlateDecode'), trailer);
+    const { byteLength, error, incomplete } = inspector.readStream('3 0', 'decoded', 'check');
+
+    expect([byteLength, error, incomplete]).toEqual([0, undefined, undefined]);
+  });
+
   it('takes a stream with extra bytes after its padding as whole', async () => {
     const { inspector } = await openedWith(encrypted(streamOf(text), { extraStreamBytes: 3 }), trailer);
     const decoded = inspector.readStream('3 0', 'decoded');

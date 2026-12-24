@@ -1588,6 +1588,89 @@ test('shows what a cut-off Flate content stream decodes to, and says it is incom
   await expect(page.getByText('Stream decoded only in part')).toBeVisible();
 });
 
+test('says a page text search with no match may be partial when a content stream is cut off', async ({ page }) => {
+  const lines = Array.from({ length: 40 }, (_, i) => {
+    return `BT /F1 12 Tf 72 ${760 - i * 13} Td (line ${i * 7919}) Tj ET\n`;
+  }).join('');
+  const whole = (await import('node:zlib')).deflateSync(lines);
+  const data = whole.subarray(0, Math.floor(whole.length * 0.6));
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>'],
+        [4, `<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n${data.toString('latin1')}\nendstream`],
+        [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'cut-off-search.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill(String(39 * 7919));
+  await page.keyboard.press('Enter');
+  const results = page.getByRole('region', { name: 'Search results' });
+
+  await expect(results).toContainText('No results for');
+  await expect(results.getByText('1 stream on the pages searched is cut off or damaged, so results may be partial.')).toBeVisible();
+  await page
+    .getByRole('button', { name: /^Issues/ })
+    .first()
+    .click();
+  await expect(page.getByText('Stream decoded only in part')).toBeVisible();
+});
+
+test('opens other large streams after a page text search of a large file', async ({ page }) => {
+  // The page's three content streams and two more come to 155 MiB, past the 128 MiB of decoded data a document can hold.
+  const data = (await import('node:zlib')).deflateSync(Buffer.alloc(31 * 1024 * 1024, 32));
+  const large = Buffer.concat([
+    Buffer.from(`<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`),
+    data,
+    Buffer.from('\nendstream'),
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 5 0 R 6 0 R] /First 7 0 R /Second 8 0 R >>'],
+        ...[4, 5, 6, 7, 8].map((number) => {
+          return [number, large];
+        }),
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'large-content.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('8 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+
+  for (const term of ['first', 'second']) {
+    await search.fill(term);
+    await search.press('Enter');
+    await expect(page.getByRole('region', { name: 'Search results' })).toContainText(`No results for “${term}”`);
+  }
+
+  await page.keyboard.press('Escape');
+
+  for (const id of ['7 0', '8 0']) {
+    await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { exact: true, name: 'Overview' }).click();
+    await page.getByRole('button', { exact: true, name: 'First page' }).click();
+    await page
+      .getByRole('button', { exact: true, name: `${id} R` })
+      .first()
+      .click();
+    await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+    // The view shows an error in place of this when the document has reached its limit.
+    await expect(page.getByText('262,144 bytes · display truncated')).toBeVisible();
+  }
+});
+
 const openInheritedNames = async (page: Page) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(inheritedNamesPdf().bytes),

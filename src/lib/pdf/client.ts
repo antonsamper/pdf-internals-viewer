@@ -117,7 +117,7 @@ export class PdfWorkerClient {
   async readStream(
     objectId: string,
     mode: 'raw' | 'decoded',
-    purpose: 'preview' | 'download' | 'image' | 'size' = 'preview'
+    purpose: 'preview' | 'download' | 'image' | 'size' | 'check' = 'preview'
   ): Promise<StreamResult> {
     const response = await this.request({
       mode,

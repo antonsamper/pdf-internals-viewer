@@ -361,6 +361,7 @@ describe('page text search results', () => {
     const result = await search();
 
     expect(Object.fromEntries(result.pages)).toEqual({ 3: 1, 4: 3 });
+    expect(result.repeated).toBe(true);
   });
 
   it('asks the engine for snippets of the exact term, and never for more matches than it can show', async () => {

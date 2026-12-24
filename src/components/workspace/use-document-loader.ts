@@ -102,15 +102,17 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     setInspectionError(null);
   }, []);
 
-  const readStream = useCallback(async (id: string, mode: 'raw' | 'decoded') => {
+  const readStream = useCallback(async (id: string, mode: 'raw' | 'decoded', purpose?: 'check') => {
     if (!client.current) {
       return Promise.reject(new Error('Open a PDF before reading a stream.'));
     }
 
     const activeClient = client.current;
-    const result = await activeClient.readStream(id, mode);
+    const result = await activeClient.readStream(id, mode, purpose);
 
-    const problem = result.error ?? (result.incomplete ? result.warning : undefined);
+    // A check goes through streams nobody opened, so only the damaged ones are worth an issue.
+    const problem =
+      purpose === 'check' && !result.incomplete ? undefined : (result.error ?? (result.incomplete ? result.warning : undefined));
 
     if (problem && activeClient === client.current) {
       const issue = diagnosticIssue(problem, id);

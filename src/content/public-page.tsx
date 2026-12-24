@@ -12,6 +12,7 @@ import {
   MAX_INPUT_BYTES,
   MAX_DISPLAY_BYTES,
   MAX_OBJECTS,
+  MAX_DAMAGED_STREAMS,
   MAX_DECODED_BYTES,
   MAX_FILTER_CHAIN,
   OPERATION_TIMEOUT_MS,
@@ -30,8 +31,12 @@ import {
   MAX_DIRECT_PAGES,
   MAX_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_TREE_ENTRIES,
+  MAX_PAGE_CHECK_BYTES,
   MAX_RENDER_PIXELS,
   MAX_RENDER_SIDE,
+  MAX_STREAM_CHECK_STEP_BYTES,
+  PAGE_CHECK_MS,
+  STREAM_CHECK_MS,
   PAGE_TEXT_MAPPING_MS,
   PDFIUM_MAX_PAGE_DEPTH,
 } from '@/lib/pdf/limits';
@@ -558,13 +563,9 @@ const Privacy = function Privacy() {
   );
 };
 
-const Limitations = function Limitations() {
+const ProcessingLimits = function ProcessingLimits() {
   return (
     <>
-      <Lead>
-        PDF Internals is an early, read-only exploration tool. It can inspect the current object structure, references, streams, resources,
-        and original bytes. Some PDFs are only partially supported; recovered or unavailable data is labelled.
-      </Lead>
       <h2>File and processing limits</h2>
       <dl>
         <dt>Maximum input size</dt>
@@ -627,7 +628,27 @@ const Limitations = function Limitations() {
           {PAGE_TEXT_MAPPING_MS / 1000} seconds for each search, after the page text search itself. Mapping starts no new font or content
           stream after that. Pages left when it stops list partial or no source locations, and the results say they may be partial.
         </dd>
+        <dt>Page text check for cut-off streams</dt>
+        <dd>
+          The check starts no new stream after {PAGE_CHECK_MS / 1000} seconds, {MAX_PAGE_CHECK_BYTES / 1024 / 1024} MiB of decoded data or{' '}
+          {MAX_DAMAGED_STREAMS} damaged streams in one search. It gives up on a stream that takes more than {STREAM_CHECK_MS / 1000}{' '}
+          seconds, or that has more than {MAX_STREAM_CHECK_STEP_BYTES / 1024 / 1024} MiB to put through an ASCII filter or a predictor. It
+          keeps none of the data, so it doesn’t count towards the limit for the whole document below. If it stops early or can’t read a
+          page’s streams, the results say that not every page was checked.
+        </dd>
       </dl>
+    </>
+  );
+};
+
+const Limitations = function Limitations() {
+  return (
+    <>
+      <Lead>
+        PDF Internals is an early, read-only exploration tool. It can inspect the current object structure, references, streams, resources,
+        and original bytes. Some PDFs are only partially supported; recovered or unavailable data is labelled.
+      </Lead>
+      <ProcessingLimits />
       <p>
         The inspector allows up to 128 MiB of decoded data across all streams in a document. The browser also needs memory for objects and
         their relationships, original bytes, copies, displayed text, and page rendering. A PDF with many objects can therefore use much more
@@ -647,9 +668,11 @@ const Limitations = function Limitations() {
       <p>
         When Flate data is cut off or damaged, the decoded view shows what comes before that point and warns that some of it may be missing
         or wrong. Copy as Markdown marks it as incomplete, decoded search says its results are partial, and an attachment, font or image
-        like that can’t be downloaded. Issues lists the stream once you open it or a search reads it. Page text search says so only for the
-        pages where it finds a match. The objects packed in a cut-off object stream are listed as far as it decodes, each with a warning,
-        and Issues names the ones that come after that. A cut-off cross-reference stream still counts as unreadable.
+        like that can’t be downloaded. Issues lists the stream once you open it or a search reads it. Page text search says its results may
+        be partial when a content stream of a page it searched is like that, whether or not it finds a match. It doesn’t check Form
+        XObjects, or streams with a filter the inspector can’t decode unless their encrypted data is cut off or damaged. The objects packed
+        in a cut-off object stream are listed as far as it decodes, each with a warning, and Issues names the ones that come after that. A
+        cut-off cross-reference stream still counts as unreadable.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
