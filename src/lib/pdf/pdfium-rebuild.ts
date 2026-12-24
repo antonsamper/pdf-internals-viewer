@@ -34,6 +34,10 @@ import {
   MAX_REBUILD_COMPARISONS,
   MAX_REBUILD_HEADERS,
   MAX_REBUILD_OBJECT_STREAMS,
+  MAX_REBUILD_SEARCHES,
+  MAX_REBUILT_NODE_BYTES,
+  MAX_REBUILT_NODES,
+  MAX_READ_COPY_BYTES,
   MAX_RECOVERY_TRAILERS,
   MAX_XREF_CONFLICT_WARNINGS,
 } from './limits.ts';
@@ -50,6 +54,7 @@ import {
   objectWalk,
   packedIn,
   packedLocation,
+  packedValue,
   readBudget,
   readsAlike,
   referencedNumber,
@@ -130,6 +135,8 @@ interface Difference {
   empty?: true;
   /** Set when the rebuild finds no copy and PDFium reads one through an entry it had before. */
   earlier?: true;
+  /** Set when PDFium had read this copy on its way to a page, so it keeps it whatever the rebuild finds. */
+  read?: true;
 }
 
 /** What PDFium reads an object as: `missing` when there is none, and `unknown` when the inspector can't tell. */
@@ -145,6 +152,26 @@ type RootFault =
   | { type: 'direct'; unsure?: true };
 
 type NamedFaultKind = Exclude<RootFault, { type: 'direct' }>['kind'];
+
+/** Where PDFium gets to from a usable catalogue after a rebuild, when that isn't a page. */
+interface RebuiltPages {
+  /** `unknown` when it may read an object on the way that the inspector can't. */
+  page: 'none' | 'unknown';
+  catalogue: string;
+  /** Whether the catalogue gives it a page tree. */
+  hasTree: boolean;
+  /** The numbers of the objects it reads on the way. */
+  read: Set<number>;
+  /** Why it may read them otherwise. */
+  limited: CheckLimit[];
+}
+
+/**
+ * What PDFium does when it finds no page after a rebuild. `unopened`: it can't open the file, as it rebuilds the cross-references while it
+ * loads them. `empty`: it opens the file without pages, as it only rebuilds them after it finds no catalogue or page. `possible`: the
+ * inspector can't tell for certain that it finds none.
+ */
+type NoPage = Pick<RebuiltPages, 'catalogue' | 'hasTree'> & { result: NonNullable<PdfiumRebuild['noPage']> };
 
 /** What PDFium reads differently after it rebuilds the cross-references, or keeps an older entry for the catalogue. */
 export interface RebuildCheck {
@@ -173,6 +200,10 @@ export interface RebuildCheck {
   reference?: true;
   /** Why PDFium finds no catalogue after the rebuild. `unusable` then says whether that is certain. */
   fault?: RootFault;
+  /** What the way from the catalogue to a page shows after the rebuild, until `noPage` says what comes of it. */
+  pages?: RebuiltPages;
+  /** Set when PDFium finds no page after the rebuild, or may find none. */
+  noPage?: NoPage;
   /** The generation of the free entry PDFium keeps for the catalogue, when it keeps one although the inspector has an in-use entry. */
   freed?: number;
   /** The generation of the in-use entry PDFium keeps for the catalogue over the inspector's, when that entry doesn't lead to it. */
@@ -346,18 +377,15 @@ const rebuildReason = (parsed: ParsedDocument, skips: (objectNumber: number) => 
   return isDict(pdfiumPages) && hasPage(pdfiumPages, pdfium) ? undefined : 'pages';
 };
 
-const sameLocation = (bytes: Uint8Array, used: XRefEntry, pdfium: RebuildEntry) => {
-  if (used.type === 'compressed' || pdfium.type === 'compressed') {
-    return (
-      used.type === pdfium.type &&
-      used.type === 'compressed' &&
-      pdfium.type === 'compressed' &&
-      used.streamObjNum === pdfium.streamObjNum &&
-      used.indexInStream === pdfium.indexInStream
-    );
-  }
+/** Whether two entries give the same place in the same object stream. */
+const samePackedPlace = (a: XRefEntry | undefined, b: XRefEntry | undefined) => {
+  return a?.type === 'compressed' && b?.type === 'compressed' && a.streamObjNum === b.streamObjNum && a.indexInStream === b.indexInStream;
+};
 
-  return used.type === 'uncompressed' && inspectionObjectStart(bytes, used.offset) === inspectionObjectStart(bytes, pdfium.offset);
+const sameLocation = (bytes: Uint8Array, used: XRefEntry, pdfium: RebuildEntry) => {
+  return pdfium.type === 'compressed'
+    ? samePackedPlace(used, pdfium)
+    : used.type === 'uncompressed' && inspectionObjectStart(bytes, used.offset) === inspectionObjectStart(bytes, pdfium.offset);
 };
 
 /** The object that starts at an offset: its bytes from its "N G obj" to its end, or undefined when it doesn't parse. */
@@ -567,12 +595,18 @@ interface BeforeRebuild {
   loaded: Set<number>;
   /** The numbers of the objects PDFium had looked for without reading one. */
   missing?: number[];
+  /** The objects PDFium may have read another copy of than the inspector's or the scan's, when it isn't certain which it had read. */
+  doubtful?: Set<number>;
+  /** The objects PDFium may have read on its way to a page that the inspector can't read as PDFium does. */
+  unread?: Set<number>;
   /** The entry PDFium had for a number, and whether the inspector read every section PDFium may have read it from. */
   entry: (objectNumber: number) => EntryBefore;
 }
 
 interface Compare {
   before?: BeforeRebuild;
+  /** The entry PDFium has for a number when it keeps every entry it reads. */
+  listed: BeforeRebuild['entry'];
   bytes: Uint8Array;
   /** The bytes of the object at an offset, header included, or undefined when it doesn't parse. */
   bytesAt: (offset: number) => Uint8Array | undefined;
@@ -582,7 +616,9 @@ interface Compare {
   oldest?: ReaderEntries['oldest'];
   parsed: ParsedDocument;
   skips: (objectNumber: number) => boolean;
+  /** The entries the scan gives the numbers in `scanned`. */
   rebuilt: Map<number, RebuildEntry>;
+  scanned: Set<number>;
   used: Map<number, UsedEntry>;
 }
 
@@ -695,12 +731,67 @@ const identical = (compare: Compare, used: UsedEntry | undefined, pdfium: Rebuil
   return common === object.length && compare.bytesAt(start)?.length === common;
 };
 
+/** The object streams PDFium had read before a rebuild, for each state before one. */
+const readStreams = new WeakMap<BeforeRebuild, Set<number>>();
+
+/** The numbers of the object streams PDFium had read: those that its entries for the objects it had looked for lead to. */
+const streamsRead = (before: BeforeRebuild) => {
+  const known = readStreams.get(before);
+
+  if (known) {
+    return known;
+  }
+
+  const read = new Set<number>();
+
+  for (const objectNumber of [...before.loaded, ...(before.missing ?? [])]) {
+    const { entry } = before.entry(objectNumber);
+
+    if (entry?.type === 'compressed') {
+      read.add(entry.streamObjNum);
+    }
+  }
+
+  readStreams.set(before, read);
+
+  return read;
+};
+
+/** Whether PDFium goes on using another copy of an object stream than the one at an offset, as it keeps each one it reads. */
+const keepsOtherStream = ({ before, bytes }: Compare, streamNumber: number, offset: number) => {
+  if (!before || !streamsRead(before).has(streamNumber)) {
+    return false;
+  }
+
+  const kept = before.entry(streamNumber).entry;
+
+  return !(kept?.type === 'uncompressed' && inspectionObjectStart(bytes, kept.offset) === inspectionObjectStart(bytes, offset));
+};
+
+/** Whether PDFium goes on using the inspector's copy of an object stream, whatever the last copy of it is. */
+const keepsSharedStream = (compare: Compare, streamNumber: number, offset: number) => {
+  const kept = compare.before?.entry(streamNumber).entry;
+  const used = compare.used.get(streamNumber);
+
+  return (
+    kept !== undefined &&
+    kept.type !== 'free' &&
+    used !== undefined &&
+    keepsOtherStream(compare, streamNumber, offset) &&
+    sameLocation(compare.bytes, used, kept)
+  );
+};
+
 /** Packed objects whose object stream PDFium reads a different copy of: the same index then holds a different object. */
-const inChangedStreams = (found: Difference[], packed: Difference[]) => {
+const inChangedStreams = (compare: Compare, found: Difference[], packed: Difference[]) => {
   const streams = new Map(
-    found.map((difference) => {
-      return [difference.objectNumber, difference];
-    })
+    found
+      .filter(({ objectNumber, pdfium }) => {
+        return pdfium.type !== 'uncompressed' || !keepsSharedStream(compare, objectNumber, pdfium.offset);
+      })
+      .map((difference) => {
+        return [difference.objectNumber, difference];
+      })
   );
 
   return packed.flatMap((difference) => {
@@ -812,7 +903,7 @@ const differences = (compare: Compare, tracked: Set<number>) => {
   }
 
   return {
-    found: [...found, ...inChangedStreams(found, packed)].sort((a, b) => {
+    found: [...found, ...inChangedStreams(compare, found, packed)].sort((a, b) => {
       return a.objectNumber - b.objectNumber;
     }),
     tooMany: budget.tooMany(),
@@ -955,44 +1046,36 @@ const entriesBefore = ({ complete, entries }: ReaderEntries): BeforeRebuild['ent
   };
 };
 
+/** The entries PDFium has when it keeps them all. Finding them goes through every section, so that is done once, when one is needed. */
+const listedEntries = (): BeforeRebuild['entry'] => {
+  let entryOf: BeforeRebuild['entry'] | undefined;
+
+  return (objectNumber) => {
+    entryOf ??= entriesBefore(inspectionReaderEntries());
+
+    return entryOf(objectNumber);
+  };
+};
+
 /** The entry PDFium had for a number before the rebuild, without a free one. */
-const entryBefore = ({ before, oldest }: Compare, objectNumber: number): EntryBefore => {
-  const listed = oldest
-    ? { complete: true, entry: oldest.get(objectNumber) }
-    : (before?.entry ?? entriesBefore(inspectionReaderEntries()))(objectNumber);
+const entryBefore = ({ before, listed, oldest }: Compare, objectNumber: number): EntryBefore => {
+  const found = oldest ? { complete: true, entry: oldest.get(objectNumber) } : (before?.entry ?? listed)(objectNumber);
   const { complete, entry }: EntryBefore = before?.kept.has(objectNumber)
     ? { complete: true, entry: before.kept.get(objectNumber)?.pdfium }
-    : listed;
+    : found;
 
   return entry?.type === 'free' ? { complete } : { complete, entry };
 };
 
 /** The entry PDFium has after the rebuild for any number, including those the check doesn't compare. */
 const entryAfterRebuild = (file: RebuildFile, compare: Compare, objectNumber: number): EntryBefore => {
-  const scanned = survivesRebuild(compare, objectNumber)
-    ? undefined
-    : (compare.rebuilt.get(objectNumber) ??
-      file
-        .scan()
-        .entries(new Set([objectNumber]))
-        .get(objectNumber));
+  const rebuilt =
+    survivesRebuild(compare, objectNumber) || compare.scanned.has(objectNumber)
+      ? compare.rebuilt
+      : file.scan().entries(new Set([objectNumber]));
+  const scanned = survivesRebuild(compare, objectNumber) ? undefined : rebuilt.get(objectNumber);
 
   return scanned ? { complete: true, entry: scanned } : entryBefore(compare, objectNumber);
-};
-
-/**
- * Whether PDFium goes on using another copy of an object stream than the one at an offset, as it keeps each one it reads. It had read
- * the streams that its entries for the objects it had looked for lead to.
- */
-const keepsOtherStream = ({ before, bytes }: Compare, streamNumber: number, offset: number) => {
-  const read = [...(before?.loaded ?? []), ...(before?.missing ?? [])].some((objectNumber) => {
-    const entry = before?.entry(objectNumber).entry;
-
-    return entry?.type === 'compressed' && entry.streamObjNum === streamNumber;
-  });
-  const kept = read ? before?.entry(streamNumber).entry : undefined;
-
-  return read && !(kept?.type === 'uncompressed' && inspectionObjectStart(bytes, kept.offset) === inspectionObjectStart(bytes, offset));
 };
 
 const readPacked = (
@@ -1118,7 +1201,7 @@ const rebuiltRoot = (
   return copy && !loaded ? { id: differenceId(copy), type: 'copy' } : undefined;
 };
 
-type RootFindings = Pick<RebuildCheck, 'fault' | 'keptCopy' | 'limited'>;
+type RootFindings = Pick<RebuildCheck, 'fault' | 'keptCopy' | 'limited' | 'pages'>;
 
 /** Whether the file has a header for a number that doesn't start a copy with the same bytes as the one at an entry, when there is one. */
 const hasOtherObject = ({ bytes }: Compare, { found, objectNumber }: ScannedCopy, isSame: (offset: number) => boolean) => {
@@ -1353,9 +1436,14 @@ interface CopyEntries {
 }
 
 /** The object at an entry, or undefined when the inspector can't read it. One packed in an object stream has no header. */
-const copyAt = (file: RebuildFile, objectNumber: number, { entry, stream }: CopyEntries): NumberedObject | undefined => {
+const copyAt = (
+  file: RebuildFile,
+  objectNumber: number,
+  { entry, stream }: CopyEntries,
+  reader: NumberedReader
+): NumberedObject | undefined => {
   if (entry?.type === 'uncompressed') {
-    return numberedObjectReader(file.bytes, file.parsed, MAX_KEPT_OBJECT_BYTES).read(entry.offset, objectNumber);
+    return reader.read(entry.offset, objectNumber);
   }
 
   const body =
@@ -1365,14 +1453,20 @@ const copyAt = (file: RebuildFile, objectNumber: number, { entry, stream }: Copy
 };
 
 /** Whether entries lead to one copy of an object, or to copies with the same content. */
-const isSameCopy = (file: RebuildFile, objectNumber: number, a: CopyEntries, b: CopyEntries) => {
+const isSameCopy = (
+  file: RebuildFile,
+  objectNumber: number,
+  a: CopyEntries,
+  b: CopyEntries,
+  reader = numberedObjectReader(file.bytes, file.parsed, MAX_KEPT_OBJECT_BYTES)
+) => {
   const isSameEntry = (one: CopyEntries['entry'], other: CopyEntries['entry']) => {
     return one !== undefined && other !== undefined && other.type !== 'free' && sameLocation(file.bytes, one, other);
   };
 
   return (
     (isSameEntry(a.entry, b.entry) && (a.entry?.type === 'uncompressed' || isSameEntry(a.stream, b.stream))) ||
-    sameContent(file.parsed, copyAt(file, objectNumber, a), copyAt(file, objectNumber, b))
+    sameContent(file.parsed, copyAt(file, objectNumber, a, reader), copyAt(file, objectNumber, b, reader))
   );
 };
 
@@ -1383,13 +1477,9 @@ const keepsOtherCopy = (file: RebuildFile, compare: Compare, target: number, fou
   });
 
   // The check gives the copy PDFium kept.
-  if (given?.kept || given?.copyReason) {
+  if (given?.kept || given?.copyReason || given?.read) {
     return false;
   }
-
-  const withStream = (entry: CopyEntries['entry'], entryOf: (objectNumber: number) => CopyEntries['entry']): CopyEntries => {
-    return { entry, stream: entry?.type === 'compressed' ? entryOf(entry.streamObjNum) : undefined };
-  };
 
   const kept = withStream(entryBefore(compare, target).entry, (objectNumber) => {
     return entryBefore(compare, objectNumber).entry;
@@ -1454,13 +1544,33 @@ const rootFindings = (file: RebuildFile, compare: Compare, state: RebuildState):
   }
 
   const root = otherRoot(file.parsed, state.root);
+  const findings = rootFault(file, compare, state);
+  const catalogue = root === undefined ? file.parsed.trailer.getRef('Root')?.objectNumber : Number.parseInt(root, 10);
+  const pages = findings.fault || catalogue === undefined ? undefined : rebuiltPages(file, compare, catalogue, state.found);
 
-  return { ...rootFault(file, compare, state), ...(root ? { root } : {}) };
+  return {
+    ...findings,
+    ...(root ? { root } : {}),
+    ...(pages ? { pages: { ...pages, limited: [...pages.limited, ...(state.irregular ? ['structure' as const] : [])] } } : {}),
+  };
+};
+
+/** Why it isn't certain which copies PDFium had read, when it had read another one than the inspector's or than the scan's. */
+const readDoubts = (
+  found: Difference[],
+  { before, readBefore, unsure = [] }: Pick<Partial<RebuildStart>, 'before' | 'readBefore' | 'unsure'>
+) => {
+  const differs = found.some(({ objectNumber }) => {
+    return readBefore?.loaded.has(objectNumber) || readBefore?.unread?.has(objectNumber);
+  });
+
+  return differs || (before ?? readBefore)?.doubtful?.size ? unsure : [];
 };
 
 /**
  * Runs PDFium's rebuild scan over the file and lists the objects it would read differently. `loaded` says it had read the catalogue,
- * and `readBefore` gives the objects it had read when `before` doesn't.
+ * and `readBefore` gives the objects it had read when `before` doesn't. `unsure` says why it may not have read them, which matters
+ * only when there is another copy of one.
  */
 const rebuildCheck = (
   file: RebuildFile,
@@ -1472,7 +1582,8 @@ const rebuildCheck = (
     loaded = false,
     oldest,
     readBefore,
-  }: { before?: BeforeRebuild; catalogue?: number; loaded?: boolean; oldest?: ReaderEntries['oldest']; readBefore?: BeforeRebuild } = {}
+    unsure,
+  }: Partial<RebuildStart> & { catalogue?: number; oldest?: ReaderEntries['oldest'] } = {}
 ): RebuildCheck => {
   const { bytes, parsed, records } = file;
 
@@ -1496,7 +1607,19 @@ const rebuildCheck = (
     };
 
     const bytesAt = objectBytesReader(bytes, parsed);
-    const compare: Compare = { before, bytes, bytesAt, isEmpty, oldest, parsed, rebuilt: scan.entries(tracked), skips, used };
+    const compare: Compare = {
+      before,
+      bytes,
+      bytesAt,
+      isEmpty,
+      listed: listedEntries(),
+      oldest,
+      parsed,
+      rebuilt: scan.entries(tracked),
+      scanned: tracked,
+      skips,
+      used,
+    };
     const { found, tooMany } = differences(compare, tracked);
     const { limited, ...root } = rootFindings(
       file,
@@ -1506,7 +1629,14 @@ const rebuildCheck = (
 
     return afterRebuild({
       differences: found,
-      limited: [...scan.limited, ...(tooMany ? ['comparisons' as const] : []), ...limited],
+      limited: [
+        ...new Set([
+          ...scan.limited,
+          ...(tooMany ? ['comparisons' as const] : []),
+          ...limited,
+          ...readDoubts(found, { before, readBefore, unsure }),
+        ]),
+      ],
       reason,
       ...(scan.skippedStreams ? { encrypted: true as const } : {}),
       ...root,
@@ -1598,7 +1728,10 @@ const catalogueWithoutEntry = (
 };
 
 const isQuiet = (check: RebuildCheck | undefined): check is undefined => {
-  return !check || (!check.differences.length && !check.root && !check.fault && !check.limited.length && !check.error);
+  return (
+    !check ||
+    (!check.differences.length && !check.root && !check.fault && !check.pages && !check.noPage && !check.limited.length && !check.error)
+  );
 };
 
 /**
@@ -1808,6 +1941,8 @@ interface KeptPages {
   limited: CheckLimit[];
   /** The numbers of the objects PDFium reads on the way. It keeps those objects when it then rebuilds the cross-references. */
   loaded: Set<number>;
+  /** The numbers of the objects on the way that the inspector can't read as PDFium does. */
+  unread: Set<number>;
   /** Whether the catalogue PDFium reads isn't a dictionary. */
   unusable: boolean;
 }
@@ -1816,19 +1951,35 @@ const sameOffset = (a: XRefEntry | undefined, b: XRefEntry | undefined) => {
   return a?.type === 'uncompressed' && b?.type === 'uncompressed' && a.offset === b.offset;
 };
 
-/**
- * Reads the objects on the way to a page through the entries PDFium keeps, and records which of them the inspector can't read.
- * `isExact` says whether it read all the others exactly as PDFium does.
- */
-const keptObjectReader = (file: RebuildFile, kept: Map<number, Difference>, { entries }: ReaderEntries) => {
-  const reader = numberedObjectReader(file.bytes, file.parsed, MAX_KEPT_OBJECT_BYTES);
-  const objects = new Map<number, PdfObject | undefined>();
-  const limited = new Set<CheckLimit>();
-  /** The bytes of the packed objects read, kept for the check that PDFium reads them alike. */
-  const packedObjects = new Map<number, Uint8Array>();
+/** An object packed in an object stream: its bytes, how many bytes were read to find them, and its value unless it can't be read. */
+interface PackedObject {
+  bytes: Uint8Array;
+  read: number;
+  value: PdfObject | null;
+}
 
-  /** PDFium's entry for a number, or undefined when it has none that leads to an object. */
-  const entryOf = (objectNumber: number): UsedEntry | undefined => {
+/** Where PDFium reads objects from. */
+interface ObjectSource {
+  /** PDFium's entry for a number, undefined when it has none that leads to an object, or `unknown` when only PDFium can tell. */
+  entryOf: (objectNumber: number) => RebuildEntry | 'unknown' | undefined;
+  /** The object at a packed entry, or undefined when the inspector can't read it as PDFium does. */
+  packed: (objectNumber: number, entry: Extract<RebuildEntry, { type: 'compressed' }>) => PackedObject | undefined;
+  /** Gets the entries for the numbers an object refers to, when each search for one takes long. */
+  prepare?: (value: PdfObject) => void;
+  /** Whether to go on through an object that is itself a reference. What that leads to isn't certain. */
+  follows?: true;
+}
+
+type NumberedReader = ReturnType<typeof numberedObjectReader>;
+
+/** Reads through the entries PDFium keeps, before any rebuild. */
+const keptSource = (
+  { parsed }: RebuildFile,
+  kept: Map<number, Difference>,
+  { entries }: ReaderEntries,
+  reader: NumberedReader
+): ObjectSource => {
+  const entryOf = (objectNumber: number) => {
     const difference = kept.get(objectNumber);
     const entry = difference?.pdfium ?? entries.get(objectNumber)?.entry;
 
@@ -1838,37 +1989,152 @@ const keptObjectReader = (file: RebuildFile, kept: Map<number, Difference>, { en
   /** Whether PDFium reads an object stream: its offset must lead to its number, which must be below the trailer's /Size. */
   const holdsStream = (streamNumber: number) => {
     const entry = entryOf(streamNumber);
-    const size = file.parsed.trailer.get('Size');
+    const size = parsed.trailer.get('Size');
 
     return (
       entry?.type === 'uncompressed' && size?.type === 'number' && streamNumber < size.value && reader.holds(entry.offset, streamNumber)
     );
   };
 
-  /** The inspector's object, when PDFium reads it from the same place in the same object stream. */
-  const packed = (objectNumber: number, { indexInStream, streamObjNum }: Extract<UsedEntry, { type: 'compressed' }>) => {
-    const { parsed } = file;
-    const shared =
-      sharesPackedEntry({ indexInStream, streamObjNum, type: 'compressed' }, parsed.xref.get(objectNumber)) &&
-      sameOffset(parsed.xref.get(streamObjNum), entries.get(streamObjNum)?.entry) &&
-      holdsStream(streamObjNum);
+  return {
+    entryOf,
+    /** The inspector's object, when PDFium reads it from the same place in the same object stream. */
+    packed: (objectNumber, { indexInStream, streamObjNum }) => {
+      const shared =
+        sharesPackedEntry({ indexInStream, streamObjNum, type: 'compressed' }, parsed.xref.get(objectNumber)) &&
+        sameOffset(parsed.xref.get(streamObjNum), entries.get(streamObjNum)?.entry) &&
+        holdsStream(streamObjNum);
+      const location = shared ? packedLocation(parsed, objectNumber, streamObjNum, indexInStream) : undefined;
 
-    const location = shared ? packedLocation(parsed, objectNumber, streamObjNum, indexInStream) : undefined;
+      return location && { bytes: location.bytes, read: location.read, value: parsed.getObject(PdfRef.of(objectNumber, 0)) };
+    },
+  };
+};
 
-    if (!location) {
-      return null;
-    }
+/** The numbers of the objects that a page tree node, or an array of its kids, refers to on the way to a page. */
+const pageReferences = (value: PdfObject) => {
+  const kids = isDict(value) ? value.get('Kids') : value;
+  const values: (PdfObject | undefined)[] = isDict(value) ? [value.get('Pages'), value.get('Count'), kids] : [];
 
-    reader.spend(location.read);
-    packedObjects.set(objectNumber, location.bytes);
+  for (let i = 0; kids?.type === 'array' && i < kids.length; i++) {
+    values.push(kids.at(i));
+  }
 
-    return parsed.getObject(PdfRef.of(objectNumber, 0));
+  return values.flatMap((item) => {
+    return item?.type === 'ref' ? [item.objectNumber] : [];
+  });
+};
+
+/** Reads through the entries PDFium has after a rebuild. */
+const rebuiltSource = (file: RebuildFile, compare: Compare): ObjectSource => {
+  const searched = new Map<number, RebuildEntry | undefined>();
+  let searches = 0;
+
+  const isKnown = (objectNumber: number) => {
+    return survivesRebuild(compare, objectNumber) || compare.scanned.has(objectNumber) || searched.has(objectNumber);
   };
 
-  const readEntry = (objectNumber: number): { value?: PdfObject | null } | undefined => {
-    const entry = entryOf(objectNumber);
+  /** Every search goes through all the headers in the file, so one looks for many numbers. */
+  const search = (objectNumbers: number[]) => {
+    const missing = new Set(
+      objectNumbers.filter((objectNumber) => {
+        return !isKnown(objectNumber);
+      })
+    );
 
-    return entry?.type === 'compressed' ? { value: packed(objectNumber, entry) } : entry && reader.read(entry.offset, objectNumber);
+    if (!missing.size || searches >= MAX_REBUILD_SEARCHES) {
+      return;
+    }
+
+    searches++;
+
+    const entries = file.scan().entries(missing);
+
+    for (const objectNumber of missing) {
+      searched.set(objectNumber, entries.get(objectNumber));
+    }
+  };
+
+  const entryOf: ObjectSource['entryOf'] = (objectNumber) => {
+    search([objectNumber]);
+
+    if (!isKnown(objectNumber)) {
+      return 'unknown';
+    }
+
+    const scanned = survivesRebuild(compare, objectNumber) ? undefined : (compare.rebuilt.get(objectNumber) ?? searched.get(objectNumber));
+
+    if (scanned) {
+      return scanned;
+    }
+
+    const { complete, entry } = entryBefore(compare, objectNumber);
+
+    return complete ? (entry as RebuildEntry | undefined) : 'unknown';
+  };
+
+  /** PDFium goes on using an object stream it had read. */
+  const streamEntry = (streamNumber: number) => {
+    const { before } = compare;
+
+    return before && streamsRead(before).has(streamNumber) ? before.entry(streamNumber).entry : entryOf(streamNumber);
+  };
+
+  return {
+    entryOf,
+    follows: true,
+    packed: (objectNumber, entry) => {
+      const stream = streamEntry(entry.streamObjNum);
+      const bytes = stream !== 'unknown' && stream?.type === 'uncompressed' ? packedBytesAt(file, objectNumber, entry, stream) : undefined;
+
+      return bytes && { bytes, read: bytes.length, value: packedValue(file.parsed, objectNumber, bytes) };
+    },
+    prepare: (value) => {
+      search(pageReferences(value).slice(0, MAX_REBUILT_NODES));
+    },
+  };
+};
+
+/**
+ * Reads the objects on the way to a page, and records which of them the inspector can't read. `isExact` says whether it read all the
+ * others exactly as PDFium does.
+ */
+const pathReader = (
+  file: RebuildFile,
+  sourceOf: (reader: NumberedReader) => ObjectSource,
+  { maxBytes, maxObjects = Infinity }: { maxBytes?: number; maxObjects?: number } = {}
+) => {
+  const reader = numberedObjectReader(file.bytes, file.parsed, maxBytes ?? MAX_KEPT_OBJECT_BYTES, maxBytes);
+  const source = sourceOf(reader);
+  const objects = new Map<number, PdfObject | undefined>();
+  const limited = new Set<CheckLimit>();
+  /** The objects on the way that the inspector can't read as PDFium does. */
+  const unread = new Set<number>();
+  /** The objects that are themselves a reference, which the walk went on through. */
+  const followed = new Set<number>();
+  /** The bytes of the packed objects read, kept for the check that PDFium reads them alike. */
+  const packedObjects = new Map<number, Uint8Array>();
+
+  /** The object at PDFium's entry, without a value when only PDFium can tell, or undefined when there is none. */
+  const readEntry = (objectNumber: number): { value?: PdfObject | null } | undefined => {
+    const entry = source.entryOf(objectNumber);
+
+    if (entry === 'unknown') {
+      return {};
+    }
+
+    if (entry?.type !== 'compressed') {
+      return entry && reader.read(entry.offset, objectNumber);
+    }
+
+    const packed = source.packed(objectNumber, entry);
+
+    if (packed) {
+      reader.spend(packed.read);
+      packedObjects.set(objectNumber, packed.bytes);
+    }
+
+    return { value: packed?.value };
   };
 
   /** The object PDFium reads, `unread` when only PDFium can tell, or undefined when there is none. */
@@ -1880,6 +2146,35 @@ const keptObjectReader = (file: RebuildFile, kept: Map<number, Difference>, { en
     return object && (!value || value.type === 'ref') ? 'unread' : (value ?? undefined);
   };
 
+  /** What an object that is itself a reference leads to, when the source goes on through one. */
+  const follow = (objectNumber: number) => {
+    const value = source.follows && readEntry(objectNumber)?.value;
+    const target = value && value.type === 'ref' ? read(value.objectNumber) : undefined;
+
+    if (target === 'unread' || !target) {
+      return undefined;
+    }
+
+    followed.add(objectNumber);
+
+    return target;
+  };
+
+  /** The object the walk goes on with, or undefined when there is none or the inspector can't tell. */
+  const readNext = (objectNumber: number) => {
+    const stopped = reader.exhausted() || objects.size >= maxObjects;
+    const object = stopped ? 'unread' : read(objectNumber);
+
+    if (object !== 'unread') {
+      return object;
+    }
+
+    limited.add(reader.exhausted() ? 'outranked' : 'nodes');
+    unread.add(objectNumber);
+
+    return stopped ? undefined : follow(objectNumber);
+  };
+
   const resolve: Resolve = (value) => {
     if (value?.type !== 'ref') {
       return value;
@@ -1887,26 +2182,29 @@ const keptObjectReader = (file: RebuildFile, kept: Map<number, Difference>, { en
 
     // The walk tells nodes apart by identity, so each object is read once.
     if (!objects.has(value.objectNumber)) {
-      const object = reader.exhausted() ? 'unread' : read(value.objectNumber);
+      const known = readNext(value.objectNumber);
 
-      if (object === 'unread') {
-        limited.add(reader.exhausted() ? 'outranked' : 'nodes');
+      objects.set(value.objectNumber, known);
+
+      if (known) {
+        source.prepare?.(known);
       }
-
-      objects.set(value.objectNumber, object === 'unread' ? undefined : object);
     }
 
     return objects.get(value.objectNumber);
   };
 
   const readsExactly = (objectNumber: number) => {
-    const entry = entryOf(objectNumber);
-
+    const entry = source.entryOf(objectNumber);
     const packedBytes = packedObjects.get(objectNumber);
 
-    return entry?.type === 'compressed'
+    if (!entry || entry === 'unknown') {
+      return false;
+    }
+
+    return entry.type === 'compressed'
       ? packedBytes !== undefined && readsAlike(packedBytes)
-      : entry?.type === 'uncompressed' && !reader.exhausted() && reader.isExact(entry.offset, objectNumber);
+      : !reader.exhausted() && reader.isExact(entry.offset, objectNumber);
   };
 
   const loaded = () => {
@@ -1916,13 +2214,43 @@ const keptObjectReader = (file: RebuildFile, kept: Map<number, Difference>, { en
   };
 
   return {
+    followed,
     isExact: () => {
       return loaded().every(readsExactly);
     },
     limited,
     loaded,
+    prepare: (value: PdfObject) => {
+      source.prepare?.(value);
+    },
     resolve,
+    unread,
   };
+};
+
+type PathReader = ReturnType<typeof pathReader>;
+
+/** Follows a catalogue to a page. */
+const followPages = ({ resolve }: { resolve: Resolve }, root: EngineRef) => {
+  const catalogue = resolve(root);
+  const reference = isDict(catalogue) ? catalogue.get('Pages') : undefined;
+  const pages = resolve(reference);
+  const hasTree = isDict(pages);
+
+  return {
+    catalogue,
+    found: hasTree && hasPage(pages, resolve),
+    hasTree,
+    /** The number of the page tree root, when the catalogue refers to one. */
+    tree: reference?.type === 'ref' ? reference.objectNumber : undefined,
+  };
+};
+
+/** Whether the walk went on through a reference where PDFium may not: it does for the page tree root, but not for its nodes or counts. */
+const isDoubtful = ({ followed }: PathReader, tree: number | undefined) => {
+  return [...followed].some((objectNumber) => {
+    return objectNumber !== tree;
+  });
 };
 
 /**
@@ -1931,7 +2259,7 @@ const keptObjectReader = (file: RebuildFile, kept: Map<number, Difference>, { en
  * on it, unless `strict` is set.
  */
 const pageLimits = (
-  { isExact, limited }: ReturnType<typeof keptObjectReader>,
+  { isExact, limited }: PathReader,
   found: boolean,
   kept: Map<number, Difference>,
   { complete, strict }: { complete: boolean; strict: boolean }
@@ -1955,19 +2283,152 @@ const keptPages = (
   entries: ReaderEntries,
   strict = false
 ): KeptPages => {
-  const reader = keptObjectReader(file, kept, entries);
-  const { loaded, resolve } = reader;
-  const catalogue = resolve(root);
-  const pages = isDict(catalogue) ? resolve(catalogue.get('Pages')) : undefined;
-  const found = isDict(pages) && hasPage(pages, resolve);
+  const reader = pathReader(file, (numbered) => {
+    return keptSource(file, kept, entries, numbered);
+  });
+  const { catalogue, found } = followPages(reader, root);
   const limited = pageLimits(reader, found, kept, { complete: entries.complete, strict });
   const known = found ? 'found' : 'none';
 
   return {
     limited,
-    loaded: new Set(loaded()),
+    loaded: new Set(reader.loaded()),
     page: limited.length ? 'unknown' : known,
+    unread: reader.unread,
     unusable: catalogue !== undefined && !isDict(catalogue),
+  };
+};
+
+/** Says which numbers PDFium reads the inspector's copy of after the rebuild. */
+const sharedCopies = ({ bytes, parsed }: RebuildFile, compare: Compare, found: Difference[]) => {
+  const { before, rebuilt, used } = compare;
+  const differs = new Set(
+    found.map(({ objectNumber }) => {
+      return objectNumber;
+    })
+  );
+
+  const sharesStream = (streamNumber: number) => {
+    const kept = before && streamsRead(before).has(streamNumber) ? before.entry(streamNumber).entry : undefined;
+    const inspector = used.get(streamNumber);
+
+    return !kept || (kept.type !== 'free' && inspector !== undefined && sameLocation(bytes, inspector, kept));
+  };
+
+  /** The engine takes whatever object is at an index in an object stream. PDFium reads none there when its number is another one. */
+  const isInStream = (objectNumber: number, { indexInStream, streamObjNum }: Extract<XRefEntry, { type: 'compressed' }>) => {
+    return sharesStream(streamObjNum) && packedLocation(parsed, objectNumber, streamObjNum, indexInStream) !== undefined;
+  };
+
+  return (objectNumber: number) => {
+    const entry = parsed.xref.get(objectNumber);
+
+    return (
+      !differs.has(objectNumber) &&
+      !before?.doubtful?.has(objectNumber) &&
+      (rebuilt.has(objectNumber) || survivesRebuild(compare, objectNumber)) &&
+      (entry?.type !== 'compressed' || isInStream(objectNumber, entry))
+    );
+  };
+};
+
+/**
+ * Whether PDFium finds a page after the rebuild, going by the inspector's objects where it reads the same copies. Unlike the walk through
+ * PDFium's copies, that has no limits, so a large page tree both share leaves no doubt.
+ */
+const findsSharedPage = (file: RebuildFile, reader: PathReader, isShared: (objectNumber: number) => boolean, root: EngineRef) => {
+  const objectOf = objectsByNumber(file.parsed);
+  const shared = new Map<number, PdfObject | undefined>();
+
+  const readShared = (objectNumber: number) => {
+    const object = objectOf(objectNumber);
+
+    // Many nodes can share one long /Kids array, so each object is prepared once.
+    if (object) {
+      reader.prepare(object);
+    }
+
+    shared.set(objectNumber, object);
+
+    return object;
+  };
+
+  const resolve: Resolve = (value) => {
+    if (value?.type !== 'ref') {
+      return value;
+    }
+
+    if (shared.has(value.objectNumber)) {
+      return shared.get(value.objectNumber);
+    }
+
+    return isShared(value.objectNumber) ? readShared(value.objectNumber) : reader.resolve(value);
+  };
+
+  try {
+    const { found, tree } = followPages({ resolve }, root);
+
+    return found && !isDoubtful(reader, tree);
+  } catch {
+    return false;
+  }
+};
+
+/** Follows PDFium's copies from a catalogue to a page. Undefined when they lead to one, or the catalogue isn't a dictionary. */
+const walkRebuilt = (reader: PathReader, root: EngineRef): Pick<RebuiltPages, 'hasTree' | 'limited' | 'page'> | undefined => {
+  const { catalogue, found, hasTree, tree } = followPages(reader, root);
+  const isUnknown = reader.limited.size > 0;
+
+  if (found ? !isDoubtful(reader, tree) : !(isDict(catalogue) || isUnknown)) {
+    return undefined;
+  }
+
+  return { hasTree, limited: isUnknown || reader.isExact() ? [] : ['nodes'], page: isUnknown ? 'unknown' : 'none' };
+};
+
+/** Names a catalogue as the warnings about its copies do: with the generation in the inspector's entry, or the copy's without one. */
+const catalogueId = ({ parsed }: RebuildFile, objectNumber: number, generation = 0) => {
+  const used = parsed.xref.get(objectNumber);
+
+  return refId(PdfRef.of(objectNumber, used && used.type !== 'free' ? generationOf(used) : generation));
+};
+
+/**
+ * Where PDFium gets to after a rebuild from the object it takes as the catalogue, or undefined when it finds a page, or no usable
+ * catalogue, which other checks cover.
+ */
+const rebuiltPages = (file: RebuildFile, compare: Compare, objectNumber: number, differs: Difference[]): RebuiltPages | undefined => {
+  const { kind, reads } = rebuiltKind(file, compare, objectNumber);
+  const last = reads[reads.length - 1];
+
+  // The walk reads an object packed in a stream that PDFium keeps another copy of.
+  if (kind !== 'dictionary' && !(kind === 'unknown' && last.otherStream)) {
+    return undefined;
+  }
+
+  const root = PdfRef.of(last.objectNumber, 0);
+  const reader = pathReader(
+    file,
+    () => {
+      return rebuiltSource(file, compare);
+    },
+    { maxBytes: MAX_REBUILT_NODE_BYTES, maxObjects: MAX_REBUILT_NODES }
+  );
+
+  const walked = findsSharedPage(file, reader, sharedCopies(file, compare, differs), root) ? undefined : walkRebuilt(reader, root);
+
+  if (!walked) {
+    return undefined;
+  }
+
+  const read = reads.map((item) => {
+    return item.objectNumber;
+  });
+
+  return {
+    catalogue: catalogueId(file, objectNumber, reads[0].found?.generation),
+    ...walked,
+    read: new Set([...read, ...reader.loaded()]),
   };
 };
 
@@ -1978,6 +2439,15 @@ const withCatalogue = (check: RebuildCheck, root: EngineRef): RebuildCheck => {
   });
 
   return differs && keepsRoot(check) ? { ...check, catalogue: root.objectNumber } : check;
+};
+
+/** Names the catalogue's difference when PDFium keeps a copy it had read before the rebuild. It then rebuilds because that has no page. */
+const withReadCatalogue = (check: RebuildCheck, root: EngineRef): RebuildCheck => {
+  const read = check.differences.some((difference) => {
+    return difference.read && difference.objectNumber === root.objectNumber;
+  });
+
+  return read ? withCatalogue({ ...check, reason: check.reason === 'root' ? 'pages' : check.reason }, root) : check;
 };
 
 /** What PDFium reads when it keeps the entries in `kept`: their objects, or the result of a rebuild when it finds no page. */
@@ -1994,10 +2464,12 @@ const keptCheck = (
     return unchanged;
   }
 
+  const { copies, unread } = readCopies(file, loaded, entries, kept);
   const rebuilt = rebuildCheck(file, 'generation-pages', skips, {
-    before: { entry: entriesBefore(entries), kept, loaded },
+    before: { doubtful: unread, entry: entriesBefore(entries), kept: new Map([...copies, ...kept]), loaded },
     catalogue: root.objectNumber,
     loaded: loaded.has(root.objectNumber),
+    unsure: ['nodes'],
   });
 
   // PDFium still has a catalogue that isn't a dictionary after the rebuild, and can't open the file unless the last trailer names another.
@@ -2276,8 +2748,10 @@ const findsMissing = (
       bytes,
       bytesAt: objectBytesReader(bytes, parsed),
       isEmpty,
+      listed: before.entry,
       parsed,
       rebuilt: new Map(),
+      scanned: new Set(),
       skips,
       used: new Map(),
     };
@@ -2488,11 +2962,95 @@ const readsCatalogue = (file: RebuildFile, root: EngineRef) => {
     : keptEntry(file, root.objectNumber, entry);
 };
 
+/** An entry with the one for the object stream it is packed in. */
+const withStream = (entry: CopyEntries['entry'], entryOf: (objectNumber: number) => CopyEntries['entry']): CopyEntries => {
+  return { entry, stream: entry?.type === 'compressed' ? entryOf(entry.streamObjNum) : undefined };
+};
+
+/**
+ * PDFium's entry for a number, when that or the object stream it leads into gives another place than the inspector's. It compares
+ * offsets as they are, because looking for the object after one can go through a long run of whitespace.
+ */
+const otherEntry = ({ parsed }: RebuildFile, { entries }: ReaderEntries, objectNumber: number): RebuildEntry | undefined => {
+  const isElsewhere = (id: number) => {
+    const entry = entries.get(id)?.entry;
+
+    return entry?.type === 'uncompressed' && !sameOffset(entry, parsed.xref.get(id));
+  };
+
+  const entry = entries.get(objectNumber)?.entry;
+
+  if (entry?.type === 'compressed') {
+    return !samePackedPlace(entry, parsed.xref.get(objectNumber)) || isElsewhere(entry.streamObjNum) ? entry : undefined;
+  }
+
+  return entry?.type === 'uncompressed' && isElsewhere(objectNumber) ? entry : undefined;
+};
+
+/**
+ * The copies PDFium read on its way to a page and keeps, where they aren't the inspector's or already in `known`. `unread` has the
+ * objects left when the limits are used up, as many entries can lead to one large object or a long run of whitespace.
+ */
+const readCopies = (file: RebuildFile, loaded: Set<number>, readers: ReaderEntries, known?: Map<number, Difference>) => {
+  const { xref } = file.parsed;
+  const reader = numberedObjectReader(file.bytes, file.parsed, MAX_READ_COPY_BYTES);
+  const copies = new Map<number, Difference>();
+  const unread = new Set<number>();
+  let compared = 0;
+
+  const entryOf = (objectNumber: number) => {
+    return readers.entries.get(objectNumber)?.entry;
+  };
+
+  for (const objectNumber of loaded) {
+    const entry = known?.has(objectNumber) ? undefined : otherEntry(file, readers, objectNumber);
+    const used = xref.get(objectNumber);
+
+    if (!entry) {
+      continue;
+    }
+
+    if (reader.exhausted() || compared >= MAX_REBUILT_NODES) {
+      unread.add(objectNumber);
+      continue;
+    }
+
+    compared++;
+
+    const inspector = withStream(used, (streamNumber) => {
+      return xref.get(streamNumber);
+    });
+
+    if (!isSameCopy(file, objectNumber, inspector, withStream(entry, entryOf), reader)) {
+      copies.set(objectNumber, { objectNumber, pdfium: entry, read: true, ...(used && used.type !== 'free' ? { used } : {}) });
+    }
+  }
+
+  return { copies, unread };
+};
+
+/** Whether PDFium's entry for a number, and for the object stream that leads into, may give it an object. */
+const mayLeadToObject = ({ entries }: ReaderEntries, objectNumber: number) => {
+  const entry = entries.get(objectNumber)?.entry;
+  const holder = entry?.type === 'compressed' ? entries.get(entry.streamObjNum)?.entry : entry;
+
+  return holder?.type === 'uncompressed';
+};
+
+/** What a rebuild starts from. See `rebuildCheck`. */
+interface RebuildStart {
+  before?: BeforeRebuild;
+  loaded: boolean;
+  readBefore?: BeforeRebuild;
+  /** Why the inspector may not know which objects PDFium had read. */
+  unsure?: CheckLimit[];
+}
+
 /**
  * What a rebuild for a missing catalogue or page starts from: the objects PDFium had read on its way to a page. It had read none
  * when it stopped at the oldest section.
  */
-const readOnTheWay = (file: RebuildFile, root: EngineRef): { loaded: boolean; readBefore?: BeforeRebuild } => {
+const readOnTheWay = (file: RebuildFile, root: EngineRef): RebuildStart => {
   const entries = inspectionReaderEntries();
 
   if (!keepsEntries(file, entries)) {
@@ -2506,10 +3064,42 @@ const readOnTheWay = (file: RebuildFile, root: EngineRef): { loaded: boolean; re
   const loaded = readsCatalogue(file, root);
 
   try {
-    return {
-      loaded,
-      readBefore: { entry: entriesBefore(entries), kept: new Map(), loaded: keptPages(file, root, new Map(), entries).loaded },
-    };
+    const { limited, loaded: read, page, unread: unknown, unusable } = keptPages(file, root, new Map(), entries, true);
+
+    // PDFium keeps a catalogue that isn't a dictionary too, and may then not open the file. The check for a kept copy says so.
+    if (unusable) {
+      return { loaded };
+    }
+
+    const readBefore = { entry: entriesBefore(entries), kept: new Map<number, Difference>(), loaded: read };
+    const { copies, unread } = readCopies(file, read, entries);
+    const unreadable = [...unknown].filter((objectNumber) => {
+      return mayLeadToObject(entries, objectNumber);
+    });
+    const unsure = [
+      ...entryLimits(file, entries),
+      ...limited,
+      ...(page === 'found' ? ['rebuild' as const] : []),
+      ...(unread.size ? ['nodes' as const] : []),
+    ];
+
+    return unsure.length
+      ? {
+          loaded,
+          readBefore: {
+            ...readBefore,
+            doubtful: new Set([
+              ...copies.keys(),
+              ...unread,
+              ...unreadable.filter((objectNumber) => {
+                return otherEntry(file, entries, objectNumber);
+              }),
+            ]),
+            unread: new Set(unreadable),
+          },
+          unsure,
+        }
+      : { before: { ...readBefore, kept: copies }, loaded };
   } catch {
     return { loaded };
   }
@@ -2622,7 +3212,7 @@ const rebuildOrKept = (file: RebuildFile, xrefStm: XRefStmFailure | undefined): 
   const reason = hasEntry(parsed, root.objectNumber) && skipped.size ? rebuildReason(parsed, skips) : undefined;
 
   return reason
-    ? (unusableBeforeRebuild(file, root, skips) ?? rebuildCheck(file, reason, skips, readOnTheWay(file, root)))
+    ? (unusableBeforeRebuild(file, root, skips) ?? withReadCatalogue(rebuildCheck(file, reason, skips, readOnTheWay(file, root)), root))
     : keptEntries(file, root, skips);
 };
 
@@ -2716,10 +3306,10 @@ const entryUse = (file: RebuildFile, { check, missed }: { check?: RebuildCheck; 
   return (use.type === 'kept' || use.type === 'rebuilt') && contradicts(check, use.type) ? unknownUse('rebuild') : use;
 };
 
-/** Whether PDFium is known to find no page through the entries it keeps. Reading a page tree node can throw. */
-const rebuildsForPages = (file: RebuildFile) => {
+/** Whether PDFium is known to find a page through the entries it keeps, or to find none. Reading a page tree node can throw. */
+const usesEntries = (file: RebuildFile, type: 'kept' | 'rebuilt') => {
   try {
-    return loadedUse(file, file.missed).type === 'rebuilt';
+    return loadedUse(file, file.missed).type === type;
   } catch {
     return false;
   }
@@ -2738,14 +3328,14 @@ const faultLimits = (file: RebuildFile, { limited, reason }: RebuildCheck): Chec
     return open;
   }
 
-  const rebuilds = (reason !== 'pages' && reason !== 'root') || rebuildsForPages(file);
+  const rebuilds = (reason !== 'pages' && reason !== 'root') || usesEntries(file, 'rebuilt');
 
   return [...open, ...entryLimits(file, inspectionReaderEntries()), ...(rebuilds ? [] : ['rebuild' as const])];
 };
 
 /** Why PDFium may open the file after all. The syntax only matters when nothing else leaves it open. */
-const openLimits = (file: RebuildFile, check: RebuildCheck, { unsure }: RootFault): CheckLimit[] => {
-  const limits = [...faultLimits(file, check), ...(unsure ? ['structure' as const] : [])];
+const openLimits = (file: RebuildFile, check: RebuildCheck, known: CheckLimit[]): CheckLimit[] => {
+  const limits = [...faultLimits(file, check), ...known];
 
   return limits.length || check.error ? limits : syntaxLimits(file);
 };
@@ -2761,7 +3351,7 @@ const withFault = (file: RebuildFile, check: RebuildCheck | undefined): RebuildC
 
   const { fault, root: _, ...rest } = check;
   const catalogue = fault.type === 'copy' ? file.parsed.trailer.getRef('Root')?.objectNumber : undefined;
-  const limits = openLimits(file, check, fault);
+  const limits = openLimits(file, check, fault.unsure ? ['structure'] : []);
   const certain = !limits.length && !check.error;
   const differences = check.differences.filter(({ objectNumber }) => {
     return !certain || objectNumber === catalogue;
@@ -2777,6 +3367,83 @@ const withFault = (file: RebuildFile, check: RebuildCheck | undefined): RebuildC
   };
 };
 
+const SCAN_LIMITS: CheckLimit[] = [
+  'decodedBytes',
+  'filters',
+  'headers',
+  'objectStreams',
+  'trailers',
+  'unreadable',
+] satisfies RebuildLimit[];
+
+/** Whether a limit kept the scan from finding every object. */
+const isScanLimit = (limit: CheckLimit) => {
+  return SCAN_LIMITS.includes(limit);
+};
+
+/**
+ * Whether PDFium rebuilds the cross-references while it loads them. It then can't open a file without a page. When it rebuilds because it
+ * finds no catalogue or page, it opens one.
+ */
+const rebuildsWhileLoading = (file: RebuildFile, { reason }: RebuildCheck) => {
+  return reason === 'xrefstm-rebuild' || !keepsEntries(file, inspectionReaderEntries());
+};
+
+/**
+ * What PDFium does with a file when it finds no page from the catalogue it has after a rebuild. When it can't open the file, the only
+ * other objects that matter are those it reads on the way.
+ */
+const pagelessResult = (file: RebuildFile, check: RebuildCheck, pages: RebuiltPages): Partial<RebuildCheck> => {
+  const { catalogue, hasTree, read } = pages;
+  const limits = openLimits(file, check, pages.limited);
+
+  if (limits.length || check.error) {
+    return { limited: [...new Set([...check.limited, ...limits])], noPage: { catalogue, hasTree, result: 'possible' } };
+  }
+
+  if (!rebuildsWhileLoading(file, check)) {
+    return { noPage: { catalogue, hasTree, result: 'empty' } };
+  }
+
+  const differences = check.differences.filter(({ objectNumber }) => {
+    return read.has(objectNumber);
+  });
+
+  return {
+    differences,
+    // Past this limit, a listed copy may be the same as the inspector's.
+    limited: differences.length && check.limited.includes('comparisons') ? ['comparisons'] : [],
+    noPage: { catalogue, hasTree, result: 'unopened' },
+    // PDFium rebuilds before it looks for the catalogue, whatever its entry for that is.
+    reason: check.reason === 'xrefstm-rebuild' ? check.reason : 'first-entry',
+  };
+};
+
+/** Says what PDFium does when a rebuild leaves it a catalogue but no page, or that the inspector can't tell. */
+const withNoPage = (file: RebuildFile, check: RebuildCheck | undefined): RebuildCheck | undefined => {
+  if (!check?.pages) {
+    return check;
+  }
+
+  const { pages, ...rest } = check;
+
+  // A scan that stopped early may have passed over a copy that leads to a page.
+  if (check.unusable || check.limited.some(isScanLimit)) {
+    return rest;
+  }
+
+  // PDFium doesn't rebuild for a missing catalogue or page when the entries it keeps lead it to one.
+  if ((check.reason === 'pages' || check.reason === 'root') && usesEntries(file, 'kept')) {
+    return rest;
+  }
+
+  if (pages.page === 'unknown') {
+    return { ...rest, limited: [...new Set([...check.limited, 'nodes' as const])] };
+  }
+
+  return { ...rest, ...pagelessResult(file, check, pages) };
+};
+
 /** What PDFium reads differently from the inspector, and which cross-reference entries it uses, worked out on demand. */
 export const pdfiumReading = function pdfiumReading(bytes: Uint8Array, parsed: ParsedDocument, records: PdfObjectRecord[]) {
   const streamAt = objectStreamReader(bytes, parsed);
@@ -2790,12 +3457,12 @@ export const pdfiumReading = function pdfiumReading(bytes: Uint8Array, parsed: P
     ...keptScan({ bytes, records, streamAt }),
     streamAt,
   };
-  const check = withFault(file, rebuildOrKept(file, failure));
+  const check = withNoPage(file, withFault(file, rebuildOrKept(file, failure)));
 
   return {
     check,
     entryUse: (): PdfiumEntryUse => {
-      if (check?.unusable === 'certain') {
+      if (check?.unusable === 'certain' || check?.noPage?.result === 'unopened') {
         return { type: 'unopened' };
       }
 
@@ -2943,8 +3610,8 @@ const copyCause = (reason: KeptCopyReason, used: UsedEntry, pdfium: RebuildEntry
  * Whether the rebuild finds no copy of a packed object. The scan adds no packed entries from encrypted object streams, so a
  * packed entry in that case is one the inspector or PDFium read before the rebuild.
  */
-const onlyPacked = (check: RebuildCheck, { copyReason, earlier, pdfium, stream }: Difference) => {
-  return check.encrypted === true && pdfium.type === 'compressed' && !copyReason && !earlier && !stream;
+const onlyPacked = (check: RebuildCheck, { copyReason, earlier, pdfium, read, stream }: Difference) => {
+  return check.encrypted === true && pdfium.type === 'compressed' && !copyReason && !earlier && !read && !stream;
 };
 
 /** The rebuilds before which PDFium had read an entry for the catalogue, which it keeps when the scan finds no copy. */
@@ -2964,6 +3631,11 @@ const withoutCatalogue = (check: RebuildCheck, difference: Difference): PdfiumRe
 /** The entry PDFium read before the rebuild and keeps, as the scan finds no copy, as the end of a sentence without its full stop. */
 const earlierCopy = (pdfium: RebuildEntry) => {
   return `and, as the scan finds no copy of the object, keeps the entry it read before, at ${entryText(pdfium)}`;
+};
+
+/** The copy PDFium read on its way to a page and keeps, as the end of a sentence without its full stop. */
+const readCopy = (pdfium: RebuildEntry) => {
+  return `but keeps the copy it read before that, at ${entryText(pdfium)}`;
 };
 
 /** The packed entry PDFium read before the rebuild and keeps, as the end of a sentence without its full stop. */
@@ -2988,7 +3660,12 @@ const noCopyOutsideStreams = (check: RebuildCheck, pdfium: RebuildEntry) => {
 /** Whether the scan gives the catalogue copy, but PDFium may have kept another one from before the rebuild. */
 const mayKeepAnother = (check: RebuildCheck, difference: Difference) => {
   return (
-    check.keptCopy !== undefined && !difference.copyReason && !difference.earlier && !difference.stream && !onlyPacked(check, difference)
+    check.keptCopy !== undefined &&
+    !difference.copyReason &&
+    !difference.earlier &&
+    !difference.read &&
+    !difference.stream &&
+    !onlyPacked(check, difference)
   );
 };
 
@@ -3001,10 +3678,10 @@ const unlessKept = (check: RebuildCheck, { pdfium }: Difference) => {
 
 /** The copy of the catalogue a rebuild reads, as what follows a sentence without its full stop that says why it rebuilds. */
 const rebuiltCatalogue = (check: RebuildCheck, difference: Difference) => {
-  const { earlier, pdfium } = difference;
+  const { earlier, pdfium, read } = difference;
 
-  if (earlier) {
-    return ` ${earlierCopy(pdfium)}`;
+  if (earlier || read) {
+    return ` ${read ? readCopy(pdfium) : earlierCopy(pdfium)}`;
   }
 
   if (mayKeepAnother(check, difference)) {
@@ -3128,6 +3805,23 @@ const trailerFaultWarning = (check: RebuildCheck, fault: Exclude<RootFault, { ty
   return `PDFium rebuild: PDFium ${opensText(check)} after it rebuilds the cross-references. ${rebuildCause(check.reason, check)}. ${trailer}.`;
 };
 
+/** What PDFium does without a page, as the end of a sentence that says it finds none, or may find none. */
+const NO_PAGE_TEXT: Record<NoPage['result'], string> = {
+  empty: 'finds no page after it rebuilds the cross-references, and opens the file without pages',
+  possible: 'may find no page after it rebuilds the cross-references, and may then open the file without pages or not at all',
+  unopened: "finds no page after it rebuilds the cross-references, so it can't open the file",
+};
+
+/** The warning for a catalogue that gives PDFium no page after a rebuild. */
+const noPageWarning = (check: RebuildCheck, { catalogue, hasTree, result }: NoPage) => {
+  const named = check.root
+    ? `The last trailer in the file names object ${check.root} as the catalogue`
+    : `The catalogue is object ${catalogue}`;
+  const leads = hasTree ? 'but the page tree it leads to has no page' : "but that object doesn't lead to a page tree";
+
+  return `PDFium rebuild: PDFium ${NO_PAGE_TEXT[result]}. ${rebuildCause(check.reason, check)}. ${named}, ${leads}.`;
+};
+
 /** Why PDFium can't use the object the last trailer names, as the end of a sentence. */
 const NAMED_FAULT_TEXT: Record<NamedFaultKind, string> = {
   kept: 'but before the rebuild PDFium may have read another copy of that object, of one it refers to, or of the object stream it is packed in',
@@ -3194,10 +3888,10 @@ const mayBeUnread = (check: RebuildCheck, difference: Difference) => {
 
 /** What PDFium reads after the rebuild, as the end of a sentence that starts with why it rebuilds. */
 const rebuiltCopy = (check: RebuildCheck, difference: Difference) => {
-  const { earlier, pdfium, used } = difference;
+  const { earlier, pdfium, read, used } = difference;
 
-  if (earlier) {
-    return `${earlierCopy(pdfium)}.`;
+  if (earlier || read) {
+    return `${read ? readCopy(pdfium) : earlierCopy(pdfium)}.`;
   }
 
   if (mayBeUnread(check, difference)) {
@@ -3255,7 +3949,9 @@ const summaryWarnings = (check: RebuildCheck, unlisted: number, named: boolean) 
           `PDFium rebuild: ${plural(unlisted, 'more object number that PDFium reads differently is', 'more object numbers that PDFium reads differently are')} not listed.`,
         ]
       : []),
-    ...(check.root ? [`PDFium rebuild: after the rebuild, ${otherRootText(check, check.root)}`] : []),
+    ...(check.root && check.noPage?.result !== 'unopened'
+      ? [`PDFium rebuild: after the rebuild, ${otherRootText(check, check.root)}`]
+      : []),
     ...check.limited.map((limit) => {
       return `PDFium rebuild: the check for objects that PDFium reads differently is incomplete, because ${LIMIT_TEXT[limit]}.${limit === 'kept' ? kept : ''}`;
     }),
@@ -3273,6 +3969,13 @@ const isUnread = (difference: Difference) => {
   return difference.kept === 'none' || difference.empty !== undefined;
 };
 
+/** What the Actions report reads about a catalogue PDFium reads differently. */
+const catalogueSummary = (check: RebuildCheck, catalogue: Difference): Pick<PdfiumRebuild, 'catalogue' | 'withoutCatalogue'> => {
+  const without = withoutCatalogue(check, catalogue);
+
+  return { catalogue: differenceId(catalogue), ...(without ? { withoutCatalogue: without } : {}) };
+};
+
 /** What the Actions report reads from a check: the catalogue and the other objects PDFium reads differently. */
 const rebuildSummary = (
   check: RebuildCheck,
@@ -3280,15 +3983,14 @@ const rebuildSummary = (
   others: Pick<PdfiumRebuild, 'count' | 'ids' | 'unread'>
 ): PdfiumRebuild => {
   const limited = check.limited.length > 0 || check.error !== undefined;
-  const without = catalogue && withoutCatalogue(check, catalogue);
 
   return {
     ...others,
     reason: check.reason,
-    ...(catalogue ? { catalogue: differenceId(catalogue) } : {}),
-    ...(without ? { withoutCatalogue: without } : {}),
+    ...(catalogue ? catalogueSummary(check, catalogue) : {}),
     ...(check.unusable ? { unusableCatalogue: check.unusable } : {}),
     ...(check.fault ? { unusableAfterRebuild: faultSource(check.fault) } : {}),
+    ...(check.noPage ? { noPage: check.noPage.result } : {}),
     ...(check.root ? { root: check.root } : {}),
     ...(check.keptCopy === undefined ? {} : { keptCopy: check.keptCopy }),
     ...(limited ? { limited: true as const } : {}),
@@ -3342,6 +4044,7 @@ export const pdfiumRebuildReport = function pdfiumRebuildReport(check: RebuildCh
   const warnings = [
     ...xrefStmWarnings(check),
     ...(check.fault && check.fault.type !== 'copy' ? [trailerFaultWarning(check, check.fault)] : []),
+    ...(check.noPage ? [noPageWarning(check, check.noPage)] : []),
     ...(catalogue ? [catalogueText(check, catalogue)] : []),
     ...listed.map((difference) => {
       return differenceWarning(check, difference);

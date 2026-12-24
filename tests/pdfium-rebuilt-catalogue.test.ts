@@ -77,23 +77,23 @@ const REBUILDS: [string, Sections][] = [
   ],
 ];
 
-/**
- * A file whose newest catalogue is only in an `/XRefStm` stream PDFium skips. PDFium reads the older one, which gives no page, and
- * then rebuilds the cross-references. `target` is an object 9 the older one may refer to.
- */
-const skippedCatalogue = (older: string, target?: string): Sections => {
-  const build = (catalogueAt = 0, streamAt = 0) => {
-    const row = String.fromCharCode(1, 0, 0, catalogueAt >> 8, catalogueAt & 0xff, 0, 0);
-    const body = `<< /Type /XRef ${STREAM_KEYS} /Index [1 1] /Length ${row.length} >>\nstream\n${row}\nendstream`;
+/** A file whose newest copy of an object is only in an `/XRefStm` stream PDFium skips. PDFium reads the one in `objects`. */
+const skippedObject = (id: number, newest: string, objects: (number | string)[][]): Sections => {
+  const build = (newestAt = 0, streamAt = 0) => {
+    const row = String.fromCharCode(1, 0, 0, newestAt >> 8, newestAt & 0xff, 0, 0);
+    const body = `<< /Type /XRef ${STREAM_KEYS} /Index [${id} 1] /Length ${row.length} >>\nstream\n${row}\nendstream`;
+    const table = objects.map(([key, objectNumber]) => {
+      return [objectNumber, key];
+    });
 
     return [
-      {
-        objects: [...pages, ['older', 1, older], ...(target ? [['target', 9, target]] : [])],
-        table: { 1: 'older', ...pageEntries, ...(target ? { 9: 'target' } : {}) },
-      },
+      { objects, table: Object.fromEntries(table) },
       {
         format: 'stream',
-        objects: [catalogue, ['skipped', 20, body]],
+        objects: [
+          ['newest', id, newest],
+          ['skipped', 20, body],
+        ],
         stream: { id: 21, keys: STREAM_KEYS, rows: { 5: 'freed' } },
         xrefStm: streamAt,
       },
@@ -102,7 +102,15 @@ const skippedCatalogue = (older: string, target?: string): Sections => {
 
   const { offsets } = xrefSectionsPdf({ sections: build() }) as { offsets: Record<string, number> };
 
-  return build(offsets.catalogue, offsets.skipped);
+  return build(offsets.newest, offsets.skipped);
+};
+
+/**
+ * A file whose newest catalogue is only in an `/XRefStm` stream PDFium skips. PDFium reads the older one, which gives no page, and
+ * then rebuilds the cross-references. `target` is an object 9 the older one may refer to.
+ */
+const skippedCatalogue = (older: string, target?: string): Sections => {
+  return skippedObject(1, USABLE, [...pages, ['older', 1, older], ...(target ? [['target', 9, target]] : [])]);
 };
 
 /** A file PDFium rebuilds because it skips the entry for the page tree, after it read the catalogue. */
@@ -113,6 +121,31 @@ const withoutPages: Sections = [
     table: { 1: 'catalogue', 3: 'page' },
   },
 ];
+
+/** The same, but PDFium had also read the page tree root, as it skips the entry for the page. */
+const withoutPage: Sections = [
+  {
+    objects: [['tree', 2, '<< /Type /Pages /Kids [3 0 R] >>'], pages[1], catalogue],
+    stream: { id: 20, keys: STREAM_KEYS, rows: { 3: 'page' } },
+    table: { 1: 'catalogue', 2: 'tree' },
+  },
+];
+
+/** An object stream to append, with the numbers and bodies of its objects. */
+const packedTail = (id: number, objects: (number | string)[][]) => {
+  let header = '';
+  let data = '';
+
+  for (const [number, body] of objects) {
+    header += `${number} ${data.length} `;
+    data += `${body} `;
+  }
+
+  return object(
+    id,
+    `<< /Type /ObjStm /N ${objects.length} /First ${header.length} /Length ${header.length + data.length} >>\nstream\n${header}${data}\nendstream`
+  );
+};
 
 const inspect = async (sections: Sections, tail = '', encrypt = false) => {
   const { bytes, offsets } = xrefSectionsPdf({ encrypt, sections, tail }) as { bytes: Uint8Array; offsets: Record<string, number> };
@@ -160,7 +193,7 @@ describe.each(REBUILDS)('the copy of the catalogue a rebuild picks (%s)', (reaso
     expect(rebuild).not.toHaveProperty('limited');
     expect(warnings).toMatch(/Object 1 \d: PDFium can't open the file after it rebuilds the cross-references\./);
     expect(warnings).toContain(`at offset ${tailOffset}, generation 5. That copy isn't a dictionary, so PDFium can't use it`);
-    expect(warnings).not.toContain('a different catalogue');
+    expect(warnings).not.toContain('and reads an unindexed copy of object 1 as the catalogue.');
     expect(pdfiumTitles(issues)).toEqual([NO_CATALOGUE]);
     expect(notes).toContain("It then reads a copy that isn't a dictionary, so PDFium can't open the file.");
   });
@@ -410,12 +443,81 @@ describe('a file too large to check the syntax of', () => {
   });
 });
 
-it('keeps a catalogue PDFium had read before the rebuild, whatever the last copy is', async () => {
-  const { rebuild, warnings } = await inspect(withoutPages, object(1, '42', 5));
+it.each([
+  ['a number', '42'],
+  ['a dictionary without pages', '<< /Type /Catalog >>'],
+  ['a catalogue for another page tree', '<< /Type /Catalog /Pages 6 0 R >>'],
+])('keeps a catalogue PDFium had read before the rebuild when the last copy is %s', async (_, body) => {
+  const { issues, rebuild } = await inspect(withoutPages, object(1, body, 5));
 
-  expect(rebuild).toMatchObject({ keptCopy: 1, limited: true, reason: 'pages' });
-  expect(rebuild).not.toHaveProperty('unusableCatalogue');
-  expect(warnings).not.toContain('open the file');
+  expect(pdfiumTitles(issues)).toEqual([]);
+  expect(rebuild).toBeUndefined();
+});
+
+it.each([
+  ['is a number', '42'],
+  ['lists no page', '<< /Type /Pages /Kids [] >>'],
+  ['is a reference', '6 0 R'],
+])('keeps a page tree node PDFium had read before the rebuild when the last copy %s', async (_, body) => {
+  const { issues, rebuild } = await inspect(withoutPage, object(2, body, 5));
+
+  expect(pdfiumTitles(issues)).toEqual([]);
+  expect(rebuild).toBeUndefined();
+});
+
+it('names the last copy of a page tree node PDFium had not read before the rebuild', async () => {
+  const { rebuild, tailOffset, warnings } = await inspect(
+    withoutPages,
+    object(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 /Lang (en) >>', 5)
+  );
+
+  expect(rebuild).toEqual({ count: 1, ids: ['2 0'], reason: 'pages' });
+  expect(warnings).toContain(`takes the last copy, at offset ${tailOffset}, generation 5.`);
+});
+
+it('does not say PDFium may find no page when an older catalogue leads it to one without a rebuild', async () => {
+  const { issues, rebuild } = await inspect(
+    skippedCatalogue('<< /Type /Catalog /Pages 2 0 R /Lang (older) >>'),
+    object(9, '<< >>') + trailer('9 0 R')
+  );
+
+  expect(rebuild).not.toHaveProperty('noPage');
+  expect(issues.join()).not.toContain('no page');
+});
+
+it('leaves out the objects in an object stream PDFium had read before the rebuild', async () => {
+  // PDFium opens the file with page 3. It goes on using the first copy of the stream, which also holds object 5.
+  const packed = (letter: string) => {
+    return [
+      [1, USABLE],
+      [5, `(${letter})`],
+    ];
+  };
+
+  const { rebuild } = await inspect(
+    [
+      { objects: pages, stream: { id: 20, keys: STREAM_KEYS, rows: { 2: 'tree' } }, table: { 3: 'page' } },
+      {
+        objects: [['stream', 30, packed('a')]],
+        stream: { id: 21, keys: STREAM_KEYS, rows: { 1: 'stream.1', 5: 'stream.5' } },
+        table: { 30: 'stream' },
+      },
+    ],
+    packedTail(30, packed('b'))
+  );
+
+  expect(rebuild).toMatchObject({ count: 1, ids: ['30 0'], reason: 'pages' });
+});
+
+it('says the check is incomplete when unusual syntax hides which copy of the page tree PDFium had read', async () => {
+  const open = (older: string) => {
+    return inspect(skippedObject(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', [catalogue, pages[1], ['older', 2, older]]));
+  };
+
+  const [plain, unusual] = await Promise.all([open('<< /Type /Pages /Kids [77 0 R] >>'), open('<< /Type /Pages /X --1 /Kids [77 0 R] >>')]);
+
+  expect(plain.rebuild).toMatchObject({ ids: ['2 0'], noPage: 'empty' });
+  expect(unusual.rebuild).toMatchObject({ limited: true });
 });
 
 it('names an object PDFium had read before the rebuild, whatever its last copy is', async () => {
@@ -596,10 +698,12 @@ describe('an older catalogue without pages that PDFium reads before it rebuilds'
 
   it('is noted when the last copy is the one the inspector uses', async () => {
     // PDFium opens the file with page 78.
-    const { rebuild, warnings } = await inspect(sections, olderPages);
+    const { issues, notes, offsets, rebuild, warnings } = await inspect(sections, olderPages);
 
-    expect(rebuild).toEqual({ count: 0, ids: [], keptCopy: 1, limited: true, reason: 'root' });
-    expect(warnings).toContain('It keeps what it read, so it may read a different catalogue');
+    expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'pages' });
+    expect(warnings).toContain(`but keeps the copy it read before that, at offset ${offsets.older}.`);
+    expect(issues).toContain('PDFium reads a different catalogue');
+    expect(notes).toContain('and reads an unindexed copy of object 1 as the catalogue.');
   });
 
   it('is noted when an older copy of its object stream may have been read', async () => {
@@ -651,17 +755,23 @@ describe('an older catalogue without pages that PDFium reads before it rebuilds'
     expect(rebuild).toMatchObject({ keptCopy: 9, limited: true, reason: 'root' });
   });
 
-  it('is not noted when it is the last copy', async () => {
-    const { rebuild, tailOffset, warnings } = await inspect(sections, object(1, '<< /Type /Catalog /Pages 77 0 R >>') + olderPages);
+  it('is named when the last copy is the same', async () => {
+    const { offsets, rebuild, warnings } = await inspect(sections, object(1, '<< /Type /Catalog /Pages 77 0 R >>') + olderPages);
 
-    expect(rebuild).toEqual({ count: 1, ids: ['1 0'], reason: 'root' });
-    expect(warnings).toContain(`takes the last copy, at offset ${tailOffset}.`);
+    expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'pages' });
+    expect(warnings).toContain(`but keeps the copy it read before that, at offset ${offsets.older}.`);
+  });
+
+  it('leaves PDFium without a page when nothing else gives it one', async () => {
+    const { rebuild } = await inspect(sections);
+
+    expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], noPage: 'empty', reason: 'pages' });
   });
 
   it('stays, whatever the last copy is', async () => {
     const { rebuild, warnings } = await inspect(sections, object(1, '42', 5));
 
-    expect(rebuild).toMatchObject({ reason: 'root' });
+    expect(rebuild).toMatchObject({ reason: 'pages' });
     expect(rebuild).not.toHaveProperty('unusableCatalogue');
     expect(warnings).not.toContain('open the file');
   });
@@ -669,7 +779,7 @@ describe('an older catalogue without pages that PDFium reads before it rebuilds'
   it('gives way to the last trailer', async () => {
     const { rebuild } = await inspect(sections, trailer('88 0 R'));
 
-    expect(rebuild).toMatchObject({ reason: 'root', unusableAfterRebuild: 'trailer', unusableCatalogue: 'certain' });
+    expect(rebuild).toMatchObject({ reason: 'pages', unusableAfterRebuild: 'trailer', unusableCatalogue: 'certain' });
   });
 });
 
@@ -830,11 +940,10 @@ it('says PDFium may keep another copy of the object that the one the last traile
     object(10, '<< /Type /Catalog /Pages 6 0 R >>') + object(9, '10 0 R') + trailer('9 0 R')
   );
 
-  expect(new Set(pdfiumTitles(issues))).toEqual(new Set(['PDFium may read a different catalogue']));
-  expect(rebuild).toMatchObject({ keptCopy: 10, limited: true, root: '9 0' });
+  expect(new Set(pdfiumTitles(issues))).toEqual(new Set(['PDFium may find no page', 'PDFium may read a different catalogue']));
+  expect(rebuild).toMatchObject({ keptCopy: 10, limited: true, noPage: 'possible', root: '9 0' });
   expect(warnings).toContain('The last trailer in the file names object 9 0. PDFium may have read another copy of object 10 before');
   expect(warnings).toContain('PDFium may have read another copy of the object it takes as the catalogue, of one that object refers to');
-  expect(warnings).not.toContain('open the file');
 });
 
 const OTHER = '<< /Type /Catalog /Pages 6 0 R >>';
@@ -1320,7 +1429,7 @@ describe('a copy of the catalogue PDFium may have kept from before the rebuild',
 
   it('is noted when PDFium had read the catalogue on its way to a page', async () => {
     // PDFium opens the file with the page of the copy it had read.
-    const { rebuild, warnings } = await inspect(withoutPages, object(1, '<< /Type /Catalog /Pages 2 0 R /Lang (en) >>'));
+    const { rebuild, warnings } = await inspect(withoutPages, object(1, '<< /X 1 0 R /Type /Catalog /Pages 2 0 R /Lang (en) >>'));
 
     expect(rebuild).toMatchObject({ keptCopy: 1, limited: true, reason: 'pages' });
     expect(warnings).toContain(mayKeep(1));

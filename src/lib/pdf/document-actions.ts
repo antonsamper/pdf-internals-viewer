@@ -1794,14 +1794,35 @@ const keptNote = ({ keptCopy }: PdfiumRebuild) => {
     : ` PDFium may have read another copy of object ${keptCopy} before the rebuild, and it then keeps that one, so it may read a different catalogue, or have none if it finds no dictionary there.`;
 };
 
+const NO_PAGE_NOTE: Record<NonNullable<PdfiumRebuild['noPage']>, string> = {
+  empty: ' It then finds no page, and opens the file without pages.',
+  possible: ' It may then find no page, and open the file without pages or not at all.',
+  unopened: " It then finds no page, so it can't open the file.",
+};
+
+/** Says that PDFium finds no page after the rebuild, as a sentence, or nothing. */
+const noPageNote = ({ noPage }: PdfiumRebuild) => {
+  return noPage ? NO_PAGE_NOTE[noPage] : '';
+};
+
 /** Says that other objects may differ when the check is incomplete. A copy PDFium may have kept leaves that open without stopping it. */
 const limitedNote = ({ keptCopy, limited }: PdfiumRebuild) => {
   return limited ? ` The check ${keptCopy === undefined ? 'stopped early' : 'is incomplete'}, so other objects may differ too.` : '';
 };
 
 /** Points to Issues, unless PDFium may only have kept another copy, which Issues gives no offset for. */
-const offsetsNote = ({ keptCopy }: PdfiumRebuild, read: string[]) => {
-  return read.length || keptCopy === undefined ? ' Issues gives their offsets.' : '';
+const offsetsNote = ({ keptCopy, noPage }: PdfiumRebuild, read: string[]) => {
+  return read.length || (keptCopy === undefined && !noPage) ? ' Issues gives their offsets.' : '';
+};
+
+/** What PDFium reads instead of the inspector's objects, as the items of a list. */
+const rebuiltReads = (rebuild: PdfiumRebuild) => {
+  return [
+    ...rebuildCatalogue(rebuild),
+    ...(rebuild.count ? [`a different object for ${objectNumbers(rebuild)}`] : []),
+    ...(rebuild.root ? [`object ${rebuild.root.split(' ')[0]} as the catalogue`] : []),
+    ...(rebuild.unread ? [`no object for ${objectNumbers(rebuild.unread)}`] : []),
+  ];
 };
 
 /** What PDFium reads differently after rebuilding the cross-references. The copies it reads aren't indexed, so Actions can't list their actions. */
@@ -1814,21 +1835,23 @@ const rebuildNote = (rebuild: PdfiumRebuild) => {
     return unusableNote(rebuild);
   }
 
-  const read = [
-    ...rebuildCatalogue(rebuild),
-    ...(rebuild.count ? [`a different object for ${objectNumbers(rebuild)}`] : []),
-    ...(rebuild.root ? [`object ${rebuild.root.split(' ')[0]} as the catalogue`] : []),
-    ...(rebuild.unread ? [`no object for ${objectNumbers(rebuild.unread)}`] : []),
-  ];
-  const found = read.length ? ` and reads ${NUMBER_LIST.format(read)}` : '';
+  const read = rebuiltReads(rebuild);
+  const noPage = noPageNote(rebuild);
   const limited = limitedNote(rebuild);
 
+  // Without other copies to read, or when PDFium can't open the file, it runs no actions the inspector doesn't list.
+  if (rebuild.noPage === 'unopened' || (rebuild.noPage === 'empty' && !read.length && !limited)) {
+    return `${REBUILD_CAUSE[rebuild.reason]}.${noPage} Actions are read from the cross-reference entries.`;
+  }
+
+  const found = read.length ? ` and reads ${NUMBER_LIST.format(read)}` : '';
+
   if (rebuild.unread && read.length === 1) {
-    return `${REBUILD_CAUSE[rebuild.reason]}${found}.${keptNote(rebuild)} Actions are read from the cross-reference entries, so PDFium may not run every action listed.${limited} Issues gives the entries PDFium uses.`;
+    return `${REBUILD_CAUSE[rebuild.reason]}${found}.${noPage}${keptNote(rebuild)} Actions are read from the cross-reference entries, so PDFium may not run every action listed.${limited} Issues gives the entries PDFium uses.`;
   }
 
   return (
-    `${REBUILD_CAUSE[rebuild.reason]}${found}.${keptNote(rebuild)} Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
+    `${REBUILD_CAUSE[rebuild.reason]}${found}.${noPage}${keptNote(rebuild)} Actions are read from the cross-reference entries, so PDFium may run actions that are not listed.${limited} ` +
     `The objects PDFium reads aren't indexed, so Keys search doesn't find them either.${offsetsNote(rebuild, read)}`
   );
 };

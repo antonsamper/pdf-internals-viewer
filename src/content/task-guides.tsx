@@ -280,8 +280,10 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         catalogue. If the copy PDFium keeps isn’t a dictionary, or a reference to one, PDFium can’t open the file unless the last trailer
         names another catalogue, so it runs none of the actions listed. Issues says so under PDFium can’t use the catalogue it keeps. If
         PDFium rebuilds and then finds no such catalogue, Issues says so under PDFium finds no usable catalogue, or under PDFium may find no
-        usable catalogue when the inspector can’t be certain. PDFium also keeps a copy of the catalogue it read before the rebuild. When it
-        may have read one, Issues and Actions say it may read a different catalogue from the last copy in the file.
+        usable catalogue when the inspector can’t be certain. If that catalogue leads to no page, look under PDFium finds no page, or under
+        PDFium may find no page. The evidence says whether PDFium can’t open the file or opens it without pages. PDFium also keeps a copy of
+        the catalogue it read before the rebuild. When it may have read one, Issues and Actions say it may read a different catalogue from
+        the last copy in the file.
       </p>
       <p>
         Any other object can be swapped the same way, such as the action the catalogue’s <code>/OpenAction</code> names or the page tree.
