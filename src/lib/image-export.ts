@@ -1,7 +1,7 @@
 import type { PdfObjectRecord, StreamResult } from './pdf/types';
 
-import { imageDownloadPlan } from './pdf/image-download';
-import { imagePlan, imageRgba } from './pdf/resource-tools';
+import { exportPixels, imageDownloadPlan } from './pdf/image-download';
+import { imagePlan } from './pdf/resource-tools';
 
 /** The browser's canvas or PNG encoder failed, not the image data, so a later attempt can succeed. */
 export class ImageCanvasError extends Error {}
@@ -34,10 +34,11 @@ export const buildImageFile = async function buildImageFile(object: PdfObjectRec
     return {
       blob: new Blob([new Uint8Array(result.bytes)], { type: 'image/jpeg' }),
       filename: plan.filename,
+      note: undefined,
     };
   }
 
-  const pixels = imageRgba(plan.pixels, result.bytes);
+  const pixels = exportPixels(plan.pixels, result);
   const canvas = document.createElement('canvas');
 
   try {
@@ -59,7 +60,7 @@ export const buildImageFile = async function buildImageFile(object: PdfObjectRec
       }, 'image/png');
     });
 
-    return { blob, filename: plan.filename };
+    return { blob, filename: plan.filename, note: result.warning };
   } catch (reason) {
     throw new ImageCanvasError(reason instanceof Error ? reason.message : 'The browser could not export this image.', { cause: reason });
   } finally {

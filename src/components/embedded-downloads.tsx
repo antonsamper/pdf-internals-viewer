@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExtractStream, PdfObjectRecord } from '@/lib/pdf/types';
+import type { KeptNote } from '@/lib/use-download-notices';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { DownloadSize } from '@/components/download-size';
@@ -122,8 +123,10 @@ const DownloadRow = ({
   error,
   errorExpanded,
   extractStream,
+  keptNote,
   onDownload,
   onErrorExpandedChange,
+  onNoteChange,
   onWarning,
 }: {
   ref?: Ref<HTMLDivElement>;
@@ -135,8 +138,10 @@ const DownloadRow = ({
   error: string | undefined;
   errorExpanded: boolean;
   extractStream: ExtractStream;
+  keptNote: KeptNote | undefined;
   onDownload: () => void;
   onErrorExpandedChange: (expanded: boolean) => void;
+  onNoteChange: (note: KeptNote) => void;
   /** `undefined` toggles from the latest state, so two clicks before a render still close the warning. */
   onWarning: (open?: boolean) => void;
 }) => {
@@ -188,7 +193,9 @@ const DownloadRow = ({
         downloadError={error}
         errorExpanded={errorExpanded}
         extractStream={extractStream}
+        keptNote={keptNote}
         onErrorExpandedChange={onErrorExpandedChange}
+        onNoteChange={onNoteChange}
       />
       {warning && extension !== undefined && (
         <ExecutableFileWarning
@@ -310,11 +317,15 @@ export const EmbeddedDownloads = ({
             error={notices.errors.get(key)}
             errorExpanded={notices.expanded.has(key)}
             extractStream={extractStream}
+            keptNote={notices.notes.get(key)}
             onDownload={() => {
               return void download(asset);
             }}
             onErrorExpandedChange={(expanded) => {
               notices.setExpanded(key, expanded);
+            }}
+            onNoteChange={(note) => {
+              notices.setNote(key, note);
             }}
             onWarning={(open) => {
               notices.setError(key, undefined);

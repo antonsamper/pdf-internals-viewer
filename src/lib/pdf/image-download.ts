@@ -1,7 +1,7 @@
-import type { PdfObjectRecord } from './types';
+import type { PdfObjectRecord, StreamResult } from './types';
 
 import { hasSubtype } from './navigation';
-import { imagePlan } from './resource-tools';
+import { imagePlan, imageRgba } from './resource-tools';
 
 export const imageDownloadPlan = function imageDownloadPlan(object: PdfObjectRecord) {
   if (!object.stream || !hasSubtype(object, 'Image')) {
@@ -39,5 +39,14 @@ export const imageDownloadPlan = function imageDownloadPlan(object: PdfObjectRec
       (error instanceof Error ? error.message : 'Image export unavailable.').replace('Thumbnail unavailable:', 'Image export unavailable:'),
       { cause: error }
     );
+  }
+};
+
+/** The pixels of a PNG export. When they don't fit the image because its last predictor row was cut off, the error says so. */
+export const exportPixels = (plan: ReturnType<typeof imagePlan>, { bytes, warning }: StreamResult) => {
+  try {
+    return imageRgba(plan, bytes);
+  } catch (error) {
+    throw warning && error instanceof Error ? new Error(`${error.message} ${warning}`, { cause: error }) : error;
   }
 };

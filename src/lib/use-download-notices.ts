@@ -1,10 +1,20 @@
 import { createContext, useContext, useReducer, useState } from 'react';
 
+/** A note about a cut-off row. The text is kept so the row has its full height before its size is read again. */
+export type KeptNote = { expanded: boolean; text: string };
+
+/** The note a row shows: the one from its size read, or the kept one until that read ends. */
+export const shownNote = (read: string | undefined, kept: KeptNote | undefined, failed: boolean) => {
+  return read ?? (failed ? undefined : kept?.text);
+};
+
 type ObjectNotices = {
   /** Why each row's last download failed. */
   errors: Map<string, string>;
   /** Rows whose error shows in full. */
   expanded: Set<string>;
+  /** The notes the visitor expanded or collapsed, by row. */
+  notes: Map<string, KeptNote>;
   /** The row whose executable-file warning is open. */
   warning?: string;
 };
@@ -23,7 +33,7 @@ export const newDownloadNotices = (): DownloadNotices => {
 export const DownloadNoticesContext = createContext<DownloadNotices | undefined>(undefined);
 
 const noticesOf = (store: DownloadNotices, objectId: string): ObjectNotices => {
-  return store.get(objectId) ?? { errors: new Map(), expanded: new Set() };
+  return store.get(objectId) ?? { errors: new Map(), expanded: new Set(), notes: new Map() };
 };
 
 /** One object's download notices, and ways to change them and rerender. */
@@ -62,6 +72,11 @@ export const useDownloadNotices = (objectId: string) => {
         } else {
           target.expanded.delete(row);
         }
+      });
+    },
+    setNote: (row: string, note: KeptNote) => {
+      update((target) => {
+        target.notes.set(row, note);
       });
     },
     /** `open` left out toggles from the latest state, so two clicks before a render still close the warning. */

@@ -3,6 +3,7 @@ import type { FileChooser, Locator, Page, Request, Route } from '@playwright/tes
 import { test, expect } from '@playwright/test';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { deflateSync } from 'node:zlib';
 
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
 import {
@@ -36,6 +37,7 @@ import {
   repeatedPagesPdf,
   pageSizesPdf,
   pageTextSearchPdf,
+  predictedStreamsPdf,
   predictorPdf,
   unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
@@ -8799,6 +8801,175 @@ test('keeps an attachment download button in place when sizes arrive during a cl
   await expect(downloads.getByText('Download size unavailable')).toHaveCount(2);
   await page.mouse.up();
   await expect(downloads.getByRole('alert')).toHaveText(`Download failed: ${UNSUPPORTED_FILTER}`);
+});
+
+/** An attachment of two whole PNG predictor rows and a 1 × 2 image with `imageRows` of them, each followed by part of a row. */
+const cutRowDownloadsPdf = (imageRows = 2) => {
+  const pixels = [0, 1, 2, 3, 0, 4, 5, 6].slice(0, imageRows * 4);
+
+  return imageExportPdf({
+    data: Buffer.from([...pixels, 0, 7]),
+    extra: '/DecodeParms << /Predictor 15 /Colors 3 /Columns 1 >>',
+    height: 2,
+    more: [
+      [7, '<< /Type /Filespec /F (rows.txt) /EF << /F 8 0 R >> >>'],
+      [
+        8,
+        Buffer.concat([
+          Buffer.from('<< /Type /EmbeddedFile /Length 24 /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 3 >> >>\nstream\n'),
+          deflateSync(Buffer.from('\0abc\0def\0g', 'latin1')),
+          Buffer.from('\nendstream'),
+        ]),
+      ],
+    ],
+    width: 1,
+  }).bytes;
+};
+
+const CUT_ROW =
+  'The data ends partway through a PNG predictor row: the last row has 2 of its 4 bytes, including its filter-type byte. ' +
+  'Those 2 bytes are left out of the decoded data.';
+
+const openCutRowDownloads = async (page: Page, bytes: Uint8Array) => {
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'cut-row.pdf' });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await chooseSection(page, /^Resources/);
+
+  return page.getByRole('region', { name: 'Visual resource browser' });
+};
+
+test('says that attachment and image downloads leave out a cut-off last row', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
+
+  for (const { button, content, text } of [
+    { button: 'Download attachment', content: 'abcdef', text: `Download: 6 B, without the cut-off last row. ${CUT_ROW}` },
+    {
+      button: 'Download image',
+      content: undefined,
+      text: /^Download: \d+ B, without the cut-off last row · In PDF: \d+ B\. The data ends/,
+    },
+  ]) {
+    const line = resources.getByText(text);
+    const download = resources.getByRole('button', { exact: true, name: button });
+
+    // A size is read once its row is on screen.
+    await download.scrollIntoViewIfNeeded();
+    await expect(line).toBeVisible();
+    const collapsed = (await line.boundingBox())!.height;
+    const toggle = line.locator('..').getByRole('button', { exact: true, name: 'Full note' });
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect((await line.boundingBox())!.height).toBeGreaterThan(collapsed);
+    const [saved] = await Promise.all([page.waitForEvent('download'), download.click()]);
+
+    if (content) {
+      expect(await readFile(await saved.path(), 'latin1')).toBe(content);
+    }
+
+    // The note is about the file just saved, so it stays, and as the visitor left it.
+    await expect(line).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  }
+
+  await expect(resources.getByRole('alert')).toHaveCount(0);
+});
+
+test('keeps Download image in place when an export that leaves out a cut-off row fails', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
+  const button = resources.getByRole('button', { exact: true, name: 'Download image' });
+  const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
+
+  await button.scrollIntoViewIfNeeded();
+  await note.locator('..').getByRole('button', { exact: true, name: 'Full note' }).click();
+  await failNextExport(page);
+  const top = () => {
+    return button.evaluate((element) => {
+      return element.getBoundingClientRect().top - element.closest('article')!.getBoundingClientRect().top;
+    });
+  };
+
+  const before = await top();
+
+  await button.click();
+  await expect(resources.getByRole('alert')).toHaveText('Download failed: The browser could not encode a PNG.');
+  await expect(note).toBeHidden();
+  expect(await top()).toBe(before);
+});
+
+test('shows an expanded cut-off row note in full after Back, before the size is read again', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
+  const button = resources.getByRole('button', { exact: true, name: 'Download attachment' });
+  const note = resources.getByText(/^Download: 6 B, without the cut-off last row/);
+
+  await button.scrollIntoViewIfNeeded();
+  await note.locator('..').getByRole('button', { exact: true, name: 'Full note' }).click();
+  const expanded = (await note.boundingBox())!.height;
+
+  await resources.getByRole('button', { exact: true, name: '7 0 obj' }).click();
+  await expect(page.getByRole('heading', { name: /7 0\s+obj/ })).toBeVisible();
+  await holdStreams(page, 'size');
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(note).toBeVisible();
+  expect((await note.boundingBox())!.height).toBe(expanded);
+  const toggle = note.locator('..').getByRole('button', { exact: true, name: 'Full note' });
+
+  // Collapsing it while the size is still being read leaves the note, and the focus, where they are.
+  await toggle.click();
+  await expect(note).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await releaseStreams(page);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('keeps the height of an expanded cut-off row note when the export fails after Back', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
+  const button = resources.getByRole('button', { exact: true, name: 'Download image' });
+  const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
+  const gap = async () => {
+    return (await button.boundingBox())!.y - (await resources.getByText('1 × 2 · /DeviceRGB').boundingBox())!.y;
+  };
+
+  await button.scrollIntoViewIfNeeded();
+  await note.locator('..').getByRole('button', { exact: true, name: 'Full note' }).click();
+  await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toBeVisible();
+  const before = await gap();
+
+  await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
+  await expect(page.getByRole('heading', { name: /6 0\s+obj/ })).toBeVisible();
+  // The object's own view exports the image too, so its export has to end before the next one is made to fail.
+  await expect(note.or(page.getByText(/^Download: \d+ B, without/)).first()).toBeVisible();
+  await failNextExport(page);
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(resources.getByText('Preview unavailable: The browser could not encode a PNG.')).toBeVisible();
+  await expect(resources.getByText(/^Download size unavailable/)).toBeVisible();
+  expect(await gap()).toBe(before);
+});
+
+test('says why an image without its cut-off last row cannot be exported', async ({ page }) => {
+  const resources = await openCutRowDownloads(page, cutRowDownloadsPdf(1));
+
+  await expect(resources).toContainText(`decoded sample length does not match the image dimensions. ${CUT_ROW}`);
+  await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
+});
+
+test('lists cross-reference and object streams with a cut-off last row in Issues', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(predictedStreamsPdf({ objStm: { columns: 10, extra: 4 }, xref: { columns: 7, extra: 3 } }).bytes),
+    mimeType: 'application/pdf',
+    name: 'cut-streams.pdf',
+  });
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  await expect(page.getByText('Object stream ends partway through a row', { exact: true })).toBeVisible();
+  await expect(page.getByText('Cross-reference stream ends partway through a row', { exact: true })).toBeVisible();
 });
 
 /** Two attachments and two fonts, each a resource of its own. The first of each kind can't be decoded. */

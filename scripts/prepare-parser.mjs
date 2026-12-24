@@ -164,6 +164,8 @@ function inspectionResetDecodedCache() {
   inspectionViewData = new WeakMap();
   inspectionDecodeFailures = new WeakMap();
   inspectionShortRows = new WeakMap();
+  inspectionShortRowData = new WeakMap();
+  inspectionStructureShortRows.clear();
   inspectionSampleErrors = new WeakMap();
   inspectionDecodedBytes = 0;
 }
@@ -411,6 +413,43 @@ let inspectionShortRow;
 function inspectionShortRowMessage(stream) {
   return inspectionShortRows.get(stream);
 }
+/** The same messages by the buffer of the stream's data and where the data starts in it, which copies of an unencrypted stream share. */
+let inspectionShortRowData = new WeakMap();
+function inspectionKeepShortRow(stream, message) {
+  inspectionShortRows.set(stream, message);
+  const { buffer, byteOffset } = stream.data;
+  if (!inspectionShortRowData.has(buffer)) inspectionShortRowData.set(buffer, new Map());
+  inspectionShortRowData.get(buffer).set(byteOffset, message);
+}
+/**
+ * The message for an object stream, also when only a copy of it was decoded. A /Length that is packed in one is read through a copy,
+ * whose parser the engine then uses for the other objects in it too.
+ */
+function inspectionObjectStreamShortRowMessage(stream) {
+  return inspectionShortRowMessage(stream) ?? inspectionShortRowData.get(stream.data.buffer)?.get(stream.data.byteOffset);
+}
+/**
+ * The same messages for the cross-reference streams the parser read and the object streams the recovery scan read, by where each starts
+ * in the file. Both are read apart from the file's objects, so the indexed stream has no message until it's decoded itself. One that is
+ * rejected after it's decoded, for example because its entries or its index run into the cut-off row, is here too.
+ */
+const inspectionStructureShortRows = new Map();
+function inspectionStructureShortRowList() {
+  return inspectionStructureShortRows;
+}
+const inspectionParseXRefStream = XRefParser.prototype.parseStream;
+XRefParser.prototype.parseStream = function() {
+  const offset = inspectionObjectStart(this.scanner.bytes, this.scanner.position);
+  inspectionShortRow = undefined;
+  try {
+    return inspectionParseXRefStream.call(this);
+  } finally {
+    if (inspectionShortRow) {
+      const objectNumber = inspectionObjectHeader(this.scanner.bytes, offset)?.number;
+      inspectionStructureShortRows.set(offset, { kind: 'cross-reference', message: inspectionShortRow, objectNumber });
+    }
+  }
+};
 /**
  * Each stream with a TIFF predictor whose /BitsPerComponent the PDF format doesn't allow, with the error to show instead of its
  * decoded bytes. The decode itself doesn't throw it: the parser reads cross-reference and object streams through the same
@@ -491,10 +530,11 @@ PdfStream.prototype.getDecodedData = function() {
     if (viewOnly) inspectionViewData.set(this, { data: decoded, error: viewOnly });
     else inspectionDecodedCache.set(this, decoded);
     inspectionDecodedBytes += decoded.length;
-    if (inspectionShortRow) inspectionShortRows.set(this, inspectionShortRow);
+    if (inspectionShortRow) inspectionKeepShortRow(this, inspectionShortRow);
     else inspectionShortRows.delete(this);
     return decoded;
   } catch (thrown) {
+    inspectionShortRow = undefined;
     // What a later filter or a predictor finds wrong with partial data comes from the fault, as does an error for having no whole row.
     const error = inspectionFlateFault && total === undefined && !(thrown instanceof RangeError) ? new Error(inspectionFlateFault.message) : thrown;
     // A RangeError can come from memory pressure or the stack, so the same stream may decode later.
@@ -1454,8 +1494,14 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
       const decrypted = data !== stream.data;
       // A stream's own crypt filter may say otherwise, and what its parameters refer to can't be looked up yet, so it counts as unreadable.
       if (decrypted && inspectionFilterNames(stream).includes('Crypt')) throw new Error('Unsupported inspection stream filter: /Crypt');
-      const objectStreamParser = new ObjectStreamParser(decrypted ? new PdfStream(stream, data) : stream);
-      objectStreamParser.parse();
+      const plain = decrypted ? new PdfStream(stream, data) : stream;
+      const objectStreamParser = new ObjectStreamParser(plain);
+      try {
+        objectStreamParser.parse();
+      } finally {
+        const message = inspectionShortRowMessage(plain);
+        if (message) inspectionStructureShortRows.set(inspectionObjectStart(bytes, entry.offset), { kind: 'object', message, objectNumber: entry.objNum });
+      }
       if (decrypted) inspectionRecoveryDecrypted = inspectionCountStream(inspectionRecoveryDecrypted, entry.objNum, entry.genNum);
       const count = objectStreamParser.objectCount;
       for (let i = 0; i < count; i++) try {
@@ -2395,6 +2441,7 @@ export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParse
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries, INSPECTION_MAX_DIRECT_PAGES as inspectionMaxDirectPages };
+export { inspectionObjectStreamShortRowMessage, inspectionStructureShortRowList };
 `;
 const fromEngine = createRequire(sourceFile);
 const lruEntry = fromEngine.resolve('lru-cache');
@@ -3020,6 +3067,8 @@ export class InspectionXRefParser { constructor(scanner:InspectionScanner); find
 export function inspectionResetDecodedCache():void;
 export function inspectionResolveDecodeParms(stream:PdfStream, resolve:(ref:PdfRef)=>PdfObject|null):void;
 export function inspectionShortRowMessage(stream:PdfStream):string|undefined;
+export function inspectionObjectStreamShortRowMessage(stream:PdfStream):string|undefined;
+export function inspectionStructureShortRowList():Map<number,{ kind:'cross-reference'|'object'; message:string; objectNumber?:number }>;
 export function inspectionReadDecoded(stream:PdfStream):Uint8Array;
 export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRefEntry; used:'table'|'stream'; section:'table'|'stream' }
 export function inspectionXRefConflictList():XRefConflict[];

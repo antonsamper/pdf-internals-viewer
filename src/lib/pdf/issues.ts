@@ -241,6 +241,34 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
+      "The decoded data of a cross-reference stream ends partway through its last predictor row. The inspector decodes the whole rows and leaves out the bytes after them. They may be extra bytes that no entry needs. If the stream was cut off, entries for some objects are missing. When its entries run into the cut-off row, the inspector can't use the stream.",
+    matches: matching(/^Cut-off row in (?:this|the) cross-reference stream/),
+    severity: 'warning',
+    title: 'Cross-reference stream ends partway through a row',
+  },
+  {
+    explanation:
+      "This object stream's encrypted or compressed data is cut off or damaged, and what decodes from it ends partway through a predictor row. The inspector decodes the whole rows and leaves out the bytes after them. The last objects packed in the stream may be missing or shorter than they should be, and others may be wrong. The ones that could be read have their own warnings.",
+    matches: matching(/^Cut-off row in this object stream, whose /),
+    severity: 'warning',
+    title: 'Object stream cut off or damaged',
+  },
+  {
+    explanation:
+      'The decoded data of an object stream ends partway through its last predictor row. The inspector decodes the whole rows and leaves out the bytes after them. They may be extra bytes that no object needs. If the stream was cut off, the last objects packed in it may be missing or shorter than they should be. When its index runs into the cut-off row, none of its objects can be read.',
+    matches: matching(/^Cut-off row in (?:this|the) object stream/),
+    severity: 'warning',
+    title: 'Object stream ends partway through a row',
+  },
+  {
+    explanation:
+      'More cross-reference or object streams have decoded data that ends partway through a predictor row. The inspector leaves out the bytes of that row, so entries or objects at the end of those streams may be missing.',
+    matches: matching(/^Cut-off rows not listed:/),
+    severity: 'warning',
+    title: 'More streams end partway through a row',
+  },
+  {
+    explanation:
       "The PDF specification lets a /Crypt filter leave a stream unencrypted, and the inspector reads the objects packed in this one. PDFium ignores that filter in an encrypted file, and doesn't decode a stream that lists it before another filter. If the catalogue or a page is packed here, PDFium may show another copy of it or not open the file.",
     matches: matching(/^PDFium can't read this object stream because of its \/Crypt filter/),
     severity: 'warning',

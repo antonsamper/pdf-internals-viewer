@@ -221,7 +221,10 @@ export interface StreamResult {
   encoding?: 'jpeg';
   byteLength?: number;
   error?: string;
-  /** A problem found while decoding that left the decoded bytes usable, such as a cut-off last predictor row. */
+  /**
+   * A problem found while decoding that left the decoded bytes usable, such as a cut-off last predictor row. A download, image or size
+   * read has one only for such a row, because it fails when data was lost.
+   */
   warning?: string;
   /** True when the decoded bytes come from encrypted or Flate data that is cut off or damaged. */
   incomplete?: true;

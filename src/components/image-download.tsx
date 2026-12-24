@@ -4,14 +4,15 @@ import { Download, LoaderCircle, ImageOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
+import type { KeptNote } from '@/lib/use-download-notices';
 
-import { DownloadError } from '@/components/download-error';
+import { DownloadMessage, NoteSpace } from '@/components/download-error';
 import { Button } from '@/components/ui/button';
-import { byteLabel, fileSize } from '@/lib/file-size';
+import { byteLabel, cutRowDownloadText, fileSize } from '@/lib/file-size';
 import { buildImageFile, ImageCanvasError, imageThumbnail, queueImageWork } from '@/lib/image-export';
 import { imageDownloadPlan } from '@/lib/pdf/image-download';
 import { saveFile } from '@/lib/save-file';
-import { useDownloadNotices } from '@/lib/use-download-notices';
+import { shownNote, useDownloadNotices } from '@/lib/use-download-notices';
 import { useVisible } from '@/lib/use-visible';
 import { cn } from '@/lib/utils';
 
@@ -94,16 +95,23 @@ const DownloadSize = ({
   error,
   errorExpanded,
   failed,
+  note,
+  keptNote,
   object,
   size,
   onErrorExpandedChange,
+  onNoteChange,
 }: {
   error: string | undefined;
   errorExpanded: boolean;
   failed: boolean;
+  /** Set when the image leaves out a cut-off predictor row. */
+  note: string | undefined;
+  keptNote: KeptNote | undefined;
   object: PdfObjectRecord;
   size: number | undefined;
   onErrorExpandedChange: (expanded: boolean) => void;
+  onNoteChange: (note: KeptNote) => void;
 }) => {
   let text = failed ? 'Download size unavailable' : 'Calculating download size…';
 
@@ -111,24 +119,35 @@ const DownloadSize = ({
     text = `Download: ${fileSize(size)}`;
   }
 
-  if (error !== undefined) {
+  const noteText = shownNote(cutRowDownloadText(size, note, object.stream?.length), keptNote, failed);
+
+  if (error !== undefined || noteText !== undefined) {
     return (
       <div className="my-2.5 text-detail leading-[1.6]" data-image-file-size>
-        <DownloadError expanded={errorExpanded} onExpandedChange={onErrorExpandedChange}>
-          {error}
-        </DownloadError>
+        <DownloadMessage
+          error={error}
+          errorExpanded={errorExpanded}
+          note={noteText}
+          keptNote={keptNote}
+          onErrorExpandedChange={onErrorExpandedChange}
+          onNoteChange={onNoteChange}
+        />
       </div>
     );
   }
 
   return (
     <div
-      className="my-2.5 truncate text-detail leading-[1.6] text-muted-foreground tabular-nums"
+      className="my-2.5 text-detail leading-[1.6] text-muted-foreground tabular-nums"
       data-image-file-size
       title={size !== undefined ? byteLabel(size) : undefined}
     >
-      {text}
-      {object.stream && <span> · In PDF: {fileSize(object.stream.length)}</span>}
+      <NoteSpace keptNote={keptNote}>
+        <div className="truncate">
+          {text}
+          {object.stream && <span> · In PDF: {fileSize(object.stream.length)}</span>}
+        </div>
+      </NoteSpace>
     </div>
   );
 };
@@ -204,7 +223,7 @@ export const ImageDownload = ({
           saveFile(file.blob, file.filename);
 
           setState((current) => {
-            return { ...current, exportError: undefined, retryable: undefined, size: file.blob.size };
+            return { ...current, exportError: undefined, note: file.note, retryable: undefined, size: file.blob.size };
           });
         }
       });
@@ -224,6 +243,7 @@ export const ImageDownload = ({
   const notices = useDownloadNotices(object.id);
   const [state, setState] = useState<{
     size?: number;
+    note?: string;
     image?: string;
     previewError?: string;
     exportError?: string;
@@ -277,7 +297,7 @@ export const ImageDownload = ({
         }
 
         if (active) {
-          setState({ image: thumbnail && URL.createObjectURL(thumbnail), previewError, size: file.blob.size });
+          setState({ image: thumbnail && URL.createObjectURL(thumbnail), note: file.note, previewError, size: file.blob.size });
         }
       } catch (reason) {
         if (active) {
@@ -322,10 +342,15 @@ export const ImageDownload = ({
         error={downloadError}
         errorExpanded={notices.expanded.has(IMAGE_ROW)}
         failed={Boolean(unavailable || state.exportError)}
+        note={state.note}
+        keptNote={notices.notes.get(IMAGE_ROW)}
         object={object}
         size={state.size}
         onErrorExpandedChange={(expanded) => {
           notices.setExpanded(IMAGE_ROW, expanded);
+        }}
+        onNoteChange={(note) => {
+          notices.setNote(IMAGE_ROW, note);
         }}
       />
       <DownloadButton
