@@ -759,10 +759,11 @@ const Limitations = function Limitations() {
         {MAX_REPEATED_PAGE_TREE_ENTRIES.toLocaleString('en-US')} entries again, then leaves the other repeats out. If the root{' '}
         <code>/Count</code> is above 0 but lower than the number of pages listed, PDFium loads only that many. If the root gives no such
         number, PDFium adds up the counts below it, so a <code>/Count</code> that is too low in another <code>/Pages</code> node can also
-        leave pages out. When you select a page listed in Pages that PDFium doesn’t load, and other pages do preview, the preview says so
-        instead of showing another page. PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with{' '}
-        <code>/Kids</code> {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on.
-        Issues names the first such page and counts the rest.
+        leave pages out. When you select a page that PDFium doesn’t load, and other pages do preview, the preview says so instead of showing
+        another page. That includes a page object Pages doesn’t list, but the preview can miss one that has no <code>/Type /Page</code> of
+        its own and no <code>/Parent</code> that leads to a page tree node, and stay on the earlier page. PDFium reads the tree in page
+        order and stops at the first <code>/Pages</code> node with <code>/Kids</code> {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels
+        below the root, so it doesn’t load any page from there on. Issues names the first such page and counts the rest.
       </p>
       <p>
         A dictionary in the page tree counts as a page when it has no <code>/Kids</code>, whatever its <code>/Type</code> says, as in
