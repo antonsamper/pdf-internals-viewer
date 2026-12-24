@@ -296,6 +296,11 @@ const ResourcesSection = function ResourcesSection() {
           and shows the stored name. A file that can run code when opened, such as an <code>.exe</code> or <code>.html</code> file, shows a
           warning first, and Save anyway saves it unchanged.
         </dd>
+        <dt>Cut-off data</dt>
+        <dd>
+          When a stream’s data ends partway through its last predictor row, a font, image or attachment is saved without that row, and the
+          line with its size says so. An image that is then short of pixels can’t be exported, and the error gives the reason.
+        </dd>
       </dl>
       <p>
         See <a href="/guides/find-pdf-fonts-images">fonts and images</a>, <a href="/guides/find-pdf-attachments">attachments</a> and{' '}

@@ -640,7 +640,9 @@ const Limitations = function Limitations() {
         <code>/Colors</code> and <code>/BitsPerComponent</code> as positive integers written directly, not as references, or the decoded
         view reports an error. With the TIFF predictor, <code>/BitsPerComponent</code> must also be 1, 2, 4, 8 or 16. A predictor row longer
         than the data is an error too. When the data ends partway through its last row, the decoded view shows the whole rows and a note
-        about the bytes left out. Preview uses an independent renderer with different capabilities.
+        about the bytes left out. An attachment, font or image is saved without them too, and the line with its size says so. An image that
+        is then short of pixels can’t be exported, and the error gives the reason. Issues lists each cross-reference and object stream with
+        such a row that the inspector read. Preview uses an independent renderer with different capabilities.
       </p>
       <p>
         When Flate data is cut off or damaged, the decoded view shows what comes before that point and warns that some of it may be missing

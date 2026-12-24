@@ -29,6 +29,7 @@ import type {
   XRefConflicts,
 } from './types';
 
+import { warnCutOffRows } from './cut-off-rows.ts';
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import {
   MAX_INPUT_BYTES,
@@ -644,6 +645,7 @@ export class PdfInspector {
       inspectionClearObjectLocations();
     }
 
+    warnings.push(...warnCutOffRows(index, records));
     linkRecords(records);
     // A recovered file's index already comes from a scan, and a locked one has no objects to compare. Running after indexing
     // means the objects the check reads are already parsed.
