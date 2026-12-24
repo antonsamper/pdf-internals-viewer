@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 
 import type { Pin } from '@/components/object-comparison';
 import type { Selection } from '@/components/workspace/types';
+import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { SitePath } from '@/lib/site-content';
 
@@ -71,7 +72,7 @@ const PdfWorkspace = ({
   const input = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
-  const [previewPage, setPreviewPage] = useState(1);
+  const [previewPage, setPreviewPage] = useState<PreviewPage>(1);
   const [pageTreeState, setPageTreeState] = useState(emptyPageTree);
   const [objectScroll, setObjectScroll] = useState(0);
   const [pin, setPin] = useState<Pin | null>(null);

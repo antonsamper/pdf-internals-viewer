@@ -5,12 +5,14 @@ import { localEngine } from '@embedpdf/engine';
 import { ChevronLeft, ChevronRight, FileWarning, Info, LoaderCircle, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { PreviewRenderPlan } from '@/lib/pdf/preview-render';
 
 import { PaneScrollArea } from '@/components/inspector/pane';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
 import { MAX_RENDER_PIXELS } from '@/lib/pdf/limits';
+import { pageNotLoadedMessage, previewPosition } from '@/lib/pdf/preview-page';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
 import { unloadablePage, unloadablePreviewMessage } from '@/lib/pdf/unloadable-page';
 /** The engine's refusal of a render over `maxOutputPixels`, made before it allocates the bitmap. */
@@ -67,17 +69,26 @@ const currentRender = (renderedPreview: RenderedPreview | null, request: object)
   };
 };
 
+/** A page PDFium doesn't load has no place among the pages it does. */
+const pagePlace = (current: number | undefined, count: number) => {
+  if (!count) {
+    return 'No page';
+  }
+
+  return current === undefined ? `${count} ${count === 1 ? 'page' : 'pages'}` : `${current} / ${count}`;
+};
+
 const PreviewToolbar = ({
-  currentPage,
   opening,
   pageCount,
+  position,
   zoom,
   onNavigate,
   onZoom,
 }: {
-  currentPage: number;
   opening: boolean;
   pageCount: number;
+  position: ReturnType<typeof previewPosition>;
   zoom: number;
   onNavigate: (page: number) => void;
   onZoom: Dispatch<SetStateAction<number>>;
@@ -89,23 +100,23 @@ const PreviewToolbar = ({
           aria-label="Previous preview page"
           variant="ghost"
           size="icon-sm"
-          disabled={opening || currentPage <= 1}
+          disabled={opening || position.previous < 1}
           onClick={() => {
-            return onNavigate(currentPage - 1);
+            return onNavigate(position.previous);
           }}
         >
           <ChevronLeft className="size-4" />
         </Button>
         <span className="min-w-20 text-center text-xs tabular-nums" aria-live="polite">
-          {pageCount ? `${currentPage} / ${pageCount}` : 'No page'}
+          {pagePlace(position.current, pageCount)}
         </span>
         <Button
           aria-label="Next preview page"
           variant="ghost"
           size="icon-sm"
-          disabled={opening || currentPage >= pageCount}
+          disabled={opening || position.next > pageCount}
           onClick={() => {
-            return onNavigate(currentPage + 1);
+            return onNavigate(position.next);
           }}
         >
           <ChevronRight className="size-4" />
@@ -171,20 +182,27 @@ const formatPoints = (value: number) => {
   return value.toLocaleString('en-US', { maximumFractionDigits: 2 });
 };
 
-const PageTooLarge = ({ pageNumber, size }: { pageNumber: number; size: { width: number; height: number } | undefined }) => {
+/** Why the preview shows no image of one page, when other pages still preview. */
+const PageWarning = ({ children, title }: { children: ReactNode; title: string }) => {
   return (
     <div role="alert" className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
       <FileWarning className="size-6 text-muted-foreground" aria-hidden="true" />
-      <p className="text-sm font-medium">Page too large to preview</p>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        Page {pageNumber}
-        {size && ` is ${formatPoints(size.width)} × ${formatPoints(size.height)} points. It`} can’t be rendered legibly within the preview’s
-        pixel limit, even at a lower resolution.
-      </p>
+      <p className="text-sm font-medium">{title}</p>
+      <p className="text-xs leading-relaxed text-muted-foreground">{children}</p>
       <p className="text-xs leading-relaxed text-muted-foreground">
         You can preview other pages, or continue exploring the objects and original bytes.
       </p>
     </div>
+  );
+};
+
+const PageTooLarge = ({ pageNumber, size }: { pageNumber: number; size: { width: number; height: number } | undefined }) => {
+  return (
+    <PageWarning title="Page too large to preview">
+      Page {pageNumber}
+      {size && ` is ${formatPoints(size.width)} × ${formatPoints(size.height)} points. It`} can’t be rendered legibly within the preview’s
+      pixel limit, even at a lower resolution.
+    </PageWarning>
   );
 };
 
@@ -283,6 +301,7 @@ const PreviewBody = ({
   engineFailed,
   error,
   image,
+  notLoaded,
   opening,
   pageNumber,
   pageSize,
@@ -292,6 +311,8 @@ const PreviewBody = ({
   engineFailed: boolean;
   error: string | null;
   image: ReactNode;
+  /** Why PDFium has no page to show for the selected one. */
+  notLoaded: string | null;
   opening: boolean;
   pageNumber: number;
   pageSize: { width: number; height: number } | undefined;
@@ -300,6 +321,10 @@ const PreviewBody = ({
 }) => {
   if (error) {
     return engineFailed ? <EngineStartError error={error} /> : <PreviewError error={error} technical={technical} />;
+  }
+
+  if (notLoaded) {
+    return <PageWarning title="Page not loaded by PDFium">{notLoaded}</PageWarning>;
   }
 
   if (tooLarge) {
@@ -318,10 +343,10 @@ const PreviewBody = ({
   );
 };
 
-const PreviewFooter = ({ hasPages, matchCount, search }: { hasPages: boolean; matchCount: number; search: PdfPreviewProps['search'] }) => {
+const PreviewFooter = ({ hasPage, matchCount, search }: { hasPage: boolean; matchCount: number; search: PdfPreviewProps['search'] }) => {
   return (
     <div className="border-t px-3 py-2 text-detail text-muted-foreground">
-      {search && hasPages && (
+      {search && hasPage && (
         <p role="status" className="break-words">
           {matchCount} text {matchCount === 1 ? 'match' : 'matches'} on this page for “{search.query}”
         </p>
@@ -419,7 +444,7 @@ const usePageImage = (
 };
 
 /** Read-only local rendering. Never save/rewrite these bytes for the inspector. */
-export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange, onShow, search }: PdfPreviewProps) => {
+export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPageChange, onShow, search }: PdfPreviewProps) => {
   const navigate = (nextPage: number) => {
     const next = Math.max(1, Math.min(nextPage, pages.length));
 
@@ -432,11 +457,17 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
   const [zoom, setZoom] = useState(1);
   const firstHighlight = useRef<SVGPolygonElement | null>(null);
   const { document, engineFailed, error: openError, opening, pages, technical } = currentDocument(openedPreview, bytes);
-  const currentPage = Math.max(1, Math.min(pageNumber ?? localPage, Math.max(1, pages.length)));
+  const requestedPage = page ?? localPage;
+  const position = useMemo(() => {
+    return previewPosition(requestedPage, listedPages, pages);
+  }, [requestedPage, listedPages, pages]);
+  const currentPage = position.current;
+  const notLoaded =
+    currentPage === undefined && typeof requestedPage !== 'number' ? pageNotLoadedMessage(requestedPage, pages.length) : null;
   const renderIdentity = useMemo(() => {
     return { document, page: currentPage, zoom };
   }, [document, currentPage, zoom]);
-  const listedPage = pages[currentPage - 1];
+  const loadedPage = currentPage === undefined ? undefined : pages[currentPage - 1];
   const {
     error: renderError,
     imageUrl,
@@ -444,17 +475,15 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
     rendering,
     tooLarge,
     transform,
-  } = usePageImage(document, listedPage, zoom, renderIdentity);
+  } = usePageImage(document, loadedPage, zoom, renderIdentity);
   const error = openError ?? renderError;
   const searchMatches = useMemo(() => {
-    const page = pages[currentPage - 1]?.ref;
-
     return (
       search?.matches.filter((match) => {
-        return match.page.objectNumber === page?.objectNumber;
+        return match.page.objectNumber === loadedPage?.ref.objectNumber;
       }) ?? []
     );
-  }, [search, pages, currentPage]);
+  }, [search, loadedPage]);
   const highlights = useMemo(() => {
     if (!transform) {
       return [];
@@ -563,22 +592,16 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
 
   return (
     <section aria-label="Rendered page preview" className="flex h-full min-h-0 flex-col">
-      <PreviewToolbar
-        currentPage={currentPage}
-        opening={opening}
-        pageCount={pages.length}
-        zoom={zoom}
-        onNavigate={navigate}
-        onZoom={setZoom}
-      />
+      <PreviewToolbar opening={opening} pageCount={pages.length} position={position} zoom={zoom} onNavigate={navigate} onZoom={setZoom} />
 
       <PaneScrollArea className="relative bg-muted/40 p-5" aria-busy={opening || rendering}>
         <PreviewBody
           engineFailed={engineFailed}
           error={error}
+          notLoaded={notLoaded}
           opening={opening}
-          pageNumber={currentPage}
-          pageSize={listedPage?.size}
+          pageNumber={currentPage ?? 1}
+          pageSize={loadedPage?.size}
           technical={technical}
           tooLarge={tooLarge}
           image={
@@ -597,7 +620,7 @@ export const PdfPreview = ({ bytes, fileName, password, pageNumber, onPageChange
         />
       </PaneScrollArea>
 
-      <PreviewFooter hasPages={pages.length > 0} matchCount={searchMatches.length} search={search} />
+      <PreviewFooter hasPage={loadedPage !== undefined} matchCount={searchMatches.length} search={search} />
     </section>
   );
 };
@@ -625,9 +648,11 @@ const EMPTY_PAGES: PreviewPages = [];
 export interface PdfPreviewProps {
   bytes: Uint8Array;
   fileName: string;
+  /** The pages the inspector lists, which PDFium can number differently. */
+  listedPages: string[];
   password?: string;
-  /** One-based page number, independently controlled from object selection. */
-  pageNumber?: number;
+  /** The page to show, independently controlled from object selection. */
+  page?: PreviewPage;
   onPageChange?: (pageNumber: number) => void;
   /** Runs when the preview first appears, before its page has rendered. */
   onShow?: () => void;

@@ -7020,6 +7020,132 @@ test('previews the selected page after a page the page tree lists twice, and Iss
   await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 2 of 4.');
 });
 
+/** Opens a file with pages 3, 4 and 5, and returns its preview and the rows of its Pages list. Only page 5 is 500 points high. */
+const openCountedPages = async (page: Page, count: number | undefined, options: { kids?: string; nodes?: [number, string][] } = {}) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(repeatedPagesPdf({ count, kids: '[3 0 R 4 0 R 5 0 R]', ...options }).bytes),
+    mimeType: 'application/pdf',
+    name: 'counted-pages.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+  const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+
+  return {
+    /** Waits for the image of page `number`, which is `height` points high. */
+    expectImage: async (number: number, height: number) => {
+      const image = preview.getByRole('img', { exact: true, name: `counted-pages.pdf, page ${number}` });
+
+      await expect(image).toBeVisible({ timeout: 60000 });
+      await expect
+        .poll(() => {
+          return image.evaluate((element: HTMLImageElement) => {
+            return element.naturalHeight / element.naturalWidth;
+          });
+        })
+        .toBeCloseTo(height / 300, 1);
+    },
+    preview,
+    rows: page.getByRole('navigation', { name: 'Page relationships' }).getByRole('button', { name: /^Page \d/ }),
+    warning: preview.getByRole('alert'),
+  };
+};
+
+test('says PDFium does not load a page past a root /Count that is too low, however the page is opened', async ({ page }) => {
+  test.setTimeout(120000);
+  await cacheEngineAssets(page);
+  const { expectImage, preview, rows, warning } = await openCountedPages(page, 2);
+  const next = preview.getByRole('button', { exact: true, name: 'Next preview page' });
+  const previous = preview.getByRole('button', { exact: true, name: 'Previous preview page' });
+
+  await rows.nth(2).click();
+  await previewButton(page).click();
+  await expect(warning).toContainText(
+    'PDFium doesn’t load page 3 (5 0 obj), so the preview can’t show it. PDFium loads 2 pages from this PDF.',
+    {
+      timeout: 60000,
+    }
+  );
+  await expect(preview.getByRole('img')).toHaveCount(0);
+  await expect(preview.getByText('2 pages', { exact: true })).toBeVisible();
+  await expect(next).toBeDisabled();
+
+  await previous.click();
+  await expectImage(2, 400);
+  await expect(preview.getByText('2 / 2', { exact: true })).toBeVisible();
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expectImage(1, 300);
+
+  // The same page, from the reference in the page tree's root.
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await rows.nth(0).click();
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+
+  await inspector.getByRole('button', { exact: true, name: '2 0 R' }).first().click();
+  await inspector.getByRole('button', { exact: true, name: '5 0 R' }).first().click();
+  await previewButton(page).click();
+  await expect(warning).toContainText('PDFium doesn’t load page 3 (5 0 obj)', { timeout: 60000 });
+  await expect(preview.getByRole('img')).toHaveCount(0);
+
+  // A page text result is a page PDFium loads, so it replaces the message.
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Object 4');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await page
+    .getByRole('region', { exact: true, name: 'Search results' })
+    .getByRole('button', { exact: true, name: 'Open page preview' })
+    .click({ timeout: 60000 });
+  await expectImage(2, 400);
+  await expect(preview.getByRole('status')).toHaveText('1 text match on this page for “Object 4”');
+
+  await rows.nth(2).click();
+  await previewButton(page).click();
+  await expect(warning).toContainText('PDFium doesn’t load page 3 (5 0 obj)', { timeout: 60000 });
+  await expect(preview).not.toContainText('on this page for');
+});
+
+for (const [name, count] of [
+  ['is 0', 0],
+  ['is missing', undefined],
+  ['is right', 3],
+] as const) {
+  test(`previews the last page when the root /Count ${name}`, async ({ page }) => {
+    test.setTimeout(90000);
+    await cacheEngineAssets(page);
+    const { expectImage, preview, rows, warning } = await openCountedPages(page, count);
+
+    await rows.nth(2).click();
+    await previewButton(page).click();
+    await expectImage(3, 500);
+    await expect(preview.getByText('3 / 3', { exact: true })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+  });
+}
+
+test('does not preview another page when PDFium has one under the number of a page it does not load', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  // PDFium goes round the loop, so its page 3 is page 1 again.
+  const { expectImage, preview, rows, warning } = await openCountedPages(page, 3, {
+    kids: '[3 0 R 6 0 R 5 0 R]',
+    nodes: [[6, '<< /Type /Pages /Parent 2 0 R /Kids [4 0 R 2 0 R] /Count 2 >>']],
+  });
+
+  await expect(rows).toHaveText(['Page 13 0 obj', 'Page 24 0 obj', 'Page 35 0 obj']);
+  await rows.nth(2).click();
+  await previewButton(page).click();
+  await expect(warning).toContainText('PDFium doesn’t load page 3 (5 0 obj)', { timeout: 60000 });
+  await expect(preview.getByRole('img')).toHaveCount(0);
+  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await expectImage(3, 300);
+  await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
+  await expectImage(2, 400);
+});
+
 test('lists a page written directly in the page tree, and previews the page after it', async ({ page }) => {
   test.setTimeout(90000);
   await cacheEngineAssets(page);

@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import type { Pin } from '@/components/object-comparison';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { TextSource } from '@/lib/pdf/page-text';
+import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { PdfObjectRecord } from '@/lib/pdf/types';
 
@@ -57,7 +58,7 @@ export const WorkspaceInspector = ({
   objects: PdfObjectRecord[];
   pin: Pin | null;
   preview: boolean;
-  previewPage: number;
+  previewPage: PreviewPage;
   resourceCategory: ResourceCategory;
   resourceFilter: string;
   resources: ReturnType<typeof useResourceIndex>;
