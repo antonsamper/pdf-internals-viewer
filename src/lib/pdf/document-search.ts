@@ -3,8 +3,11 @@ import type { PageTextHit } from '@/lib/pdf/page-text-search';
 import type { SearchSnippet } from '@/lib/pdf/search-snippet';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 
+import { directPageOwner, isDirectPage } from '@/lib/pdf/direct-page';
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from '@/lib/pdf/engine-load';
 import { ENGINE_LOAD_TIMEOUT_MS, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
+import { property } from '@/lib/pdf/navigation';
+import { checkPageStreams } from '@/lib/pdf/page-stream-check';
 import { pageTextSearchState, pageTextSourceList } from '@/lib/pdf/page-text';
 import { plural } from '@/lib/pdf/plural';
 import { byteSearchSnippet } from '@/lib/pdf/search-snippet';
@@ -32,6 +35,8 @@ export interface SearchRequest {
   /** Page-text search only: true while its engine loads, then false once the search itself starts. */
   onEngineLoading?: (loading: boolean) => void;
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
+  /** Page-text search only: whether a stream decodes, without its bytes. It doesn't count towards the decoded data a document can hold. */
+  checkStream: (id: string) => Promise<StreamResult>;
 }
 
 /** Results plus an explanatory note; null when the search stopped being current. */
@@ -82,13 +87,26 @@ export const PAGE_TEXT_COVERAGE =
   'Results are grouped by page. Source locations cover supported fonts and direct page streams; candidate streams are labelled. Scans without a text layer need OCR.';
 
 /** Page-text results are pages, and the search stops at MAX_RESULTS text matches rather than pages. */
-const pageTextNote = (limited: boolean, pages: number, mappingStopped: boolean, incompleteStreams: number) => {
+const pageTextNote = ({
+  damagedStreams,
+  limited,
+  mappingStopped,
+  pages,
+  unchecked,
+}: {
+  damagedStreams: number;
+  limited: boolean;
+  mappingStopped: boolean;
+  pages: number;
+  unchecked: boolean;
+}) => {
   return [
     limited && `Showing ${pages} page${pages === 1 ? '' : 's'} for the first ${MAX_RESULTS} text matches.`,
     mappingStopped &&
       `Source mapping stopped at its ${PAGE_TEXT_MAPPING_MS / 1000}-second limit, so results may be partial: some pages list incomplete or no source locations.`,
-    incompleteStreams &&
-      `${plural(incompleteStreams, 'stream')} on these pages ${incompleteStreams === 1 ? 'is' : 'are'} cut off or damaged, so results may be partial.`,
+    damagedStreams &&
+      `${plural(damagedStreams, 'stream')} on the pages searched ${damagedStreams === 1 ? 'is' : 'are'} cut off or damaged, so results may be partial.`,
+    unchecked && 'Not every page was checked for cut-off or damaged streams, so results may be partial.',
     PAGE_TEXT_COVERAGE,
   ]
     .filter(Boolean)
@@ -106,6 +124,78 @@ const pagesByNumber = (objects: PdfObjectRecord[]) => {
   }
 
   return pages;
+};
+
+/** An array's item, unless the value limits cut the array short, as it can have lost items from its middle. */
+const itemAt = (value: PdfValue | undefined, index: number) => {
+  return value?.type === 'array' && !value.omitted ? value.items[index] : undefined;
+};
+
+/** A direct page's place that gives every step to it. The place of a very deep one leaves some out. */
+const FULL_PLACE = /^\d+ \d+ (?:(?:\/Kids)?\[\d+\])+$/;
+
+/** The dictionary of a page written directly in a /Kids array, from its place, such as `2 0 /Kids[1]/Kids[0]`. */
+const directPage = (place: string, objects: Map<string, PdfObjectRecord>) => {
+  if (!FULL_PLACE.test(place)) {
+    return undefined;
+  }
+
+  let value = objects.get(directPageOwner(place) ?? '')?.value;
+
+  for (const [, kids, index] of place.matchAll(/(\/Kids)?\[(\d+)\]/g)) {
+    value = itemAt(value && kids ? property(value, 'Kids') : value, Number(index));
+  }
+
+  return value?.type === 'dictionary' ? { value } : undefined;
+};
+
+type PageSearch = { hits: PageTextHit[]; limited: boolean; pages: Map<number, number>; repeated: boolean };
+
+/**
+ * The number of the last page the engine searched. A search that stopped at its match limit didn't get past the last page it found a
+ * match on, and its note already says so. When the page tree lists a page more than once, the match can be on any of those
+ * listings, so every page counts as searched.
+ */
+const lastSearched = ({ hits, limited, pages: numbers, repeated }: PageSearch) => {
+  if (!limited || repeated) {
+    return Infinity;
+  }
+
+  return hits.reduce((last, { objectNumber }) => {
+    return Math.max(last, numbers.get(objectNumber) ?? 0);
+  }, 0);
+};
+
+/** The pages the engine searched, in page order, with undefined for one that isn't found. */
+const searchedPages = (search: PageSearch, listed: string[], objects: Map<string, PdfObjectRecord>) => {
+  const last = lastSearched(search);
+  const places = new Set(listed);
+  // PDFium makes up a number for a page without an object, and an object outside the page tree can have the same one.
+  const madeUpNumbers = [...places].some(isDirectPage);
+  const byNumber = new Map(
+    [...objects.values()]
+      .filter(({ id, kind }) => {
+        return places.has(id) || (kind === 'Page' && !madeUpNumbers);
+      })
+      .map((object) => {
+        return [object.objectNumber, object];
+      })
+  );
+  // With another count, PDFium's page numbers can lead to the wrong places in the list.
+  const sameCount = search.pages.size === places.size;
+
+  return [...search.pages]
+    .filter(([, number]) => {
+      return number <= last;
+    })
+    .toSorted(([, a], [, b]) => {
+      return a - b;
+    })
+    .map(([objectNumber, number]) => {
+      const place = sameCount ? (listed[number - 1] ?? '') : '';
+
+      return directPage(place, objects) ?? byNumber.get(objectNumber);
+    });
 };
 
 /** The page-text search code is fetched on first use, so loading it counts towards the engine loading limit. */
@@ -139,7 +229,7 @@ const loadPageTextSearch = async (signal: AbortSignal, deadline: number) => {
 };
 
 const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> => {
-  const { bytes, document, isCurrent, objectMap, objects, onEngineLoading, password, readStream, signal, term } = request;
+  const { bytes, checkStream, document, isCurrent, objectMap, objects, onEngineLoading, password, readStream, signal, term } = request;
 
   if (!document || document.locked) {
     throw new Error('Unlock the PDF before searching page text.');
@@ -156,12 +246,12 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     },
   });
   const streamCache = new Map<string, Promise<StreamResult>>();
-  let incompleteStreams = 0;
+  const damaged = new Set<string>();
   const readDecoded = async (id: string) => {
     const result = await readStream(id, 'decoded');
 
     if (result.incomplete) {
-      incompleteStreams++;
+      damaged.add(id);
     }
 
     return result;
@@ -213,13 +303,28 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     found.push(pageTextResult(hit, page.id, pageSearch.pages.get(hit.objectNumber) ?? document.pages.indexOf(page.id) + 1, list));
   }
 
+  const check = await checkPageStreams({
+    cancelled: () => {
+      return !isCurrent();
+    },
+    checkStream,
+    objects: objectMap,
+    pages: searchedPages(pageSearch, document.pages, objectMap),
+  });
+
   if (!isCurrent()) {
     return null;
   }
 
   return {
     found,
-    message: pageTextNote(pageSearch.limited, found.length, mappingStopped, incompleteStreams),
+    message: pageTextNote({
+      damagedStreams: new Set([...damaged, ...check.damaged]).size,
+      limited: pageSearch.limited,
+      mappingStopped,
+      pages: found.length,
+      unchecked: !check.complete,
+    }),
   };
 };
 

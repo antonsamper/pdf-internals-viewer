@@ -233,7 +233,8 @@ const SearchSection = function SearchSection() {
         <dt>Page text</dt>
         <dd>
           Words as they appear on the page, grouped by page. Where the font and stream allow it, each match maps back to the bytes that draw
-          it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream.
+          it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream. If a searched page has a
+          content stream that is cut off or damaged, the results say they may be partial, even when nothing matches.
         </dd>
         <dt>File text</dt>
         <dd>The original file bytes, read as Latin-1 text.</dd>

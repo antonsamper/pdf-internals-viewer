@@ -41,6 +41,20 @@ const INSPECTION_MAX_DECODED = 32 * 1024 * 1024;
 let inspectionInflateLimit = INSPECTION_MAX_DECODED;
 /** A RangeError, as those aren't kept as the stream's failure: it may decode with a higher limit. */
 class InspectionInflateLimit extends RangeError {}
+/**
+ * The limits of the check in progress, if there is one: the time to stop at, and the most data for a step that can't stop partway. A
+ * small stream can take far longer than its size suggests: Flate data can hold blocks that take time and give no data, and a second
+ * Flate filter can pack megabytes of them into a few KiB.
+ */
+let inspectionCheckLimits;
+/** How much Flate data a check inflates before it looks at the time. */
+const INSPECTION_CHECK_SLICE = 64 * 1024;
+/** Stops a check that is out of time, or before a step that could take too long on this much data. */
+function inspectionCheckStep(bytes = 0) {
+  if (inspectionCheckLimits && (bytes > inspectionCheckLimits.stepBytes || performance.now() >= inspectionCheckLimits.until)) {
+    throw new InspectionInflateLimit('Checking this stream takes too long');
+  }
+}
 /** The error of a read that isn't for view, for a stream that one for view can decode. */
 class InspectionViewOnly extends Error {}
 /** The one for Flate data that is cut off or damaged after some of it inflated. */
@@ -72,7 +86,18 @@ FlateFilter.prototype.inflate = function(data) {
     if (size > inspectionInflateLimit) throw new InspectionInflateLimit('Decoded stream exceeds the limit of this read');
     chunks.push(chunk);
   };
-  inf.push(data, true);
+  const slice = inspectionCheckLimits ? INSPECTION_CHECK_SLICE : data.length;
+  let at = 0;
+  do {
+    inspectionCheckStep();
+    const end = at + slice;
+    inf.push(data.subarray(at, end), end >= data.length);
+    at = end;
+  } while (at < data.length && !inf.ended);
+  // At the end of a gzip member, pako goes on to the next only when it has more of this slice, and a zero byte is padding.
+  if (at < data.length && !inf.err && !inf.strm.avail_in && data[0] === 0x1f && data[1] === 0x8b && data[at] !== 0) {
+    throw new InspectionInflateLimit('Checking this stream stops where a gzip member ends with a slice');
+  }
   if (inf.err) {
     const message = inf.msg || 'Flate decoding failed';
     // pako hands over full chunks only, so what it inflated last before damaged data is still in its buffer.
@@ -546,6 +571,13 @@ PdfStream.prototype.getDecodedData = function() {
     inspectionSampleError = undefined;
   }
 };
+for (const filter of [ASCIIHexFilter, ASCII85Filter]) {
+  const decode = filter.prototype.decode;
+  filter.prototype.decode = function(data, params) {
+    inspectionCheckStep(data.length);
+    return decode.call(this, data, params);
+  };
+}
 // The engine registers filters only under their full names. The PDF format defines the abbreviations for inline images, and
 // PDFium accepts them on any stream, so they decode with the same filters.
 for (const [abbreviation, name] of [['Fl', 'FlateDecode'], ['AHx', 'ASCIIHexDecode'], ['A85', 'ASCII85Decode']]) {
@@ -683,6 +715,7 @@ applyPredictor = function(data, params) {
       throw new Error('Predictor /' + key + ' must be a positive integer, not ' + value + '.');
     }
   }
+  inspectionCheckStep(data.length);
   const tiff = inspectionDecodeSetting(params, 'Predictor') === 2;
   const bpc = inspectionDecodeSetting(params, 'BitsPerComponent');
   if (tiff && bpc !== undefined && !INSPECTION_SAMPLE_SIZES.includes(bpc)) {
@@ -2314,6 +2347,31 @@ function inspectionDecodeWithin(stream, maxBytes) {
   }
 }
 /**
+ * Decodes a stream for view, runs describe while what the decode found is known, and then leaves everything as it was: the data isn't
+ * kept or counted towards the document's total, and an error isn't thrown again by a later read. The total doesn't stop it either.
+ * A stream that is already decoded is described from that, and describe's second argument says so. Otherwise it throws once decoding
+ * has taken about ms, or has to take more than stepBytes through an ASCII filter or a predictor.
+ */
+function inspectionDescribeDecoded(stream, describe, { ms, stepBytes }) {
+  if (inspectionDecodedCache.has(stream) || inspectionViewData.has(stream)) return describe(inspectionReadDecoded(stream), true);
+  const { buffer, byteOffset } = stream.data;
+  const rowData = inspectionShortRowData.get(buffer) ?? new Map();
+  const notes = [[inspectionDecodeFailures, stream], [inspectionShortRows, stream], [inspectionSampleErrors, stream], [inspectionShortRowData, buffer], [rowData, byteOffset]]
+    .map(([map, key]) => ({ map, key, had: map.has(key), value: map.get(key) }));
+  inspectionCheckLimits = { stepBytes, until: performance.now() + ms };
+  try {
+    return inspectionUncounted(() => {
+      inspectionDecodedBytes = 0;
+      return describe(inspectionReadDecoded(stream), false);
+    });
+  } finally {
+    inspectionCheckLimits = undefined;
+    inspectionDecodedCache.delete(stream);
+    inspectionViewData.delete(stream);
+    for (const { map, key, had, value } of notes) had ? map.set(key, value) : map.delete(key);
+  }
+}
+/**
  * A token reader for data cut off at a limit. It ends before a token the limit may cut short, as the engine reads two tokens past
  * an object, and a long string after it doesn't matter. mayContinue says whether what it left out can be the rest of a reference:
  * anything but the start of a string, a name, an array or a dictionary.
@@ -2437,7 +2495,7 @@ function inspectionViewLocation(stream, index, objectNumber) {
   return inspectionReadForView(() => inspectionCompressedLocation(stream, index, objectNumber));
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionDescribeDecoded, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries, INSPECTION_MAX_DIRECT_PAGES as inspectionMaxDirectPages };
@@ -3103,6 +3161,7 @@ export function inspectionObjectStart(bytes:Uint8Array, offset:number):number;
 export function inspectionReadOnce<K, V>(reads:Map<K,{ value:V }|{ error:unknown }>, key:K, read:()=>V):V;
 export function inspectionUncounted<T>(read:()=>T):T;
 export function inspectionDecodeWithin(stream:PdfStream, maxBytes:number):Uint8Array|null;
+export function inspectionDescribeDecoded<T>(stream:PdfStream, describe:(data:Uint8Array, alreadyDecoded:boolean)=>T, limits:{ ms:number; stepBytes:number }):T;
 export function inspectionStreamMemory(stream:PdfStream):number;
 export function inspectionErrorInDoubt(error:unknown):boolean;
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number,maxBytes?:number):{start:number;end:number;bytes:Uint8Array;inDoubt:boolean;shifted:boolean;read:number};

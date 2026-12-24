@@ -386,8 +386,8 @@ describe('page text source mapping', () => {
     const stream = { id: '4 0', stream: { filters: [], length: 1 } } as PdfObjectRecord;
     const objects = new Map([['4 0', stream]]);
 
-    expect(pageContentIds(contentsPage(9_999), objects)).toEqual({ complete: true, ids: ['4 0'] });
-    expect(pageContentIds(contentsPage(10_000), objects)).toEqual({ complete: false, ids: [] });
+    expect(pageContentIds(contentsPage(9_999), objects)).toEqual({ complete: true, ids: ['4 0'], missing: true });
+    expect(pageContentIds(contentsPage(10_000), objects)).toEqual({ complete: false, ids: [], missing: true });
   });
 
   it('says a page lists more /Contents references than it follows when the inspector cut its /Contents short', () => {

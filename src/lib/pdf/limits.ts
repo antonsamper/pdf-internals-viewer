@@ -48,6 +48,16 @@ export const OPERATION_TIMEOUT_MS = 15_000;
  * that list partial or no source locations.
  */
 export const PAGE_TEXT_MAPPING_MS = 10_000;
+/** How long page-text search checks the pages it searched for content streams that are cut off or damaged. */
+export const PAGE_CHECK_MS = 5000;
+/** How much that check decodes. It keeps none of it, so this limits only the work. */
+export const MAX_PAGE_CHECK_BYTES = 64 * 1024 * 1024;
+/** Damaged streams that check finds before it stops. Issues lists each one, which takes longer than finding it. */
+export const MAX_DAMAGED_STREAMS = 100;
+/** How long that check decodes one stream. A request that takes `OPERATION_TIMEOUT_MS` closes the parser worker. */
+export const STREAM_CHECK_MS = 2000;
+/** The most data that check puts through an ASCII filter or a predictor, which can't stop partway. */
+export const MAX_STREAM_CHECK_STEP_BYTES = 8 * 1024 * 1024;
 /** How long page text search waits for its engine to download and start, before the search time limit begins. */
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
 /** Items kept from one array in an object's properties. Above the 200,000-reference /Contents arrays the parser is tested with. */

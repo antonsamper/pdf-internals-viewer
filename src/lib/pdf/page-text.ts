@@ -694,11 +694,15 @@ export const sourceTextMatches = (text: string, fonts: Map<string, Decoder | und
   return run.matches;
 };
 
-/** A page's content streams in order; `complete` is false when /Contents has more than MAX_CONTENT_REFERENCES references or was cut short by the value limits. */
-export const pageContentIds = (page: PdfObjectRecord, objects: Map<string, PdfObjectRecord>): { ids: string[]; complete: boolean } => {
+/** A page's content streams in order; `complete` is false when /Contents has more than MAX_CONTENT_REFERENCES references or was cut short by the value limits. `missing` is true when a reference leads to no indexed object, such as one that couldn't be parsed. */
+export const pageContentIds = (
+  page: Pick<PdfObjectRecord, 'value'>,
+  objects: Map<string, PdfObjectRecord>
+): { ids: string[]; complete: boolean; missing?: true } => {
   const ids: string[] = [];
   const seen = new Set<string>();
   let complete = true;
+  let missing = false;
   const collect = (value: PdfValue | undefined, depth = 0): void => {
     if (!value || depth > 32 || !complete) {
       return;
@@ -731,6 +735,8 @@ export const pageContentIds = (page: PdfObjectRecord, objects: Map<string, PdfOb
     seen.add(ref);
     const object = objects.get(ref);
 
+    missing ||= !object;
+
     if (object?.stream) {
       ids.push(object.id);
     } else {
@@ -740,7 +746,7 @@ export const pageContentIds = (page: PdfObjectRecord, objects: Map<string, PdfOb
 
   collect(property(page.value, 'Contents'));
 
-  return { complete, ids };
+  return { complete, ids, ...(missing ? { missing } : {}) };
 };
 
 type ReadDecoded = (id: string, mode: 'decoded') => Promise<StreamResult>;

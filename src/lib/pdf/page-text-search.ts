@@ -208,7 +208,7 @@ export const searchPageText = async function searchPageText(
 
     signal.throwIfAborted();
 
-    return { hits, limited, pages };
+    return { hits, limited, pages, repeated: pages.size < listed.pages.length };
   } catch (error) {
     const pageNumber = unloadablePage(error);
 
