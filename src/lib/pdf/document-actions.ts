@@ -1,6 +1,7 @@
 import type { SeenValues } from './seen-values';
 import type { PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
+import { MAX_ACTION_STEPS } from './limits';
 import { property } from './navigation';
 import { recoveredCatalogFallback } from './recovered-catalog';
 import { seenValues } from './seen-values';
@@ -162,8 +163,6 @@ const MAX_DESTINATIONS = 5000;
 const MAX_NOTES = 200;
 const MAX_WALK = 10_000;
 const MAX_NAME_TREE_DEPTH = 32;
-/** Visits per walk. A shared `/Annots` array is visited once per page, so a small file can ask for millions. */
-const MAX_STEPS = 500_000;
 const MAX_SCRIPT_TEXT = 4096;
 const MAX_TARGET_TEXT = 1000;
 const MAX_LABEL_TEXT = 120;
@@ -509,9 +508,9 @@ const readValue = (walk: Walk, action: PdfAction, value: PdfValue, origin: Origi
   }
 };
 
-/** True once the report holds `MAX_ACTIONS` actions or the walk has used `MAX_STEPS`. Every loop over the sources stops then, so the rest of a large file isn't read. */
+/** True once the report holds `MAX_ACTIONS` actions or the walk has used `MAX_ACTION_STEPS`. Every loop over the sources stops then, so the rest of a large file isn't read. */
 const isFull = (walk: Walk) => {
-  return walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
+  return walk.total >= MAX_ACTIONS || walk.steps > MAX_ACTION_STEPS;
 };
 
 /** Counts one visit. False once the walk is full, so the caller reads nothing more. */
@@ -1884,7 +1883,7 @@ const partlyRead = (walk: Walk) => {
     return !key.startsWith('destinations:');
   });
 
-  return walk.cut || skipped || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_STEPS;
+  return walk.cut || skipped || walk.unread.length > 0 || walk.total >= MAX_ACTIONS || walk.steps > MAX_ACTION_STEPS;
 };
 
 /** Partial-read notes and where the list stopped come first, so the notes about problems in the file can't bury them. */
@@ -1899,8 +1898,8 @@ const reportNotes = (walk: Walk) => {
     notes.push(`The list stops at ${MAX_DESTINATIONS} destinations. Later /Dest entries are not listed.`);
   }
 
-  if (walk.steps > MAX_STEPS) {
-    notes.push(`The list stops after ${MAX_STEPS} steps. Later actions and destinations are not listed.`);
+  if (walk.steps > MAX_ACTION_STEPS) {
+    notes.push(`The list stops after ${MAX_ACTION_STEPS} steps. Later actions and destinations are not listed.`);
   }
 
   if (walk.unread.length) {

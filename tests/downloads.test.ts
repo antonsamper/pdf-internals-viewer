@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type * as Limits from '../src/lib/pdf/limits';
 import type { PdfObjectRecord, PdfValue } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
@@ -11,6 +12,26 @@ import { PdfInspector } from '../src/lib/pdf/inspector';
 import { MAX_DOWNLOAD_ENTRIES } from '../src/lib/pdf/limits';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
 import { LINEAR_GROWTH, growth } from './growth';
+
+// A test can set a lower row limit here. The scan reads it at each row, so the real code still cuts the list.
+const downloadLimit = vi.hoisted(() => {
+  return { rows: undefined as number | undefined };
+});
+
+vi.mock('../src/lib/pdf/limits', async (importOriginal) => {
+  const limits = await importOriginal<typeof Limits>();
+
+  return {
+    ...limits,
+    get MAX_DOWNLOAD_ENTRIES() {
+      return downloadLimit.rows ?? limits.MAX_DOWNLOAD_ENTRIES;
+    },
+  };
+});
+
+afterEach(() => {
+  downloadLimit.rows = undefined;
+});
 
 describe('embedded file extraction', () => {
   it('exports complete binary data beyond the display limit and resolves Unicode attachment filenames', async () => {
@@ -649,8 +670,10 @@ describe('download index limits', () => {
   });
 
   it('lists a typed stream that no file specification names only while the index has room', () => {
+    // The row limit test above reaches the real limit.
+    downloadLimit.rows = 100;
     // Two rows short of the limit, as each file specification adds two.
-    const objects = sharedStream(MAX_DOWNLOAD_ENTRIES / 2 - 1);
+    const objects = sharedStream(49);
 
     objects.set('3 0', record('3 0', [['Type', { text: '/EmbeddedFile', type: 'name', value: 'EmbeddedFile' }]], true));
     const below = attachmentScan(objects);

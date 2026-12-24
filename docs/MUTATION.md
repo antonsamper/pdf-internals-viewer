@@ -22,7 +22,9 @@ To reuse the result of your last local run, add `--incremental`. Stryker keeps i
 
 `stryker.config.mjs` mutates `src/lib/**/*.ts` and runs the Vitest suite. It leaves out components and the React hooks and DOM helpers in `src/lib`, because they need a browser and the Vitest suite runs in Node.
 
-Under Stryker every branch is instrumented, so the heaviest walks run several times slower. While `STRYKER_MUTATOR_WORKER` is set, the default Vitest timeout rises from 30 to 60 seconds and the shared-`/Annots` test in `tests/document-actions.test.ts` skips its 5-second CPU budget. Tests that set their own timeout, such as the 30-second parser tests, keep it. Normal runs keep every limit.
+Under Stryker every branch is instrumented, so the heaviest walks run several times slower. While `STRYKER_MUTATOR_WORKER` is set, the default Vitest timeout rises from 30 to 60 seconds and the shared-`/Annots` test in `tests/document-actions.test.ts` skips its 5-second CPU budget and stops at 10,000 steps instead of 500,000. Tests that set their own timeout, such as the 30-second parser tests, keep it. Normal runs keep every limit.
+
+Stryker stops testing a mutant at the first test that fails. Vitest normally runs the slowest test files first, so `vitest.config.ts` reverses that under Stryker: files that failed for the last mutant come first, then the rest from quickest to slowest. Every file still runs for a mutant that survives, so a slow test costs the most on static mutants, which run every test file that imports their module.
 
 To check that code runs in linear time, use `growth` from `tests/growth.ts` instead of a time limit. It compares the CPU time for one input with the time for an input four times the size. Instrumentation slows both, so the check gives the same answer under Stryker as in a normal run.
 
@@ -36,7 +38,7 @@ The `Mutation testing` workflow runs daily at 05:00 UTC, on demand from the Acti
 
 ## Incremental runs
 
-A CI run starts from the result the last run saved and tests only the mutants a change could affect. A full run takes about an hour on a GitHub runner, and a run with nothing to re-test takes under 2 minutes.
+A CI run starts from the result the last run saved and tests only the mutants a change could affect. A run with nothing to re-test takes a few minutes. A full one takes about 3.5 hours. One that reaches the time limit continues in the next run, as [Time limit](#time-limit) explains.
 
 In each run:
 
@@ -51,12 +53,20 @@ In each run:
 3. `node scripts/mutation-baseline.mjs prune` marks tests as changed in the saved result: every test in a test file that changed, and every test that covered or killed a mutant in a source file that changed. Stryker on its own treats a test as unchanged while the lines from its start to the next test's start are unchanged, so it misses an edit to a helper at the top of a test file or to other code the test runs.
 4. Stryker records which tests run each mutant, but not which tests depend on a file with no mutants, such as a file of constants, or on code outside a file's functions, which runs when any test imports the file. When a file in the `mutate` scope changes and the edit doesn't sit inside a mutant within a function, `prune` marks every test as changed and the run comes close to a full one. That covers edits to constants, imports, re-exports and function signatures. It compares the files against the hashes of the `mutate` scope and the test files saved with the result in `reports/stryker-incremental-sources.json`.
 5. A static mutant runs while its module loads, so no test covers it and Stryker would reuse its result whenever its own code is unchanged. When it marks any test as changed, or a test file is new or differs from the hash saved with the result, `prune` also removes the static mutants that weren't killed, so Stryker tests them again. Each one runs the whole suite, so this adds time to any run with changes.
-6. Stryker runs with `--incremental`. It re-tests new mutants, mutants whose code changed, mutants killed by a test that changed, and surviving mutants that a new or changed test covers. It reuses every other result.
-7. When Stryker ran and wrote a result, even one below the threshold, the workflow saves it to the cache with the source hashes. If Stryker didn't run or left the restored file untouched, nothing is saved. A partial result from an interrupted run is safe to save, because the mutants missing from it run next time.
+6. `node scripts/mutation-baseline.mjs run` starts Stryker with `--incremental` and a time limit. It re-tests new mutants, mutants whose code changed, mutants killed by a test that changed, and surviving mutants that a new or changed test covers. It reuses every other result.
+7. When Stryker ran and wrote a result, even an unfinished one or one below the threshold, the workflow saves it to the cache with the source hashes. If Stryker didn't run or left the restored file untouched, nothing is saved.
 
 A change to a file most tests run, such as `src/lib/pdf/inspector.ts`, marks most tests as changed, so that run also comes close to a full one.
 
 GitHub deletes a cache entry that hasn't been read for 7 days. The daily schedule keeps the saved result in use. If it lapses, the next run tests every mutant and saves a new result.
+
+### Time limit
+
+A full run takes about 3.5 hours on a GitHub runner, and the job has 5 hours. When GitHub cancels a job at its limit, it signals only the step's shell, so Stryker never hears of it, and the steps that save the result are skipped. The `run` command therefore interrupts Stryker after 285 minutes. Stryker then writes the mutants it has tested and exits.
+
+A run stopped this way fails with "No mutation score" and says how many mutants have a result. It prints no score and uploads no report. The next run continues from the saved result, and the run that tests the last mutant gives the score for all of them.
+
+The script marks such a result as unfinished. The mutants missing from it may be the only record that a test runs some piece of code, so when any file in the `mutate` scope has changed since, `prune` marks every test as changed. An edit to a test file still affects only that file's tests.
 
 ### Forcing a full run
 

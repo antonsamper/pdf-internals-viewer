@@ -6,13 +6,14 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM scripts have no declaration file.
-import { fingerprintInputs, importGraph, mutateFiles, pruneBaseline } from '../scripts/mutation-baseline.mjs';
+import { fingerprintInputs, importGraph, markUnfinished, mutateFiles, pruneBaseline, runWithLimit } from '../scripts/mutation-baseline.mjs';
 
 type Location = { end: { column: number; line: number }; start: { column: number; line: number } };
 type Mutant = { coveredBy?: string[]; killedBy?: string[]; location: Location; static?: boolean; status?: string };
 type Report = {
   files: Record<string, { mutants: Mutant[]; source: string }>;
   testFiles: Record<string, { source?: string; tests: { id: string }[] }>;
+  unfinished?: boolean;
 };
 
 const script = resolve('scripts/mutation-baseline.mjs');
@@ -227,6 +228,27 @@ describe('mutation baseline pruning', () => {
     });
   });
 
+  it('removes every test when any source file changes after a run that stopped early', () => {
+    const saved = { ...report(), unfinished: true };
+
+    // The edit sits inside a saved mutant, but tests may run it that only the missing mutants record.
+    expect(pruneBaseline(saved, sources, reader({ 'src/lib/b.ts': fn('return b + 1;') })).tests).toBe(4);
+
+    const untested = { ...report(), unfinished: true };
+
+    delete untested.files['src/lib/b.ts'];
+
+    expect(pruneBaseline(untested, sources, reader({ 'src/lib/b.ts': fn('return b + 1;') })).tests).toBe(4);
+  });
+
+  it('keeps the tests of a run that stopped early while the source files are unchanged', () => {
+    const saved = { ...report(), unfinished: true };
+
+    expect(pruneBaseline(saved, sources, reader()).tests).toBe(0);
+    expect(pruneBaseline(saved, sources, reader({ 'tests/b.test.ts': 'test b, edited' })).tests).toBe(2);
+    expect(testIds(saved)).toEqual(['1', '2']);
+  });
+
   it('removes every test when the source hashes were not saved', () => {
     expect(pruneBaseline(report(), undefined, reader()).tests).toBe(4);
   });
@@ -255,6 +277,68 @@ describe('mutation baseline command', () => {
 
   it('rejects an unknown command', () => {
     expect(run(['prune']).status).toBe(2);
+  });
+});
+
+const node = (source: string) => {
+  return ['-e', source];
+};
+
+describe('the mutation run time limit', () => {
+  const stayAlive = 'setInterval(() => {}, 1000);';
+  // Long enough for Node to start and listen for the signal on a busy machine. The tests that wait for it run together.
+  const limit = 3000;
+
+  it.concurrent('interrupts a run that passes its limit', async () => {
+    const onInterrupt = "process.on('SIGINT', () => setTimeout(() => process.exit(130), 50));";
+
+    expect(await runWithLimit(node(`${onInterrupt}${stayAlive}`), limit)).toEqual({ code: 130, stopped: true });
+  });
+
+  it.concurrent('kills a run that ignores the interrupt', async () => {
+    expect(await runWithLimit(node(`process.on('SIGINT', () => {});${stayAlive}`), limit, 100)).toEqual({ code: null, stopped: true });
+  });
+
+  it.concurrent('reports the exit code of a run that finishes by itself', async () => {
+    expect(await runWithLimit(node('process.exitCode = 1;'), 60_000)).toEqual({ code: 1, stopped: false });
+  });
+
+  it.concurrent('leaves a run that has logged its score to shut down, even past the limit', async () => {
+    const score = "process.stdout.write('Final muta'); setTimeout(() => process.stdout.write('tion score of 80'), 50);";
+    const shutDown = `setTimeout(() => process.exit(0), ${limit + 500});`;
+
+    expect(await runWithLimit(node(`process.on('SIGINT', () => process.exit(130));${score}${shutDown}`), limit)).toEqual({
+      code: 0,
+      stopped: false,
+    });
+  });
+
+  it('marks the saved result as unfinished and counts its mutants', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'mutation-limit-')), 'result.json');
+
+    expect(markUnfinished(file)).toBe(0);
+    writeFileSync(file, JSON.stringify(report()));
+    expect(markUnfinished(file)).toBe(3);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...report(), unfinished: true });
+  });
+
+  it('leaves a restored result alone when the run stopped before it tested anything', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'mutation-limit-')), 'result.json');
+    const restored = JSON.stringify(report());
+
+    writeFileSync(file, restored);
+
+    expect(markUnfinished(file, restored)).toBe(3);
+    expect(readFileSync(file, 'utf8')).toBe(restored);
+  });
+
+  it('deletes a result that was cut off while it was written', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'mutation-limit-')), 'result.json');
+
+    writeFileSync(file, '{"files":');
+
+    expect(markUnfinished(file)).toBe(0);
+    expect(existsSync(file)).toBe(false);
   });
 });
 
