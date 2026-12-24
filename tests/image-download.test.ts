@@ -67,6 +67,24 @@ it('preserves JPEG bytes explicitly, without relabeling decoded inspection as su
   expect(inspector.readStream('4 0', 'decoded', 'image').error).toMatch(/not an image/);
 });
 
+it('saves a JPEG that also has a /Crypt filter', async () => {
+  const jpeg = Buffer.from([255, 216, 255, 217]);
+  const inspector = new PdfInspector();
+  const fixture = imageExportPdf({ data: jpeg, filter: 'Crypt /DCTDecode', height: 1, width: 1 });
+  const bytes = Buffer.from(
+    Buffer.from(fixture.bytes).toString('latin1').replace('/Filter /Crypt /DCTDecode', '/Filter[/Crypt/DCTDecode]'),
+    'latin1'
+  );
+  const document = await inspector.open(new Uint8Array(bytes));
+  const object = document.objects.find((candidate) => {
+    return candidate.id === '6 0';
+  })!;
+
+  expect(object.stream?.filters).toEqual(['Crypt', 'DCTDecode']);
+  expect(imageDownloadPlan(object).format).toBe('jpeg');
+  expect(inspector.readStream(object.id, 'decoded', 'image')).toMatchObject({ bytes: new Uint8Array(jpeg), encoding: 'jpeg' });
+});
+
 it('rejects unsupported formats, masks, and excessive PNG dimensions', async () => {
   for (const options of [{ data: Buffer.from([0]), filter: 'JPXDecode' }, { extra: '/SMask 7 0 R' }, { height: 1, width: 5000 }]) {
     const doc = await new PdfInspector().open(imageExportPdf(options).bytes);

@@ -6,11 +6,13 @@ import {
   InspectionScanner,
   InspectionXRefParser,
   inspectionClearObjectLocations,
+  inspectionOtherCryptFilter,
   inspectionPageWalk,
   inspectionRecoveryReport,
   inspectionReadDecoded,
   inspectionResetDecodedCache,
   inspectionShortRowMessage,
+  inspectionStreamFlateFault,
   inspectionXRefConflictList,
 } from 'pdf-internals-viewer/inspection';
 
@@ -39,7 +41,7 @@ import {
   MAX_REPEATED_PAGE_WARNINGS,
   PDFIUM_MAX_PAGE_DEPTH,
 } from './limits.ts';
-import { hasLostData, hasOnlyVector } from './lost-data.ts';
+import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { preparePassword } from './prepared-password.ts';
@@ -74,6 +76,17 @@ interface OpenedDocument {
 }
 
 const SUPPORTED_DECODE_FILTERS = new Set(['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85']);
+
+/** The filters that change a stream's data. A /Crypt filter only says how it's encrypted, which is dealt with before decoding. */
+const decodeFilters = (stream: PdfStream) => {
+  const filters = streamFilters(stream);
+
+  return inspectionOtherCryptFilter(stream)
+    ? filters
+    : filters.filter((filter) => {
+        return filter !== 'Crypt';
+      });
+};
 
 const assertInspectable = (bytes: Uint8Array) => {
   if (bytes.length > MAX_INPUT_BYTES) {
@@ -418,8 +431,10 @@ const assertWhole = (object: PdfStream, purpose: StreamPurpose) => {
 
   const outcome = purpose === 'size' ? '' : ' No file was downloaded.';
 
-  if (hasLostData(object)) {
-    throw new Error(`The stream's encrypted data is cut off or damaged.${outcome}`);
+  const lost = lostData(object);
+
+  if (lost) {
+    throw new Error(`The stream's ${lost} data is cut off or damaged.${outcome}`);
   }
 
   if (hasOnlyVector(object)) {
@@ -427,11 +442,23 @@ const assertWhole = (object: PdfStream, purpose: StreamPurpose) => {
   }
 };
 
+const lostDataNote = (object: PdfStream, lost: 'encrypted' | 'Flate') => {
+  if (lost === 'encrypted') {
+    return "The stream's encrypted data is cut off or damaged, so some of its decoded data may be missing or wrong.";
+  }
+
+  const reason = inspectionStreamFlateFault(object)?.reason;
+
+  return reason
+    ? `The stream's Flate data is damaged (${reason}), so some of its decoded data may be missing or wrong.`
+    : "The stream's Flate data ends before its end marker, so it was probably cut off and some of its decoded data may be missing.";
+};
+
 /** What to show beside a stream's decoded bytes. */
 const decodedNotes = (object: PdfStream) => {
-  const lost = hasLostData(object);
+  const lost = lostData(object);
   const notes = [
-    ...(lost ? ["The stream's encrypted data is cut off or damaged, so some of its decoded data may be missing or wrong."] : []),
+    ...(lost ? [lostDataNote(object, lost)] : []),
     ...(inspectionShortRowMessage(object) ? [inspectionShortRowMessage(object)] : []),
   ];
 
@@ -575,7 +602,7 @@ export class PdfInspector {
     }
   }
   private streamBytes(objectId: string, object: PdfStream, mode: StreamMode, purpose: StreamPurpose) {
-    const filters = streamFilters(object);
+    const filters = decodeFilters(object);
 
     assertImageStream(object, purpose);
 
@@ -590,6 +617,8 @@ export class PdfInspector {
 
     const data = this.streamData(objectId, object, mode, nativeJpeg);
 
+    // Only decoding shows whether Flate data is whole.
+    assertWhole(object, purpose);
     assertDeliverable(data, mode, purpose);
 
     return { ...deliveredStream(data, purpose, nativeJpeg), ...(mode === 'decoded' && !nativeJpeg ? decodedNotes(object) : {}) };

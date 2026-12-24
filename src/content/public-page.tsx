@@ -404,6 +404,10 @@ Q`}</code>
         cannot decode.
       </p>
       <p>
+        When Flate data is cut off or damaged, Decoded shows what comes before that point, with a warning that some of it may be missing or
+        wrong. If nothing can be decoded, it shows an error.
+      </p>
+      <p>
         Displayed stream previews stop at {MAX_DISPLAY_BYTES / 1024} KiB. Decoded search only checks those previews. It reads bytes as
         characters; it does not extract the text shown on a rendered page. Decoding is limited to {MAX_DECODED_BYTES / 1024 / 1024} MiB per
         stream and chains of {MAX_FILTER_CHAIN} filters. Read the <a href="/limitations">complete limitations</a> before drawing conclusions
@@ -638,6 +642,13 @@ const Limitations = function Limitations() {
         about the bytes left out. Preview uses an independent renderer with different capabilities.
       </p>
       <p>
+        When Flate data is cut off or damaged, the decoded view shows what comes before that point and warns that some of it may be missing
+        or wrong. Copy as Markdown marks it as incomplete, decoded search says its results are partial, and an attachment, font or image
+        like that can’t be downloaded. Issues lists the stream once you open it or a search reads it. Page text search says so only for the
+        pages where it finds a match. The objects packed in a cut-off object stream are listed as far as it decodes, each with a warning,
+        and Issues names the ones that come after that. A cut-off cross-reference stream still counts as unreadable.
+      </p>
+      <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
         decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
@@ -646,12 +657,15 @@ const Limitations = function Limitations() {
         If neither works, any accent stored separately from its letter is joined to it and the password is tried again. When an
         AES-encrypted stream or string doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
         them and warns on that stream, or on the object that holds the string, that its encrypted data is truncated. Data that was cut short
-        usually doesn’t end in valid padding. The inspector still keeps its whole blocks and warns about it, but a compressed stream that
-        was cut short usually can’t be decoded. The Decoded view says so, and an attachment, font or image like that can’t be downloaded. An
-        AES-encrypted stream or string of 16 bytes or fewer is shown as empty, with a warning unless it has no data. A stream like that
-        can’t be downloaded either, because nothing shows whether it was cut short. In RC4 and AES-128 files, an object whose
+        usually doesn’t end in valid padding. The inspector still keeps its whole blocks and warns about it, and a compressed stream that
+        was cut short decodes as far as its data goes. The Decoded view says so, and an attachment, font or image like that can’t be
+        downloaded. An AES-encrypted stream or string of 16 bytes or fewer is shown as empty, with a warning unless it has no data. A stream
+        like that can’t be downloaded either, because nothing shows whether it was cut short. In RC4 and AES-128 files, an object whose
         cross-reference entry gives another generation than its header can still be missing. A <code>/Contents</code> string written in a
-        signature dictionary isn’t encrypted, so it’s shown as stored.
+        signature dictionary isn’t encrypted, so it’s shown as stored. So is a stream with an <code>/Identity</code> crypt filter. PDFium
+        decrypts that stream anyway, so the preview and page text search can’t read it, and Issues warns when objects are packed in one. A
+        stream that names a crypt filter other than <code>/Identity</code> and the file’s own stream filter can’t be decoded, and neither
+        can one whose crypt filter the inspector can’t work out for certain.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
@@ -699,9 +713,11 @@ const Limitations = function Limitations() {
         trailer, it reads an earlier trailer’s catalogue or the first catalogue it finds, and says so in Issues and Actions. PDFium does not
         open such a file. Actions also notes when a file holds more than one catalogue and names the one it read. A damaged encrypted file
         takes its encryption details from the last trailer with a <code>/Root</code> and decrypts as an intact one does, object streams
-        included. An object stream whose encrypted data is cut off or damaged is the exception: Issues says its objects are missing. PDFium
-        rebuilds before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its page tree is in
-        one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
+        included. An object stream whose encrypted or Flate data is cut off or damaged is the exception, as is one with a{' '}
+        <code>/Crypt</code> filter in an encrypted file, or before another filter: Issues says its objects are missing. In a file that isn’t
+        encrypted, PDFium reads the objects before the cut, which can replace whole earlier copies. In an encrypted file, PDFium rebuilds
+        before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its page tree is in one,
+        PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
       <p>
         Some files have bytes before the <code>%PDF</code> header. PDFium counts cross-reference offsets from the header, and the inspector

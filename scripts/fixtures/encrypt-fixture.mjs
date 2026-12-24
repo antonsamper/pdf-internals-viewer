@@ -31,6 +31,19 @@ export const ENCRYPT_TRAILER_RC4 = encryptTrailer('StdCF', 'V2');
 /** The AES-256 trailer entries. */
 export const ENCRYPT_TRAILER_256 = `/Encrypt << /Filter /Standard /V 5 /R 6 /Length 256 /P 4294967276 /O <9cde8ec744ea23514f3d15987a3eea50cfb30ce2abaed9d25c1ff08133d6f2dd0f9bbfc4536c17d8e83aadb3dc6e8eb1> /U <59da84af10c3a285b65b321a5da1a4478365c478c86d2515b840d5ed5767b0c4ca4a453325beee707779d579b04d62d8> /OE <07f0b5ecb83e1c8662d9728d084df7d0212d85d6a7a9536ab058443a76ffdc91> /UE <d80064bf73935ee7fbbb1ec4149aea73680db736a5a4b32fd7a9419a2e82ab8b> /Perms <8c519521b86520af1594140f5b52a99f> /CF << /StdCF << /CFM /AESV3 /AuthEvent /DocOpen /Length 32 >> >> /StmF /StdCF /StrF /StdCF >> /ID [<${ID}> <${ID}>]`;
 
+/** /Perms for unencrypted metadata: the /P above, -20, and an F where a T would say that metadata is encrypted. */
+const plainMetadataPerms = () => {
+    const cipher = createCipheriv('aes-256-ecb', KEY_256, null).setAutoPadding(false);
+
+    return cipher.update(Buffer.from('ecffffffffffffff4661646200000000', 'hex'), undefined, 'hex');
+};
+
+/** As above, but metadata streams are stored as they are. */
+export const PLAIN_METADATA_TRAILER_256 = ENCRYPT_TRAILER_256.replace('/Filter /Standard', '/Filter /Standard /EncryptMetadata false').replace(
+    /\/Perms <[0-9a-f]+>/,
+    `/Perms <${plainMetadataPerms()}>`
+);
+
 const objectKey = (number, generation, ending = 'sAlT') => {
     const salt = Buffer.alloc(5);
 

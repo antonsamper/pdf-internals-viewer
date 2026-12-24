@@ -193,28 +193,42 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "The stream's encrypted data doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them. If the whole blocks end in valid padding, those bytes are usually extra data, such as an end-of-line that /Length counts. If not, the stream was probably cut off, so its end is missing and a compressed stream may not decode. A stream that was never encrypted, such as one with an /Identity crypt filter, gives the same warning. The evidence says which applies.",
+      "The stream's encrypted data doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them. If the whole blocks end in valid padding, those bytes are usually extra data, such as an end-of-line that /Length counts. If not, the stream was probably cut off, so its end is missing, and a compressed stream decodes only as far as its data goes. A stream that was never encrypted gives the same warning. The evidence says which applies.",
     matches: matching(/^Encrypted stream data truncated:/),
     severity: 'warning',
     title: 'Encrypted stream data truncated',
   },
   {
     explanation:
-      "The stream's encrypted data fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector keeps all the decrypted blocks, so the end of the stream may be wrong or missing, and a compressed stream may not decode. If bytes were added or lost earlier in the data, everything after that point is wrong too, including any objects packed there. PDFium may leave out up to the whole last block.",
+      "The stream's encrypted data fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector keeps all the decrypted blocks, so the end of the stream may be wrong or missing, and a compressed stream may decode only in part. If bytes were added or lost earlier in the data, everything after that point is wrong too, including any objects packed there. PDFium may leave out up to the whole last block.",
     matches: matching(/^Encrypted stream padding invalid:/),
     severity: 'warning',
     title: 'Encrypted stream padding invalid',
   },
   {
     explanation:
-      "This object is near the end of an object stream whose encrypted data is cut off or damaged. The last 32 decrypted bytes are the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
+      "The stream's encrypted or compressed data is cut off or damaged. The inspector shows what it could decode, so the end may be missing and some of the rest may be wrong.",
+    matches: matching(/^The stream's (?:encrypted|Flate) data (?:ends before|is )/),
+    severity: 'warning',
+    title: 'Stream decoded only in part',
+  },
+  {
+    explanation:
+      "The PDF specification lets a /Crypt filter leave a stream unencrypted, and the inspector reads the objects packed in this one. PDFium ignores that filter in an encrypted file, and doesn't decode a stream that lists it before another filter. If the catalogue or a page is packed here, PDFium may show another copy of it or not open the file.",
+    matches: matching(/^PDFium can't read this object stream because of its \/Crypt filter/),
+    severity: 'warning',
+    title: "PDFium can't read this object stream",
+  },
+  {
+    explanation:
+      "This object is at the end of what the inspector could read from an object stream whose encrypted or compressed data is cut off or damaged. The data there is the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
     matches: matching(/^Packed object may be cut off or damaged:/),
     severity: 'warning',
     title: 'Packed object may be cut off or damaged',
   },
   {
     explanation:
-      "This object is in an object stream whose encrypted data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
+      "This object is in an object stream whose encrypted or compressed data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
     matches: (evidence) => {
       return evidence.startsWith(PACKED_DAMAGE);
     },
@@ -223,7 +237,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "More objects are in object streams whose encrypted data is cut off or damaged, so their values may be wrong too. Issues doesn't list them one by one, but each object shows its own warning.",
+      "More objects are in object streams whose encrypted or compressed data is cut off or damaged, so their values may be wrong too. Issues doesn't list them one by one, but each object shows its own warning.",
     matches: matching(/^More packed objects may be damaged:/),
     severity: 'warning',
     title: 'More packed objects may be damaged',
@@ -294,8 +308,8 @@ const objectWarnings = function* objectWarnings(document: PdfDocumentInfo): Gene
 
   if (left > 0) {
     yield [
-      `More packed objects may be damaged: ${plural(left, 'more object is', 'more objects are')} in object streams whose encrypted ` +
-        `data is cut off or damaged. Issues lists the first ${MAX_PACKED_DAMAGE_ISSUES}.`,
+      `More packed objects may be damaged: ${plural(left, 'more object is', 'more objects are')} in object streams whose data ` +
+        `is cut off or damaged. Issues lists the first ${MAX_PACKED_DAMAGE_ISSUES}.`,
     ];
   }
 };

@@ -248,7 +248,7 @@ describe('decoded stream search', () => {
   it.each([
     ['fail to decode', { error: 'Unsupported filter' }],
     ['were cut short', { truncated: true }],
-    ['come from cut-off encrypted data', { incomplete: true as const }],
+    ['come from cut-off data', { incomplete: true as const }],
   ])('marks results as partial when streams %s', async (_, failure) => {
     const outcome = await runDocumentSearch(
       request('decoded', {
@@ -722,6 +722,21 @@ describe('page text search', () => {
 
     expect(outcome).toBeNull();
     expect(file.readStream).not.toHaveBeenCalled();
+  });
+
+  it('says the results may be partial when a stream on a page it found is cut off', async () => {
+    const file = await pageTextFile();
+    const read = file.readStream.getMockImplementation()!;
+
+    file.readStream.mockImplementation(async (id, mode) => {
+      return { ...(await read(id, mode)), incomplete: true as const };
+    });
+
+    engineFinds([hit(3)]);
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(outcome?.found).toHaveLength(1);
+    expect(outcome?.message).toMatch(/^\d+ streams? on these pages (is|are) cut off or damaged, so results may be partial\. /);
   });
 
   it('stops mapping at the time budget, keeps every page and says the results may be partial', async () => {

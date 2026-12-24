@@ -110,10 +110,12 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     const activeClient = client.current;
     const result = await activeClient.readStream(id, mode);
 
-    if (result.error && activeClient === client.current) {
-      const issue = diagnosticIssue(result.error, id);
+    const problem = result.error ?? (result.incomplete ? result.warning : undefined);
 
-      if (issue.severity === 'warning') {
+    if (problem && activeClient === client.current) {
+      const issue = diagnosticIssue(problem, id);
+
+      if (result.error && issue.severity === 'warning') {
         issue.title = 'Stream could not be read';
         issue.explanation =
           'The viewer could not read this stream. Inspect its dictionary and original bytes; a decoding failure alone does not establish a PDF defect.';

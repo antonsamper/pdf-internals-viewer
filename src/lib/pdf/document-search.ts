@@ -82,11 +82,13 @@ export const PAGE_TEXT_COVERAGE =
   'Results are grouped by page. Source locations cover supported fonts and direct page streams; candidate streams are labelled. Scans without a text layer need OCR.';
 
 /** Page-text results are pages, and the search stops at MAX_RESULTS text matches rather than pages. */
-const pageTextNote = (limited: boolean, pages: number, mappingStopped: boolean) => {
+const pageTextNote = (limited: boolean, pages: number, mappingStopped: boolean, incompleteStreams: number) => {
   return [
     limited && `Showing ${pages} page${pages === 1 ? '' : 's'} for the first ${MAX_RESULTS} text matches.`,
     mappingStopped &&
       `Source mapping stopped at its ${PAGE_TEXT_MAPPING_MS / 1000}-second limit, so results may be partial: some pages list incomplete or no source locations.`,
+    incompleteStreams &&
+      `${plural(incompleteStreams, 'stream')} on these pages ${incompleteStreams === 1 ? 'is' : 'are'} cut off or damaged, so results may be partial.`,
     PAGE_TEXT_COVERAGE,
   ]
     .filter(Boolean)
@@ -154,9 +156,20 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     },
   });
   const streamCache = new Map<string, Promise<StreamResult>>();
+  let incompleteStreams = 0;
+  const readDecoded = async (id: string) => {
+    const result = await readStream(id, 'decoded');
+
+    if (result.incomplete) {
+      incompleteStreams++;
+    }
+
+    return result;
+  };
+
   const cachedRead = (id: string) => {
     if (!streamCache.has(id)) {
-      streamCache.set(id, readStream(id, 'decoded'));
+      streamCache.set(id, readDecoded(id));
     }
 
     return streamCache.get(id)!;
@@ -206,7 +219,7 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
 
   return {
     found,
-    message: pageTextNote(pageSearch.limited, found.length, mappingStopped),
+    message: pageTextNote(pageSearch.limited, found.length, mappingStopped, incompleteStreams),
   };
 };
 

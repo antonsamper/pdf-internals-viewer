@@ -3,7 +3,7 @@ import type { ParsedDocument, XRefEntry } from 'pdf-internals-viewer/inspection'
 
 import {
   PdfRef,
-  inspectionCompressedLocation,
+  inspectionCryptUnread,
   inspectionErrorInDoubt,
   inspectionObjectLocation,
   inspectionObjectStart,
@@ -12,13 +12,14 @@ import {
   inspectionResolveDecodeParms,
   inspectionStringCiphertextFaults,
   inspectionStreamCiphertextFaults,
+  inspectionViewLocation,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
 import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
 import { MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_DOCUMENT_DANGLING_WARNINGS, MAX_SHARED_BACK_REFERENCES } from './limits.ts';
-import { hasLostData } from './lost-data.ts';
+import { lostData } from './lost-data.ts';
 import { lengthResolver } from './numbered-object.ts';
 import { plural } from './plural.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
@@ -198,7 +199,7 @@ const packedText = ({ packedText: texts }: ObjectIndex, bytes: Uint8Array) => {
 
 const packedLocation = (stream: PdfStream, index: number, number: number) => {
   try {
-    const location = inspectionCompressedLocation(stream, index, number);
+    const location = inspectionViewLocation(stream, index, number);
 
     return { inDoubt: location.inDoubt, location };
   } catch (error) {
@@ -206,11 +207,16 @@ const packedLocation = (stream: PdfStream, index: number, number: number) => {
   }
 };
 
-// Bytes added or lost anywhere in the encrypted data spoil everything after them, and a value from there can still parse.
-const packedWarning = (containerId: string, inDoubt: boolean) => {
-  return inDoubt
-    ? `Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream ${containerId}, whose encrypted data is cut off or damaged.`
-    : `Packed object may be damaged: it is in object stream ${containerId}, whose encrypted data is cut off or damaged.`;
+// Bytes added, lost or changed anywhere in the encrypted or Flate data can spoil everything after them, and a value from there can
+// still parse.
+const packedWarning = (containerId: string, lost: 'encrypted' | 'Flate', inDoubt: boolean) => {
+  const container = `object stream ${containerId}, whose ${lost} data is cut off or damaged.`;
+
+  if (!inDoubt) {
+    return `Packed object may be damaged: it is in ${container}`;
+  }
+
+  return `Packed object may be cut off or damaged: it reaches the ${lost === 'Flate' ? 'end of the decoded data' : 'last 32 bytes'} of ${container}`;
 };
 
 const compressedSource = (index: ObjectIndex, number: number, entry: CompressedEntry, warnings: string[]): SourceLocation => {
@@ -223,8 +229,10 @@ const compressedSource = (index: ObjectIndex, number: number, entry: CompressedE
 
   const { error, inDoubt, location } = packedLocation(stream, entry.indexInStream, number);
 
-  if (hasLostData(stream)) {
-    warnings.push(packedWarning(containerId, inDoubt));
+  const lost = lostData(stream);
+
+  if (lost) {
+    warnings.push(packedWarning(containerId, lost, inDoubt));
   }
 
   if (!location) {
@@ -351,6 +359,17 @@ const unpaddedStringsWarning = ({ unpadded }: StringFaults) => {
   );
 };
 
+// The inspector lists the objects in it, so without this nothing would show that PDFium uses other copies of them.
+const cryptObjectStreamWarnings = (object: PdfObject) => {
+  const unread = isStream(object) && object.getName('Type')?.value === 'ObjStm' && inspectionCryptUnread(object);
+
+  return unread
+    ? [
+        "PDFium can't read this object stream because of its /Crypt filter, so it reads none of the objects packed in it and may use other copies of them.",
+      ]
+    : [];
+};
+
 /** What went wrong with an object's own encrypted stream data and strings. */
 const ciphertextWarnings = (object: PdfObject) => {
   const stream = isStream(object) ? object : undefined;
@@ -414,7 +433,7 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
 
   const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
 
-  warnings.push(...ciphertextWarnings(object));
+  warnings.push(...ciphertextWarnings(object), ...cryptObjectStreamWarnings(object));
 
   return {
     generation: entryGeneration(entry),

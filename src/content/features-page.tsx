@@ -149,8 +149,8 @@ const ObjectsSection = function ObjectsSection() {
         <dt>Copy as Markdown</dt>
         <dd>
           Copy an object as one Markdown block to paste into an AI chat or an issue: its ID, type, properties, references in both
-          directions, source byte range, source and stream data. Raw and decoded data are labelled, and source or stream data past{' '}
-          {MAX_MARKDOWN_TEXT / 1024} KiB is cut with a note. Nothing leaves your browser until you paste it.
+          directions, source byte range, source and stream data. Raw, decoded and incomplete data are labelled, and source or stream data
+          past {MAX_MARKDOWN_TEXT / 1024} KiB is cut with a note. Nothing leaves your browser until you paste it.
         </dd>
       </dl>
       <p>
@@ -168,8 +168,8 @@ const StreamsSection = function StreamsSection() {
         <dt>Raw stream and Decoded</dt>
         <dd>
           The stored bytes and the decoded bytes of every stream, with its filter chain. The inspector decodes Flate, ASCIIHex and ASCII85,
-          alone or in chains of up to {MAX_FILTER_CHAIN}, and up to {MAX_DECODED_BYTES / MiB} MiB per stream. Other filters keep the raw
-          view.
+          alone or in chains of up to {MAX_FILTER_CHAIN}, and up to {MAX_DECODED_BYTES / MiB} MiB per stream. When Flate data is cut off or
+          damaged, Decoded shows what comes before that point and says it may be incomplete. Other filters keep the raw view.
         </dd>
         <dt>Readable instructions</dt>
         <dd>
