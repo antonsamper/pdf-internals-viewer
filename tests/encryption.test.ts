@@ -320,16 +320,26 @@ describe.each([
   );
 
   it.each([
+    ['nothing', '', true],
     ['a line feed', '\n', true],
     ['a carriage return and a line feed', '\r\n', true],
     ['another byte', 'x', false],
-  ])('takes an initialisation vector followed by %s as empty only when it is an end-of-line', async (_, extra, empty) => {
-    const { inspector, warned } = await openedWith(streamOf('x'.repeat(16) + extra), trailer);
+  ])(
+    'takes an initialisation vector followed by %s as incomplete unless it may be an empty stream, and saves no file',
+    async (_, extra, empty) => {
+      const { inspector, warned } = await openedWith(streamOf('x'.repeat(16) + extra), trailer);
 
-    expect(inspector.readStream('3 0', 'decoded').incomplete).toBe(empty ? undefined : true);
-    expect(inspector.readStream('3 0', 'decoded', 'download').error === undefined).toBe(empty);
-    expect(warned).toEqual([['3 0', expect.stringMatching(/^Encrypted stream data truncated: .* The decrypted stream is empty\.$/u)]]);
-  });
+      expect(inspector.readStream('3 0', 'decoded').incomplete).toBe(empty ? undefined : true);
+
+      const reason = empty
+        ? 'The stream has no encrypted data after its initialisation vector, so it may be cut off.'
+        : "The stream's encrypted data is cut off or damaged.";
+
+      expect(inspector.readStream('3 0', 'decoded', 'download').error).toBe(`${reason} No file was downloaded.`);
+      expect(inspector.readStream('3 0', 'decoded', 'size').error).toBe(reason);
+      expect(warned).toEqual([['3 0', expect.stringMatching(/^Encrypted stream data truncated: .* The decrypted stream is empty\.$/u)]]);
+    }
+  );
 
   it('gives an unsupported filter as the reason when a stream with invalid padding has one', async () => {
     const { inspector } = await openedWith(streamOf('x'.repeat(48), '/Filter /Crypt'), trailer);
@@ -421,8 +431,8 @@ describe.each([
     expect(inspector.readStream('3 0', 'decoded', 'download')).toMatchObject({ byteLength: text.length * 3 });
   });
 
-  /** The warnings of objects 7 to 9, packed in an object stream whose encrypted data `change` edits. */
-  const packedWarnings = async (values: string[], change: (data: Buffer) => Buffer) => {
+  /** Objects 7 onwards, packed in an object stream whose encrypted data `change` edits. */
+  const packedObjects = async (values: string[], change: (data: Buffer) => Buffer) => {
     let offset = 0;
     const index = values
       .map((value, i) => {
@@ -449,9 +459,19 @@ describe.each([
     return values.map((_, i) => {
       return document.objects.find((object) => {
         return object.id === `${7 + i} 0`;
-      })?.warnings;
+      });
     });
   };
+
+  const packedWarnings = async (...input: Parameters<typeof packedObjects>) => {
+    const objects = await packedObjects(...input);
+
+    return objects.map((object) => {
+      return object?.warnings;
+    });
+  };
+
+  const mayBeDamaged = 'Packed object may be damaged: it is in object stream 3 0, whose encrypted data is cut off or damaged.';
 
   const inDoubt =
     'Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream 3 0, whose encrypted data is cut off or damaged.';
@@ -466,7 +486,7 @@ describe.each([
       return data.subarray(0, -16);
     });
 
-    expect(warnings).toEqual([[], [inDoubt]]);
+    expect(warnings).toEqual([[mayBeDamaged], [inDoubt]]);
   });
 
   it('warns on each packed object that a damaged block can have changed', async () => {
@@ -481,7 +501,7 @@ describe.each([
       return data;
     });
 
-    expect(warnings).toEqual([[], [inDoubt], [inDoubt]]);
+    expect(warnings).toEqual([[mayBeDamaged], [inDoubt], [inDoubt]]);
   });
 
   it.each([
@@ -511,7 +531,7 @@ describe.each([
     expect(warnings[1]).toEqual([inDoubt]);
   });
 
-  it('does not warn on a whole number before a long string, but does on a string cut off inside whitespace', async () => {
+  it('gives a whole number before a long string the weaker warning, and a string cut off inside whitespace the stronger one', async () => {
     const whole = await packedWarnings(['5\n', `(${'b'.repeat(200)})\n`], (data) => {
       return data.subarray(0, -16);
     });
@@ -519,7 +539,7 @@ describe.each([
       return data.subarray(0, -64);
     });
 
-    expect(whole).toEqual([[], [inDoubt]]);
+    expect(whole).toEqual([[mayBeDamaged], [inDoubt]]);
     expect(spaces).toEqual([[inDoubt]]);
   });
 
@@ -533,28 +553,62 @@ describe.each([
       return data.subarray(0, -32);
     });
 
-    expect(warnings).toEqual([[], [inDoubt, error]]);
+    expect(warnings).toEqual([[mayBeDamaged], [inDoubt, error]]);
   });
 
-  it('warns on a packed dictionary that a damaged block makes malformed, but not on a malformed one before it', async () => {
+  it('gives a packed dictionary that a damaged block makes malformed the stronger warning, but not a malformed one before it', async () => {
     const warnings = await packedWarnings(['<< /A >>\n', `(${'a'.repeat(60)})\n`, `<< ${'/K 1 '.repeat(12)}>>`], (data) => {
       data[data.length - 17] ^= 0x80;
 
       return data;
     });
 
-    expect(warnings[0]).toEqual(['Missing value for key A']);
-    expect(warnings[1]).toEqual([]);
+    expect(warnings[0]).toEqual([mayBeDamaged, 'Missing value for key A']);
+    expect(warnings[1]).toEqual([mayBeDamaged]);
     expect(warnings[2]).toContain(inDoubt);
     expect(warnings[2]).toHaveLength(2);
   });
 
-  it('lists a stream with only an initialisation vector as empty, not incomplete', async () => {
-    const { inspector } = await openedWith(streamOf('x'.repeat(16)), trailer);
+  it.each([
+    [
+      'a changed byte before the cut',
+      3,
+      (data: Buffer) => {
+        data[200] ^= 0x01;
 
-    expect(inspector.readStream('3 0', 'decoded')).toMatchObject({ byteLength: 0 });
-    expect(inspector.readStream('3 0', 'decoded').incomplete).toBeUndefined();
-    expect(inspector.readStream('3 0', 'decoded', 'download').error).toBeUndefined();
+        return data.subarray(0, -16);
+      },
+    ],
+    [
+      'a lost byte',
+      1,
+      (data: Buffer) => {
+        return Buffer.concat([data.subarray(0, 100), data.subarray(101)]);
+      },
+    ],
+  ])('warns on every packed object when %s changes one far from the end', async (_, changed, change) => {
+    const strings = [...'abcdefghij'].map((letter) => {
+      return `(${letter.repeat(40)})\n`;
+    });
+
+    const whole = await packedObjects(strings, (data) => {
+      return data;
+    });
+    const damaged = await packedObjects(strings, change);
+
+    expect(damaged[changed]?.value).not.toEqual(whole[changed]?.value);
+    expect(damaged[changed]?.warnings).toContain(mayBeDamaged);
+
+    for (const object of whole) {
+      expect(object?.warnings).toEqual([]);
+    }
+
+    // An object that no longer parses at all isn't listed.
+    for (const { warnings } of damaged.filter((object) => {
+      return object !== undefined;
+    })) {
+      expect(warnings[0]).toMatch(/^Packed object may be (?:cut off or )?damaged: /u);
+    }
   });
 
   it('keeps an earlier copy of a packed object when a cut-off object stream turns up in a rebuild', async () => {

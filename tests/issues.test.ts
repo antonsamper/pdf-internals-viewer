@@ -7,7 +7,7 @@ import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 import { classicPdf, minimalPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { diagnosticIssue, documentIssues, issueSummary } from '../src/lib/pdf/issues';
-import { MAX_DANGLING_WARNINGS, MAX_DOCUMENT_DANGLING_WARNINGS } from '../src/lib/pdf/limits';
+import { MAX_DANGLING_WARNINGS, MAX_DOCUMENT_DANGLING_WARNINGS, MAX_PACKED_DAMAGE_ISSUES } from '../src/lib/pdf/limits';
 import { omittedWarning } from '../src/lib/pdf/value-tree';
 
 describe('PDF diagnostics', () => {
@@ -148,6 +148,31 @@ const documentWith = function documentWith(warnings: string[], objects: Record<s
   } as unknown as PdfDocumentInfo;
 };
 
+it('lists objects in a damaged object stream one by one only up to a limit, and still lists every other warning', () => {
+  const damaged = 'Packed object may be damaged: it is in object stream 3 0, whose encrypted data is cut off or damaged.';
+  const objects = Object.fromEntries(
+    Array.from({ length: MAX_PACKED_DAMAGE_ISSUES + 2 }, (_, i) => {
+      return [`${i + 10} 0`, [damaged]];
+    })
+  );
+  const listed = (more: Record<string, string[]>) => {
+    return documentIssues(documentWith([], { ...objects, ...more })).map(({ evidence, objectId }) => {
+      return [objectId, evidence];
+    });
+  };
+
+  const issues = listed({ '900 0': [damaged, 'Missing value for key A'] });
+
+  expect(issues).toHaveLength(MAX_PACKED_DAMAGE_ISSUES + 2);
+  expect(issues.slice(-2)).toEqual([
+    ['900 0', 'Missing value for key A'],
+    [
+      undefined,
+      'More packed objects may be damaged: 3 more objects are in object streams whose encrypted data is cut off or damaged. Issues lists the first 100.',
+    ],
+  ]);
+});
+
 const issue = function issue(severity: IssueSeverity): PdfIssue {
   return { ...diagnosticIssue('Something unexpected'), severity };
 };
@@ -203,7 +228,13 @@ describe('diagnostic classification', () => {
       'Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream 3 0, whose encrypted data is cut off or damaged.',
       'warning',
       'Packed object may be cut off or damaged',
-      "This object is near the end of an object stream whose encrypted data is cut off or damaged. The last 32 decrypted bytes are the most likely to be wrong, so this object's value may be wrong or shorter than it should be. Objects before it can be wrong too, if bytes were added or lost earlier in the data.",
+      "This object is near the end of an object stream whose encrypted data is cut off or damaged. The last 32 decrypted bytes are the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
+    ],
+    [
+      'Packed object may be damaged: it is in object stream 3 0, whose encrypted data is cut off or damaged.',
+      'warning',
+      'Packed object may be damaged',
+      "This object is in an object stream whose encrypted data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
     ],
     [
       "Encrypted stream padding invalid: the AES ciphertext doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are kept.",

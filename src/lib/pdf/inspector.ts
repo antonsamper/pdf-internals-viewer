@@ -39,7 +39,7 @@ import {
   MAX_REPEATED_PAGE_WARNINGS,
   PDFIUM_MAX_PAGE_DEPTH,
 } from './limits.ts';
-import { hasLostData } from './lost-data.ts';
+import { hasLostData, hasOnlyVector } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { preparePassword } from './prepared-password.ts';
@@ -412,8 +412,18 @@ const assertDeliverable = (data: Uint8Array, mode: StreamMode, purpose: StreamPu
 
 // A file saved from such data would look whole, and so would its size.
 const assertWhole = (object: PdfStream, purpose: StreamPurpose) => {
-  if (purpose !== 'preview' && hasLostData(object)) {
-    throw new Error(`The stream's encrypted data is cut off or damaged.${purpose === 'size' ? '' : ' No file was downloaded.'}`);
+  if (purpose === 'preview') {
+    return;
+  }
+
+  const outcome = purpose === 'size' ? '' : ' No file was downloaded.';
+
+  if (hasLostData(object)) {
+    throw new Error(`The stream's encrypted data is cut off or damaged.${outcome}`);
+  }
+
+  if (hasOnlyVector(object)) {
+    throw new Error(`The stream has no encrypted data after its initialisation vector, so it may be cut off.${outcome}`);
   }
 };
 

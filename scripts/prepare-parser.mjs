@@ -182,7 +182,8 @@ function inspectionDecryptData(algorithm, data, ownNumber, decrypt) {
 /**
  * What went wrong with the AES data of each decrypted stream, for the streams where something did. lost is whether data may be
  * missing or wrong, and not only followed by extra bytes: the blocks have no valid padding, or there is no whole block. An
- * initialisation vector on its own, or with only an end-of-line after it, doesn't count, as some writers store an empty stream that way.
+ * initialisation vector on its own, or with only an end-of-line after it, is vectorOnly instead, as some writers store an empty
+ * stream that way.
  */
 const inspectionFaultyStreams = new WeakMap();
 /** Whether AES data has no whole block because it's cut off, and not because the stream is empty. */
@@ -197,7 +198,8 @@ function inspectionDecryptStream(securityHandler, obj, objNum, genNum, ownNumber
   const stream = new PdfStream(obj, data);
   const faults = inspectionAesFaults;
   if (faults.bare || faults.dropped || faults.invalid) {
-    inspectionFaultyStreams.set(stream, { ...faults, lost: !faults.bare && (faults.invalid || inspectionCutBeforeBlock(obj.data)) });
+    const lost = !faults.bare && (faults.invalid || inspectionCutBeforeBlock(obj.data));
+    inspectionFaultyStreams.set(stream, { ...faults, lost, vectorOnly: !lost && obj.data.length < 32 });
   }
   return stream;
 }
@@ -1944,12 +1946,15 @@ function inspectionLengthReads(scanner) {
   };
 }
 const inspectionObjectStreamCache = new WeakMap();
+/** Index reads that failed, by stream. A failed decode isn't here, as it's kept with the decoded data. */
+const inspectionIndexFailures = new WeakMap();
 /** The parser of an object stream with its index read, which happens once. A stream that can't be read throws. */
 function inspectionObjectStreamParser(stream) {
   let parser = inspectionObjectStreamCache.get(stream);
   if (!parser) {
+    stream.getDecodedData();
     parser = new ObjectStreamParser(stream);
-    parser.parse();
+    inspectionReadOnce(inspectionIndexFailures, stream, () => parser.parse());
     inspectionObjectStreamCache.set(stream, parser);
   }
   return parser;
@@ -2128,8 +2133,8 @@ function inspectionLenientReach(data, start) {
  *
  * inDoubt is for a stream with lost data. Data that doesn't end in valid padding was usually cut after its last block, or changed in
  * one of the last two, so an object that reaches the last 32 bytes may be cut off or damaged. Bytes added or lost further up spoil
- * everything after them, but nothing shows where, so only the stream's own warning covers that. When a reference loses its end, its
- * first number is left, so a number reaches over the integer after it.
+ * everything after them, and nothing shows where, so an object that isn't in doubt may still be wrong. When a reference loses its
+ * end, its first number is left, so a number reaches over the integer after it.
  */
 function inspectionCompressedLocation(stream, index, objectNumber, maxBytes = Infinity) {
   if (maxBytes < Infinity) inspectionLimitPackedData(stream);
@@ -2640,7 +2645,7 @@ export function inspectionStreamMemory(stream:PdfStream):number;
 export function inspectionErrorInDoubt(error:unknown):boolean;
 export function inspectionCompressedLocation(stream:PdfStream,index:number,objectNumber:number,maxBytes?:number):{start:number;end:number;bytes:Uint8Array;inDoubt:boolean;shifted:boolean;read:number};
 export function inspectionObjectLocation(objectNumber:number,generation:number):{objNum:number;genNum:number;end?:number;rawData?:Uint8Array}|undefined;
-export function inspectionStreamCiphertextFaults(stream:PdfStream):{ bare:boolean; dropped:number; invalid:boolean; lost:boolean }|undefined;
+export function inspectionStreamCiphertextFaults(stream:PdfStream):{ bare:boolean; dropped:number; invalid:boolean; lost:boolean; vectorOnly:boolean }|undefined;
 export function inspectionStringCiphertextFaults(object:PdfObject):{ bare:number; bytes:number; cut:number; empty:number; strings:number; unpadded:number }|undefined;
 export { PdfRef } from '@libpdf/core';
 `);

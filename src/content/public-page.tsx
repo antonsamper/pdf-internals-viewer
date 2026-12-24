@@ -18,6 +18,7 @@ import {
   MAX_ARRAY_ITEMS,
   MAX_DANGLING_WARNINGS,
   MAX_DOCUMENT_DANGLING_WARNINGS,
+  MAX_PACKED_DAMAGE_ISSUES,
   MAX_DOWNLOAD_ENTRIES,
   MAX_MARKDOWN_LISTED,
   MAX_MARKDOWN_TEXT,
@@ -579,6 +580,11 @@ const Limitations = function Limitations() {
           {MAX_DANGLING_WARNINGS.toLocaleString('en-US')} per object and {MAX_DOCUMENT_DANGLING_WARNINGS.toLocaleString('en-US')} per
           document. Past that, each object gets one warning that counts the rest.
         </dd>
+        <dt>Issues for objects in a damaged object stream</dt>
+        <dd>
+          {MAX_PACKED_DAMAGE_ISSUES} per document, not counting objects near the end of the stream. Past that, one issue counts the rest,
+          and each object still shows its own warning.
+        </dd>
         <dt>Attachment and font downloads</dt>
         <dd>
           {MAX_DOWNLOAD_ENTRIES.toLocaleString('en-US')} entries, counting a file once under the object that holds it and once under its
@@ -642,9 +648,10 @@ const Limitations = function Limitations() {
         them and warns on that stream, or on the object that holds the string, that its encrypted data is truncated. Data that was cut short
         usually doesn’t end in valid padding. The inspector still keeps its whole blocks and warns about it, but a compressed stream that
         was cut short usually can’t be decoded. The Decoded view says so, and an attachment, font or image like that can’t be downloaded. An
-        AES-encrypted stream or string of 16 bytes or fewer is shown as empty, with a warning unless it has no data. In RC4 and AES-128
-        files, an object whose cross-reference entry gives another generation than its header can still be missing. A <code>/Contents</code>{' '}
-        string written in a signature dictionary isn’t encrypted, so it’s shown as stored.
+        AES-encrypted stream or string of 16 bytes or fewer is shown as empty, with a warning unless it has no data. A stream like that
+        can’t be downloaded either, because nothing shows whether it was cut short. In RC4 and AES-128 files, an object whose
+        cross-reference entry gives another generation than its header can still be missing. A <code>/Contents</code> string written in a
+        signature dictionary isn’t encrypted, so it’s shown as stored.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>

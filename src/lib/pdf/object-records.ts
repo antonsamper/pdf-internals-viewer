@@ -196,22 +196,21 @@ const packedText = ({ packedText: texts }: ObjectIndex, bytes: Uint8Array) => {
   return text;
 };
 
-const packedLocation = (stream: PdfStream, index: number, number: number, onInDoubt: () => void) => {
+const packedLocation = (stream: PdfStream, index: number, number: number) => {
   try {
     const location = inspectionCompressedLocation(stream, index, number);
 
-    if (location.inDoubt) {
-      onInDoubt();
-    }
-
-    return location;
+    return { inDoubt: location.inDoubt, location };
   } catch (error) {
-    if (inspectionErrorInDoubt(error)) {
-      onInDoubt();
-    }
-
-    throw error;
+    return { error, inDoubt: inspectionErrorInDoubt(error) };
   }
+};
+
+// Bytes added or lost anywhere in the encrypted data spoil everything after them, and a value from there can still parse.
+const packedWarning = (containerId: string, inDoubt: boolean) => {
+  return inDoubt
+    ? `Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream ${containerId}, whose encrypted data is cut off or damaged.`
+    : `Packed object may be damaged: it is in object stream ${containerId}, whose encrypted data is cut off or damaged.`;
 };
 
 const compressedSource = (index: ObjectIndex, number: number, entry: CompressedEntry, warnings: string[]): SourceLocation => {
@@ -222,15 +221,15 @@ const compressedSource = (index: ObjectIndex, number: number, entry: CompressedE
     throw new Error('Compressed object container is unavailable.');
   }
 
-  const warnInDoubt = () => {
-    if (hasLostData(stream)) {
-      warnings.push(
-        `Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream ${containerId}, whose encrypted data is cut off or damaged.`
-      );
-    }
-  };
+  const { error, inDoubt, location } = packedLocation(stream, entry.indexInStream, number);
 
-  const location = packedLocation(stream, entry.indexInStream, number, warnInDoubt);
+  if (hasLostData(stream)) {
+    warnings.push(packedWarning(containerId, inDoubt));
+  }
+
+  if (!location) {
+    throw error;
+  }
 
   return {
     provenance: { containerId, range: { end: location.end, start: location.start }, type: 'decoded' },

@@ -15,3 +15,8 @@ export const hasLostData = (stream: PdfStream) => {
 
   return !flate && inspectionStreamCiphertextFaults(stream)?.lost === true;
 };
+
+/** Whether a stream has nothing to decrypt after its initialisation vector. It may be empty, or cut off there. */
+export const hasOnlyVector = (stream: PdfStream) => {
+  return inspectionStreamCiphertextFaults(stream)?.vectorOnly === true;
+};

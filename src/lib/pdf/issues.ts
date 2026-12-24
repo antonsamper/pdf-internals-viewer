@@ -1,7 +1,8 @@
 import type { PdfDocumentInfo } from './types';
 
 import { WORKER_FAILED } from './failure';
-import { MAX_HASHED_TEXT, PDFIUM_MAX_PAGE_DEPTH } from './limits.ts';
+import { MAX_HASHED_TEXT, MAX_PACKED_DAMAGE_ISSUES, PDFIUM_MAX_PAGE_DEPTH } from './limits.ts';
+import { plural } from './plural.ts';
 import { TextPlaces } from './text-places';
 
 // Diagnostics quote names from the PDF, often without their slash ("Missing value for key Limit"), so a lone word
@@ -27,6 +28,8 @@ const matching = (pattern: RegExp) => {
 };
 
 const INSPECTION_LIMITED = 'This part could not be checked by the viewer. This does not establish a defect in the PDF.';
+
+const PACKED_DAMAGE = 'Packed object may be damaged: ';
 
 /** Checked in order; the first match classifies the diagnostic. */
 const DIAGNOSTIC_RULES: DiagnosticRule[] = [
@@ -190,10 +193,26 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "This object is near the end of an object stream whose encrypted data is cut off or damaged. The last 32 decrypted bytes are the most likely to be wrong, so this object's value may be wrong or shorter than it should be. Objects before it can be wrong too, if bytes were added or lost earlier in the data.",
+      "This object is near the end of an object stream whose encrypted data is cut off or damaged. The last 32 decrypted bytes are the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
     matches: matching(/^Packed object may be cut off or damaged:/),
     severity: 'warning',
     title: 'Packed object may be cut off or damaged',
+  },
+  {
+    explanation:
+      "This object is in an object stream whose encrypted data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
+    matches: (evidence) => {
+      return evidence.startsWith(PACKED_DAMAGE);
+    },
+    severity: 'warning',
+    title: 'Packed object may be damaged',
+  },
+  {
+    explanation:
+      "More objects are in object streams whose encrypted data is cut off or damaged, so their values may be wrong too. Issues doesn't list them one by one, but each object shows its own warning.",
+    matches: matching(/^More packed objects may be damaged:/),
+    severity: 'warning',
+    title: 'More packed objects may be damaged',
   },
   {
     explanation:
@@ -238,6 +257,33 @@ export const diagnosticIssue = function diagnosticIssue(evidence: string, object
     severity,
     title,
   };
+};
+
+/**
+ * The warnings Issues lists for objects: the text, the object, and the number of a long text. One damaged object stream can hold
+ * most of the file, and its warnings would bury the others, so past a limit one warning counts the rest of those.
+ */
+const objectWarnings = function* objectWarnings(document: PdfDocumentInfo): Generator<[string, string?, number?]> {
+  let packedDamage = 0;
+
+  for (const object of document.objects) {
+    const longTexts = document.indexes?.longWarnings?.get(object.id);
+
+    for (const [index, evidence] of object.warnings.entries()) {
+      if (!evidence.startsWith(PACKED_DAMAGE) || ++packedDamage <= MAX_PACKED_DAMAGE_ISSUES) {
+        yield [evidence, object.id, longTexts?.[index]];
+      }
+    }
+  }
+
+  const left = packedDamage - MAX_PACKED_DAMAGE_ISSUES;
+
+  if (left > 0) {
+    yield [
+      `More packed objects may be damaged: ${plural(left, 'more object is', 'more objects are')} in object streams whose encrypted ` +
+        `data is cut off or damaged. Issues lists the first ${MAX_PACKED_DAMAGE_ISSUES}.`,
+    ];
+  }
 };
 
 export const documentIssues = function documentIssues(document: PdfDocumentInfo): PdfIssue[] {
@@ -290,12 +336,8 @@ export const documentIssues = function documentIssues(document: PdfDocumentInfo)
     addIssue(evidence, id && available.has(id) ? id : undefined);
   }
 
-  for (const object of document.objects) {
-    const longTexts = document.indexes?.longWarnings?.get(object.id);
-
-    for (const [index, evidence] of object.warnings.entries()) {
-      addIssue(evidence, object.id, longTexts?.[index]);
-    }
+  for (const warning of objectWarnings(document)) {
+    addIssue(...warning);
   }
 
   return issues;
