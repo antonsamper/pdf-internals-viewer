@@ -21,8 +21,12 @@ interface Location {
 }
 
 /** PDFium's whitespace, which has two more bytes than the PDF specification's. */
+const SPACE = Uint8Array.from({ length: 256 }, (_, byte) => {
+  return Number([0, 9, 10, 12, 13, 32, 0x80, 0xff].includes(byte));
+});
+
 const isSpace = (byte: number) => {
-  return [0, 9, 10, 12, 13, 32, 0x80, 0xff].includes(byte);
+  return SPACE[byte] === 1;
 };
 
 const DELIMITERS = new Set('()<>[]{}/%');
@@ -615,6 +619,33 @@ export const objectWalk = (bytes: Uint8Array, offset: number) => {
   };
 };
 
+/** The bytes that can start a token that matters where a dictionary has a key: a name, ">>", a comment, "endobj" or "stream". */
+const KEY_STOPS = Uint8Array.from({ length: 256 }, (_, byte) => {
+  return Number(bytesOfName('/>%es').includes(byte));
+});
+
+/** Where the next token that matters may start, or the limit, from the start of a token where a dictionary has a key. */
+const nextKeyStop = (bytes: Uint8Array, start: number, limit: number) => {
+  let at = start;
+
+  while (at < limit && !(KEY_STOPS[bytes[at]] && (at === start || isDelimiter(bytes[at]) || ENDS_WORD[bytes[at - 1]]))) {
+    at++;
+  }
+
+  return at;
+};
+
+/** The start of the space-separated text that has the byte before an offset, but no less than `from`. */
+const afterSpace = (bytes: Uint8Array, from: number, offset: number) => {
+  let at = offset;
+
+  while (at > from && !isSpace(bytes[at - 1])) {
+    at--;
+  }
+
+  return at;
+};
+
 /** What may still be read. Many starts can lead to the same bytes, so a small file could take much longer than a pass over it. */
 export const readBudget = () => {
   let remaining = KEY_READ.spare;
@@ -623,6 +654,10 @@ export const readBudget = () => {
     /** Allows for a pass over a number of bytes. */
     allow: (count: number) => {
       remaining += count;
+    },
+    /** How many bytes may still be read. */
+    left: () => {
+      return Math.max(0, remaining);
     },
     /** Counts bytes read, and says whether there may be more. */
     spend: (count: number) => {
@@ -635,6 +670,32 @@ export const readBudget = () => {
 
 type ReadBudget = ReturnType<typeof readBudget>;
 
+/**
+ * Passes over what PDFium ignores where a dictionary has a key, without splitting it into tokens. It counts the same bytes. The token
+ * that takes the budget past its end is left to read as any other, so what remains of the budget is the same too.
+ */
+const keySkipper = (bytes: Uint8Array, budget: ReadBudget) => {
+  let isWithinBudget = true;
+
+  return (start: number, depth: number) => {
+    // Past the deepest level PDFium stops at the next token, whatever that is.
+    if (!isWithinBudget || depth > MAX_NESTED) {
+      return start;
+    }
+
+    const limit = Math.min(bytes.length, start + budget.left());
+    const stop = nextKeyStop(bytes, start, limit);
+
+    isWithinBudget = stop < limit || limit === bytes.length;
+
+    const end = isWithinBudget ? stop : afterSpace(bytes, start, stop);
+
+    budget.spend(end - start);
+
+    return end;
+  };
+};
+
 /** Whether what PDFium reads next isn't clear: it stops at a depth, and passes over the data of a stream inside another object. */
 const isUnclear = (open: Reading[], token: Token) => {
   return open.length > MAX_NESTED || (open.length > 0 && token === 'stream');
@@ -646,9 +707,9 @@ interface References {
   places: Map<number, number>;
 }
 
-/** Counts the reference at a place, if there is one, as one that PDFium takes for a value. */
-const settle = ({ found, places }: References, place: number) => {
-  const named = places.get(place);
+/** Counts the reference at a place, if there is one, when PDFium takes it for an item of an array or a value besides a /Root. */
+const settle = ({ found, places }: References, place: number, reading: Reading | undefined) => {
+  const named = reading === 'item' || reading === 'value' ? places.get(place) : undefined;
 
   if (named !== undefined) {
     found.add(named);
@@ -662,12 +723,16 @@ const settle = ({ found, places }: References, place: number) => {
  */
 const settleValues = (bytes: Uint8Array, offset: number, references: References, budget: ReadBudget) => {
   const readToken = tokenReader(bytes);
+  const skipToKey = keySkipper(bytes, budget);
   const open: Reading[] = [];
   let at = offset;
 
   do {
-    const start = tokenStart(bytes, at);
     const reading = open[open.length - 1] as Reading | undefined;
+
+    at = reading === 'key' ? skipToKey(at, open.length) : at;
+
+    const start = tokenStart(bytes, at);
 
     if (start >= bytes.length) {
       return budget.spend(start - at);
@@ -675,8 +740,8 @@ const settleValues = (bytes: Uint8Array, offset: number, references: References,
 
     const { end, token } = readToken(start, reading);
 
-    if (token === 'number' && (reading === 'item' || reading === 'value')) {
-      settle(references, start);
+    if (token === 'number') {
+      settle(references, start, reading);
     }
 
     if (!budget.spend(end - at) || isUnclear(open, token)) {
@@ -691,6 +756,68 @@ const settleValues = (bytes: Uint8Array, offset: number, references: References,
   } while (open.length);
 
   return true;
+};
+
+/** A stretch shorter than this saves less than it takes to find, so the next is looked for only after `pause` bytes. */
+const QUIET = { pause: 1024, shortest: 64 };
+
+/** The furthest apart that words may end for three of them, the most a reference has, to take no more bytes than are free. */
+const SHORT_WORD = Math.floor(KEY_READ.unread / REFERENCE_STARTS.length);
+
+/** Where the next "R" or comment is. In V8 14.6 (Node 26), one loop for both takes less time than an `indexOf` for each. */
+const nextReferenceOrComment = (bytes: Uint8Array, offset: number) => {
+  let at = offset;
+
+  while (at < bytes.length && bytes[at] !== 0x52 && bytes[at] !== 0x25) {
+    at++;
+  }
+
+  return at;
+};
+
+/** Where the last word that ends within a few bytes after an offset ends, or undefined when none does. */
+const shortWordEnd = (bytes: Uint8Array, offset: number, limit: number) => {
+  for (let at = Math.min(offset + SHORT_WORD, limit - 1); at > offset; at--) {
+    if (ENDS_WORD[bytes[at]] && !ENDS_WORD[bytes[at - 1]]) {
+      return at;
+    }
+  }
+
+  return undefined;
+};
+
+/**
+ * Passes over stretches where no number can start a reference, without reading each number: they have no "R", and no comment or long
+ * word or gap that would make reading one count for anything. It gives where the stretch at an offset ends, or the same offset.
+ */
+const quietSkipper = (bytes: Uint8Array, budget: ReadBudget) => {
+  let limit = -1;
+  // A budget that is already overspent ends at the first of the numbers, even in a quiet stretch.
+  let next = budget.spend(0) ? 0 : bytes.length;
+
+  return (offset: number) => {
+    if (offset < next) {
+      return offset;
+    }
+
+    // The offsets only go up, so no byte is searched twice.
+    limit = limit < offset ? nextReferenceOrComment(bytes, offset) : limit;
+
+    // Three words that end in the stretch have to follow a number in it.
+    let end = offset;
+    let second = offset;
+    let third = offset;
+
+    for (let word = shortWordEnd(bytes, third, limit); word !== undefined; word = shortWordEnd(bytes, third, limit)) {
+      end = second;
+      second = third;
+      third = word;
+    }
+
+    next = end - offset < QUIET.shortest ? offset + QUIET.pause : Math.min(third + SHORT_WORD, limit) + 1;
+
+    return end;
+  };
 };
 
 /** Where the objects packed in some bytes start, if any are, and whether PDFium follows an object that is only a reference. */
@@ -710,10 +837,26 @@ const referencesTo = (bytes: Uint8Array, objectNumbers: Set<number>, { isFollowe
     return starts.has(at) || comesAfter(bytes, at, OBJ) ? isFollowed() : !comesAfter(bytes, at, ROOT_KEY);
   };
 
-  for (let at = 0; at < bytes.length && references.found.size < objectNumbers.size; at++) {
+  /** The number at an offset, when it is one to look for that isn't found yet. */
+  const wantedAt = (at: number) => {
     const first = mayStartNumber(bytes, at) ? leadingNumber(bytes, at) : undefined;
 
-    if (first === undefined || !objectNumbers.has(first) || references.found.has(first)) {
+    return first !== undefined && objectNumbers.has(first) && !references.found.has(first) ? first : undefined;
+  };
+
+  const quietEnd = quietSkipper(bytes, budget);
+
+  for (let at = 0; at < bytes.length && references.found.size < objectNumbers.size; at++) {
+    const first = wantedAt(at);
+
+    if (first === undefined) {
+      continue;
+    }
+
+    const end = quietEnd(at);
+
+    if (end > at) {
+      at = end - 1;
       continue;
     }
 
