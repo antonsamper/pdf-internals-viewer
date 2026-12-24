@@ -1,3 +1,4 @@
+import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { PdfDocumentInfo } from '@/lib/pdf/types';
 
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
@@ -11,7 +12,7 @@ interface ArrivalDeps {
   setNotice: (notice: string | null) => void;
   setObjectScroll: (top: number) => void;
   setPreview: (preview: boolean) => void;
-  setPreviewPage: (page: number) => void;
+  setPreviewPage: (page: PreviewPage) => void;
 }
 
 /** View state to reset whenever the user arrives at a new selection. */
@@ -26,8 +27,8 @@ export const useArrival = ({ document, reveal, setNotice, setObjectScroll, setPr
     setPreview(false);
     const page = pageNumberOf(next.id, document?.pages ?? [], next.trail);
 
-    if (page) {
-      setPreviewPage(page);
+    if (next.id && page) {
+      setPreviewPage({ id: next.id, number: page });
     }
   };
 };
