@@ -141,6 +141,10 @@ describe('a search for a reference that is not a /Root', () => {
     ['1 0 obj << /W [ [ [ << endobj 5 0 obj 9 0 R endobj', true],
     ['1 0 obj << /W [ << >> stream /Root 9 0 R ] >> endobj', true],
     [`1 0 obj ${'[ '.repeat(70)} /Root 9 0 R`, true],
+    // Where a dictionary has a key, PDFium still reads streams and comments, and stops past its deepest level.
+    ['1 0 obj << x stream /Root 9 0 R', true],
+    ['1 0 obj << x % >> endobj\n/A [ /Root 9 0 R ] endobj', true],
+    [`1 0 obj ${'[ '.repeat(64)}<< x % /Root 9 0 R`, true],
     // PDFium negates an object number within 32 bits.
     ['<< /Length -4294967287 0 R >>', true],
     ['<< /Length -9 0 R /Prev -4294967296 0 R /Size -9999999999 0 R >>', false],
@@ -222,9 +226,48 @@ describe('a search for a reference in bytes made to be slow to read', () => {
         return index * 2;
       }),
     ],
+    ['many dictionaries around a long run without spaces', `${'1 0 obj << '.repeat(9)}${'('.repeat(1_500_000)} /Root 9 0 R`, undefined],
     ['many headers in one long comment', `% ${'obj 9 %'.repeat(200_000)}\ntrailer << /Root 9 0 R >>`, undefined],
   ])('gives up on %s', (_, text, packed) => {
     expect(isReferenced(bytesOf(text), { packed })).toBe(true);
+  });
+
+  // Each number or word read on its own counts once against the budget.
+  it.each([
+    ['a long array of the number', `1 0 obj [ ${'9 '.repeat(100_000)}] endobj`, undefined, false],
+    ['the numbers of an object stream', `[ ${'9 '.repeat(100_000)}]`, [0], false],
+    ['stream data with headers that open a dictionary', `${'1 1 9 obj<<x x x '.repeat(100_000)}/Root 9 0 R`, undefined, true],
+  ])('passes over %s without reading each word', (_, text, packed, found) => {
+    const budget = readBudget();
+    const spend = vi.spyOn(budget, 'spend');
+
+    expect(isReferenced(bytesOf(text), { budget, packed })).toBe(found);
+    expect(spend.mock.calls.length).toBeLessThan(100);
+  });
+
+  it.each([
+    ['numbers before a long word', `${'9........ '.repeat(10)}${'x'.repeat(60)}`, 1000, 86],
+    ['long numbers', `9${'.'.repeat(10)}${` 1${'.'.repeat(9)}`.repeat(20)}`, 1000, 1],
+    ['a dictionary in which the budget ends', '1 0 obj << x <<<<<<<< /Root 9 0 R', 62, 63],
+  ])('counts exactly the bytes it has to for %s', (_, text, readable, counted) => {
+    const bytes = bytesOf(text);
+    const budget = readBudget();
+
+    // The search allows for two passes over the bytes itself.
+    budget.spend(budget.left() + 2 * bytes.length - readable);
+    isReferenced(bytes, { budget });
+    budget.allow(1000);
+
+    expect(readable + 1000 - budget.left()).toBe(counted);
+  });
+
+  it('gives up at the first number once an earlier object stream has taken more than the budget', () => {
+    const budget = readBudget();
+
+    budget.spend(2 * 1024 * 1024);
+
+    expect(isReferenced(bytesOf(`[ ${'8 '.repeat(18)}]`), { budget, packed: [] })).toBe(false);
+    expect(isReferenced(bytesOf(`[ ${'9 '.repeat(6)}${'8 '.repeat(12)}]`), { budget, packed: [] })).toBe(true);
   });
 
   it('shares a budget among object streams', () => {
