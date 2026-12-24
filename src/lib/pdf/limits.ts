@@ -78,6 +78,20 @@ export const MAX_REBUILD_HEADERS = 1_000_000;
 /** Object streams the PDFium rebuild check reads the contents of. Past this, it says the check is incomplete. */
 export const MAX_REBUILD_OBJECT_STREAMS = 10_000;
 /**
+ * Searches the PDFium rebuild check makes for objects no cross-reference entry or indexed object names, on the way to a page. Each one
+ * goes through every header and looks for all the objects one page tree node refers to. Past this, it says the check is incomplete.
+ */
+export const MAX_REBUILD_SEARCHES = 8;
+/**
+ * Bytes parsed on the way to a page after a PDFium rebuild, both of one object and of all of them together. A catalogue or page tree node
+ * can take many times its size in memory. Past this, it isn't known whether PDFium finds a page.
+ */
+export const MAX_REBUILT_NODE_BYTES = 64 * 1024;
+/** Bytes read to compare the copies PDFium had read before a rebuild with the inspector's. Past this, it isn't known which differ. */
+export const MAX_READ_COPY_BYTES = 2 * 1024 * 1024;
+/** Objects read on the way to a page after a PDFium rebuild. Past this, it isn't known whether PDFium finds a page. */
+export const MAX_REBUILT_NODES = 250;
+/**
  * Bytes parsed of an object packed in an object stream to find what PDFium takes it for. A longer one counts as unreadable. It can
  * be 32 MiB, and take many times that in memory.
  */

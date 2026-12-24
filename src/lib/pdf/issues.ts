@@ -104,6 +104,20 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
+      "PDFium rebuilds the cross-references of this file by scanning it, and then normally reads the last copy of each object, and the catalogue the last trailer in the file names. It follows that catalogue to a page, and here it finds none. If it rebuilds while it loads the cross-references, it can't open a file without a page. If it rebuilds later, because it found no catalogue or page, it opens the file without pages. The evidence says which it does, why it rebuilds and which object it takes as the catalogue. The inspector uses the cross-reference entries, as other readers do.",
+    matches: matching(/^PDFium rebuild: PDFium finds no page after/),
+    severity: 'warning',
+    title: 'PDFium finds no page',
+  },
+  {
+    explanation:
+      "PDFium rebuilds the cross-references of this file by scanning it, and then normally reads the last copy of each object, and the catalogue the last trailer in the file names. The inspector finds no page from that catalogue, but can't tell for certain that PDFium finds none either. If PDFium finds none, it may not open the file, or may open it without pages. The evidence says why it rebuilds and which object it takes as the catalogue, and Inspection limited says why it isn't certain. The inspector uses the cross-reference entries, as other readers do.",
+    matches: matching(/^PDFium rebuild: PDFium may find no page after/),
+    severity: 'warning',
+    title: 'PDFium may find no page',
+  },
+  {
+    explanation:
       "PDFium keeps another entry for the catalogue than the inspector: an older one that a later section doesn't replace, or one from an /XRefStm stream. The copy that entry leads to isn't a dictionary, or a reference to one, so PDFium can't use it as the catalogue. It then rebuilds the cross-references by scanning the file, but keeps that copy, so it opens the file only when the last trailer names another object that is a dictionary. The evidence gives the copy. The inspector uses the cross-reference entries, as other readers do.",
     matches: matching(/^Object \d+ \d+: PDFium (?:can't|may not) open the file/),
     severity: 'warning',

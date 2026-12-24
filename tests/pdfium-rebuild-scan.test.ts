@@ -10,6 +10,7 @@ import type * as NumberedObjects from '../src/lib/pdf/numbered-object';
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { KEPT_OBJECT_BODIES, keptObjectPdf, xrefSectionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { MAX_REBUILT_NODE_BYTES } from '../src/lib/pdf/limits';
 
 const { letterTree, uri } = KEPT_OBJECT_BODIES as Record<string, string>;
 const scan = vi.hoisted(() => {
@@ -100,10 +101,7 @@ describe('a rebuild scan that does not give every object', () => {
       },
     ];
 
-    it.each<[string, string[], string]>([
-      ['the scan read the whole file', [], "PDFium's scan accepts object headers the inspector's does not"],
-      ['the scan stopped early', ['headers'], 'object headers'],
-    ])('only says the check is incomplete when %s, as PDFium may find a copy', async (_, limited, reason) => {
+    const openWith = (limited: string[]) => {
       scan.mockReturnValue({
         entries: () => {
           return new Map();
@@ -113,11 +111,24 @@ describe('a rebuild scan that does not give every object', () => {
         skippedStreams: false,
       });
 
-      const document = await open(sections);
+      return open(sections);
+    };
+
+    it('says the check is incomplete when the scan read the whole file, as PDFium may find a copy', async () => {
+      const document = await openWith([]);
+
+      expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, noPage: 'empty', reason: 'generation-pages' });
+      expect(document.warnings).toEqual([
+        expect.stringMatching(/PDFium finds no page after it rebuilds/),
+        expect.stringContaining("PDFium's scan accepts object headers the inspector's does not"),
+      ]);
+    });
+
+    it('only says the check is incomplete when the scan stopped early', async () => {
+      const document = await openWith(['headers']);
 
       expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-pages' });
-      expect(document.warnings).toEqual([expect.stringMatching(/the check for objects that PDFium reads differently is incomplete/)]);
-      expect(document.warnings[0]).toContain(reason);
+      expect(document.warnings).toEqual([expect.stringMatching(/differently is incomplete.* object headers/)]);
     });
   });
 });
@@ -134,7 +145,7 @@ describe('a large last copy of the catalogue', () => {
     scan.mockImplementation(inspectionRebuildScan);
     readIndirect.mockClear();
 
-    const names = `/Names [ ${'(name) '.repeat(1000)}]`;
+    const names = `/Names [ ${'(name) '.repeat(MAX_REBUILT_NODE_BYTES / 7)}]`;
     const last = `1 0 obj\n<< /Type /Catalog ${start} /Pages ${tree} 0 R ${names} /Version /1.7 >>\nendobj\n`;
     const build = (tail: string) => {
       return xrefSectionsPdf({
@@ -161,8 +172,8 @@ describe('a large last copy of the catalogue', () => {
 
     expect(document.pdfiumRebuild).toMatchObject({ keptCopy: 1, reason: 'xrefstm-rebuild' });
     expect(
-      readIndirect.mock.calls.filter(([, offset]) => {
-        return offset === file.length;
+      readIndirect.mock.calls.filter(([part, offset]) => {
+        return offset === file.length && part.length - offset > MAX_REBUILT_NODE_BYTES;
       })
     ).toHaveLength(0);
   });

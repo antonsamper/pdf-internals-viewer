@@ -824,6 +824,9 @@ export const hasLaterRoot = (bytes: Uint8Array, offset: number, objectNumber: nu
   });
 };
 
+/** What ends an object packed in an object stream when it is read as one that isn't. */
+const PACKED_END = bytesOfName('\nendobj');
+
 /** The numbers /Length references lead to, by object number, for each parsed file. */
 const knownLengths = new WeakMap<ParsedDocument, Map<number, number | null>>();
 
@@ -978,6 +981,22 @@ export const packedIn = (
   return location?.shifted ? undefined : location;
 };
 
+/** The value of an object packed in an object stream, from its bytes, or null when it doesn't parse. */
+export const packedValue = (parsed: ParsedDocument, objectNumber: number, body: Uint8Array) => {
+  const header = `${objectNumber} 0 obj\n`;
+  const bytes = new Uint8Array(header.length + body.length + PACKED_END.length);
+
+  bytes.set(bytesOfName(header));
+  bytes.set(body, header.length);
+  bytes.set(PACKED_END, header.length + body.length);
+
+  try {
+    return inspectionReadIndirect(bytes, 0, lengthResolver(parsed)).value;
+  } catch {
+    return null;
+  }
+};
+
 /** Where an object packed in an object stream is, or undefined when PDFium finds another object at that index. */
 export const packedLocation = (parsed: ParsedDocument, objectNumber: number, streamNumber: number, index: number, maxBytes?: number) => {
   try {
@@ -992,20 +1011,40 @@ export const packedLocation = (parsed: ParsedDocument, objectNumber: number, str
 /**
  * Reads numbered objects at offsets a file gives, up to a total of `limit` bytes. Many entries can point at one large object or
  * one long run of whitespace, so every byte read counts, and the header is checked before the object is parsed. Malformed
- * syntax is read leniently, as PDFium does.
+ * syntax is read leniently, as PDFium does. An object longer than `maxObject` bytes counts as one the inspector can't read, as a value
+ * can take many times its size in memory.
  */
-export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Array, parsed: ParsedDocument, limit = Infinity) {
+export const numberedObjectReader = function numberedObjectReader(
+  bytes: Uint8Array,
+  parsed: ParsedDocument,
+  limit = Infinity,
+  maxObject = Infinity
+) {
   const lengthOf = lengthResolver(parsed);
+  /** Where the objects that were parsed start. */
+  const complete = new Set<number>();
   let remaining = limit;
+
+  /** The bytes that an object at an offset may be read from. */
+  const readable = (start: number) => {
+    return start + maxObject < bytes.length ? bytes.subarray(0, start + maxObject) : bytes;
+  };
 
   const parse = (start: number) => {
     const progress = { scanned: 0 };
+    const part = readable(start);
 
     try {
-      const object = inspectionReadIndirect(bytes, start, lengthOf, progress);
+      const object = inspectionReadIndirect(part, start, lengthOf, progress);
 
       // A string or dictionary that never closes takes in the rest of the file, and PDFium may then read no object.
-      return object.end === undefined && start + progress.scanned >= bytes.length ? undefined : object;
+      if (object.end === undefined && start + progress.scanned >= part.length) {
+        return undefined;
+      }
+
+      complete.add(start);
+
+      return object;
     } catch {
       return undefined;
     } finally {
@@ -1043,7 +1082,11 @@ export const numberedObjectReader = function numberedObjectReader(bytes: Uint8Ar
     isExact: (offset: number, objectNumber: number) => {
       const header = locate(offset, objectNumber);
 
-      return header !== undefined && parse(header.start) !== undefined && parsesCleanly(bytes, header.start, lengthOf);
+      return (
+        header !== undefined &&
+        (complete.has(header.start) || parse(header.start) !== undefined) &&
+        parsesCleanly(readable(header.start), header.start, lengthOf)
+      );
     },
     /** What PDFium takes the object at the offset for, or undefined when it reads no object with this number there. */
     kind: (offset: number, objectNumber: number) => {

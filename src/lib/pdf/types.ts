@@ -142,6 +142,11 @@ export interface PdfiumRebuild {
    * when PDFium may have read another copy of the object it names before the rebuild.
    */
   unusableAfterRebuild?: 'copy' | 'kept' | 'trailer';
+  /**
+   * Set when PDFium finds a catalogue after a rebuild but no page: `unopened` when it can't open the file because of it, `empty` when it
+   * opens the file without pages, and `possible` when the inspector can't tell for certain that it finds none.
+   */
+  noPage?: 'empty' | 'possible' | 'unopened';
   /** The number of an object PDFium may have kept another copy of from before a rebuild, when that may change the catalogue it reads. */
   keptCopy?: number;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */

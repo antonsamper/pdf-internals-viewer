@@ -71,6 +71,8 @@ const isAboutPdfium = (warning: string) => {
 const PAGES_CAUSE =
   "PDFium keeps in-use entries with a higher generation than the inspector's, and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file and takes the last copy";
 
+const OPENS_EMPTY = 'PDFium finds no page after it rebuilds the cross-references, and opens the file without pages.';
+
 /** PDFium's scan accepts headers the inspector's doesn't, so a number without an object after a rebuild is never called unread. */
 const REBUILT_LIMIT = 'the inspector finds no object for a number PDFium reads after it rebuilds';
 
@@ -228,8 +230,9 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       tail
     );
 
-    expect(document.pdfiumRebuild).toEqual({ count: 2, ids: ['2 0', '4 0'], reason: 'generation-pages' });
+    expect(document.pdfiumRebuild).toEqual({ count: 2, ids: ['2 0', '4 0'], noPage: 'empty', reason: 'generation-pages' });
     expect(document.warnings).toEqual([
+      expect.stringContaining(OPENS_EMPTY),
       copyWarning({ id: '2 0', read: offsets.kept, used: `offset ${offsets.tree}` }),
       `Object 4 0: PDFium reads a different object for this number. ${PAGES_CAUSE}, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5. The inspector uses the cross-reference entry, offset ${offsets.uri}.`,
     ]);
@@ -343,7 +346,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       tail
     );
 
-    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], reason: 'generation-pages' });
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], noPage: 'empty', reason: 'generation-pages' });
     expect(document.warnings.at(-1)).toContain(
       `${PAGES_CAUSE}, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5.`
     );
@@ -616,8 +619,9 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       const tail = `4 5 obj\n${script}\nendobj\n`;
       const { bytes, document } = await inspect(catalogueFirst('<< /Type /Catalog /Pages 77 0 R /OpenAction 4 0 R >>'), tail);
 
-      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['4 0'], reason: 'generation-pages' });
-      expect(document.warnings[1]).toContain(
+      expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['4 0'], noPage: 'empty', reason: 'generation-pages' });
+      expect(document.warnings[0]).toContain(OPENS_EMPTY);
+      expect(document.warnings[2]).toContain(
         `${PAGES_CAUSE}, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}, generation 5.`
       );
     });
@@ -1082,7 +1086,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
         },
       ]);
 
-      expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], limited: true, reason: 'generation-pages' });
+      expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], limited: true, noPage: 'empty', reason: 'generation-pages' });
       expect(document.warnings.join(' ')).not.toMatch(new RegExp(`Object 2 0|offset ${offsets.kept},`));
       expect(document.warnings.at(-1)).toContain(REBUILT_LIMIT);
       expect(actions.notes[0]).toContain('a different object for object number 4');
