@@ -304,7 +304,11 @@ const streamSection = ({ error, mode, result }: StreamCopy) => {
 
   const total = result.byteLength ?? result.bytes.length;
 
-  return [`${title} (${plural(total, 'byte')})`, ...byteBlock(result.text, total, true)];
+  return [
+    `${title} (${plural(total, 'byte')}${result.incomplete ? ', incomplete' : ''})`,
+    ...(result.warning ? [plainText(result.warning)] : []),
+    ...byteBlock(result.text, total, true),
+  ];
 };
 
 const warnings = (list: string[]) => {

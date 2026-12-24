@@ -8,6 +8,7 @@ import {
   ENCRYPT_TRAILER,
   ENCRYPT_TRAILER_256,
   ENCRYPT_TRAILER_RC4,
+  PLAIN_METADATA_TRAILER_256,
   PLAIN_STRINGS_TRAILER,
   encryptBody,
 } from '../scripts/fixtures/encrypt-fixture.mjs';
@@ -342,7 +343,7 @@ describe.each([
   );
 
   it('gives an unsupported filter as the reason when a stream with invalid padding has one', async () => {
-    const { inspector } = await openedWith(streamOf('x'.repeat(48), '/Filter /Crypt'), trailer);
+    const { inspector } = await openedWith(streamOf('x'.repeat(48), '/Filter /Crypt /DecodeParms << /Name /Other >>'), trailer);
 
     for (const purpose of ['preview', 'download', 'size'] as const) {
       expect(inspector.readStream('3 0', 'decoded', purpose).error).toBe(
@@ -429,6 +430,25 @@ describe.each([
     expect(decoded.text).toBe(text.repeat(3));
     expect(decoded.incomplete).toBeUndefined();
     expect(inspector.readStream('3 0', 'decoded', 'download')).toMatchObject({ byteLength: text.length * 3 });
+  });
+
+  it('decodes a cut-off Flate stream as far as its data goes, as incomplete', async () => {
+    const lines = Array.from({ length: 12 }, (_, i) => {
+      return `line ${i * 7919}\n`;
+    }).join('');
+    const data = deflateSync(lines).toString('latin1');
+    const { inspector } = await openedWith(encrypted(streamOf(data, '/Filter /FlateDecode'), { extraStreamBytes: -21 }), trailer);
+    const decoded = inspector.readStream('3 0', 'decoded');
+
+    expect(decoded).toMatchObject({
+      incomplete: true,
+      warning: "The stream's encrypted data is cut off or damaged, so some of its decoded data may be missing or wrong.",
+    });
+    expect(decoded.text.length).toBeGreaterThan(0);
+    expect(lines.startsWith(decoded.text)).toBe(true);
+    expect(inspector.readStream('3 0', 'decoded', 'download').error).toBe(
+      "The stream's encrypted data is cut off or damaged. No file was downloaded."
+    );
   });
 
   /** Objects 7 onwards, packed in an object stream whose encrypted data `change` edits. */
@@ -1346,4 +1366,336 @@ describe('accented passwords for revisions 2 to 4', () => {
 
     expect(document.locked).toBe(true);
   });
+});
+
+const withBrokenXref = (file: Uint8Array) => {
+  const bytes = Buffer.from(file);
+
+  bytes.write('999', bytes.lastIndexOf('startxref') + 10, 'latin1');
+
+  return bytes;
+};
+
+describe.each([
+  ['RC4-128', ENCRYPT_TRAILER_RC4],
+  ['AES-128', ENCRYPT_TRAILER],
+  ['AES-256', ENCRYPT_TRAILER_256],
+])('%s stream with a crypt filter of its own', (algorithm, trailer) => {
+  const text = 'stored as it is, though the file is encrypted';
+  const secret = encryptBody(3, 0, '(secret)', { algorithm });
+
+  it.each([
+    ['named /Identity', '/Filter [/Crypt] /DecodeParms [<< /Type /CryptFilterDecodeParms /Name /Identity >>]'],
+    ['named /Identity without arrays', '/Filter /Crypt /DecodeParms << /Name /Identity >>'],
+    ['with no /Name', '/Filter [/Crypt] /DecodeParms [<< /Type /CryptFilterDecodeParms >>]'],
+    ['with a null /Name', '/Filter /Crypt /DecodeParms << /Name null >>'],
+    ['with null parameters', '/Filter [/Crypt] /DecodeParms [null]'],
+    ['with no parameters', '/Filter /Crypt'],
+  ])('shows a stream as stored for a filter %s, and decrypts its dictionary', async (_, entries) => {
+    const { inspector, record, warned } = await openedWith(streamOf(text, `${entries} /S ${secret}`), trailer);
+    const decoded = inspector.readStream('3 0', 'decoded');
+
+    expect(decoded).toMatchObject({ byteLength: text.length, text });
+    expect(decoded.warning).toBeUndefined();
+    expect(inspector.readStream('3 0', 'raw').text).toBe(text);
+    expect(inspector.readStream('3 0', 'decoded', 'download').byteLength).toBe(text.length);
+    expect(record.value.text).toContain(`/S <${hex('secret')}>`);
+    expect(
+      warned.filter(([, warning]) => {
+        return warning.startsWith('Encrypted');
+      })
+    ).toEqual([]);
+  });
+
+  it('applies the filters after /Crypt with their own parameters', async () => {
+    const data = deflateSync(text).toString('latin1');
+    const parms = '[<< /Name /Identity >> << /Predictor 1 >>]';
+    const { inspector } = await openedWith(streamOf(data, `/Filter [/Crypt /FlateDecode] /DecodeParms ${parms}`), trailer);
+
+    expect(inspector.readStream('3 0', 'decoded').text).toBe(text);
+  });
+
+  it("decrypts a stream that names the file's own stream filter", async () => {
+    const body = encryptBody(3, 0, streamOf(text, '/Filter /Crypt /DecodeParms << /Name /StdCF >>'), { algorithm });
+    const { inspector } = await openedWith(body, trailer);
+
+    expect(inspector.readStream('3 0', 'decoded').text).toBe(text);
+  });
+
+  it('takes the name from a parameter dictionary that is not in an array when /Crypt comes last', async () => {
+    const data = Buffer.from(text).toString('hex');
+    const entries = '/Filter [/ASCIIHexDecode /Crypt] /DecodeParms << /Name /StdCF >>';
+    const { inspector } = await openedWith(encryptBody(3, 0, streamOf(data, entries), { algorithm }), trailer);
+
+    expect(inspector.readStream('3 0', 'decoded').text).toBe(text);
+  });
+
+  const unsupported = {
+    error: 'Decoded inspection does not support /Crypt. Raw stream bytes remain available.',
+    text: '',
+  };
+
+  it.each([
+    ['parameters behind two references', '/Filter /Crypt /DecodeParms 9 0 R'],
+    ['parameters in an array behind two references', '/Filter [/Crypt] /DecodeParms [9 0 R]'],
+    ['a /Name behind two references', '/Filter /Crypt /DecodeParms << /Name 11 0 R >>'],
+    ['missing parameters', '/Filter /Crypt /DecodeParms 90 0 R'],
+    ['parameters that lead back to the stream', '/Filter /Crypt /DecodeParms 3 0 R'],
+    ['parameters under another generation', '/Filter /Crypt /DecodeParms 10 1 R'],
+    ['malformed parameters', '/Filter /Crypt /DecodeParms 13 0 R'],
+    ['parameters that are not a dictionary', '/Filter /Crypt /DecodeParms /StdCF'],
+    ['a /Name that is not a name', '/Filter /Crypt /DecodeParms << /Name (StdCF) >>'],
+    ['too few parameters', '/Filter [/ASCIIHexDecode /Crypt] /DecodeParms [<< /Name /StdCF >>]'],
+    ['/Identity and then another crypt filter', '/Filter [/Crypt /Crypt] /DecodeParms [<< /Name /Identity >> << /Name /StdCF >>]'],
+    ['another crypt filter and then /Identity', '/Filter [/Crypt /Crypt] /DecodeParms [<< /Name /StdCF >> << /Name /Identity >>]'],
+  ])('does not show the ciphertext of a stream with %s as its data', async (_, entries) => {
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, encryptBody(3, 0, streamOf(text, entries), { algorithm })],
+      [9, '10 0 R'],
+      [10, '<< /Name /StdCF >>'],
+      [11, '12 0 R'],
+      [12, '/StdCF'],
+      [13, '<< /Type /CryptFilterDecodeParms ) /Name /StdCF >>'],
+    ];
+    const inspector = new PdfInspector();
+
+    await inspector.open(classicPdf(objects, { trailer }).bytes);
+
+    expect(inspector.readStream('3 0', 'decoded')).toMatchObject(unsupported);
+    expect(inspector.readStream('3 0', 'decoded', 'download').error).toBe(unsupported.error);
+  });
+
+  it('does not show ciphertext when the crypt parameters are packed in a long chain of object streams', async () => {
+    // Each object stream holds the parameters of the one before it, and only the last has its own.
+    const count = 12;
+    const streams = Array.from({ length: count }, (_, i) => {
+      const parms = i === count - 1 ? '<< /Name /StdCF >>' : `${i + 31} 0 R`;
+      const entries = `/Type /ObjStm /N 1 /First 5 /Filter /Crypt /DecodeParms ${parms}`;
+
+      return [i + 4, encryptBody(i + 4, 0, streamOf(`${i + 30} 0 << /Name /StdCF >>`, entries), { algorithm })] as const;
+    });
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, encryptBody(3, 0, streamOf(text, '/Filter /Crypt /DecodeParms 30 0 R'), { algorithm })],
+      ...streams,
+    ];
+    const packed = streams.map(([number], i) => {
+      return [number, [i + 30]];
+    });
+    const inspector = new PdfInspector();
+
+    await inspector.open(xrefStreamPdf(objects, packed, trailer).bytes);
+
+    expect(inspector.readStream('3 0', 'decoded')).toMatchObject(unsupported);
+
+    for (const [i, [number]] of streams.entries()) {
+      const { error, text: shown } = inspector.readStream(`${number} 0`, 'decoded');
+
+      expect(error ? shown : shown.trim()).toBe(error ? '' : `${i + 30} 0 << /Name /StdCF >>`);
+    }
+  });
+
+  it('does not take a stream as stored when its parameters are packed in a cut-off object stream', async () => {
+    const data = deflateSync('7 0 << /Type /CryptFilterDecodeParms /Name /StdCF >>', { level: 0 });
+    const cut = data.subarray(0, data.indexOf('/Name')).toString('latin1');
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, encryptBody(3, 0, streamOf(cut, '/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode'), { algorithm })],
+      [4, encryptBody(4, 0, streamOf(text, '/Filter /Crypt /DecodeParms 7 0 R'), { algorithm })],
+    ];
+    const inspector = new PdfInspector();
+
+    await inspector.open(xrefStreamPdf(objects, [[3, [7]]], trailer).bytes);
+
+    expect(inspector.readStream('4 0', 'decoded')).toMatchObject(unsupported);
+  });
+
+  it('follows references in the parameters, and still decrypts strings with the right key', async () => {
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, encryptBody(3, 0, streamOf(text, '/Filter /Crypt /DecodeParms 5 0 R /S (secret)'), { algorithm })],
+      [4, streamOf(text, `/Filter [/Crypt] /DecodeParms [6 0 R] /S ${encryptBody(4, 0, '(secret)', { algorithm })}`)],
+      [5, encryptBody(5, 0, '<< /Name /StdCF /Note (a string of its own) >>', { algorithm })],
+      [6, encryptBody(6, 0, '<< /Name 7 0 R /Note (a string of its own) >>', { algorithm })],
+      [7, '/Identity'],
+    ];
+    const inspector = new PdfInspector();
+    const document = await inspector.open(classicPdf(objects, { trailer }).bytes);
+
+    for (const id of ['3 0', '4 0']) {
+      const object = document.objects.find((candidate) => {
+        return candidate.id === id;
+      });
+
+      expect(inspector.readStream(id, 'decoded').text).toBe(text);
+      expect(object?.value.text).toContain(`/S <${hex('secret')}>`);
+      expect(object?.warnings).toEqual([]);
+    }
+  });
+
+  it('reads the objects packed in an unencrypted object stream', async () => {
+    const entries = '/Type /ObjStm /N 1 /First 4 /Filter /Crypt';
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, streamOf('7 0 << /A (packed) >>', entries)],
+    ];
+    const document = await new PdfInspector().open(xrefStreamPdf(objects, [[3, [7]]], trailer).bytes);
+    const packed = document.objects.find((object) => {
+      return object.id === '7 0';
+    });
+
+    expect(packed?.value.text).toContain('(packed)');
+    expect(packed?.warnings).toEqual([]);
+    expect(
+      documentIssues(document).map((issue) => {
+        return [issue.objectId, issue.title];
+      })
+    ).toContainEqual(['3 0', "PDFium can't read this object stream"]);
+  });
+
+  const objectStream = (value: string, entries: string) => {
+    const data = deflateSync(`7 0 ${value}`).toString('latin1');
+
+    return encryptBody(3, 0, streamOf(data, `/Type /ObjStm /N 1 /First 4 ${entries}`), { algorithm });
+  };
+
+  it('follows references through an object stream with a crypt filter of its own', async () => {
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, objectStream('<< /Name /Identity >>', '/Filter [/Crypt /FlateDecode] /DecodeParms [5 0 R null]')],
+      [4, streamOf(text, '/Filter [/Crypt] /DecodeParms [7 0 R]')],
+      [5, '<< /Name /StdCF >>'],
+    ];
+    const inspector = new PdfInspector();
+    const document = await inspector.open(xrefStreamPdf(objects, [[3, [7]]], trailer).bytes);
+
+    expect(inspector.readStream('4 0', 'decoded').text).toBe(text);
+    expect(inspector.readStream('3 0', 'decoded').text).toBe('7 0 << /Name /Identity >>');
+    expect(
+      document.objects.some((object) => {
+        return object.id === '7 0';
+      })
+    ).toBe(true);
+  });
+
+  it.each(['StdCF', 'Identity'])(
+    'reads the same data for a /Length packed in a stream that names /%s, whatever the numbers',
+    async (name) => {
+      const data = 'before endstream after'.padEnd(40, '.');
+      const parms = `/Type /ObjStm /N 1 /First 4 /Filter /Crypt /DecodeParms << /Name /${name} >>`;
+      const shown = async (length: number, stream: number) => {
+        const plain = streamOf(`${length} 0 40`, parms);
+        const objects = [
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+          [3, name === 'Identity' ? plain : encryptBody(3, 0, plain, { algorithm })],
+          [stream, `<< /Length ${length} 0 R /Filter /Crypt >>\nstream\n${data}\nendstream`],
+        ];
+        const inspector = new PdfInspector();
+
+        await inspector.open(xrefStreamPdf(objects, [[3, [length]]], trailer).bytes);
+
+        return inspector.readStream(`${stream} 0`, 'decoded').text;
+      };
+
+      expect(await shown(5, 6)).toBe('before ');
+      expect(await shown(6, 5)).toBe('before ');
+    }
+  );
+
+  it.each(['StdCF', 'Identity'])('says the objects in an object stream that names /%s are missing after a rebuild', async (name) => {
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, objectStream('<< /A 1 >>', `/Filter [/Crypt /FlateDecode] /DecodeParms [<< /Name /${name} >> null]`)],
+    ];
+    const document = await new PdfInspector().open(withBrokenXref(classicPdf(objects, { trailer }).bytes));
+
+    expect(document.recovered).toBe(true);
+    expect(document.warnings.join('\n')).toContain('the objects stored in object stream 3 0 obj are missing');
+  });
+});
+
+it('warns when an object stream has /Crypt before another filter, which PDFium does not decode', async () => {
+  const packed = '<< /Type /Catalog /Pages 2 0 R >>';
+  const data = deflateSync(`1 0 ${packed}`).toString('latin1');
+  const warningsFor = async (filter: string) => {
+    const objects = [
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, streamOf(data, `/Type /ObjStm /N 1 /First 4 /Filter ${filter}`)],
+    ];
+    const document = await new PdfInspector().open(xrefStreamPdf(objects, [[3, [1]]]).bytes);
+
+    expect(document.catalogId).toBe('1 0');
+
+    return document.objects.find((object) => {
+      return object.id === '3 0';
+    })!.warnings;
+  };
+
+  expect(await warningsFor('[/Crypt /FlateDecode]')).toEqual([
+    expect.stringContaining("PDFium can't read this object stream because of its /Crypt filter"),
+  ]);
+  expect(await warningsFor('[/FlateDecode /Crypt]')).toEqual([]);
+});
+
+it('does not show encrypted metadata as decoded when the file says its metadata is not encrypted', async () => {
+  const entries = '/Type /Metadata /Filter /Crypt /DecodeParms << /Name /StdCF >>';
+  const body = encryptBody(3, 0, streamOf('<x:xmpmeta/>', entries), { algorithm: 'AES-256' });
+  const { inspector } = await openedWith(body, PLAIN_METADATA_TRAILER_256);
+
+  expect(inspector.readStream('3 0', 'decoded')).toMatchObject({
+    error: 'Decoded inspection does not support /Crypt. Raw stream bytes remain available.',
+    text: '',
+  });
+});
+
+it('keeps every stream of a long chain whose crypt parameters refer to the next', async () => {
+  const count = 5000;
+  const objects = [
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    ...Array.from({ length: count }, (_, i) => {
+      return [i + 3, streamOf('stored', `/Filter /Crypt /DecodeParms ${i + 4} 0 R`)];
+    }),
+  ];
+  const inspector = new PdfInspector();
+  const document = await inspector.open(classicPdf(objects, { trailer: ENCRYPT_TRAILER }).bytes);
+
+  expect(document.objects).toHaveLength(count + 2);
+  expect(inspector.readStream('3 0', 'decoded').error).toContain('does not support /Crypt');
+  expect(inspector.readStream('3 0', 'raw').text).toBe('stored');
+});
+
+it('keeps the copy PDFium reads after a rebuild when an object stream has /Crypt before another filter', async () => {
+  const data = deflateSync('3 0 << /A (packed) >>').toString('latin1');
+  const objects = [
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    [3, '<< /A (whole) >>'],
+    [4, streamOf(data, '/Type /ObjStm /N 1 /First 4 /Filter [/Crypt /FlateDecode]')],
+  ];
+  const document = await new PdfInspector().open(withBrokenXref(classicPdf(objects).bytes));
+
+  expect(
+    document.objects.find((object) => {
+      return object.id === '3 0';
+    })?.value.text
+  ).toContain('(whole)');
+  expect(document.warnings.join('\n')).toContain('the objects stored in object stream 4 0 obj are missing');
+});
+
+it('decrypts a stream with a /Crypt filter in a file from before crypt filters', async () => {
+  const trailer = ENCRYPT_TRAILER_RC4.replace('/V 4', '/V 2').replace('/R 4', '/R 3');
+  const body = encryptBody(3, 0, streamOf('encrypted like the others', '/Filter /Crypt'), { algorithm: 'RC4-128' });
+  const { inspector } = await openedWith(body, trailer);
+
+  expect(inspector.readStream('3 0', 'decoded').text).toBe('encrypted like the others');
 });

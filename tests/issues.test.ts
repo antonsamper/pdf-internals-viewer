@@ -168,7 +168,7 @@ it('lists objects in a damaged object stream one by one only up to a limit, and 
     ['900 0', 'Missing value for key A'],
     [
       undefined,
-      'More packed objects may be damaged: 3 more objects are in object streams whose encrypted data is cut off or damaged. Issues lists the first 100.',
+      'More packed objects may be damaged: 3 more objects are in object streams whose data is cut off or damaged. Issues lists the first 100.',
     ],
   ]);
 });
@@ -222,25 +222,37 @@ describe('diagnostic classification', () => {
       "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 3 bytes were left out and not decrypted. The decrypted stream is empty.",
       'warning',
       'Encrypted stream data truncated',
-      "The stream's encrypted data doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them. If the whole blocks end in valid padding, those bytes are usually extra data, such as an end-of-line that /Length counts. If not, the stream was probably cut off, so its end is missing and a compressed stream may not decode. A stream that was never encrypted, such as one with an /Identity crypt filter, gives the same warning. The evidence says which applies.",
+      "The stream's encrypted data doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them. If the whole blocks end in valid padding, those bytes are usually extra data, such as an end-of-line that /Length counts. If not, the stream was probably cut off, so its end is missing, and a compressed stream decodes only as far as its data goes. A stream that was never encrypted gives the same warning. The evidence says which applies.",
+    ],
+    [
+      "The stream's Flate data ends before its end marker, so it was probably cut off and some of its decoded data may be missing.",
+      'warning',
+      'Stream decoded only in part',
+      "The stream's encrypted or compressed data is cut off or damaged. The inspector shows what it could decode, so the end may be missing and some of the rest may be wrong.",
+    ],
+    [
+      "PDFium can't read this object stream because of its /Crypt filter, so it reads none of the objects packed in it and may use other copies of them.",
+      'warning',
+      "PDFium can't read this object stream",
+      "The PDF specification lets a /Crypt filter leave a stream unencrypted, and the inspector reads the objects packed in this one. PDFium ignores that filter in an encrypted file, and doesn't decode a stream that lists it before another filter. If the catalogue or a page is packed here, PDFium may show another copy of it or not open the file.",
     ],
     [
       'Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream 3 0, whose encrypted data is cut off or damaged.',
       'warning',
       'Packed object may be cut off or damaged',
-      "This object is near the end of an object stream whose encrypted data is cut off or damaged. The last 32 decrypted bytes are the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
+      "This object is at the end of what the inspector could read from an object stream whose encrypted or compressed data is cut off or damaged. The data there is the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
     ],
     [
       'Packed object may be damaged: it is in object stream 3 0, whose encrypted data is cut off or damaged.',
       'warning',
       'Packed object may be damaged',
-      "This object is in an object stream whose encrypted data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
+      "This object is in an object stream whose encrypted or compressed data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
     ],
     [
       "Encrypted stream padding invalid: the AES ciphertext doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are kept.",
       'warning',
       'Encrypted stream padding invalid',
-      "The stream's encrypted data fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector keeps all the decrypted blocks, so the end of the stream may be wrong or missing, and a compressed stream may not decode. If bytes were added or lost earlier in the data, everything after that point is wrong too, including any objects packed there. PDFium may leave out up to the whole last block.",
+      "The stream's encrypted data fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector keeps all the decrypted blocks, so the end of the stream may be wrong or missing, and a compressed stream may decode only in part. If bytes were added or lost earlier in the data, everything after that point is wrong too, including any objects packed there. PDFium may leave out up to the whole last block.",
     ],
     [
       "Encrypted string data truncated: the AES ciphertext of 1 string in this object isn't a whole number of 16-byte blocks, so its last 3 bytes were left out and not decrypted.",

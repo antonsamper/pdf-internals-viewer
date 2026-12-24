@@ -270,7 +270,7 @@ export const ContentStreamView = ({
             return instruction.operator === 'TJ';
           }) && <TextArrayHelp onFollowLink={onFollowLink} />}
           <ResourceContextChoice context={context} contexts={contexts} onChoose={setChosenContext} />
-          {(stream.truncated || parsed.incomplete) && (
+          {(stream.truncated || stream.incomplete || parsed.incomplete) && (
             <Warning>Instruction interpretation is incomplete. Use Decoded byte text to inspect the available bytes.</Warning>
           )}
           <ol aria-label="Content stream instructions">

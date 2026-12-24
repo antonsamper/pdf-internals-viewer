@@ -1549,6 +1549,43 @@ test('shows the whole predictor rows in Decoded with a note about a cut-off last
   await expect(page.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).not.toContainText(note);
 });
 
+test('shows what a cut-off Flate content stream decodes to, and says it is incomplete', async ({ page }) => {
+  const lines = Array.from({ length: 8 }, (_, i) => {
+    return `BT /F1 12 Tf 72 ${700 - i * 13} Td (line ${i * 7919}) Tj ET\n`;
+  }).join('');
+  const data = (await import('node:zlib')).deflateSync(lines).subarray(0, -16);
+  const note =
+    "The stream's Flate data ends before its end marker, so it was probably cut off and some of its decoded data may be missing.";
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>'],
+        [4, `<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n${data.toString('latin1')}\nendstream`],
+        [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'cut-off.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const decoded = page.getByRole('tabpanel', { exact: true, name: 'Decoded' });
+
+  await expect(decoded).toContainText(note);
+  await expect(decoded).toContainText('Instruction interpretation is incomplete.');
+  await expect(decoded.getByRole('list', { name: 'Content stream instructions' })).toContainText('line 7919');
+  await page
+    .getByRole('button', { name: /^Issues/ })
+    .first()
+    .click();
+  await expect(page.getByText('Stream decoded only in part')).toBeVisible();
+});
+
 const openInheritedNames = async (page: Page) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(inheritedNamesPdf().bytes),

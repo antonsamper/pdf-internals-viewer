@@ -482,6 +482,14 @@ describe('object markdown source and stream data', () => {
     expect(section(text, 'Raw stream data (stored bytes, not decoded) (3 bytes)')).toBe('```\nabc\n```');
   });
 
+  it('says decoded data is incomplete, and why', () => {
+    const text = markdownOf(record(), {
+      streams: [{ mode: 'decoded', result: streamResult('abc', { incomplete: true, warning: 'The data was *cut off*.' }) }],
+    });
+
+    expect(section(text, 'Decoded stream data (3 bytes, incomplete)')).toBe('The data was \\*cut off\\*.\n\n```\nabc\n```');
+  });
+
   it('keeps the copy when a stream read fails', () => {
     const text = markdownOf(record(), {
       streams: [
