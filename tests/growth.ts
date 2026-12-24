@@ -4,11 +4,11 @@ const ROUNDS = 3;
 export const LINEAR_GROWTH = 6;
 
 const cpuTime = async (run: () => unknown) => {
-  const start = process.cpuUsage();
+  const start = process.threadCpuUsage();
 
   await run();
 
-  const { system, user } = process.cpuUsage(start);
+  const { system, user } = process.threadCpuUsage(start);
 
   return system + user;
 };
@@ -17,6 +17,9 @@ const cpuTime = async (run: () => unknown) => {
  * How many times longer `run` takes for an input of `size` than for one a quarter of it. A slow machine, or mutation testing's
  * instrumentation, slows both alike, so the result needs no time limit. It counts CPU time, which leaves out waiting for a core,
  * and takes the fastest run of each size. One round is enough unless something else, such as garbage collection, slowed the larger run.
+ *
+ * Only the thread that calls `run` counts. V8 collects garbage and compiles on helper threads too, and their share of the time doesn't
+ * follow the input size. Work that `run` hands to another thread, such as `crypto.subtle`, isn't measured.
  *
  * Each run gets an input from its own call of `prepare`, which isn't timed. When `prepare` makes a new input, work done only the first
  * time an input is used counts in every round.
