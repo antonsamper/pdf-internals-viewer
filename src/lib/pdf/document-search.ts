@@ -287,7 +287,7 @@ const searchDecoded = async ({ isCurrent, objects, readStream, term }: SearchReq
       // oxlint-disable-next-line react-doctor/async-await-in-loop -- sequential: streams are decoded one at a time so cancellation and the result limit apply immediately.
       const result = await readStream(object.id, 'decoded');
 
-      if (result.error || result.truncated) {
+      if (result.error || result.truncated || result.incomplete) {
         skipped++;
       }
 

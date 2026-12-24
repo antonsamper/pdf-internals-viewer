@@ -724,9 +724,9 @@ const objectStreamBody = (values, dict = '') => {
 
 /**
  * A file that ends in a cross-reference stream, numbered after its last object. `containers` gives the numbers packed in each
- * object stream, in order, by the object stream's own number.
+ * object stream, in order, by the object stream's own number. `trailer` adds trailer entries.
  */
-const xrefStreamPdf = (objects, containers) => {
+export const xrefStreamPdf = (objects, containers, trailer = '') => {
     let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
     const offsets = new Map();
     const rows = new Map();
@@ -755,7 +755,7 @@ const xrefStreamPdf = (objects, containers) => {
 
     result = Buffer.concat([
         result,
-        ascii(`${xref} 0 obj\n<< /Type /XRef /Size ${xref + 1} /Root 1 0 R /W [1 4 2] /Length ${table.length} >>\nstream\n`),
+        ascii(`${xref} 0 obj\n<< /Type /XRef /Size ${xref + 1} /Root 1 0 R ${trailer} /W [1 4 2] /Length ${table.length} >>\nstream\n`),
         table,
         ascii(`\nendstream\nendobj\nstartxref\n${offsets.get(xref)}\n%%EOF\n`),
     ]);

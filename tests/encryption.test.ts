@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 import type { PdfDocumentInfo } from '../src/lib/pdf/types';
@@ -10,7 +11,7 @@ import {
   PLAIN_STRINGS_TRAILER,
   encryptBody,
 } from '../scripts/fixtures/encrypt-fixture.mjs';
-import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { classicPdf, xrefStreamPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
 import { recoveredTrailerNote } from '../src/lib/pdf/recovered-catalog';
@@ -105,7 +106,7 @@ it('decrypts compressed objects and keeps their decoded provenance linked to enc
   expect(inspector.readStream(container.id, 'decoded').text).toContain('Compressed secret');
 });
 
-it('reports decryption failure instead of presenting ciphertext as decoded content', async () => {
+it('lists a stream whose padding is damaged, with a warning', async () => {
   const bytes = fixture('AES-128', false);
   const inspector = new PdfInspector();
   const valid = await inspector.open(bytes);
@@ -116,15 +117,16 @@ it('reports decryption failure instead of presenting ciphertext as decoded conte
   // Flip the byte feeding the final padding byte in CBC, making padding invalid.
   bytes[content.stream!.range!.end - 17] ^= 0x80;
   const damaged = await inspector.open(bytes);
+  const record = damaged.objects.find((object) => {
+    return object.id === content.id;
+  });
 
-  expect(damaged.warnings.join(' ')).toContain('Failed to decrypt object');
-  expect(
-    damaged.objects.some((object) => {
-      return object.id === content.id;
-    })
-  ).toBe(false);
-  expect(inspector.readStream(content.id, 'decoded').error).toBeDefined();
+  expect(damaged.warnings.join(' ')).not.toContain('Failed to decrypt object');
+  expect(record?.warnings).toEqual([STREAM_PADDING]);
 });
+
+const STREAM_PADDING =
+  "Encrypted stream padding invalid: the AES ciphertext doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are kept.";
 
 const truncatedWarning = (document: PdfDocumentInfo) => {
   return document.objects.flatMap((object) => {
@@ -248,6 +250,391 @@ const hex = (text: string) => {
   return Buffer.from(text, 'latin1').toString('hex');
 };
 
+const streamOf = (data: string, entries = '') => {
+  return `<< /Length ${data.length} ${entries} >>\nstream\n${data}\nendstream`;
+};
+
+describe.each([
+  ['AES-128', ENCRYPT_TRAILER],
+  ['AES-256', ENCRYPT_TRAILER_256],
+])('%s stream that is cut off or too short', (algorithm, trailer) => {
+  // 43 characters, so 64 bytes with the IV and the padding. The first two blocks hold 32 characters.
+  const text = 'a longer stream that spans several blocks..';
+  const twoBlocks = text.slice(0, 32);
+
+  const encrypted = (body: string, options = {}) => {
+    return encryptBody(3, 0, body, { algorithm, ...options });
+  };
+
+  const truncated = (bytes: string) => {
+    return `Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last ${bytes} left out and not decrypted.`;
+  };
+
+  it.each([
+    [11, '5 bytes were'],
+    [15, '1 byte was'],
+  ])('shows the whole blocks of a stream with %i bytes cut off its end', async (cut, bytes) => {
+    const { document, inspector, warned } = await openedWith(encrypted(streamOf(text), { extraStreamBytes: -cut }), trailer);
+
+    expect(inspector.readStream('3 0', 'decoded').text).toBe(twoBlocks);
+    expect(warned).toEqual([
+      [
+        '3 0',
+        `${truncated(bytes)} The whole blocks don't end in valid padding, so the stream was probably cut off, or it was never encrypted.`,
+      ],
+    ]);
+    expect(
+      documentIssues(document).find((issue) => {
+        return issue.objectId === '3 0';
+      })?.title
+    ).toBe('Encrypted stream data truncated');
+  });
+
+  it('shows the whole blocks of a stream cut off at the end of a block, and says its padding is invalid', async () => {
+    const { inspector, warned } = await openedWith(encrypted(streamOf(text), { extraStreamBytes: -16 }), trailer);
+
+    expect(inspector.readStream('3 0', 'decoded').text).toBe(twoBlocks);
+    expect(warned).toEqual([['3 0', STREAM_PADDING]]);
+  });
+
+  it.each([-11, -16])(
+    'says the decoded data is incomplete, and saves no file, with the end changed by %i bytes',
+    async (extraStreamBytes) => {
+      const { inspector } = await openedWith(encrypted(streamOf(text), { extraStreamBytes }), trailer);
+
+      expect(inspector.readStream('3 0', 'decoded')).toMatchObject({
+        incomplete: true,
+        warning: "The stream's encrypted data is cut off or damaged, so some of its decoded data may be missing or wrong.",
+      });
+      expect(inspector.readStream('3 0', 'raw').warning).toBeUndefined();
+      expect(inspector.readStream('3 0', 'decoded', 'download')).toMatchObject({
+        bytes: new Uint8Array(),
+        error: "The stream's encrypted data is cut off or damaged. No file was downloaded.",
+      });
+
+      const size = inspector.readStream('3 0', 'decoded', 'size');
+
+      expect(size.error).toBe("The stream's encrypted data is cut off or damaged.");
+      expect(size.byteLength).toBeUndefined();
+    }
+  );
+
+  it.each([
+    ['nothing', '', true],
+    ['a line feed', '\n', true],
+    ['a carriage return and a line feed', '\r\n', true],
+    ['another byte', 'x', false],
+  ])(
+    'takes an initialisation vector followed by %s as incomplete unless it may be an empty stream, and saves no file',
+    async (_, extra, empty) => {
+      const { inspector, warned } = await openedWith(streamOf('x'.repeat(16) + extra), trailer);
+
+      expect(inspector.readStream('3 0', 'decoded').incomplete).toBe(empty ? undefined : true);
+
+      const reason = empty
+        ? 'The stream has no encrypted data after its initialisation vector, so it may be cut off.'
+        : "The stream's encrypted data is cut off or damaged.";
+
+      expect(inspector.readStream('3 0', 'decoded', 'download').error).toBe(`${reason} No file was downloaded.`);
+      expect(inspector.readStream('3 0', 'decoded', 'size').error).toBe(reason);
+      expect(warned).toEqual([['3 0', expect.stringMatching(/^Encrypted stream data truncated: .* The decrypted stream is empty\.$/u)]]);
+    }
+  );
+
+  it('gives an unsupported filter as the reason when a stream with invalid padding has one', async () => {
+    const { inspector } = await openedWith(streamOf('x'.repeat(48), '/Filter /Crypt'), trailer);
+
+    for (const purpose of ['preview', 'download', 'size'] as const) {
+      expect(inspector.readStream('3 0', 'decoded', purpose).error).toBe(
+        'Decoded inspection does not support /Crypt. Raw stream bytes remain available.'
+      );
+    }
+  });
+
+  it('takes a stream with extra bytes after its padding as whole', async () => {
+    const { inspector } = await openedWith(encrypted(streamOf(text), { extraStreamBytes: 3 }), trailer);
+    const decoded = inspector.readStream('3 0', 'decoded');
+
+    expect(decoded.text).toBe(text);
+    expect(decoded.incomplete).toBeUndefined();
+    expect(decoded.warning).toBeUndefined();
+    expect(inspector.readStream('3 0', 'decoded', 'download')).toMatchObject({ byteLength: text.length });
+  });
+
+  it.each([
+    [0, []],
+    [1, [`${truncated('1 byte was')} The decrypted stream is empty.`]],
+    [15, [`${truncated('15 bytes were')} The decrypted stream is empty.`]],
+    [
+      16,
+      [
+        'Encrypted stream data truncated: the stream has a 16-byte AES initialisation vector and no ciphertext after it. The decrypted stream is empty.',
+      ],
+    ],
+  ])('lists a stream of %i bytes as empty, and decrypts its dictionary', async (length, warnings) => {
+    const body = streamOf('x'.repeat(length), `/S ${encrypted('(secret)')}`);
+    const { inspector, record, warned } = await openedWith(body, trailer);
+
+    expect(record.stream?.length).toBe(length);
+    expect(record.value.text).toContain(`/S <${hex('secret')}>`);
+    expect(inspector.readStream('3 0', 'decoded')).toMatchObject({ byteLength: 0 });
+    expect(inspector.readStream('3 0', 'raw').byteLength).toBe(length);
+    expect(
+      warned.map(([, warning]) => {
+        return warning;
+      })
+    ).toEqual(warnings);
+  });
+
+  it.each(['3 1', '4 0'])('takes invalid padding for a wrong key when the header says %s, unless the key is the same', async (header) => {
+    // An AES-128 key depends on the object's number and generation. An AES-256 key doesn't.
+    const { inspector, record } = await openedWith(encrypted(streamOf(text), { extraStreamBytes: -11 }), trailer, header);
+
+    expect(record !== undefined).toBe(algorithm === 'AES-256');
+    expect(inspector.readStream('3 0', 'decoded').text === twoBlocks).toBe(algorithm === 'AES-256');
+  });
+
+  it('finds a page encrypted with the generation in its header through the page tree', async () => {
+    const page = encryptBody(3, 1, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R /LastModified (today) >>', {
+      algorithm,
+    });
+    const bytes = Buffer.from(
+      classicPdf(
+        [
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+          [3, page],
+          [4, encryptBody(4, 0, streamOf(text), { algorithm, extraStreamBytes: -11 })],
+        ],
+        { trailer }
+      ).bytes
+    );
+
+    bytes.write('3 1', bytes.indexOf('3 0 obj'), 'latin1');
+    const inspector = new PdfInspector();
+    const document = await inspector.open(bytes);
+
+    expect(document.pages).toHaveLength(1);
+    expect(inspector.readStream('4 0', 'decoded').text).toBe(twoBlocks);
+  });
+
+  it('takes a Flate stream that decodes as whole, whatever its padding', async () => {
+    const data = deflateSync(Buffer.from(text.repeat(3))).toString('latin1');
+    // Extra bytes fill a block after the padding, so the last block has none.
+    const body = encrypted(streamOf(data, '/Filter /FlateDecode'), { extraStreamBytes: 16 });
+    const { inspector, warned } = await openedWith(body, trailer);
+    const decoded = inspector.readStream('3 0', 'decoded');
+
+    expect(warned).toEqual([['3 0', STREAM_PADDING]]);
+    expect(decoded.text).toBe(text.repeat(3));
+    expect(decoded.incomplete).toBeUndefined();
+    expect(inspector.readStream('3 0', 'decoded', 'download')).toMatchObject({ byteLength: text.length * 3 });
+  });
+
+  /** Objects 7 onwards, packed in an object stream whose encrypted data `change` edits. */
+  const packedObjects = async (values: string[], change: (data: Buffer) => Buffer) => {
+    let offset = 0;
+    const index = values
+      .map((value, i) => {
+        const pair = `${7 + i} ${offset} `;
+
+        offset += value.length;
+
+        return pair;
+      })
+      .join('');
+    const body = encrypted(streamOf(index + values.join(''), `/Type /ObjStm /N ${values.length} /First ${index.length}`));
+    const at = body.indexOf('stream\n') + 7;
+    const data = change(Buffer.from(body.slice(at, body.lastIndexOf('\nendstream')), 'latin1')).toString('latin1');
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, streamOf(data, `/Type /ObjStm /N ${values.length} /First ${index.length}`)],
+    ];
+    const numbers = values.map((_, i) => {
+      return 7 + i;
+    });
+    const document = await new PdfInspector().open(xrefStreamPdf(objects, [[3, numbers]], trailer).bytes);
+
+    return values.map((_, i) => {
+      return document.objects.find((object) => {
+        return object.id === `${7 + i} 0`;
+      });
+    });
+  };
+
+  const packedWarnings = async (...input: Parameters<typeof packedObjects>) => {
+    const objects = await packedObjects(...input);
+
+    return objects.map((object) => {
+      return object?.warnings;
+    });
+  };
+
+  const mayBeDamaged = 'Packed object may be damaged: it is in object stream 3 0, whose encrypted data is cut off or damaged.';
+
+  const inDoubt =
+    'Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream 3 0, whose encrypted data is cut off or damaged.';
+
+  it.each([
+    ['number', '1'.repeat(40)],
+    ['reference', '12 0 R'.padStart(33)],
+  ])('warns on the packed object that runs into the cut, when it was a %s', async (_, last) => {
+    // The first object ends 48 characters in, at the end of a block. The cut leaves 32 characters of the second.
+    const first = `(${'a'.repeat(36)})\n`;
+    const warnings = await packedWarnings([first, last], (data) => {
+      return data.subarray(0, -16);
+    });
+
+    expect(warnings).toEqual([[mayBeDamaged], [inDoubt]]);
+  });
+
+  it('warns on each packed object that a damaged block can have changed', async () => {
+    const string = (letter: string, length: number) => {
+      return `(${letter.repeat(length)})\n`;
+    };
+
+    const warnings = await packedWarnings([string('a', 40), string('b', 25), string('c', 5)], (data) => {
+      // A changed bit garbles its own block, the last but one, which is inside the second string, and flips a bit of the padding.
+      data[data.length - 17] ^= 0x80;
+
+      return data;
+    });
+
+    expect(warnings).toEqual([[mayBeDamaged], [inDoubt], [inDoubt]]);
+  });
+
+  it.each([
+    ['number', '12345678'],
+    ['reference', '12 0 R  '],
+  ])('warns on a packed %s that crosses into the damaged block', async (_, value) => {
+    // The second object starts 59 characters in, and the last 32 of the 96 decrypted bytes start at 64.
+    const warnings = await packedWarnings([`(${'a'.repeat(47)})\n`, `${value}${' '.repeat(18)}`], (data) => {
+      data[data.length - 32] ^= 0x01;
+      data[data.length - 17] ^= 0x80;
+
+      return data;
+    });
+
+    expect(warnings[1]).toEqual([inDoubt]);
+  });
+
+  it('warns on a packed reference that ends just before the damaged block', async () => {
+    // The R is the last of the 64 bytes before the damage, which turns the space after it into another character.
+    const warnings = await packedWarnings([`(${'a'.repeat(46)})\n`, `12 0 R${' '.repeat(20)}`], (data) => {
+      data[data.length - 32] ^= 0x01;
+      data[data.length - 17] ^= 0x80;
+
+      return data;
+    });
+
+    expect(warnings[1]).toEqual([inDoubt]);
+  });
+
+  it('gives a whole number before a long string the weaker warning, and a string cut off inside whitespace the stronger one', async () => {
+    const whole = await packedWarnings(['5\n', `(${'b'.repeat(200)})\n`], (data) => {
+      return data.subarray(0, -16);
+    });
+    const spaces = await packedWarnings([`(abc${' '.repeat(80)}${'x'.repeat(40)})`], (data) => {
+      return data.subarray(0, -64);
+    });
+
+    expect(whole).toEqual([[mayBeDamaged], [inDoubt]]);
+    expect(spaces).toEqual([[inDoubt]]);
+  });
+
+  it.each([
+    ['dictionary', `<< /A 1 /B (${'b'.repeat(20)}) /C ${'9'.repeat(60)} >>`, 'Unterminated dictionary at EOF'],
+    // The index and the first object take 33 characters, so the cut leaves 80, up to the space after the key.
+    ['dictionary cut after a key', `<< /A (${'b'.repeat(35)}) /C ${'9'.repeat(20)} >>`, 'Missing value for key C'],
+    ['array', `[1 (${'b'.repeat(20)}) ${'9'.repeat(60)}]`, 'Unterminated array at EOF'],
+  ])('warns on a packed %s that loses its end', async (_, last, error) => {
+    const warnings = await packedWarnings([`(${'a'.repeat(21)})\n`, last], (data) => {
+      return data.subarray(0, -32);
+    });
+
+    expect(warnings).toEqual([[mayBeDamaged], [inDoubt, error]]);
+  });
+
+  it('gives a packed dictionary that a damaged block makes malformed the stronger warning, but not a malformed one before it', async () => {
+    const warnings = await packedWarnings(['<< /A >>\n', `(${'a'.repeat(60)})\n`, `<< ${'/K 1 '.repeat(12)}>>`], (data) => {
+      data[data.length - 17] ^= 0x80;
+
+      return data;
+    });
+
+    expect(warnings[0]).toEqual([mayBeDamaged, 'Missing value for key A']);
+    expect(warnings[1]).toEqual([mayBeDamaged]);
+    expect(warnings[2]).toContain(inDoubt);
+    expect(warnings[2]).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      'a changed byte before the cut',
+      3,
+      (data: Buffer) => {
+        data[200] ^= 0x01;
+
+        return data.subarray(0, -16);
+      },
+    ],
+    [
+      'a lost byte',
+      1,
+      (data: Buffer) => {
+        return Buffer.concat([data.subarray(0, 100), data.subarray(101)]);
+      },
+    ],
+  ])('warns on every packed object when %s changes one far from the end', async (_, changed, change) => {
+    const strings = [...'abcdefghij'].map((letter) => {
+      return `(${letter.repeat(40)})\n`;
+    });
+
+    const whole = await packedObjects(strings, (data) => {
+      return data;
+    });
+    const damaged = await packedObjects(strings, change);
+
+    expect(damaged[changed]?.value).not.toEqual(whole[changed]?.value);
+    expect(damaged[changed]?.warnings).toContain(mayBeDamaged);
+
+    for (const object of whole) {
+      expect(object?.warnings).toEqual([]);
+    }
+
+    // An object that no longer parses at all isn't listed.
+    for (const { warnings } of damaged.filter((object) => {
+      return object !== undefined;
+    })) {
+      expect(warnings[0]).toMatch(/^Packed object may be (?:cut off or )?damaged: /u);
+    }
+  });
+
+  it('keeps an earlier copy of a packed object when a cut-off object stream turns up in a rebuild', async () => {
+    const body = encrypted(streamOf(`7 0 (${'new'.repeat(20)})`, '/Type /ObjStm /N 1 /First 4'), { extraStreamBytes: -16 });
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [7, '<< /Older true >>'],
+      [3, body],
+    ];
+    const document = await new PdfInspector().open(damaged(classicPdf(objects, { trailer }).bytes));
+    const record = (id: string) => {
+      return document.objects.find((object) => {
+        return object.id === id;
+      });
+    };
+
+    expect(document.recovered).toBe(true);
+    expect(record('3 0')?.warnings).toEqual([STREAM_PADDING]);
+    expect(record('7 0')?.value.text).toContain('/Older true');
+    expect(document.warnings).toContain(
+      'Recovered structure: the objects stored in object stream 3 0 obj are missing, because it could not be read while the cross-references were rebuilt.'
+    );
+  });
+});
+
 describe.each([
   ['AES-128', ENCRYPT_TRAILER],
   ['AES-256', ENCRYPT_TRAILER_256],
@@ -370,6 +757,28 @@ describe.each([
     expect(warned).toEqual([['3 0', `${oneString(bytes)} The decrypted string is empty.`]]);
   });
 
+  it('warns that a string with only an initialisation vector is empty', async () => {
+    const vector = `<${'11'.repeat(16)}>`;
+    const one = await opened(`<< /S ${vector} /Other ${encrypted('(other)')} >>`);
+    const several = await opened(`[${vector} ${vector} <11>]`);
+
+    expect(one.record.value.text).toContain('/S <>');
+    expect(one.record.value.text).toContain(`/Other <${hex('other')}>`);
+    expect(one.warned).toEqual([
+      [
+        '3 0',
+        'Encrypted string data truncated: 1 string in this object has a 16-byte AES initialisation vector and no ciphertext after it. The decrypted string is empty.',
+      ],
+    ]);
+    expect(several.warned).toEqual([
+      ['3 0', `${oneString('1 byte was')} The decrypted string is empty.`],
+      [
+        '3 0',
+        'Encrypted string data truncated: 2 strings in this object have a 16-byte AES initialisation vector and no ciphertext after it. The decrypted strings are empty.',
+      ],
+    ]);
+  });
+
   it('counts the empty and cut-off strings among several', async () => {
     const { warned } = await opened(`[<11> <1111> ${encrypted(LONG, { extraStringBytes: -11 })}]`);
 
@@ -443,6 +852,7 @@ describe.each([
     '/Type /Annot /Subtype /Text',
     '/Type /Annot /Subtype /Text /ByteRange [0 1 2 3]',
     '/Subtype /Text',
+    '/Subtype /Text /Rect [0 0 9 9] /ByteRange [0 1 2 3]',
     '/Type /Annot /Subtype /Widget /FT /Sig',
     '/Subtype /Widget /FT /Sig',
   ])('is decrypted in a dictionary with %s', async (entries) => {

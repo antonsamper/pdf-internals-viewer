@@ -71,6 +71,8 @@ export const MAX_DOCUMENT_DANGLING_WARNINGS = 10_000;
 export const MAX_SHARED_BACK_REFERENCES = 1_000_000;
 /** Cross-reference conflicts listed one by one as warnings. Past this, one warning counts the rest. */
 export const MAX_XREF_CONFLICT_WARNINGS = 100;
+/** Issues listed for objects that are in a damaged object stream, but not near its end. Past this, one issue counts the rest. */
+export const MAX_PACKED_DAMAGE_ISSUES = 100;
 /** "N G obj" headers the PDFium rebuild check reads. Past this, it says the check is incomplete. */
 export const MAX_REBUILD_HEADERS = 1_000_000;
 /** Object streams the PDFium rebuild check reads the contents of. Past this, it says the check is incomplete. */

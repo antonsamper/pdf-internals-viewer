@@ -779,11 +779,15 @@ export const pageTextSearchState = (
   };
 };
 
+const isPartial = (stream: StreamResult) => {
+  return Boolean(stream.error || stream.truncated || stream.incomplete);
+};
+
 const readUnicodeMap = async (id: string, readStream: ReadDecoded) => {
   try {
     const stream = await readStream(id, 'decoded');
 
-    return !stream.error && !stream.truncated ? unicodeMap(stream.text) : undefined;
+    return isPartial(stream) ? undefined : unicodeMap(stream.text);
   } catch {
     return undefined;
   }
@@ -859,11 +863,11 @@ const streamSources = async (id: string, search: StreamSearch, limit: number): P
 
     // Retain candidate streams even when font decoding / text reconstruction is unsupported.
     if (!matches.length) {
-      return [{ bytes: stream.bytes, id, incomplete: Boolean(stream.error || stream.truncated), ranges: [] }];
+      return [{ bytes: stream.bytes, id, incomplete: isPartial(stream), ranges: [] }];
     }
 
     const original = !search.encrypted && !object.stream!.filters.length ? object.stream?.range : undefined;
-    const incomplete = stream.truncated || contentInstructions(stream.text).incomplete;
+    const incomplete = isPartial(stream) || contentInstructions(stream.text).incomplete;
 
     return matches.slice(0, limit).map((ranges) => {
       return {

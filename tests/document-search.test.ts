@@ -248,6 +248,7 @@ describe('decoded stream search', () => {
   it.each([
     ['fail to decode', { error: 'Unsupported filter' }],
     ['were cut short', { truncated: true }],
+    ['come from cut-off encrypted data', { incomplete: true as const }],
   ])('marks results as partial when streams %s', async (_, failure) => {
     const outcome = await runDocumentSearch(
       request('decoded', {

@@ -11,6 +11,7 @@ import {
   sharedOffsetPdf,
   sharedPackedOffsetPdf,
   spacedOffsetsPdf,
+  xrefStreamPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { runDocumentSearch } from '../src/lib/pdf/document-search';
 import { DocumentReceiver, DocumentTransfer } from '../src/lib/pdf/document-transfer';
@@ -383,6 +384,76 @@ describe('object numbers that share an offset', () => {
     expect(objectOf(many.document, '109 0').source).toBe(objectOf(one.document, '10 0').source);
     expect(objectOf(many.document, '109 0').source.length).toBeGreaterThan(20_000);
     expect(many.characters - one.characters).toBeLessThan(100_000);
+  });
+
+  it("reads an object stream's index once when it doesn't parse", async () => {
+    const prepare = (count: number) => {
+      const bytes = Buffer.from(sharedPackedOffsetPdf(count).bytes);
+
+      // The last pair of the index loses its offset.
+      bytes.write('x', bytes.indexOf(`${9 + count} 0 [`) + `${9 + count} `.length, 'latin1');
+
+      return new Uint8Array(bytes);
+    };
+
+    const { document } = await opened(prepare(40));
+
+    expect(
+      document.objects.some((object) => {
+        return object.id === '10 0';
+      })
+    ).toBe(false);
+    expect(document.warnings.join(' ')).toContain('Invalid object stream index');
+    expect(
+      await growth(2000, prepare, (bytes) => {
+        return new PdfInspector().open(bytes);
+      })
+    ).toBeLessThan(LINEAR_GROWTH);
+  });
+
+  // PDFium keeps the older entry of a number whose generation is higher, so each number is looked up in the newer object stream.
+  it("reads an object stream's index once when it doesn't parse and an older table lists the same numbers", async () => {
+    const prepare = (count: number) => {
+      const packed = numbers(count);
+      const copies = packed.map((number) => {
+        return `${number} 1 obj\n5\nendobj\n`;
+      });
+      const index = packed.map((number, i) => {
+        return `${number} ${i === count - 1 ? 'x' : i * 2} `;
+      });
+      const data = index.join('') + '1 '.repeat(count);
+
+      const build = (start: number) => {
+        let offset = start;
+        const rows = copies.map((copy) => {
+          const row = `${String(offset).padStart(10, '0')} 00001 n \n`;
+
+          offset += copy.length;
+
+          return row;
+        });
+        const older = `${copies.join('')}xref\n${packed[0]} ${count}\n${rows.join('')}trailer\n<< /Size ${count + 10} /Root 1 0 R >>\n`;
+        const objects = [
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+          [3, `<< /Type /ObjStm /N ${count} /First ${index.join('').length} /Length ${data.length} >>\nstream\n${data}\nendstream`],
+          [4, `<< /Length ${older.length} >>\nstream\n${older}\nendstream`],
+        ];
+
+        return xrefStreamPdf(objects, [[3, packed]], `/Prev ${offset}`).bytes;
+      };
+
+      return build(Buffer.from(build(0)).indexOf(copies[0]));
+    };
+
+    const { document } = await opened(prepare(40));
+
+    expect(document.warnings.join(' ')).toContain('Invalid object stream index');
+    expect(
+      await growth(4000, prepare, (bytes) => {
+        return new PdfInspector().open(bytes);
+      })
+    ).toBeLessThan(LINEAR_GROWTH);
   });
 
   it('classifies a long warning once, however many objects have it', async () => {

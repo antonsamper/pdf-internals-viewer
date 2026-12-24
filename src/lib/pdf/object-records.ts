@@ -4,19 +4,21 @@ import type { ParsedDocument, XRefEntry } from 'pdf-internals-viewer/inspection'
 import {
   PdfRef,
   inspectionCompressedLocation,
+  inspectionErrorInDoubt,
   inspectionObjectLocation,
   inspectionObjectStart,
   inspectionReadIndirect,
   inspectionReadOnce,
   inspectionResolveDecodeParms,
   inspectionStringCiphertextFaults,
-  inspectionTruncatedCiphertext,
+  inspectionStreamCiphertextFaults,
 } from 'pdf-internals-viewer/inspection';
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
 import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
 import { MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_DOCUMENT_DANGLING_WARNINGS, MAX_SHARED_BACK_REFERENCES } from './limits.ts';
+import { hasLostData } from './lost-data.ts';
 import { lengthResolver } from './numbered-object.ts';
 import { plural } from './plural.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
@@ -194,7 +196,24 @@ const packedText = ({ packedText: texts }: ObjectIndex, bytes: Uint8Array) => {
   return text;
 };
 
-const compressedSource = (index: ObjectIndex, number: number, entry: CompressedEntry): SourceLocation => {
+const packedLocation = (stream: PdfStream, index: number, number: number) => {
+  try {
+    const location = inspectionCompressedLocation(stream, index, number);
+
+    return { inDoubt: location.inDoubt, location };
+  } catch (error) {
+    return { error, inDoubt: inspectionErrorInDoubt(error) };
+  }
+};
+
+// Bytes added or lost anywhere in the encrypted data spoil everything after them, and a value from there can still parse.
+const packedWarning = (containerId: string, inDoubt: boolean) => {
+  return inDoubt
+    ? `Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream ${containerId}, whose encrypted data is cut off or damaged.`
+    : `Packed object may be damaged: it is in object stream ${containerId}, whose encrypted data is cut off or damaged.`;
+};
+
+const compressedSource = (index: ObjectIndex, number: number, entry: CompressedEntry, warnings: string[]): SourceLocation => {
   const containerId = entryId(entry.streamObjNum, index.parsed.xref.get(entry.streamObjNum));
   const stream = index.objects.get(containerId);
 
@@ -202,7 +221,15 @@ const compressedSource = (index: ObjectIndex, number: number, entry: CompressedE
     throw new Error('Compressed object container is unavailable.');
   }
 
-  const location = inspectionCompressedLocation(stream, entry.indexInStream, number);
+  const { error, inDoubt, location } = packedLocation(stream, entry.indexInStream, number);
+
+  if (hasLostData(stream)) {
+    warnings.push(packedWarning(containerId, inDoubt));
+  }
+
+  if (!location) {
+    throw error;
+  }
 
   return {
     provenance: { containerId, range: { end: location.end, start: location.start }, type: 'decoded' },
@@ -212,7 +239,7 @@ const compressedSource = (index: ObjectIndex, number: number, entry: CompressedE
 
 const locateSource = (index: ObjectIndex, [number, entry]: IndexedEntry, id: string, warnings: string[]) => {
   try {
-    return entry.type === 'uncompressed' ? fileSource(index, number, entry, id) : compressedSource(index, number, entry);
+    return entry.type === 'uncompressed' ? fileSource(index, number, entry, id) : compressedSource(index, number, entry, warnings);
   } catch (error) {
     warnings.push(errorMessage(error));
 
@@ -259,12 +286,26 @@ const streamDetails = ({ stream }: ObjectContent, original: Uint8Array | undefin
   return { stream: original ? { ...stream, length: original.length, range: streamRange(original, bytes) } : stream };
 };
 
-// The engine keeps the whole blocks and checks their padding, so a stream cut off mid-way fails to decrypt instead. The
-// bytes left out here usually follow a validly padded last block, such as an end-of-line that /Length counts.
-const truncatedCiphertextWarning = (stream: PdfStream, bytes: number) => {
+type StreamFaults = NonNullable<ReturnType<typeof inspectionStreamCiphertextFaults>>;
+
+// Bytes left out after validly padded blocks are usually extra, such as an end-of-line that /Length counts. Without valid
+// padding, the data was more likely cut off.
+const streamCiphertextWarning = (stream: PdfStream, { bare, dropped, invalid }: StreamFaults) => {
+  if (bare) {
+    return 'Encrypted stream data truncated: the stream has a 16-byte AES initialisation vector and no ciphertext after it. The decrypted stream is empty.';
+  }
+
+  if (!dropped) {
+    return "Encrypted stream padding invalid: the AES ciphertext doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are kept.";
+  }
+
   const leftOut =
-    `Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last ${bytes} ` +
-    `${bytes === 1 ? 'byte was' : 'bytes were'} left out and not decrypted.`;
+    `Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last ` +
+    `${plural(dropped, 'byte was', 'bytes were')} left out and not decrypted.`;
+
+  if (invalid) {
+    return `${leftOut} The whole blocks don't end in valid padding, so the stream was probably cut off, or it was never encrypted.`;
+  }
 
   if (!stream.data.length) {
     return `${leftOut} The decrypted stream is empty.`;
@@ -295,12 +336,33 @@ const truncatedStringsWarning = ({ bytes, cut, empty, strings }: StringFaults) =
   ].join(' ');
 };
 
+const bareStringsWarning = ({ bare }: StringFaults) => {
+  return (
+    `Encrypted string data truncated: ${plural(bare, 'string in this object has', 'strings in this object have')} a 16-byte AES ` +
+    `initialisation vector and no ciphertext after it. The decrypted ${bare === 1 ? 'string is' : 'strings are'} empty.`
+  );
+};
+
 // The data may have been cut off at the end of a block, or never encrypted, so the warning doesn't say which.
 const unpaddedStringsWarning = ({ unpadded }: StringFaults) => {
   return (
     `Encrypted string padding invalid: the AES ciphertext of ${plural(unpadded, 'string')} in this object doesn't end in valid ` +
     `padding, so the data may be cut off or damaged. All the decrypted blocks are shown.`
   );
+};
+
+/** What went wrong with an object's own encrypted stream data and strings. */
+const ciphertextWarnings = (object: PdfObject) => {
+  const stream = isStream(object) ? object : undefined;
+  const streamFaults = stream && inspectionStreamCiphertextFaults(stream);
+  const strings = inspectionStringCiphertextFaults(object);
+
+  return [
+    ...(streamFaults ? [streamCiphertextWarning(stream, streamFaults)] : []),
+    ...(strings?.strings ? [truncatedStringsWarning(strings)] : []),
+    ...(strings?.bare ? [bareStringsWarning(strings)] : []),
+    ...(strings?.unpadded ? [unpaddedStringsWarning(strings)] : []),
+  ];
 };
 
 // The parser gives equal references and names one object, wherever they are in the file, and so for booleans and nulls.
@@ -351,21 +413,8 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
   }
 
   const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
-  const truncated = isStream(object) && inspectionTruncatedCiphertext(object);
 
-  if (truncated) {
-    warnings.push(truncatedCiphertextWarning(object, truncated));
-  }
-
-  const stringFaults = inspectionStringCiphertextFaults(object);
-
-  if (stringFaults?.strings) {
-    warnings.push(truncatedStringsWarning(stringFaults));
-  }
-
-  if (stringFaults?.unpadded) {
-    warnings.push(unpaddedStringsWarning(stringFaults));
-  }
+  warnings.push(...ciphertextWarnings(object));
 
   return {
     generation: entryGeneration(entry),
