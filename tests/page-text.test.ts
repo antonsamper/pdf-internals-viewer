@@ -509,6 +509,25 @@ describe('ToUnicode maps during one search', () => {
     expect(parses()).toBe(2);
   });
 
+  it('says a source may be partial when its encrypted data is cut off', async () => {
+    const { objects, page, readStream } = await digitToUnicodePage();
+    const cutOff = async (id: string) => {
+      return { ...(await readStream(id)), incomplete: true as const };
+    };
+
+    const notCancelled = () => {
+      return false;
+    };
+
+    const whole = await pageTextSourceList(page, objects, 'Hello', readStream, false, notCancelled);
+    const found = await pageTextSourceList(page, objects, 'Hello', cutOff, false, notCancelled);
+    const missing = await pageTextSourceList(page, objects, 'absent', cutOff, false, notCancelled);
+
+    expect(whole.sources).toMatchObject([{ incomplete: false }]);
+    expect(found.sources).toMatchObject([{ incomplete: true, ranges: [expect.anything()] }]);
+    expect(missing.sources).toMatchObject([{ incomplete: true, ranges: [] }]);
+  });
+
   it('maps the page in well under a second when its fonts share 256 KiB of digits as a ToUnicode map', async () => {
     const { objects, page, readStream } = await digitToUnicodePage();
     const started = performance.now();

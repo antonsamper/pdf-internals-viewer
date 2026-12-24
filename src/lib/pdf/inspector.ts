@@ -39,6 +39,7 @@ import {
   MAX_REPEATED_PAGE_WARNINGS,
   PDFIUM_MAX_PAGE_DEPTH,
 } from './limits.ts';
+import { hasLostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { preparePassword } from './prepared-password.ts';
@@ -409,6 +410,24 @@ const assertDeliverable = (data: Uint8Array, mode: StreamMode, purpose: StreamPu
   }
 };
 
+// A file saved from such data would look whole, and so would its size.
+const assertWhole = (object: PdfStream, purpose: StreamPurpose) => {
+  if (purpose !== 'preview' && hasLostData(object)) {
+    throw new Error(`The stream's encrypted data is cut off or damaged.${purpose === 'size' ? '' : ' No file was downloaded.'}`);
+  }
+};
+
+/** What to show beside a stream's decoded bytes. */
+const decodedNotes = (object: PdfStream) => {
+  const lost = hasLostData(object);
+  const notes = [
+    ...(lost ? ["The stream's encrypted data is cut off or damaged, so some of its decoded data may be missing or wrong."] : []),
+    ...(inspectionShortRowMessage(object) ? [inspectionShortRowMessage(object)] : []),
+  ];
+
+  return { ...(lost ? { incomplete: true as const } : {}), ...(notes.length ? { warning: notes.join(' ') } : {}) };
+};
+
 const deliveredBytes = (data: Uint8Array, purpose: StreamPurpose) => {
   if (purpose === 'size') {
     return new Uint8Array();
@@ -549,6 +568,7 @@ export class PdfInspector {
     const filters = streamFilters(object);
 
     assertImageStream(object, purpose);
+
     const nativeJpeg = isNativeJpeg(filters, mode, purpose);
 
     // Image codecs can be passthrough in the underlying engine; never label their data decoded.
@@ -556,12 +576,13 @@ export class PdfInspector {
       assertDecodable(filters);
     }
 
+    assertWhole(object, purpose);
+
     const data = this.streamData(objectId, object, mode, nativeJpeg);
 
     assertDeliverable(data, mode, purpose);
-    const warning = mode === 'decoded' && !nativeJpeg ? inspectionShortRowMessage(object) : undefined;
 
-    return { ...deliveredStream(data, purpose, nativeJpeg), ...(warning ? { warning } : {}) };
+    return { ...deliveredStream(data, purpose, nativeJpeg), ...(mode === 'decoded' && !nativeJpeg ? decodedNotes(object) : {}) };
   }
   private streamData(objectId: string, object: PdfStream, mode: StreamMode, nativeJpeg: boolean) {
     if (nativeJpeg) {

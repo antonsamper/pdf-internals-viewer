@@ -216,6 +216,8 @@ export interface StreamResult {
   error?: string;
   /** A problem found while decoding that left the decoded bytes usable, such as a cut-off last predictor row. */
   warning?: string;
+  /** True when the decoded bytes come from encrypted data that is cut off or damaged. */
+  incomplete?: true;
 }
 export type ParserRequest =
   | {

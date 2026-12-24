@@ -385,6 +385,31 @@ describe('object numbers that share an offset', () => {
     expect(many.characters - one.characters).toBeLessThan(100_000);
   });
 
+  it("reads an object stream's index once when it doesn't parse", async () => {
+    const prepare = (count: number) => {
+      const bytes = Buffer.from(sharedPackedOffsetPdf(count).bytes);
+
+      // The last pair of the index loses its offset.
+      bytes.write('x', bytes.indexOf(`${9 + count} 0 [`) + `${9 + count} `.length, 'latin1');
+
+      return new Uint8Array(bytes);
+    };
+
+    const { document } = await opened(prepare(40));
+
+    expect(
+      document.objects.some((object) => {
+        return object.id === '10 0';
+      })
+    ).toBe(false);
+    expect(document.warnings.join(' ')).toContain('Invalid object stream index');
+    expect(
+      await growth(2000, prepare, (bytes) => {
+        return new PdfInspector().open(bytes);
+      })
+    ).toBeLessThan(LINEAR_GROWTH);
+  });
+
   it('classifies a long warning once, however many objects have it', async () => {
     const words = [10, 11, 12].map((number) => {
       return [number, `${'A'.repeat(2000)}${number}`];

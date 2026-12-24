@@ -176,14 +176,28 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "The stream's encrypted data doesn't end on a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them. Those bytes are usually extra data after the encrypted stream, such as an end-of-line that /Length counts. The evidence gives how many bytes were left out.",
+      "The stream's encrypted data doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them. If the whole blocks end in valid padding, those bytes are usually extra data, such as an end-of-line that /Length counts. If not, the stream was probably cut off, so its end is missing and a compressed stream may not decode. A stream that was never encrypted, such as one with an /Identity crypt filter, gives the same warning. The evidence says which applies.",
     matches: matching(/^Encrypted stream data truncated:/),
     severity: 'warning',
     title: 'Encrypted stream data truncated',
   },
   {
     explanation:
-      "The encrypted data of a string in this object doesn't end on a 16-byte AES block. The inspector decrypts the whole blocks and leaves out the bytes after them. The evidence gives how many strings and bytes this affects.",
+      "The stream's encrypted data fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector keeps all the decrypted blocks, so the end of the stream may be wrong or missing, and a compressed stream may not decode. If bytes were added or lost earlier in the data, everything after that point is wrong too, including any objects packed there. PDFium may leave out up to the whole last block.",
+    matches: matching(/^Encrypted stream padding invalid:/),
+    severity: 'warning',
+    title: 'Encrypted stream padding invalid',
+  },
+  {
+    explanation:
+      "This object is near the end of an object stream whose encrypted data is cut off or damaged. The last 32 decrypted bytes are the most likely to be wrong, so this object's value may be wrong or shorter than it should be. Objects before it can be wrong too, if bytes were added or lost earlier in the data.",
+    matches: matching(/^Packed object may be cut off or damaged:/),
+    severity: 'warning',
+    title: 'Packed object may be cut off or damaged',
+  },
+  {
+    explanation:
+      "The encrypted data of a string in this object doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them, so a string with no whole block is empty. The evidence gives how many strings this affects.",
     matches: matching(/^Encrypted string data truncated:/),
     severity: 'warning',
     title: 'Encrypted string data truncated',

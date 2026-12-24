@@ -640,10 +640,11 @@ const Limitations = function Limitations() {
         If neither works, any accent stored separately from its letter is joined to it and the password is tried again. When an
         AES-encrypted stream or string doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
         them and warns on that stream, or on the object that holds the string, that its encrypted data is truncated. Data that was cut short
-        usually doesn’t end in valid padding. The inspector still shows a string’s whole blocks and warns about it, but a stream like that
-        can’t be decrypted. Its object is then missing from All objects, and Issues shows the decryption error. An AES-encrypted string
-        under 16 bytes is shown as empty. A <code>/Contents</code> string written in a signature dictionary isn’t encrypted, so it’s shown
-        as stored.
+        usually doesn’t end in valid padding. The inspector still keeps its whole blocks and warns about it, but a compressed stream that
+        was cut short usually can’t be decoded. The Decoded view says so, and an attachment, font or image like that can’t be downloaded. An
+        AES-encrypted stream or string of 16 bytes or fewer is shown as empty, with a warning unless it has no data. In RC4 and AES-128
+        files, an object whose cross-reference entry gives another generation than its header can still be missing. A <code>/Contents</code>{' '}
+        string written in a signature dictionary isn’t encrypted, so it’s shown as stored.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
@@ -689,8 +690,9 @@ const Limitations = function Limitations() {
         trailer, it reads an earlier trailer’s catalogue or the first catalogue it finds, and says so in Issues and Actions. PDFium does not
         open such a file. Actions also notes when a file holds more than one catalogue and names the one it read. A damaged encrypted file
         takes its encryption details from the last trailer with a <code>/Root</code> and decrypts as an intact one does, object streams
-        included. PDFium rebuilds before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its
-        page tree is in one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
+        included. An object stream whose encrypted data is cut off or damaged is the exception: Issues says its objects are missing. PDFium
+        rebuilds before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its page tree is in
+        one, PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
       <p>
         Some files have bytes before the <code>%PDF</code> header. PDFium counts cross-reference offsets from the header, and the inspector
