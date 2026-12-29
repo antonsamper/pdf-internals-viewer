@@ -246,7 +246,10 @@ const SearchSection = function SearchSection() {
         <dt>File hex</dt>
         <dd>A sequence of hexadecimal byte values.</dd>
         <dt>Decoded streams</dt>
-        <dd>Text in the first {MAX_DISPLAY_BYTES / 1024} KiB of each decoded stream.</dd>
+        <dd>
+          Text in the first {MAX_DISPLAY_BYTES / 1024} KiB of each decoded stream. When the search can’t read all of a stream, the results
+          say they are partial.
+        </dd>
       </dl>
       <p>
         Step through results with the previous and next buttons or the arrow keys. See{' '}
@@ -267,7 +270,8 @@ const PreviewSection = function PreviewSection() {
         <dd>
           Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected. A very
           long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If you select a page that
-          PDFium doesn’t load, the preview says so. See the <a href="/limitations">preview size limit</a>.
+          PDFium doesn’t load, the preview says so. It also stops with a message if PDFium takes too long to open the file. See the{' '}
+          <a href="/limitations">preview limits</a>.
         </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>

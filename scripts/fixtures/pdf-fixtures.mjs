@@ -707,6 +707,17 @@ export const unloadablePagePdf = (loop = false) => {
     return classicPdf(objects);
 };
 
+/** Three pages, the second written as a stream. PDFium loads it but gives it no object number, so EmbedPDF opens no page. */
+export const streamPagePdf = () => {
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+        [4, stream('', '/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]')],
+        [5, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ]);
+};
+
 /**
  * A page tree whose root `/Pages` has one `/Pages` kid, which has one, and so on, `depth` `/Pages` nodes in all, with a
  * page under the deepest. Each level in `pagesAt` also gets a page of its own, listed before the next node, and the root
@@ -928,6 +939,24 @@ export const repeatedPagesPdf = ({ kids, count, nodes = [] }) => {
         ...nodes,
         [12, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
         ...[3, 4, 5].map((id) => { return [10 + id, stream(text(id))]; }),
+    ]);
+};
+
+/**
+ * A page, then `nodes` `/Pages` nodes that share one `/Kids` array, which lists all of them. With every `/Count` 0, PDFium counts the
+ * pages itself, and each node takes it about ten times longer: it opens 10 in about half a second and doesn't finish 20. Never open 20
+ * in Node, where PDFium runs in the calling thread and no timer can stop it.
+ */
+export const sharedKidsPdf = (nodes) => {
+    const numbers = Array.from({ length: nodes }, (_, index) => { return 10 + index; });
+    const kids = numbers.map((number) => { return `${number} 0 R`; }).join(' ');
+
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 10 0 R] /Count 0 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>'],
+        [4, `[${kids}]`],
+        ...numbers.map((number) => { return [number, '<< /Type /Pages /Parent 2 0 R /Kids 4 0 R /Count 0 >>']; }),
     ]);
 };
 

@@ -40,6 +40,7 @@ import {
   PAGE_TEXT_MAPPING_MS,
   PDFIUM_MAX_PAGE_DEPTH,
   PDFIUM_PAGE_LIMIT,
+  PREVIEW_OPEN_TIMEOUT_MS,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
@@ -613,6 +614,12 @@ const ProcessingLimits = function ProcessingLimits() {
           note. That render keeps at least 72 dpi, or the width the page has at 50% zoom if that is less. A page that can’t fit even then,
           such as a narrow strip several metres long, shows a message instead of a render.
         </dd>
+        <dt>Page preview timeout</dt>
+        <dd>
+          {PREVIEW_OPEN_TIMEOUT_MS / 1000} seconds for PDFium to open the file, counted once the preview engine has loaded. After that the
+          preview stops and says so. Listing the pages and drawing them have no time limit. Safari may keep using the processor for the
+          stopped file until you close the tab.
+        </dd>
         <dt>Parser operation timeout</dt>
         <dd>
           {OPERATION_TIMEOUT_MS / 1000} seconds for each operation, counted from when it is sent to the parser. Time spent waiting for
@@ -677,10 +684,11 @@ const Limitations = function Limitations() {
       </p>
       <p>
         When the word <code>stream</code> between an object’s dictionary and its data is damaged, the inspector shows the object as a plain
-        dictionary and doesn’t read the data. Issues lists the object. Page text search says its results may be partial when a page it
-        searched has content like that, or when its <code>/Contents</code> leads to anything else that PDFium reads no content from, such as
-        a dictionary or a number. Null and an empty array get no note, because they mean the page has no content. A keyword too damaged to
-        recognise can go unnoticed, for example when <code>/Length</code> is wrong too.
+        dictionary and doesn’t read the data. Issues lists the object. Decoded search says its results are partial when it leaves out an
+        object like that. Page text search says its results may be partial when a page it searched has content like that, or when its{' '}
+        <code>/Contents</code> leads to anything else that PDFium reads no content from, such as a dictionary or a number. Null and an empty
+        array get no note, because they mean the page has no content. A keyword too damaged to recognise can go unnoticed, for example when{' '}
+        <code>/Length</code> is wrong too.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
@@ -794,11 +802,13 @@ const Limitations = function Limitations() {
         except a <code>/Type /Page</code> stream, and Issues names them.
       </p>
       <p>
-        Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
-        can’t load one page, neither feature works for the file, and both name the first page that failed. This can happen when the page
-        tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing or isn’t a
-        dictionary, leads back up the tree or reaches its page through another reference, or when the tree reaches the depth where PDFium
-        stops. The rest of the inspector still reads the file.
+        Page preview and page text search use PDFium through EmbedPDF, which needs an object number for every page before it shows or
+        searches any. If PDFium gives a page none, neither feature works for the file, and both name the first such page. This can happen
+        when PDFium counts more pages than it finds in the page tree, for example because <code>/Count</code> is too high, or when a page is
+        written as a stream. It can also happen when a <code>/Kids</code> entry is missing or free, can’t be read, isn’t a dictionary, leads
+        back up the tree or reaches its page through another reference, when the root has no <code>/Kids</code>, or when a{' '}
+        <code>/Pages</code> node with <code>/Kids</code> is {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root. The rest
+        of the inspector still reads the file.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is

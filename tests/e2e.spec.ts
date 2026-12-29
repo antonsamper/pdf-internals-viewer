@@ -39,6 +39,8 @@ import {
   pageTextSearchPdf,
   predictedStreamsPdf,
   predictorPdf,
+  sharedKidsPdf,
+  streamPagePdf,
   unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits.ts';
@@ -1620,6 +1622,41 @@ test('says a page text search may be partial when a stream keyword is damaged, a
   await expect(page.getByText('the word after the dictionary is "strexm" instead of "stream"')).toBeVisible();
 });
 
+test('says a decoded stream search is partial when a stream keyword is damaged, but not for a dictionary without endobj', async ({
+  page,
+}) => {
+  const text = 'BT /F1 24 Tf 72 700 Td (Hello) Tj ET';
+  const results = page.getByRole('region', { name: 'Search results' });
+  const note = results.getByText('1 stream unsupported or incomplete. Results are partial.');
+  const search = async (keyword: string) => {
+    const { bytes, offsets } = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+      [4, `<< /Length ${text.length} >>\n${keyword}\n${text}\nendstream`],
+      [5, `<< /Length ${text.length} >>`],
+    ]);
+    const buffer = Buffer.from(bytes);
+    const end = buffer.indexOf('endobj', offsets.get(5));
+
+    buffer.fill(' ', end, end + 'endobj'.length);
+    await page.getByLabel('Open local PDF').setInputFiles({ buffer, mimeType: 'application/pdf', name: `${keyword}.pdf` });
+    await expect(page.locator('[data-filename]')).toContainText(`${keyword}.pdf`);
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    await selectSearchScope(page, 'decoded');
+    await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+    await page.keyboard.press('Enter');
+  };
+
+  await search('strexm');
+  await expect(results).toContainText('No results for');
+  await expect(note).toBeVisible();
+
+  await search('stream');
+  await expect(results).toContainText('1 match');
+  await expect(note).toHaveCount(0);
+});
+
 test('says a page text search with no match may be partial when a content stream is cut off', async ({ page }) => {
   const lines = Array.from({ length: 40 }, (_, i) => {
     return `BT /F1 12 Tf 72 ${760 - i * 13} Td (line ${i * 7919}) Tj ET\n`;
@@ -2329,38 +2366,161 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await expect(details).toContainText('engine failed to boot');
 });
 
-test('says in plain terms when PDFium cannot load a page, in the preview and in page text search', async ({ page }) => {
-  test.setTimeout(90000);
+/** Records the files the preview's engine is asked to open, and whether its worker is terminated afterwards. */
+const watchEngine = (page: Page) => {
+  return page.addInitScript(() => {
+    const engines = new Set<Worker>();
+    const watched = Object.assign(window, { engine: { opens: 0, terminated: 0 } });
+    const { postMessage, terminate } = Worker.prototype;
+
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      if ((args[0] as { kind?: unknown } | undefined)?.kind === 'open.fatMem') {
+        engines.add(this);
+        watched.engine.opens++;
+      }
+
+      Reflect.apply(postMessage, this, args);
+    };
+
+    Worker.prototype.terminate = function (this: Worker) {
+      watched.engine.terminated += engines.delete(this) ? 1 : 0;
+      terminate.call(this);
+    };
+  });
+};
+
+const engineCounts = (page: Page) => {
+  return page.evaluate(() => {
+    return (window as typeof window & { engine: { opens: number; terminated: number } }).engine;
+  });
+};
+
+test('stops the preview when PDFium does not finish opening a file, and previews the next one', async ({ page }) => {
   await cacheEngineAssets(page);
+  await watchEngine(page);
+  await page.clock.install();
+  await page.reload();
   await page.getByLabel('Open local PDF').setInputFiles({
-    buffer: Buffer.from(unloadablePagePdf().bytes),
+    buffer: Buffer.from(sharedKidsPdf(20).bytes),
     mimeType: 'application/pdf',
-    name: 'unloadable-page.pdf',
+    name: 'shared-kids.pdf',
   });
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
-  const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+  const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
 
-  await expect(failure).toContainText('PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page', {
-    timeout: 60000,
-  });
-  await expect(failure).toContainText('/Count is higher than the number of pages it holds');
-  const details = failure.locator('pre');
+  // The engine opens a blank PDF first, and the limit starts with the file after it.
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ opens: 2, terminated: 0 });
+  await page.clock.fastForward(45_000);
+  await expect(preview.getByRole('status')).toHaveText('Opening local preview…');
+  await page.clock.fastForward(15_000);
+  const failure = preview.getByRole('alert');
 
-  await expect(details).toBeHidden();
-  await failure.getByText('Technical details', { exact: true }).click();
-  await expect(details).toContainText('page at index 2 is a direct (non-indirect) PDF object');
+  await expect(failure).toContainText('Page preview unavailable');
+  await expect(failure).toContainText('PDFium didn’t finish opening this PDF within 60 seconds, so the preview stopped.');
+  await expect(failure).toContainText('You can continue exploring the objects and original bytes.');
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ opens: 2, terminated: 1 });
+  // Stopping the engine rejects the open too, and that mustn't read as an engine that couldn't start.
+  await expect(failure).toContainText('within 60 seconds');
+  await expect(preview.getByRole('button', { exact: true, name: 'Reload page' })).toHaveCount(0);
+  await expect(preview.locator('[aria-busy="true"]')).toHaveCount(0);
+
   await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
-
-  await selectSearchScope(page, 'pageText');
-  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
-  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
-  const results = page.getByRole('region', { exact: true, name: 'Search results' });
-
-  await expect(results).toContainText('PDFium can’t load page 3 of this PDF. Page text search runs only when PDFium loads every page');
-  await expect(results).toContainText('Other search modes still work.');
-  await expect(results).not.toContainText('non-indirect');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'Document catalogue' })
+    .click();
+  await expect(page.getByRole('heading', { name: /1 0\s+obj/ })).toBeVisible();
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  await expect(page.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
 });
+
+test('does not count a slow engine download towards the time the preview has to open a file', async ({ page }) => {
+  await cacheEngineAssets(page);
+  await page.clock.install();
+  await openMinimal(page);
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+
+  await page.route('**/*.wasm*', async (route) => {
+    await gate;
+
+    // Fall back to the cached engine asset route rather than the network.
+    await route.fallback().catch(() => {
+      return undefined;
+    });
+  });
+
+  const loading = page.waitForRequest((request) => {
+    return request.url().includes('.wasm');
+  });
+
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  await loading;
+  await page.clock.fastForward(120_000);
+  const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+
+  await expect(preview.getByRole('status')).toHaveText('Opening local preview…');
+  release();
+  await expect(preview.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
+});
+
+for (const { bytes, number, what } of [
+  { bytes: unloadablePagePdf().bytes, number: 3, what: 'cannot load' },
+  { bytes: streamPagePdf().bytes, number: 2, what: 'loads from a stream' },
+]) {
+  test(`says in plain terms that a page PDFium ${what} stops the preview and page text search`, async ({ page }) => {
+    test.setTimeout(90000);
+    await cacheEngineAssets(page);
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(bytes),
+      mimeType: 'application/pdf',
+      name: 'unloadable-page.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+    const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+
+    await expect(failure).toContainText(
+      `PDFium gives page ${number} no object number, by its own count of the pages. The preview needs one for every page`,
+      {
+        timeout: 60000,
+      }
+    );
+    await expect(failure).toContainText('a page written as a stream, or a /Kids entry that is missing or isn’t a dictionary');
+    await expect(failure).not.toContainText('PDFium can’t load');
+    const details = failure.locator('pre');
+
+    await expect(details).toBeHidden();
+    await failure.getByText('Technical details', { exact: true }).click();
+    await expect(details).toContainText(`page at index ${number - 1} is a direct (non-indirect) PDF object`);
+    await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+
+    await selectSearchScope(page, 'pageText');
+    await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+    await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+    const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+    await expect(results).toContainText(
+      `PDFium gives page ${number} no object number, by its own count of the pages. Page text search needs one for every page`
+    );
+    await expect(results).toContainText('Other search modes still work.');
+    await expect(results).not.toContainText('non-indirect');
+    await expect(results).not.toContainText('PDFium can’t load');
+  });
+}
 
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {
   // Each element reaches the token by a different route: a utility, a utility on a button, the
