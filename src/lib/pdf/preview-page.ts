@@ -2,64 +2,40 @@ import type { ExplorationStep, PageListing } from './exploration-trail';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
 
 import { dereference, pageNumberOf, segmentValue } from './exploration-trail';
+import { treeMembers } from './page-tree-members';
 
 /** A page object that Pages doesn't list, so it has no page number. */
 interface UnlistedPage {
   id: string;
 }
 
+type KnownPage = number | PageListing | UnlistedPage;
+
+/**
+ * Objects selected since the page in `otherwise`, latest last. Nothing the inspector reads says they are pages, but PDFium can still
+ * load one as a page, when it reads another copy of the page tree. The preview finds out once PDFium has listed its pages.
+ */
+interface PossiblePages {
+  ids: string[];
+  otherwise: KnownPage;
+}
+
 /**
  * The page the preview is asked for: PDFium's own number for it, from a search result or the preview's buttons, or a page selected
  * in the inspector. PDFium can give a selected page another number, or not load it.
  */
-export type PreviewPage = number | PageListing | UnlistedPage;
+export type PreviewPage = KnownPage | PossiblePages;
 
-/** The entries of a /Kids array, or the /Kids of a page tree node. */
-const kidsIn = (value: PdfValue) => {
-  return value.type === 'array' ? value.items : [segmentValue(value, 'Kids')];
-};
-
-/** A document's objects, found by number whatever generation a reference gives, as Pages does. */
-const objectsByNumber = ({ objects }: PdfDocumentInfo): PageTree['objects'] => {
-  const byNumber = new Map(
-    objects.map((object) => {
-      return [object.objectNumber, object];
-    })
-  );
-
-  return {
-    get: (ref) => {
-      return byNumber.get(Number.parseInt(ref, 10));
-    },
-  };
-};
-
-/** The objects a page tree leads to. A small file can list an object thousands of times, so each one is read once. */
-const treeMembers = (root: PdfValue | undefined, objects: PageTree['objects']) => {
-  const members = new Set<PdfObjectRecord>();
-  const read = new Set<PdfValue>();
-  const pending = [root];
-
-  while (pending.length) {
-    const value = pending.pop();
-
-    if (value?.type === 'reference') {
-      const object = objects.get(value.ref);
-
-      if (object && !members.has(object)) {
-        members.add(object);
-        pending.push(object.value);
-      }
-    } else if (value && !read.has(value)) {
-      read.add(value);
-
-      for (const kid of kidsIn(value)) {
-        pending.push(kid);
-      }
-    }
+const kidsOf = (value: PdfValue) => {
+  if (value.type === 'array') {
+    return value.items;
   }
 
-  return members;
+  return value.type === 'dictionary' || value.type === 'stream' ? [segmentValue(value, 'Kids')] : undefined;
+};
+
+const targetOf = (value: PdfValue) => {
+  return value.type === 'reference' ? Number.parseInt(value.ref, 10) : undefined;
 };
 
 const treesByDocument = new WeakMap<PdfDocumentInfo, PageTree>();
@@ -69,50 +45,86 @@ const pageTree = (document: PdfDocumentInfo) => {
   let tree = treesByDocument.get(document);
 
   if (!tree) {
-    const objects = objectsByNumber(document);
+    const byNumber = new Map(
+      document.objects.map((object) => {
+        return [object.objectNumber, object];
+      })
+    );
+    // References are followed by number whatever generation they give, as Pages does.
+    const objects: PageTree['objects'] = {
+      get: (ref) => {
+        return byNumber.get(Number.parseInt(ref, 10));
+      },
+    };
+    const values = {
+      get: (objectNumber: number) => {
+        return byNumber.get(objectNumber)?.value;
+      },
+    };
     const catalogue = document.catalogId ? objects.get(document.catalogId) : undefined;
+    const members = document.pageTreeMembers
+      ? new Set(document.pageTreeMembers)
+      : treeMembers(segmentValue(catalogue?.value, 'Pages'), { kidsOf, objects: values, targetOf });
 
-    tree = { members: treeMembers(segmentValue(catalogue?.value, 'Pages'), objects), objects };
+    tree = { members, objects };
     treesByDocument.set(document, tree);
   }
 
   return tree;
 };
 
+/** Whether an object has this /Type. Its `kind` doesn't follow a /Type that is a reference. */
+const hasType = ({ kind, value }: PdfObjectRecord, type: 'Page' | 'Pages', document: PdfDocumentInfo) => {
+  const own = segmentValue(value, 'Type');
+
+  if (own?.type !== 'reference') {
+    return kind === type;
+  }
+
+  const { value: name } = dereference(own, null, pageTree(document).objects);
+
+  return name?.type === 'name' && name.value === type;
+};
+
 /** Whether an object names a page tree node as its /Parent. The node can be one the tree doesn't lead to, or lack /Type /Pages. */
-const hasNodeAsParent = (value: PdfValue, { members, objects }: PageTree) => {
+const hasNodeAsParent = (value: PdfValue, document: PdfDocumentInfo) => {
+  const { members, objects } = pageTree(document);
   const { owner } = dereference(segmentValue(value, 'Parent'), null, objects);
   const parent = owner === null ? undefined : objects.get(owner);
 
-  return parent !== undefined && (parent.kind === 'Pages' || (members.has(parent) && segmentValue(parent.value, 'Kids') !== undefined));
+  return (
+    parent !== undefined &&
+    (hasType(parent, 'Pages', document) || (members.has(parent.objectNumber) && segmentValue(parent.value, 'Kids') !== undefined))
+  );
+};
+
+/** PDFium reads any dictionary without /Kids in the page tree as a page, so a page can lack /Type /Page. */
+const canBePage = ({ value }: PdfObjectRecord) => {
+  return value.type === 'dictionary' && !segmentValue(value, 'Kids');
+};
+
+/** Whether an object Pages doesn't list is still a page. */
+const isUnlistedPage = (object: PdfObjectRecord, document: PdfDocumentInfo) => {
+  return (
+    hasType(object, 'Page', document) ||
+    (canBePage(object) && (pageTree(document).members.has(object.objectNumber) || hasNodeAsParent(object.value, document)))
+  );
 };
 
 /**
- * Whether an object Pages doesn't list is still a page. PDFium reads any dictionary without /Kids in the page tree as one, so a
- * page can lack /Type /Page.
+ * Whether an object is a page if PDFium loads one under its number. PDFium can read another copy of the object, which can be a page when
+ * the inspector's is something else, such as a font. The inspector can't always tell, so its own copy has to look like a page too.
  */
-const isUnlistedPage = (object: PdfObjectRecord, document: PdfDocumentInfo) => {
-  const { kind, value } = object;
-
-  if (kind === 'Page') {
-    return true;
-  }
-
-  if (value.type !== 'dictionary' || segmentValue(value, 'Kids')) {
-    return false;
-  }
-
-  const tree = pageTree(document);
-
-  return tree.members.has(object) || hasNodeAsParent(value, tree);
+const isPossiblePage = (object: PdfObjectRecord) => {
+  return canBePage(object) && segmentValue(object.value, 'MediaBox') !== undefined;
 };
 
-/** The page to preview for an object selected in the inspector, or undefined when the object isn't a page. */
+/** The page to preview for an object selected in the inspector, or undefined when nothing the inspector reads says it's a page. */
 export const selectedPreviewPage = (
   { id, trail }: { id: string | null; trail?: ExplorationStep[] },
   document: PdfDocumentInfo | null,
   objects: Map<string, PdfObjectRecord>
-): PreviewPage | undefined => {
+): PageListing | UnlistedPage | undefined => {
   if (!id || !document) {
     return undefined;
   }
@@ -126,6 +138,52 @@ export const selectedPreviewPage = (
   const object = objects.get(id);
 
   return object && isUnlistedPage(object, document) ? { id } : undefined;
+};
+
+/** The page to preview after selecting an object, given the one before. Selecting something that can't be a page keeps that one. */
+export const previewPageAfter = (
+  earlier: PreviewPage,
+  selection: Parameters<typeof selectedPreviewPage>[0],
+  document: PdfDocumentInfo | null,
+  objects: Map<string, PdfObjectRecord>
+): PreviewPage => {
+  const page = selectedPreviewPage(selection, document, objects);
+  const object = selection.id ? objects.get(selection.id) : undefined;
+
+  if (page || !object || !isPossiblePage(object)) {
+    return page ?? earlier;
+  }
+
+  const { ids, otherwise } = typeof earlier === 'object' && 'ids' in earlier ? earlier : { ids: [], otherwise: earlier };
+  const others = ids.filter((id) => {
+    return id !== object.id;
+  });
+
+  return { ids: [...others, object.id], otherwise };
+};
+
+/** The page to show, once PDFium has listed its pages: the last selected object that it loads as a page, or the page before them. */
+export const shownPage = (page: PreviewPage, loaded: LoadedPages): KnownPage => {
+  if (typeof page === 'number' || !('ids' in page)) {
+    return page;
+  }
+
+  const numbers = new Set(loaded);
+  const id = page.ids.findLast((possible) => {
+    return numbers.has(Number.parseInt(possible, 10));
+  });
+
+  return id === undefined ? page.otherwise : { id };
+};
+
+/**
+ * The object number of each page PDFium loads. PDFium makes up a number, from `nextObjectNumber` on, for a page written directly in
+ * a /Kids array. The inspector can index an object PDFium doesn't know under the same number, so those pages get undefined.
+ */
+export const loadedPages = (pages: readonly { ref: { objectNumber: number } }[], nextObjectNumber: number | null): LoadedPages => {
+  return pages.map(({ ref: { objectNumber } }) => {
+    return nextObjectNumber === null || objectNumber < nextObjectNumber ? objectNumber : undefined;
+  });
 };
 
 /** How many times Pages lists a page before the listing that was selected. */
@@ -149,14 +207,14 @@ const loadedNumber = (page: PageListing | UnlistedPage, listed: string[], loaded
   const objectNumber = Number.parseInt(page.id, 10);
   const isListed = 'number' in page;
 
-  if (isListed && loaded[page.number - 1]?.ref.objectNumber === objectNumber) {
+  if (isListed && loaded[page.number - 1] === objectNumber) {
     return page.number;
   }
 
   let earlier = isListed ? earlierListings(page, listed) : 0;
 
-  const index = loaded.findIndex(({ ref }) => {
-    return ref.objectNumber === objectNumber && earlier-- === 0;
+  const index = loaded.findIndex((number) => {
+    return number === objectNumber && earlier-- === 0;
   });
 
   return index === -1 ? undefined : index + 1;
@@ -171,7 +229,7 @@ const around = (current: number): PreviewPosition => {
  * doesn't load. That page takes no number of PDFium's, so the next page is the one PDFium has under the same number. A page Pages
  * doesn't list has no number either, so it comes after the last page.
  */
-export const previewPosition = (page: PreviewPage, listed: string[], loaded: LoadedPages): PreviewPosition => {
+export const previewPosition = (page: KnownPage, listed: string[], loaded: LoadedPages): PreviewPosition => {
   if (typeof page === 'number') {
     return around(Math.max(1, Math.min(page, loaded.length)));
   }
@@ -203,11 +261,11 @@ export const pageNotLoadedMessage = (page: PageListing | UnlistedPage, count: nu
 };
 
 interface PageTree {
-  members: Set<PdfObjectRecord>;
+  members: Set<number>;
   objects: { get: (ref: string) => PdfObjectRecord | undefined };
 }
 
-type LoadedPages = readonly { ref: { objectNumber: number } }[];
+type LoadedPages = readonly (number | undefined)[];
 
 interface PreviewPosition {
   current: number | undefined;

@@ -676,6 +676,13 @@ const Limitations = function Limitations() {
         cut-off cross-reference stream still counts as unreadable.
       </p>
       <p>
+        When the word <code>stream</code> between an object’s dictionary and its data is damaged, the inspector shows the object as a plain
+        dictionary and doesn’t read the data. Issues lists the object. Page text search says its results may be partial when a page it
+        searched has content like that, or when its <code>/Contents</code> leads to anything else that PDFium reads no content from, such as
+        a dictionary or a number. Null and an empty array get no note, because they mean the page has no content. A keyword too damaged to
+        recognise can go unnoticed, for example when <code>/Length</code> is wrong too.
+      </p>
+      <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
         decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
@@ -765,9 +772,11 @@ const Limitations = function Limitations() {
         leave pages out. Issues names each <code>/Count</code> that doesn’t match the pages under it, except some inside loops, and says
         when that changes which pages PDFium loads. PDFium ignores a <code>/Count</code> of {PDFIUM_PAGE_LIMIT.toLocaleString('en-US')} or
         more, and finds no pages if its own count gets that high. When you select a page that PDFium doesn’t load, and other pages do
-        preview, the preview says so instead of showing another page. That includes a page object Pages doesn’t list, but the preview can
-        miss one that has no <code>/Type /Page</code> of its own and no <code>/Parent</code> that leads to a page tree node, and stay on the
-        earlier page. PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
+        preview, the preview says so instead of showing another page. That includes a page object Pages doesn’t list, as long as its{' '}
+        <code>/Type</code>, its <code>/Parent</code> or the page tree says it’s a page. If only PDFium’s copy of the page tree lists a page,
+        the preview shows it when you select it. The preview misses such a page, and stays on the earlier one, when the page has no{' '}
+        <code>/MediaBox</code> of its own and neither its <code>/Type</code> nor its <code>/Parent</code> says it’s a page. PDFium reads the
+        tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
         {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on. Issues names the
         first such page and counts the rest.
       </p>

@@ -63,6 +63,7 @@ import {
 } from './limits.ts';
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
+import { parsedTreeMembers } from './page-tree-members.ts';
 import { headerCountUse, headerCountWarnings, pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
 import { plural } from './plural.ts';
@@ -91,6 +92,7 @@ interface OpenedDocument {
   filename: string;
   locked: boolean;
   pages: string[];
+  pageTreeMembers?: number[];
   repeatedKids?: Int32Array;
   parsed: ParsedDocument;
   pdfiumRebuild?: PdfiumRebuild;
@@ -628,6 +630,15 @@ const pageTree = (
   }
 };
 
+/** The page tree's objects, when the values the app gets leave out array items that can lead to some of them. */
+const cutTreeMembers = ({ contents, objects, parsed }: ObjectIndex): Pick<OpenedDocument, 'pageTreeMembers'> => {
+  const isCut = [...contents.values()].some(({ omitted }) => {
+    return omitted > 0;
+  });
+
+  return isCut ? { pageTreeMembers: [...parsedTreeMembers(parsed.trailer.getRef('Root')?.objectNumber, objects)] } : {};
+};
+
 const recoveryFields = ({ recoveredCatalog, recoveredTrailer }: OpenedDocument) => {
   return { ...(recoveredCatalog ? { recoveredCatalog } : {}), ...(recoveredTrailer ? { recoveredTrailer } : {}) };
 };
@@ -655,6 +666,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     filename: opened.filename,
     locked: opened.locked,
     objects: [...opened.records.values()],
+    pageTreeMembers: opened.pageTreeMembers,
     pages: opened.pages,
     ...(opened.repeatedKids ? { repeatedKids: opened.repeatedKids } : {}),
     ...(opened.preparedPassword ? { preparedPassword: opened.preparedPassword } : {}),
@@ -950,6 +962,7 @@ export class PdfInspector {
       filename,
       locked,
       ...pageTree(parsed, locked, warnings),
+      ...cutTreeMembers(index),
       parsed,
       pdfiumRebuild: rebuild.summary,
       preparedPassword,

@@ -694,25 +694,61 @@ export const sourceTextMatches = (text: string, fonts: Map<string, Decoder | und
   return run.matches;
 };
 
-/** A page's content streams in order; `complete` is false when /Contents has more than MAX_CONTENT_REFERENCES references or was cut short by the value limits. `missing` is true when a reference leads to no indexed object, such as one that couldn't be parsed. */
-export const pageContentIds = (
-  page: Pick<PdfObjectRecord, 'value'>,
-  objects: Map<string, PdfObjectRecord>
-): { ids: string[]; complete: boolean; missing?: true } => {
+interface PageContents {
+  ids: string[];
+  /** False when /Contents has more than MAX_CONTENT_REFERENCES references or was cut short by the value limits. */
+  complete: boolean;
+  /** Dictionaries that seem to be content streams with a damaged `stream` keyword. */
+  damaged?: string[];
+  /** True when a reference leads to no indexed object, such as one that couldn't be parsed. */
+  missing?: true;
+  /**
+   * True when /Contents leads to something PDFium reads no content from: anything but a stream, null or one array of streams. It follows
+   * one reference to each, so an array in the array counts, and so does a reference to an object that is only another reference.
+   */
+  unread?: true;
+}
+
+/** How a value in /Contents was reached: from an item of an array, and from an object that a reference leads to. */
+interface ContentsPath {
+  inArray: boolean;
+  referenced: boolean;
+}
+
+/** Whether PDFium reads no content from a value that isn't a stream, wherever the value leads. */
+const isUnreadContent = ({ type }: PdfValue, { inArray, referenced }: ContentsPath) => {
+  if (type === 'reference') {
+    return referenced;
+  }
+
+  return type === 'array' ? inArray : type !== 'null';
+};
+
+/** An array in /Contents can list itself, so a reference already followed can lead to an array inside an array. */
+const isArrayRecord = (object: PdfObjectRecord | undefined) => {
+  return object?.value.type === 'array';
+};
+
+/** A page's content streams in order. */
+export const pageContentIds = (page: Pick<PdfObjectRecord, 'value'>, objects: Map<string, PdfObjectRecord>): PageContents => {
   const ids: string[] = [];
+  const damaged: string[] = [];
   const seen = new Set<string>();
   let complete = true;
   let missing = false;
-  const collect = (value: PdfValue | undefined, depth = 0): void => {
+  let unread = false;
+  const collect = (value: PdfValue | undefined, depth = 0, path: ContentsPath = { inArray: false, referenced: false }): void => {
     if (!value || depth > 32 || !complete) {
       return;
     }
 
+    unread ||= isUnreadContent(value, path);
+
     if (value.type === 'reference') {
-      visit(value.ref, depth);
+      visit(value.ref, depth, path.inArray);
     } else if (value.type === 'array') {
       value.items.forEach((item) => {
-        return collect(item, depth + 1);
+        return collect(item, depth + 1, { inArray: true, referenced: false });
       });
 
       if (value.omitted) {
@@ -721,8 +757,12 @@ export const pageContentIds = (
     }
   };
 
-  const visit = (ref: string, depth: number) => {
+  const visit = (ref: string, depth: number, inArray: boolean) => {
+    const object = objects.get(ref);
+
     if (seen.has(ref)) {
+      unread ||= inArray && isArrayRecord(object);
+
       return;
     }
 
@@ -733,20 +773,33 @@ export const pageContentIds = (
     }
 
     seen.add(ref);
-    const object = objects.get(ref);
 
-    missing ||= !object;
-
-    if (object?.stream) {
-      ids.push(object.id);
+    if (object) {
+      read(object, depth, inArray);
     } else {
-      collect(object?.value, depth + 1);
+      missing = true;
+    }
+  };
+
+  const read = ({ damagedKeyword, id, stream, value }: PdfObjectRecord, depth: number, inArray: boolean) => {
+    if (stream) {
+      ids.push(id);
+    } else if (damagedKeyword) {
+      damaged.push(id);
+    } else {
+      collect(value, depth + 1, { inArray, referenced: true });
     }
   };
 
   collect(property(page.value, 'Contents'));
 
-  return { complete, ids, ...(missing ? { missing } : {}) };
+  return {
+    complete,
+    ids,
+    ...(damaged.length ? { damaged } : {}),
+    ...(missing ? { missing } : {}),
+    ...(unread ? { unread } : {}),
+  };
 };
 
 type ReadDecoded = (id: string, mode: 'decoded') => Promise<StreamResult>;

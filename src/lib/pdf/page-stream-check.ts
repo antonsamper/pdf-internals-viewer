@@ -87,9 +87,17 @@ export const checkPageStreams = async (
   };
 
   const uncheckedIds = (page: PageStreamCheckRequest['pages'][number]) => {
-    const contents = page ? pageContentIds(page, objects) : { complete: false, ids: [] };
+    const contents: ReturnType<typeof pageContentIds> = page ? pageContentIds(page, objects) : { complete: false, ids: [] };
 
-    complete &&= contents.complete && !contents.missing;
+    complete &&= contents.complete && !contents.missing && !contents.unread;
+
+    // The parser didn't read these as streams, so there's nothing to decode.
+    for (const id of contents.damaged ?? []) {
+      if (!checked.has(id)) {
+        checked.add(id);
+        damaged.push(id);
+      }
+    }
 
     return contents.ids.filter((id) => {
       return !checked.has(id);

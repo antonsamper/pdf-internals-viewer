@@ -12,7 +12,7 @@ import { PaneScrollArea } from '@/components/inspector/pane';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
 import { MAX_RENDER_PIXELS } from '@/lib/pdf/limits';
-import { pageNotLoadedMessage, previewPosition } from '@/lib/pdf/preview-page';
+import { loadedPages, pageNotLoadedMessage, previewPosition, shownPage } from '@/lib/pdf/preview-page';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
 import { unloadablePage, unloadablePreviewMessage } from '@/lib/pdf/unloadable-page';
 /** The engine's refusal of a render over `maxOutputPixels`, made before it allocates the bitmap. */
@@ -48,12 +48,12 @@ const openFailure = (error: unknown) => {
 /** The opened document, if it belongs to these bytes. A new file shows as opening until its own document arrives. */
 const currentDocument = (openedPreview: OpenedPreview | null, bytes: Uint8Array) => {
   if (openedPreview?.bytes !== bytes) {
-    return { document: null, engineFailed: false, error: null, opening: true, pages: EMPTY_PAGES, technical: null };
+    return { document: null, engineFailed: false, error: null, nextObjectNumber: null, opening: true, pages: EMPTY_PAGES, technical: null };
   }
 
-  const { document, engineFailed, error, pages, technical } = openedPreview;
+  const { document, engineFailed, error, nextObjectNumber, pages, technical } = openedPreview;
 
-  return { document, engineFailed, error, opening: false, pages, technical };
+  return { document, engineFailed, error, nextObjectNumber, opening: false, pages, technical };
 };
 
 /** The rendered image, if it is for the current document, page and zoom. */
@@ -456,11 +456,14 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
   const [localPage, setLocalPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const firstHighlight = useRef<SVGPolygonElement | null>(null);
-  const { document, engineFailed, error: openError, opening, pages, technical } = currentDocument(openedPreview, bytes);
-  const requestedPage = page ?? localPage;
-  const position = useMemo(() => {
-    return previewPosition(requestedPage, listedPages, pages);
-  }, [requestedPage, listedPages, pages]);
+  const { document, engineFailed, error: openError, nextObjectNumber, opening, pages, technical } = currentDocument(openedPreview, bytes);
+  const requested = page ?? localPage;
+  const { position, requestedPage } = useMemo(() => {
+    const loaded = loadedPages(pages, nextObjectNumber);
+    const shown = shownPage(requested, loaded);
+
+    return { position: previewPosition(shown, listedPages, loaded), requestedPage: shown };
+  }, [requested, listedPages, nextObjectNumber, pages]);
   const currentPage = position.current;
   const notLoaded =
     currentPage === undefined && typeof requestedPage !== 'number' ? pageNotLoadedMessage(requestedPage, pages.length) : null;
@@ -543,6 +546,8 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
           return;
         }
 
+        // PDFium numbers a page without an object of its own from here on.
+        const nextNumber = openedDoc.objectNumbers.take();
         const listed = await openedDoc.pages.list();
 
         if (!active) {
@@ -556,6 +561,7 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
           document: openedDoc,
           engineFailed: false,
           error: listed.pages.length === 0 ? 'This PDF has no renderable pages.' : null,
+          nextObjectNumber: nextNumber,
           pages: listed.pages,
           technical: null,
         });
@@ -567,6 +573,7 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
             document: null,
             engineFailed: isEngineStartFailure(reason),
             ...openFailure(reason),
+            nextObjectNumber: null,
             pages: EMPTY_PAGES,
           });
         }
@@ -631,6 +638,8 @@ type OpenedPreview = {
   bytes: Uint8Array;
   document: PreviewDocument | null;
   engineFailed: boolean;
+  /** The lowest object number PDFium can make up for a page. Null when the document didn't open. */
+  nextObjectNumber: number | null;
   pages: PreviewPages;
   error: string | null;
   /** The engine's own message, when `error` puts it in plain terms. */
