@@ -224,7 +224,7 @@ describe('page text search results', () => {
     engine.destroy.mockClear();
   });
 
-  it('says in plain terms when PDFium cannot load a page, and keeps the engine error as the cause', async () => {
+  it('says in plain terms when PDFium gives a page no object number, and keeps the engine error as the cause', async () => {
     const failure = Object.assign(new Error('page at index 2 is a direct (non-indirect) PDF object'), {
       code: 'MalformedPdf',
       details: { pageIndex: 2, pageObjectNumber: 0 },
@@ -240,7 +240,9 @@ describe('page text search results', () => {
     });
     const result = search();
 
-    await expect(result).rejects.toThrow(/^PDFium can’t load page 3 of this PDF\. Page text search runs only when PDFium loads every page/);
+    await expect(result).rejects.toThrow(
+      /^PDFium gives page 3 no object number, by its own count of the pages\. Page text search needs one for every page/
+    );
     await expect(result).rejects.toHaveProperty('cause', failure);
     expect(engine.destroy).toHaveBeenCalled();
   });

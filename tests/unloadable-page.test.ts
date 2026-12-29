@@ -2,7 +2,7 @@ import { localEngine } from '@embedpdf/engine';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
-import { deepKidsPdf, minimalPdf, unloadablePagePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
+import { deepKidsPdf, minimalPdf, streamPagePdf, unloadablePagePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { unloadablePage, unloadablePreviewMessage, unloadableSearchMessage } from '../src/lib/pdf/unloadable-page';
 
 /** What EmbedPDF rejects with when it lists the pages of `bytes`, or undefined when it lists them. */
@@ -22,7 +22,7 @@ const listFailure = async (bytes: Uint8Array) => {
   }
 };
 
-describe('pages PDFium cannot load', () => {
+describe('pages PDFium gives no object number', () => {
   it('names the first page PDFium cannot load when /Count is more than the pages', async () => {
     expect(unloadablePage(await listFailure(unloadablePagePdf().bytes))).toBe(3);
   });
@@ -34,6 +34,10 @@ describe('pages PDFium cannot load', () => {
   it('names the first page past a /Pages node 1,024 levels below the root, and loads a tree one level shallower', async () => {
     expect(unloadablePage(await listFailure(deepKidsPdf(1025, [0]).bytes))).toBe(2);
     expect(await listFailure(deepKidsPdf(1024, [0]).bytes)).toBeUndefined();
+  });
+
+  it('names a page PDFium loads from a stream', async () => {
+    expect(unloadablePage(await listFailure(streamPagePdf().bytes))).toBe(2);
   });
 
   it('lists the pages of a well-formed file', async () => {
@@ -53,12 +57,12 @@ describe('pages PDFium cannot load', () => {
     expect(unloadablePage(error)).toBeUndefined();
   });
 
-  it('says why the preview and page text search show no page', () => {
+  it('says why the preview and page text search show no page, without saying whether PDFium loads it', () => {
     expect(unloadablePreviewMessage(3)).toBe(
-      'PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page, so it can’t show any page of this one. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing, leads back up the tree or reaches its page through another reference, or when a /Pages node with /Kids is 1,024 levels below the root.'
+      'PDFium gives page 3 no object number, by its own count of the pages. The preview needs one for every page, so it can’t show any page of this PDF. This can happen when the page tree has a fault, such as a /Count that is too high, a page written as a stream, or a /Kids entry that is missing or isn’t a dictionary. Issues may name the cause, and Limitations lists every cause.'
     );
     expect(unloadableSearchMessage(1)).toBe(
-      'PDFium can’t load page 1 of this PDF. Page text search runs only when PDFium loads every page, so it can’t search this file. PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing, leads back up the tree or reaches its page through another reference, or when a /Pages node with /Kids is 1,024 levels below the root. Other search modes still work.'
+      'PDFium gives page 1 no object number, by its own count of the pages. Page text search needs one for every page, so it can’t search this PDF. This can happen when the page tree has a fault, such as a /Count that is too high, a page written as a stream, or a /Kids entry that is missing or isn’t a dictionary. Issues may name the cause, and Limitations lists every cause. Other search modes still work.'
     );
   });
 });

@@ -1362,7 +1362,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 
 ========================================================================
-lucide-react@1.94.0 — LICENSE
+lucide-react@1.95.0 — LICENSE
 ========================================================================
 
 ISC License
@@ -1555,7 +1555,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-react-resizable-panels@4.27.5 — LICENSE.md
+react-resizable-panels@4.27.7 — LICENSE.md
 ========================================================================
 
 The MIT License (MIT)
