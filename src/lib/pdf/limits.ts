@@ -27,6 +27,11 @@ export const MAX_FILTER_CHAIN = 8;
  */
 export const PDFIUM_MAX_PAGE_DEPTH = 1024;
 /**
+ * PDFium ignores a /Count that reaches this and counts the pages itself. When its own count reaches it too, PDFium finds no pages.
+ * The parser adapter sets the same value, and a test keeps them equal.
+ */
+export const PDFIUM_PAGE_LIMIT = 1_048_575;
+/**
  * /Kids entries one page tree walk reads for the first time. The parser adapter sets the same limit, and a test keeps them equal.
  */
 export const MAX_PAGE_TREE_ENTRIES = 1_000_000;
@@ -42,6 +47,8 @@ export const MAX_REPEATED_PAGE_TREE_ENTRIES = 100_000;
 export const MAX_DIRECT_PAGES = MAX_OBJECTS;
 /** Repeated pages listed one by one as warnings. Past this, one warning counts the rest. */
 export const MAX_REPEATED_PAGE_WARNINGS = 100;
+/** Page tree nodes with a wrong /Count listed one by one as warnings. Past this, one warning counts the rest. */
+export const MAX_PAGE_COUNT_WARNINGS = 100;
 export const OPERATION_TIMEOUT_MS = 15_000;
 /**
  * How long page-text search maps its matches to source bytes before it starts no new font or content stream. Pages left after
@@ -135,6 +142,8 @@ export const MAX_KEPT_OBJECT_BYTES = 32 * 1024 * 1024;
 export const MAX_PLAIN_FILE_STEPS = 8 * 1024 * 1024;
 /** Bytes read or compared to check the syntax of the last trailer. Past this, PDFium may read it otherwise. */
 export const MAX_PLAIN_PART_STEPS = 1024 * 1024;
+/** Bytes read or compared to check the syntax of a page tree that PDFium counts differently. Past this, it may read it otherwise. */
+export const MAX_PLAIN_TREE_STEPS = 16 * 1024 * 1024;
 /** Keys held to find repeated ones, in one dictionary and those around it. Past this, the syntax doesn't count as plain. */
 export const MAX_PLAIN_KEYS = 10_000;
 /** Trailers a recovery checks for a usable `/Root`, newest first. The parser adapter sets the same limit, and a test keeps them equal. */
