@@ -34,6 +34,7 @@
     "preview:cloudflare": "wrangler pages dev dist --ip 127.0.0.1 --port 8787",
     "check:native-notices": "node scripts/check-native-notices.mjs",
     "check:package-notices": "node scripts/check-package-notices.mjs",
+    "update:package-notices": "node scripts/update-package-notices.mjs",
     "check:pages-assets": "node scripts/check-pages-assets.mjs",
     "check:public-pages": "node scripts/check-public-pages.mjs",
     "prepare": "husky"
