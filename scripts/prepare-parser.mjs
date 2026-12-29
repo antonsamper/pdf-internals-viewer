@@ -2859,9 +2859,14 @@ for (const [shape, replacement] of [
 // The viewer needs each object's end offset for its original bytes. The engine's own parse finds it and records it,
 // so the adapter doesn't parse every object a second time. For a non-stream object the parser holds two lookahead
 // tokens, and the first unconsumed one has the exact endobj offset; a stream's end is where endobj was consumed.
-// stop is where the object's own syntax ends, whether or not endobj follows.
+// stop is where the object's own syntax ends, whether or not endobj follows. The lookahead skips comments, so dictEnd is where a
+// dictionary's own >> ends.
 for (const [shape, replacement] of [
-  ['\t\tlet value;\n\t\tif (result.hasStream) {', '\t\tlet value;\n\t\tlet end;\n\t\tlet stop;\n\t\tif (result.hasStream) {'],
+  [
+    '\t\t\tif (this.buf1.type === "delimiter" && this.buf1.value === ">>") {\n\t\t\t\tthis.buf1 = this.buf2;',
+    '\t\t\tif (this.buf1.type === "delimiter" && this.buf1.value === ">>") {\n\t\t\t\tthis.inspectionDictEnd = this.buf1.position + 2;\n\t\t\t\tthis.buf1 = this.buf2;',
+  ],
+  ['\t\tlet value;\n\t\tif (result.hasStream) {', '\t\tlet value;\n\t\tlet end;\n\t\tlet stop;\n\t\tconst dictEnd = objectParser.inspectionDictEnd;\n\t\tif (result.hasStream) {'],
   [
     '\t\t\ttry {\n\t\t\t\tthis.expectKeyword("endobj");\n\t\t\t} catch {}\n',
     '\t\t\tstop = this.scanner.position;\n\t\t\ttry {\n\t\t\t\tthis.expectKeyword("endobj");\n\t\t\t} catch {}\n\t\t\tconst candidate = this.scanner.position;\n\t\t\tif (String.fromCharCode(...this.scanner.bytes.subarray(candidate - 6, candidate)) === "endobj") end = candidate;\n',
@@ -2870,7 +2875,7 @@ for (const [shape, replacement] of [
     '\t\t\tvalue = result.object;\n\t\t\tconst endObjToken = reader.nextToken();',
     '\t\t\tvalue = result.object;\n\t\t\tconst endToken = objectParser.buf1;\n\t\t\tstop = endToken?.position;\n\t\t\tif (endToken?.type === "keyword" && endToken.value === "endobj") end = endToken.position + 6;\n\t\t\tconst endObjToken = reader.nextToken();',
   ],
-  ['\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue\n\t\t};', '\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue,\n\t\t\tend,\n\t\t\tstop\n\t\t};'],
+  ['\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue\n\t\t};', '\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue,\n\t\t\tend,\n\t\t\tstop,\n\t\t\tdictEnd\n\t\t};'],
   [
     '\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
     '\t\t\t\t\t\tconst inspectionStart = inspectionObjectStart(this.scanner.bytes, entry.offset);\n\t\t\t\t\t\tconst shared = inspectionReadOnce(inspectionOffsets, inspectionStart, () => {\n\t\t\t\t\t\t\tconst warnings = this.warnings.length - inspectionOtherWarnings;\n\t\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);\n\t\t\t\t\t\t\treturn { result, clean: this.warnings.length - inspectionOtherWarnings === warnings, read: this.scanner.position - inspectionStart };\n\t\t\t\t\t\t});\n\t\t\t\t\t\tconst { result } = shared;',
@@ -3673,7 +3678,7 @@ await writeFile(new URL('libpdf-inspection.mjs', out), relocated.replace(/\/\/# 
 await writeFile(new URL('libpdf-inspection.d.mts', out), `
 import type { PdfDict, PdfObject, PdfRef, PdfStream } from '@libpdf/core';
 export type XRefEntry = { type:'free'; generation:number; nextFree:number } | { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
-export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):object|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
+export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):{ result?:{ objNum:number; end?:number; stop?:number; dictEnd?:number } }|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
 export class InspectionScanner { constructor(bytes:Uint8Array); position:number }
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }

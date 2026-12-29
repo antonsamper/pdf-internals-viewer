@@ -51,6 +51,8 @@ export interface PdfObjectRecord {
   references: string[];
   referencedBy: string[];
   stream?: { length: number; filters: string[]; range?: ByteRange };
+  /** Set on a dictionary that seems to be a stream whose `stream` keyword is damaged. The parser doesn't read its data. */
+  damagedKeyword?: true;
   warnings: string[];
 }
 export interface PdfDocumentInfo {

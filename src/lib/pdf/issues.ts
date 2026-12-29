@@ -263,6 +263,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
+      'A stream object has the word "stream" between its dictionary and its data. Here that word is damaged, missing or not straight after the dictionary, so the inspector reads the object as a plain dictionary. PDFium may do the same, and the page can then lack the text, image or font the data holds. The original bytes still show the data.',
+    matches: matching(/^Damaged stream keyword: /),
+    severity: 'warning',
+    title: 'Damaged stream keyword',
+  },
+  {
+    explanation:
       "The decoded data of a cross-reference stream ends partway through its last predictor row. The inspector decodes the whole rows and leaves out the bytes after them. They may be extra bytes that no entry needs. If the stream was cut off, entries for some objects are missing. When its entries run into the cut-off row, the inspector can't use the stream.",
     matches: matching(/^Cut-off row in (?:this|the) cross-reference stream/),
     severity: 'warning',

@@ -1588,6 +1588,38 @@ test('shows what a cut-off Flate content stream decodes to, and says it is incom
   await expect(page.getByText('Stream decoded only in part')).toBeVisible();
 });
 
+test('says a page text search may be partial when a stream keyword is damaged, and lists the object in Issues', async ({ page }) => {
+  const text = 'BT /F1 24 Tf 72 700 Td (Hello) Tj ET';
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>'],
+        [4, `<< /Length ${text.length} >>\nstrexm\n${text}\nendstream`],
+        [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'damaged-keyword.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.keyboard.press('Enter');
+  const results = page.getByRole('region', { name: 'Search results' });
+
+  await expect(results).toContainText('No results for');
+  await expect(results.getByText('1 stream on the pages searched is cut off or damaged, so results may be partial.')).toBeVisible();
+  await page
+    .getByRole('button', { name: /^Issues/ })
+    .first()
+    .click();
+  await expect(page.getByText('Damaged stream keyword', { exact: true })).toBeVisible();
+  await expect(page.getByText('the word after the dictionary is "strexm" instead of "stream"')).toBeVisible();
+});
+
 test('says a page text search with no match may be partial when a content stream is cut off', async ({ page }) => {
   const lines = Array.from({ length: 40 }, (_, i) => {
     return `BT /F1 12 Tf 72 ${760 - i * 13} Td (line ${i * 7919}) Tj ET\n`;
