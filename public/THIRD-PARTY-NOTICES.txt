@@ -3,9 +3,9 @@ PDF Internals Viewer
 Inventory recorded 2026-11-12 from the installed packages; EmbedPDF
 packages re-recorded 2026-12-13; @libpdf/core, @noble/ciphers,
 @noble/hashes 2.x, @scure/base, lru-cache and @fontsource-variable/geist
-re-recorded 2026-12-19; vite, rolldown and es-module-shims added
-2026-12-22; lucide-react, react-resizable-panels and tw-animate-css
-re-recorded 2026-12-29.
+re-recorded 2026-12-19; es-module-shims added 2026-12-22; lucide-react,
+react-resizable-panels, tw-animate-css, vite and rolldown re-recorded
+2026-12-29.
 
 This file preserves available notices for the JavaScript, CSS, and font
 packages conservatively included by the application's runtime dependency
@@ -1607,7 +1607,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-rolldown@1.3.4 — LICENSE
+rolldown@1.5.1 — LICENSE
 ========================================================================
 
 MIT License
@@ -1637,7 +1637,7 @@ end of terms and conditions
 The licenses of externally maintained libraries from which parts of the Software is derived are listed [here](https://github.com/rolldown/rolldown/blob/main/THIRD-PARTY-LICENSE).
 
 ========================================================================
-rolldown@1.3.4 — THIRD-PARTY-LICENSE
+rolldown@1.5.1 — THIRD-PARTY-LICENSE
 ========================================================================
 
 The MIT License (MIT)
@@ -2324,7 +2324,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-vite@8.4.1 — LICENSE.md
+vite@8.4.5 — LICENSE.md
 ========================================================================
 
 # Vite core license

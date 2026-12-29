@@ -40,6 +40,7 @@ import {
   PAGE_TEXT_MAPPING_MS,
   PDFIUM_MAX_PAGE_DEPTH,
   PDFIUM_PAGE_LIMIT,
+  PREVIEW_OPEN_TIMEOUT_MS,
 } from '@/lib/pdf/limits';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
@@ -612,6 +613,12 @@ const ProcessingLimits = function ProcessingLimits() {
           needs more at the chosen zoom, such as a receipt more than 15 times longer than wide at 200%, renders at a lower resolution with a
           note. That render keeps at least 72 dpi, or the width the page has at 50% zoom if that is less. A page that can’t fit even then,
           such as a narrow strip several metres long, shows a message instead of a render.
+        </dd>
+        <dt>Page preview timeout</dt>
+        <dd>
+          {PREVIEW_OPEN_TIMEOUT_MS / 1000} seconds for PDFium to open the file, counted once the preview engine has loaded. After that the
+          preview stops and says so. Listing the pages and drawing them have no time limit. Safari may keep using the processor for the
+          stopped file until you close the tab.
         </dd>
         <dt>Parser operation timeout</dt>
         <dd>

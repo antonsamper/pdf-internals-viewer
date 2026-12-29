@@ -12,6 +12,7 @@ import { PaneScrollArea } from '@/components/inspector/pane';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
 import { MAX_RENDER_PIXELS } from '@/lib/pdf/limits';
+import { openPreview } from '@/lib/pdf/preview-open';
 import { loadedPages, pageNotLoadedMessage, previewPosition, shownPage } from '@/lib/pdf/preview-page';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
 import { unloadablePage, unloadablePreviewMessage } from '@/lib/pdf/unloadable-page';
@@ -535,11 +536,8 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
     const engine = localEngine();
     let active = true;
     let openedDocument: PreviewDocument | null = null;
-    // Always copy: an engine may transfer its input to its worker. The hex
-    // inspector must retain its own original, non-detached byte buffer.
-    const request = engine.open({ bytes: bytes.slice().buffer, kind: 'bytes' }, { password });
 
-    void request
+    void openPreview(engine, bytes, password)
       .then(async (openedDoc) => {
         openedDocument = openedDoc;
         if (!active) {
@@ -581,7 +579,6 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
 
     return () => {
       active = false;
-      request.abort();
       // Explicit close releases document resources; destroy also terminates the
       // dedicated worker, including a renderer stuck on a malformed document.
       if (openedDocument) {

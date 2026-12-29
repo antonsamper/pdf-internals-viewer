@@ -927,6 +927,24 @@ export const repeatedPagesPdf = ({ kids, count, nodes = [] }) => {
     ]);
 };
 
+/**
+ * A page, then `nodes` `/Pages` nodes that share one `/Kids` array, which lists all of them. With every `/Count` 0, PDFium counts the
+ * pages itself, and each node takes it about ten times longer: it opens 10 in about half a second and doesn't finish 20. Never open 20
+ * in Node, where PDFium runs in the calling thread and no timer can stop it.
+ */
+export const sharedKidsPdf = (nodes) => {
+    const numbers = Array.from({ length: nodes }, (_, index) => { return 10 + index; });
+    const kids = numbers.map((number) => { return `${number} 0 R`; }).join(' ');
+
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 10 0 R] /Count 0 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>'],
+        [4, `[${kids}]`],
+        ...numbers.map((number) => { return [number, '<< /Type /Pages /Parent 2 0 R /Kids 4 0 R /Count 0 >>']; }),
+    ]);
+};
+
 /** `nodes` `/Pages` nodes that share one `/Kids` array, object 4, each naming it with another generation. It lists page 3 `nodes` times. */
 export const sharedKidsGenerationsPdf = (nodes) => {
     const ids = Array.from({ length: nodes }, (_, index) => { return 10 + index; });
