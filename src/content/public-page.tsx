@@ -782,14 +782,16 @@ const Limitations = function Limitations() {
         listed. Pages lists up to {MAX_DIRECT_PAGES.toLocaleString('en-US')} different ones. Page text search leaves out matches on those
         pages and says how many, because it can’t tell which of them a match is on. PDFium follows one reference from a <code>/Kids</code>{' '}
         entry or to a <code>/Kids</code> array. When it takes more, Issues names the entry or node, as PDFium may not load a page from it.
-        An entry that is missing or isn’t a dictionary also stops PDFium from loading every page, but Issues doesn’t name it.
+        PDFium also counts an entry that is missing or isn’t a dictionary as a page. When the entry leads to a stream, PDFium usually loads
+        the page, but the page preview and page text search can’t. It can’t load any other such entry. Pages leaves these entries out,
+        except a <code>/Type /Page</code> stream, and Issues names them.
       </p>
       <p>
         Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
-        can’t load one page, neither feature works for the file, and both name the first page that failed. PDFium can fail this way when the
-        page tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing, leads back
-        up the tree or reaches its page through another reference, or when the tree reaches the depth where PDFium stops. The rest of the
-        inspector still reads the file.
+        can’t load one page, neither feature works for the file, and both name the first page that failed. This can happen when the page
+        tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing or isn’t a
+        dictionary, leads back up the tree or reaches its page through another reference, or when the tree reaches the depth where PDFium
+        stops. The rest of the inspector still reads the file.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
