@@ -676,6 +676,13 @@ const Limitations = function Limitations() {
         cut-off cross-reference stream still counts as unreadable.
       </p>
       <p>
+        When the word <code>stream</code> between an object’s dictionary and its data is damaged, the inspector shows the object as a plain
+        dictionary and doesn’t read the data. Issues lists the object. Page text search says its results may be partial when a page it
+        searched has content like that, or when its <code>/Contents</code> leads to anything else that PDFium reads no content from, such as
+        a dictionary or a number. Null and an empty array get no note, because they mean the page has no content. A keyword too damaged to
+        recognise can go unnoticed, for example when <code>/Length</code> is wrong too.
+      </p>
+      <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
         decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is

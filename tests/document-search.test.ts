@@ -918,6 +918,42 @@ describe('page text search', () => {
       expect((await messageFor(replaced)).message).toBe(PAGE_TEXT_NOTE);
     });
 
+    it.each([
+      ['a damaged stream keyword', '<< /Length 5 >>\nstrexm\nhello\nendstream', CUT],
+      ['no stream keyword', '<< /Length 5 >>\nhello\nendstream', CUT],
+      ['only a dictionary', '<< >>', UNCHECKED],
+      ['only a number', '7', UNCHECKED],
+      ['only a reference to the stream', '8 0 R', UNCHECKED],
+      ['an array inside the array', '[8 0 R]', UNCHECKED],
+      ['null', 'null', PAGE_TEXT_NOTE],
+    ])('checks a page whose /Contents array leads to %s', async (_, body, message) => {
+      expect((await messageFor({ 4: body, 8: stream(drawn) })).message).toBe(message);
+    });
+
+    it('counts a damaged stream keyword that two pages share once, without decoding it', async () => {
+      const { file, message } = await messageFor({ 6: '<< /Length 5 >>\nstrexm\nhello\nendstream' });
+
+      expect(message).toBe(CUT);
+      expect(file.checkStream).toHaveBeenCalledTimes(1);
+      expect(file.checkStream).toHaveBeenCalledWith('4 0');
+    });
+
+    it.each([
+      ['null', PAGE_TEXT_NOTE],
+      ['[]', PAGE_TEXT_NOTE],
+      ['[null 6 0 R]', PAGE_TEXT_NOTE],
+      ['8 0 R', PAGE_TEXT_NOTE],
+      ['9 0 R', UNCHECKED],
+      ['<< /Length 5 >>', UNCHECKED],
+      ['(text)', UNCHECKED],
+      ['[[6 0 R]]', UNCHECKED],
+      ['10 0 R', UNCHECKED],
+    ])('checks a page with /Contents %s', async (value, message) => {
+      const page = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${value} >>`;
+
+      expect((await messageFor({ 3: page, 8: '[6 0 R]', 10: '[6 0 R 10 0 R]' })).message).toBe(message);
+    });
+
     it('checks only the pages the engine searched', async () => {
       const replaced = { 4: stream(drawn, 60) };
 

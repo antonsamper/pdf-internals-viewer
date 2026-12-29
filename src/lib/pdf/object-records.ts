@@ -1,4 +1,4 @@
-import type { PdfObject, PdfRef as EngineRef, PdfStream } from '@libpdf/core';
+import type { PdfDict, PdfObject, PdfRef as EngineRef, PdfStream } from '@libpdf/core';
 import type { ParsedDocument, XRefEntry } from 'pdf-internals-viewer/inspection';
 
 import {
@@ -17,7 +17,8 @@ import {
 
 import type { ByteRange, PdfObjectRecord, Provenance } from './types';
 
-import { byteText, errorMessage, isStream, streamFilters } from './engine-objects.ts';
+import { damagedKeywordWarning } from './damaged-keyword.ts';
+import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { MAX_DANGLING_WARNINGS, MAX_DISPLAY_BYTES, MAX_DOCUMENT_DANGLING_WARNINGS, MAX_SHARED_BACK_REFERENCES } from './limits.ts';
 import { lostData } from './lost-data.ts';
 import { lengthResolver } from './numbered-object.ts';
@@ -414,6 +415,27 @@ const objectContent = (index: ObjectIndex, object: PdfObject, item: IndexedEntry
   return content;
 };
 
+/** The /Length of a dictionary, from the objects already loaded. */
+const lengthOf = ({ objects }: ObjectIndex, dictionary: PdfDict) => {
+  const value = dictionary.get('Length');
+  const length = value?.type === 'ref' ? objects.get(refId(value)) : value;
+
+  return length?.type === 'number' ? length.value : undefined;
+};
+
+/** Checks what follows a dictionary that `endobj` doesn't follow. Only the object whose number is in the header gets the warning. */
+const keywordWarning = (index: ObjectIndex, object: PdfObject, [number, entry]: IndexedEntry) => {
+  if (object.type !== 'dict' || entry.type !== 'uncompressed') {
+    return undefined;
+  }
+
+  const read = index.parsed.getObjectRead(PdfRef.of(number, entry.generation))?.result;
+
+  return read?.objNum === number && read.end === undefined && read.stop !== undefined && read.dictEnd !== undefined
+    ? damagedKeywordWarning(index.bytes, { dictionaryEnd: read.dictEnd, token: read.stop }, lengthOf(index, object))
+    : undefined;
+};
+
 const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | undefined => {
   const [number, entry] = item;
   const id = entryId(number, entry);
@@ -431,9 +453,12 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
     warnings.push(omittedWarning(omitted, 'this object'));
   }
 
-  const { provenance, source } = locateSource(index, item, id, warnings) ?? unverifiedSource(value.text);
+  const location = locateSource(index, item, id, warnings);
+  const { provenance, source } = location ?? unverifiedSource(value.text);
+  // An object with a location ends in `endobj`.
+  const damagedKeyword = location ? undefined : keywordWarning(index, object, item);
 
-  warnings.push(...ciphertextWarnings(object), ...cryptObjectStreamWarnings(object));
+  warnings.push(...ciphertextWarnings(object), ...cryptObjectStreamWarnings(object), ...(damagedKeyword ? [damagedKeyword] : []));
 
   return {
     generation: entryGeneration(entry),
@@ -447,6 +472,7 @@ const buildRecord = (index: ObjectIndex, item: IndexedEntry): PdfObjectRecord | 
     source,
     ...streamDetails(content, index.rawStreams.get(id), index.bytes),
     value,
+    ...(damagedKeyword ? { damagedKeyword: true as const } : {}),
     warnings,
   };
 };
