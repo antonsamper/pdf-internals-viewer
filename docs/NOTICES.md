@@ -54,13 +54,37 @@ It can't see:
 
 ## Updating package notices
 
-A dependency update fails the package check until the notices are updated, and that includes Dependabot's pull requests. The failure names each package, the installed and listed versions, and the edits to make.
+A dependency update fails the package check until the notices are updated, and that includes Dependabot's pull requests. `pnpm run update:package-notices` updates `public/THIRD-PARTY-NOTICES.txt` and `public/licenses/notice-sources.json` to match the installed packages. It finds the packages and compares their licences in the same way as the check.
 
-1. Check out the branch and run `pnpm install --frozen-lockfile`, then `pnpm run check:package-notices`.
-2. If a licence text has changed, read the new one and decide whether the project can still ship the package.
-3. Make the edits from the message in `public/THIRD-PARTY-NOTICES.txt` and `public/licenses/notice-sources.json`. Copy licence texts exactly, with LF line endings. For Vite, copy only the part the message names. A section can cover several packages when their texts are identical. If a package publishes no licence file, use the text from its repository at that version, with the text's `https://` address in the heading instead of a file name. The next version needs the same review again.
-4. Add the packages and the date to the inventory note at the top of `public/THIRD-PARTY-NOTICES.txt`.
-5. Run `pnpm run check:package-notices` again, and push the changes to the same pull request.
+1. Check out the branch. For a Dependabot pull request, use `gh pr checkout <number>`.
+2. Run `pnpm install --frozen-lockfile`. The command reads the installed packages, so an old install gives the old versions.
+3. Run `pnpm run update:package-notices`. If it stops for a licence, follow [Reviewing a licence](#reviewing-a-licence).
+4. Read the diff, run `pnpm run check:package-notices`, and push both files to the same pull request. Dependabot stops rebasing a pull request once someone else has pushed to it.
+
+The command changes the headings, texts and records of the packages that differ, and moves those packages to today's date (in UTC) in the inventory note at the top of the notices. `--date YYYY-MM-DD` sets another date. It removes packages the app no longer ships. Everything else stays byte for byte the same, and running it again changes nothing. It checks the result before it writes either file, so when it stops, both files are as they were.
+
+It doesn't update the sections kept by hand, which have no `name@version` heading, or the paragraphs below the inventory note. If those paragraphs name a version that is gone, it says so.
+
+### Reviewing a licence
+
+The command stops, names the package and changes nothing when:
+
+- a licence file has a text the notices don't have for that package, which includes every new package
+- a new version no longer publishes a text the notices have for the version it replaces
+- `package.json` gives a different licence from the one in `notice-sources.json`
+- a package has no licence file, or its file is empty or isn't UTF-8 text
+
+Read the files it names and decide whether the project can still ship the package. To accept what you read, run the command again with the package and its exact version:
+
+```sh
+pnpm run update:package-notices --accept name@1.2.3
+```
+
+Repeat `--accept` for each package. It covers everything the command listed for that version and nothing later, so the next change stops again. Until every package it listed is accepted, neither file changes.
+
+`--accept` can't supply a missing text. Find the licence in the package's repository at that version, and add it to `public/THIRD-PARTY-NOTICES.txt` by hand, with its `https://` address in the heading instead of a file name. If the package's own file is empty, remove its old heading too. Then run the command again. The next version needs the same review. A file that isn't UTF-8 text can't be added this way, because the check can't compare it either. `scripts/check-package-notices.mjs` has to support its encoding first.
+
+Some changes to a licence file need no review, because the text in the notices stays the same: other line endings, blank space around the text, a new file name, or, for Vite, a change to its list of bundled dependencies. When a file's hash changes this way, the command records the new hash and says so. A change to Vite's own licence, or to the heading that ends it, still stops the command.
 
 An EmbedPDF upgrade needs the steps below as well.
 

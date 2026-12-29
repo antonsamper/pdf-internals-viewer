@@ -2,11 +2,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const NOTICES = 'public/THIRD-PARTY-NOTICES.txt';
-const SOURCES = 'public/licenses/notice-sources.json';
+export const NOTICES = 'public/THIRD-PARTY-NOTICES.txt';
+export const SOURCES = 'public/licenses/notice-sources.json';
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 // Code Vite and Rolldown write themselves. Any other module without a file could hold a package's code.
@@ -24,27 +24,44 @@ const isFile = (path) => {
   return isAbsolute(path) && statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 };
 
-const unique = (values) => {
+export const unique = (values) => {
   return [...new Set(values)];
 };
 
 /** Packages publish CRLF and LF files, and the notices use LF, so only the words and layout count. */
-const comparable = (text) => {
+export const comparable = (text) => {
   return text.replaceAll('\r\n', '\n').trim();
 };
 
-/** Every `name@version — file` heading in the combined notices, with the text below it. */
-export const parseNotices = (text) => {
+/** The combined notices as the text before the first section, and the heading lines and exact body of each section. */
+export const splitNotices = (text) => {
   const blocks = [...text.matchAll(/^={72}\n((?:[^\n]+\n)+)={72}\n/gm)].filter((block) => {
     // Licence texts contain rules of their own. Only a section heading has this dash.
     return block[1].split('\n')[0].includes(' — ');
   });
 
-  return blocks.flatMap((block, index) => {
-    const body = comparable(text.slice(block.index + block[0].length, blocks[index + 1]?.index));
+  return {
+    intro: text.slice(0, blocks[0]?.index),
+    sections: blocks.map((block, index) => {
+      return { body: text.slice(block.index + block[0].length, blocks[index + 1]?.index), lines: block[1].slice(0, -1).split('\n') };
+    }),
+  };
+};
 
-    return [...block[1].matchAll(/^((?:@[^@/\s]+\/)?[^@/\s]+)@(\S+) — (.+)$/gm)].map(([, name, version, file]) => {
-      return { file, name, text: body, version };
+/** The package a heading line names, or nothing for a line kept by hand. */
+export const parseHeading = (line) => {
+  const [, name, version, file] = /^((?:@[^@/\s]+\/)?[^@/\s]+)@(\S+) — (.+)$/.exec(line) ?? [];
+
+  return name && { file, name, version };
+};
+
+/** Every `name@version — file` heading in the combined notices, with the text below it. */
+export const parseNotices = (text) => {
+  return splitNotices(text).sections.flatMap(({ body, lines }) => {
+    return lines.flatMap((line) => {
+      const heading = parseHeading(line);
+
+      return heading ? [{ ...heading, text: comparable(body) }] : [];
     });
   });
 };
@@ -321,8 +338,22 @@ export const buildToolPackages = (helpers, projectRoot = root) => {
   });
 };
 
+/** Every package the app ships, whatever the reason. */
+export const installedPackages = async (projectRoot = root) => {
+  const { files, helpers } = await traceBuild(projectRoot);
+
+  return [...shippedPackages(files, projectRoot), ...buildToolPackages(helpers, projectRoot)];
+};
+
 const sha256 = (bytes) => {
   return createHash('sha256').update(bytes).digest('hex');
+};
+
+/** Whether a package has a file with exactly this name. macOS also finds LICENSE when the file is called license. */
+const hasFile = (dir, file) => {
+  const path = join(dir, file);
+
+  return existsSync(path) && readdirSync(dirname(path)).includes(basename(path));
 };
 
 const words = (text) => {
@@ -352,7 +383,7 @@ export const readLicences = ({ dir, manifest, reason }, notices) => {
 
   const listed = unique(
     own.flatMap(({ file }) => {
-      return existsSync(join(dir, file)) ? [file] : [];
+      return hasFile(dir, file) ? [file] : [];
     }),
   ).map(read);
   const top = readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -385,7 +416,8 @@ export const readLicences = ({ dir, manifest, reason }, notices) => {
   return { declaredLicense: license ?? null, licences, name, reason, version };
 };
 
-const canonical = (entries) => {
+/** Entries as text that ignores their order and the order of their fields. */
+export const canonical = (entries) => {
   return entries
     .map((entry) => {
       return JSON.stringify(Object.entries(entry).toSorted());
@@ -394,16 +426,46 @@ const canonical = (entries) => {
     .join('\n');
 };
 
-const sourcesStep = (list, name, wanted, recorded) => {
-  // pnpm installs one version in several folders when its peer dependencies differ.
-  const expected = [
+/** pnpm installs one version in several folders when its peer dependencies differ. */
+const distinct = (entries) => {
+  return [
     ...new Map(
-      wanted.map((entry) => {
+      entries.map((entry) => {
         return [JSON.stringify(entry), entry];
       }),
     ).values(),
   ];
+};
 
+/** The entries `notice-sources.json` needs for one package. */
+const expectedSources = (name, installed) => {
+  /* oxlint-disable sort-keys -- The order the file uses, so an entry can be pasted in. */
+  const packages = installed.map(({ declaredLicense, version }) => {
+    return { key: `${name}@${version}`, name, version, declaredLicense };
+  });
+  const texts = installed.flatMap(({ declaredLicense, licences, version }) => {
+    return licences.map(({ sha256: hash, source }) => {
+      return { package: name, version, declaredLicense, source, sha256: hash };
+    });
+  });
+  /* oxlint-enable sort-keys */
+
+  return { packages: distinct(packages), texts: distinct(texts) };
+};
+
+/** The entries `notice-sources.json` has for one package. */
+const recordedSources = (name, sources) => {
+  return {
+    packages: sources.packages.filter((entry) => {
+      return entry.name === name;
+    }),
+    texts: sources.texts.filter((entry) => {
+      return entry.package === name;
+    }),
+  };
+};
+
+const sourcesStep = (list, name, expected, recorded) => {
   if (canonical(expected) === canonical(recorded)) {
     return [];
   }
@@ -419,30 +481,12 @@ const sourcesStep = (list, name, wanted, recorded) => {
   return [`In ${SOURCES}, make these the only "${list}" entries for ${name}:${entries.join('')}`];
 };
 
-const sourcesSteps = (name, installed, sources) => {
-  /* oxlint-disable sort-keys -- The order the file uses, so an entry can be pasted in. */
-  const packages = installed.map(({ declaredLicense, version }) => {
-    return { key: `${name}@${version}`, name, version, declaredLicense };
-  });
-  const texts = installed.flatMap(({ declaredLicense, licences, version }) => {
-    return licences.map(({ sha256: hash, source }) => {
-      return { package: name, version, declaredLicense, source, sha256: hash };
-    });
-  });
-  /* oxlint-enable sort-keys */
-
-  const recordedPackages = sources.packages.filter((entry) => {
-    return entry.name === name;
-  });
-  const recordedTexts = sources.texts.filter((entry) => {
-    return entry.package === name;
-  });
-
-  return [...sourcesStep('packages', name, packages, recordedPackages), ...sourcesStep('texts', name, texts, recordedTexts)];
+export const headingLine = ({ file, name, version }) => {
+  return `${name}@${version} — ${file}`;
 };
 
-const headingOf = ({ file, name, version }) => {
-  return `"${name}@${version} — ${file}"`;
+const headingOf = (licence) => {
+  return `"${headingLine(licence)}"`;
 };
 
 /** Compare one installed licence file with its section, or with the section of a version that is no longer installed. */
@@ -507,14 +551,19 @@ const summaryOf = (name, installed, sections, textChanged) => {
   return have === listed ? `${versions} Its licence files or their records differ.` : versions;
 };
 
-/** What is wrong with one package's notices and the edits that correct them, or nothing. */
-const packageProblem = (name, installed, sections, sources) => {
+/**
+ * What is wrong with one package's notices, or nothing. `steps` describes the edits to a person. The rest is what
+ * update-package-notices.mjs needs to make them.
+ */
+const packageEdits = (name, installed, sections, sources) => {
   const licences = installed.flatMap((entry) => {
     return entry.licences.map((licence) => {
       return { ...licence, name, version: entry.version };
     });
   });
-  const expected = new Set(licences.map(headingOf));
+  const headings = new Set(licences.map(headingOf));
+  const expected = expectedSources(name, installed);
+  const recorded = recordedSources(name, sources);
   const installedVersions = versionsOf(installed);
   const outdated = sections.filter(({ version }) => {
     return !installedVersions.includes(version);
@@ -526,19 +575,23 @@ const packageProblem = (name, installed, sections, sources) => {
     return result.renamed ? [headingOf(result.renamed)] : [];
   });
   const unwanted = unique(sections.map(headingOf)).filter((heading) => {
-    return !expected.has(heading) && !renamed.includes(heading);
+    return !headings.has(heading) && !renamed.includes(heading);
+  });
+  const unlicensed = installed.flatMap(({ licences: files, version }) => {
+    const step = `${name}@${version} has no licence file, so there is nothing to compare. Find the licence text for this version in its repository, and add it to ${NOTICES} under the heading "${name}@${version} — https://<address of the text>".`;
+
+    return files.some(statesLicence) ? [] : [{ step, version }];
   });
   const steps = [
-    ...installed.flatMap((entry) => {
-      return entry.licences.some(statesLicence)
-        ? []
-        : [`${name}@${entry.version} has no licence file, so there is nothing to compare. Find the licence text for this version in its repository, and add it to ${NOTICES} under the heading "${name}@${entry.version} — https://<address of the text>".`];
+    ...unlicensed.map(({ step }) => {
+      return step;
     }),
     ...results.flatMap(({ step }) => {
       return step ? [step] : [];
     }),
     ...(unwanted.length > 0 ? [`In ${NOTICES}, remove the heading ${unwanted.join(' and ')}, and its text unless other packages share it.`] : []),
-    ...sourcesSteps(name, installed, sources),
+    ...sourcesStep('packages', name, expected.packages, recorded.packages),
+    ...sourcesStep('texts', name, expected.texts, recorded.texts),
   ];
 
   if (steps.length === 0) {
@@ -554,11 +607,11 @@ const packageProblem = (name, installed, sections, sources) => {
     }),
   );
 
-  return [[summary, ...unique(steps)].join('\n  - ')];
+  return [{ expected, licences, name, recorded, sections, steps: unique(steps), summary, unlicensed }];
 };
 
-/** One message for each package whose notices are wrong. */
-export const noticeProblems = ({ notices, packages, sources }) => {
+/** The edits for each package whose notices are wrong. */
+export const noticeEdits = ({ notices, packages, sources }) => {
   const recorded = sources.texts.map((entry) => {
     return { name: entry.package };
   });
@@ -573,7 +626,14 @@ export const noticeProblems = ({ notices, packages, sources }) => {
       return entry.name === name;
     };
 
-    return packageProblem(name, packages.filter(named), notices.filter(named), sources);
+    return packageEdits(name, packages.filter(named), notices.filter(named), sources);
+  });
+};
+
+/** One message for each package whose notices are wrong. */
+export const noticeProblems = (state) => {
+  return noticeEdits(state).map(({ steps, summary }) => {
+    return [summary, ...steps].join('\n  - ');
   });
 };
 
@@ -584,8 +644,7 @@ const annotation = (text) => {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const notices = parseNotices(readFileSync(join(root, NOTICES), 'utf8'));
-  const { files, helpers } = await traceBuild();
-  const packages = [...shippedPackages(files), ...buildToolPackages(helpers)].map((entry) => {
+  const packages = (await installedPackages()).map((entry) => {
     return readLicences(entry, notices);
   });
   const problems = noticeProblems({ notices, packages, sources: readJson(join(root, SOURCES)) });

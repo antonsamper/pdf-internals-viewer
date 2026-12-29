@@ -23,6 +23,10 @@ These fail when something is wrong with the build. They never change files.
 | `check-public-pages.mjs`    | `postbuild`                                         | For every URL in `sitemap.xml`: one `h1`, canonical and Open Graph URLs, JSON-LD, navigation landmarks, three related links, no dead internal links, and no app JavaScript on static articles. It asserts the exact page count, so adding a page means updating that number. For `404.html`: `noindex`, root-relative theme script, stylesheet and links, the site header and footer, links to the inspector, guide and examples in its content, and no sitemap entry. |
 | `check-pages-assets.mjs`    | `deploy:check` and the CI `check` and `deploy` jobs | `dist/` is safe to upload to Cloudflare Pages: no symlinks, hidden files (except a root `.well-known/`) or server-side entry points, no file over 25 MiB, no more than 20,000 files, no root `functions/` directory, and a `wrangler.jsonc` that uploads only `dist/`. See [HOSTING.md](HOSTING.md).                                                                                                                                                                   |
 
+## Package notices
+
+`update-package-notices.mjs` (`pnpm run update:package-notices`) updates the third-party notices and their records after a dependency update. It stops without changing either file when someone needs to read a licence first. Run it by hand; CI only runs the check. See [NOTICES.md](NOTICES.md#updating-package-notices).
+
 ## Fixtures
 
 `scripts/fixtures/` builds the project-owned PDFs. No third-party documents, fonts or images go in.
