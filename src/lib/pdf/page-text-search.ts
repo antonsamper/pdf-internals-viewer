@@ -195,6 +195,8 @@ export const searchPageText = async function searchPageText(
     await loadEngine(engine, signal, abort, deadline);
     onEngineReady?.();
     const document = await bounded(engine.open({ bytes: bytes.slice().buffer, kind: 'bytes' }, { password }));
+    // PDFium numbers a page without an object of its own from here on. The numbers below belong to objects in the file.
+    const nextObjectNumber = document.objectNumbers.take();
     const listed = await bounded(document.pages.list());
     // The page tree can list a page more than once. The later of two equal keys wins, so reversing keeps the first number.
     const pages = new Map(
@@ -208,7 +210,7 @@ export const searchPageText = async function searchPageText(
 
     signal.throwIfAborted();
 
-    return { hits, limited, pages, repeated: pages.size < listed.pages.length };
+    return { hits, limited, nextObjectNumber, pages, repeated: pages.size < listed.pages.length };
   } catch (error) {
     const pageNumber = unloadablePage(error);
 

@@ -630,11 +630,11 @@ const ProcessingLimits = function ProcessingLimits() {
         </dd>
         <dt>Page text check for cut-off streams</dt>
         <dd>
-          The check starts no new stream after {PAGE_CHECK_MS / 1000} seconds, {MAX_PAGE_CHECK_BYTES / 1024 / 1024} MiB of decoded data or{' '}
-          {MAX_DAMAGED_STREAMS} damaged streams in one search. It gives up on a stream that takes more than {STREAM_CHECK_MS / 1000}{' '}
-          seconds, or that has more than {MAX_STREAM_CHECK_STEP_BYTES / 1024 / 1024} MiB to put through an ASCII filter or a predictor. It
-          keeps none of the data, so it doesn’t count towards the limit for the whole document below. If it stops early or can’t read a
-          page’s streams, the results say that not every page was checked.
+          The search shows its matches first. The check then starts no new stream after {PAGE_CHECK_MS / 1000} seconds,{' '}
+          {MAX_PAGE_CHECK_BYTES / 1024 / 1024} MiB of decoded data or {MAX_DAMAGED_STREAMS} damaged streams in one search. It gives up on a
+          stream that takes more than {STREAM_CHECK_MS / 1000} seconds, or that has more than {MAX_STREAM_CHECK_STEP_BYTES / 1024 / 1024}{' '}
+          MiB to put through an ASCII filter or a predictor. It keeps none of the data, so it doesn’t count towards the limit for the whole
+          document below. If it stops early, is cancelled or can’t read a page’s streams, the results say that not every page was checked.
         </dd>
       </dl>
     </>
@@ -772,9 +772,9 @@ const Limitations = function Limitations() {
         <code>/Kids</code> can’t be read. Issues names it, and Actions says its actions aren’t listed. A page written directly in a{' '}
         <code>/Kids</code> array has no object of its own. Pages shows where it is written, but you can’t open it and its actions aren’t
         listed. Pages lists up to {MAX_DIRECT_PAGES.toLocaleString('en-US')} different ones. Page text search leaves out matches on those
-        pages and on pages without <code>/Type /Page</code>. PDFium follows one reference from a <code>/Kids</code> entry or to a{' '}
-        <code>/Kids</code> array. When it takes more, Issues names the entry or node, as PDFium may not load a page from it. An entry that
-        is missing or isn’t a dictionary also stops PDFium from loading every page, but Issues doesn’t name it.
+        pages and says how many, because it can’t tell which of them a match is on. PDFium follows one reference from a <code>/Kids</code>{' '}
+        entry or to a <code>/Kids</code> array. When it takes more, Issues names the entry or node, as PDFium may not load a page from it.
+        An entry that is missing or isn’t a dictionary also stops PDFium from loading every page, but Issues doesn’t name it.
       </p>
       <p>
         Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
