@@ -194,6 +194,29 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
+      'A /Kids entry should lead to a page or to another page tree node, which are both dictionaries. PDFium gives any other entry a page number too, even when its object is missing or null, but has no page to load for it. The same goes for a /Type /Pages stream without /Kids. Pages leaves the entry out, so later pages have lower numbers there than in PDFium. The page preview and page text search need PDFium to load every page it counts, so neither works when it counts such an entry. An entry past the last page it counts does no harm. The evidence says "may not" when PDFium may read other copies of these objects, read them another way, or stop before this entry.',
+    matches: matching(
+      /^(?:Object \d+ \d+ \S+: .+, so PDFium (?:can't|may not) load (?:a page here|page \S+, which it counts here)|\/Kids entries without a page not listed:)/
+    ),
+    severity: 'warning',
+    title: '/Kids entry without a page',
+  },
+  {
+    explanation:
+      'A page should be a dictionary, but this /Kids entry leads to a stream. PDFium takes the dictionary at the start of the stream for the page and loads it. The page preview and page text search go by the object number of each page, and PDFium gives none for a page in a stream, so neither works when it counts such an entry. One past the last page it counts does no harm. Pages lists the stream only when it is a /Type /Page object. The evidence says "may not" when PDFium may read other copies of these objects, read them another way, or stop before this entry.',
+    matches: matching(/^(?:Object \d+ \d+ \S+: \d+ \d+ is a stream without \/Kids|\/Kids entries that lead to a stream not listed:)/),
+    severity: 'warning',
+    title: 'Page written as a stream',
+  },
+  {
+    explanation:
+      "The root of the page tree should be a /Pages dictionary that lists the pages in its /Kids array. PDFium counts a root without /Kids as page 1. It can't load a /Type /Pages root. It does load any other stream, but gives the page no object number, which the page preview and page text search need. Neither works in either case. Pages lists the root only when it is a /Type /Page stream.",
+    matches: matching(/^Object \d+ \d+: the page tree root (?:has no|is a stream without) \/Kids/),
+    severity: 'warning',
+    title: 'Page tree root without /Kids',
+  },
+  {
+    explanation:
       "A /Pages node lists its pages in its /Kids array, which can be written in the node or be an object it refers to. PDFium and the inspector follow one reference to it. This node's /Kids doesn't give an array that way, so Pages lists nothing from it, and PDFium may not load it either. If this is the root of the page tree, that leaves no pages, except when the root is a /Type /Page object. Then Pages lists the root itself, and PDFium loads it as page 1 when its /Count is above 0.",
     matches: matching(
       /^(?:Object \d+ \d+(?: \S+)?: \/Kids (?:leads to another reference|isn't an array)|\/Pages nodes without a readable \/Kids array not listed:)/

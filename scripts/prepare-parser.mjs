@@ -417,6 +417,11 @@ const INSPECTION_MAX_PLACE_LEVELS = 8;
  * nodes whose /Kids isn't an array, and /Type /Page nodes. rootPage is set for a root listed as a page because its /Kids isn't an
  * array, and its empty says PDFium counts no page there.
  * uncountedPage is a page left out past PDFium's count, if there is one.
+ * emptyEntries are /Kids entries that don't lead to a dictionary, or that lead to a /Type /Pages stream without /Kids. page is the
+ * number PDFium gives the entry, when it surely gets there, and past says that it surely doesn't. certain is false when it may read the
+ * tree another way. streamEntries are the same for entries that lead to any other stream without /Kids, which PDFium loads as a page.
+ * rootWithoutKids is a root PDFium takes as page 1, and loads says whether it can load it. pageNodeCounts gives how many pageNodes each
+ * object holds.
  * countFaults are nodes whose /Count can't be the number of pages the tree lists under them, which is at least min and at most max.
  * usedCountFaults are the ones PDFium takes its own page count from. pageCount says how that count differs from the pages in the
  * tree: null when it doesn't, or when the walk can't tell. depthPastCount says PDFium has all the pages it counted before the point
@@ -427,12 +432,12 @@ let inspectionPageWalkReport = inspectionNewPageWalk();
 let inspectionPageWalkCountsFirst = false;
 function inspectionNewPageWalk() {
   const faults = () => ({ count: 0, first: [] });
-  return { countFaults: faults(), depthPastCount: false, directPages: new Map(), directStopped: false, indirectEntries: faults(), kidsEntries: [], kidsVisits: [], pageCount: null, pageNodes: faults(), pdfiumPages: null, rootPage: null, uncountedPage: null, repeatsStopped: false, sources: null, stopped: false, unreadKids: faults(), usedCountFaults: faults() };
+  return { countFaults: faults(), depthPastCount: false, directPages: new Map(), directStopped: false, emptyEntries: faults(), indirectEntries: faults(), kidsEntries: [], kidsVisits: [], pageCount: null, pageNodeCounts: new Map(), pageNodes: faults(), pdfiumPages: null, rootPage: null, rootWithoutKids: null, uncountedPage: null, repeatsStopped: false, sources: null, streamEntries: faults(), stopped: false, unreadKids: faults(), usedCountFaults: faults() };
 }
 function inspectionPageWalk() {
   return inspectionPageWalkReport;
 }
-/** Where the objects of the last page tree walk are written, when pageCount is set. It gives them once, as they keep the whole file in memory. */
+/** Where the objects of the last page tree walk are written, when pageCount, emptyEntries, streamEntries or rootWithoutKids is set. It gives them once, as they keep the whole file in memory. */
 function inspectionTakePageTreeSources() {
   const { sources } = inspectionPageWalkReport;
   inspectionPageWalkReport.sources = null;
@@ -3118,9 +3123,15 @@ const pageWalkReplacement = [
   // packed in it. null is for an object that is damaged, isn't in the stream its entry gives or has another number in its header.
   '\t\t\tconst sources = function* () {',
   '\t\t\t\tconst containers = new Set();',
+  // PDFium can keep an older entry for an object. It ignores some free entries, and a free one with a higher generation hides a newer
+  // object.
+  '\t\t\t\tconst kept = inspectionReaderEntries();',
+  '\t\t\t\tconst keptFree = (number) => (kept.entries.get(number)?.entry.type ?? "free") === "free";',
   '\t\t\t\tfor (const number of [trailer.getRef("Root").objectNumber, ...reads.keys()]) {',
   '\t\t\t\t\tconst entry = xref.get(number);',
-  '\t\t\t\t\tif (!entry || entry.type === "free") continue;',
+  '\t\t\t\t\tconst isFree = (entry?.type ?? "free") === "free";',
+  '\t\t\t\t\tif (isFree !== keptFree(number)) yield null;',
+  '\t\t\t\t\tif (isFree) continue;',
   '\t\t\t\t\tif (entry.type === "uncompressed") {',
   '\t\t\t\t\t\tyield sourceAt(number);',
   '\t\t\t\t\t\tcontinue;',
@@ -3131,7 +3142,7 @@ const pageWalkReplacement = [
   '\t\t\t\t\t\tcontainers.add(entry.streamObjNum);',
   '\t\t\t\t\t\tconst source = sourceAt(entry.streamObjNum);',
   '\t\t\t\t\t\tconst damaged = inspectionStreamFlateFault(parser.stream) || inspectionStreamCiphertextFaults(parser.stream);',
-  '\t\t\t\t\t\tyield source && !damaged ? { ...source, decoded: parser.decodedData } : null;',
+  '\t\t\t\t\t\tyield source && !damaged && !keptFree(entry.streamObjNum) ? { ...source, decoded: parser.decodedData } : null;',
   '\t\t\t\t\t}',
   '\t\t\t\t}',
   '\t\t\t};',
@@ -3238,15 +3249,16 @@ const pageWalkReplacement = [
   '\t\t\tconst checkedLeaves = new Set();',
   '\t\t\tlet overLimit = false;',
   '\t\t\tlet countStopped = false;',
-  // Set when an array being counted turns up again under another node. PDFium only skips a node it is inside, so it may count that array
-  // again.
-  '\t\t\tlet arrayInItself = false;',
+  // Set when an array being counted turns up again under another node, or one counted in a loop turns up later. PDFium only skips a node
+  // it is inside, so it may count more or fewer pages there this time.
+  '\t\t\tlet countDepends = false;',
   // How many levels down PDFium goes to count.
   '\t\t\tlet countLevels = 0;',
   '\t\t\tconst countKids = (rootNode, root) => {',
   '\t\t\t\tconst counts = new Map([[root, { height: 0, total: 0 }]]);',
-  '\t\t\t\tconst openKids = new Map([[root, rootNode]]);',
-  '\t\t\t\tconst levels = [{ height: 0, kids: root, next: 0, total: 0 }];',
+  '\t\t\t\tconst openKids = new Map([[root, { depth: 0, node: rootNode }]]);',
+  // loopsTo is the highest level that a loop below leads back to.
+  '\t\t\t\tconst levels = [{ height: 0, kids: root, loopsTo: Infinity, next: 0, total: 0 }];',
   '\t\t\t\tlet entries = 0;',
   '\t\t\t\tfor (;;) {',
   '\t\t\t\t\tconst level = levels[levels.length - 1];',
@@ -3260,8 +3272,11 @@ const pageWalkReplacement = [
   '\t\t\t\t\t\tcounts.set(level.kids, level);',
   '\t\t\t\t\t\topenKids.delete(level.kids);',
   '\t\t\t\t\t\tif (levels.length === 0) return level.total;',
-  '\t\t\t\t\t\tlevels[levels.length - 1].total += level.total;',
-  '\t\t\t\t\t\tlevels[levels.length - 1].height = Math.max(levels[levels.length - 1].height, level.height + 1);',
+  '\t\t\t\t\t\tconst above = levels[levels.length - 1];',
+  '\t\t\t\t\t\tabove.total += level.total;',
+  '\t\t\t\t\t\tabove.height = Math.max(above.height, level.height + 1);',
+  '\t\t\t\t\t\tabove.loopsTo = Math.min(above.loopsTo, level.loopsTo);',
+  '\t\t\t\t\t\tlevel.inLoop = level.loopsTo <= levels.length;',
   '\t\t\t\t\t\tcontinue;',
   '\t\t\t\t\t}',
   // Enough entries to reach that limit in a tree the walk itself stops in.
@@ -3281,12 +3296,15 @@ const pageWalkReplacement = [
   '\t\t\t\t\tconst kids = own ? null : node.getArray("Kids", readObject);',
   '\t\t\t\t\tif (kids && !counts.has(kids)) {',
   '\t\t\t\t\t\tcounts.set(kids, { height: 0, total: 0 });',
-  '\t\t\t\t\t\topenKids.set(kids, node);',
+  '\t\t\t\t\t\topenKids.set(kids, { depth: levels.length, node });',
   '\t\t\t\t\t\tcountLevels = Math.max(countLevels, levels.length);',
-  '\t\t\t\t\t\tlevels.push({ height: 0, kids, next: 0, total: 0 });',
+  '\t\t\t\t\t\tlevels.push({ height: 0, kids, loopsTo: Infinity, next: 0, total: 0 });',
   '\t\t\t\t\t} else {',
   '\t\t\t\t\t\tconst known = kids ? counts.get(kids) : { height: 0, total: own };',
-  '\t\t\t\t\t\tif (kids && openKids.has(kids) && openKids.get(kids) !== node) arrayInItself = true;',
+  '\t\t\t\t\t\tconst open = kids && openKids.get(kids);',
+  '\t\t\t\t\t\tif (open) level.loopsTo = Math.min(level.loopsTo, open.depth);',
+  // What PDFium counts in a loop depends on the nodes it is inside, and they can differ from the first time.
+  '\t\t\t\t\t\tif (open ? open.node !== node : known.inLoop) countDepends = true;',
   '\t\t\t\t\t\tcountLevels = Math.max(countLevels, levels.length + known.height);',
   '\t\t\t\t\t\tlevel.height = Math.max(level.height, known.height + 1);',
   '\t\t\t\t\t\tlevel.total += known.total;',
@@ -3342,6 +3360,89 @@ const pageWalkReplacement = [
   '\t\t\t\t\tinspectionPageTreeFault(report.indirectEntries, () => ({ page, place: entryPlace(parent), target: nameOf(ref.objectNumber), through: nameOf(kid.objectNumber) }));',
   '\t\t\t\t}',
   '\t\t\t};',
+  // How far into each array the walk has noted its entries, and listed the pages written in it, by the object that gives it its place. A
+  // loop can lead back to an array before the first visit to it gets that far. PDFium's page numbers only go up, so once it has its
+  // pages, none are listed further on.
+  '\t\t\tconst notedTo = new Map();',
+  '\t\t\tconst listedTo = new Map();',
+  '\t\t\tconst isPassed = (marks, level) => (marks.get(level.kids)?.get(level.owner) ?? 0) >= level.next;',
+  '\t\t\tconst pass = (marks, level) => {',
+  '\t\t\t\tif (isPassed(marks, level)) return false;',
+  '\t\t\t\tmarks.set(level.kids, (marks.get(level.kids) ?? new Map()).set(level.owner, level.next));',
+  '\t\t\t\treturn true;',
+  '\t\t\t};',
+  // What is wrong with an entry PDFium gets no page from, or the type of the object there.
+  '\t\t\tconst entryFault = (target) => {',
+  '\t\t\t\tif (!target) return "loop";',
+  '\t\t\t\tif (target.node) return target.node.type;',
+  '\t\t\t\tconst entry = target.ref && xref.get(target.ref.objectNumber);',
+  '\t\t\t\treturn entry ? (entry.type === "free" ? "free" : "unread") : "missing";',
+  '\t\t\t};',
+  // PDFium gives the entry a page number unless it's below another reference, where it doesn't look. A later visit can still give one.
+  // Each node also keeps where such entries are in it, and the nodes that hold some, with how many page numbers come before each. An empty
+  // node isn't read again, so its entries get their numbers from that.
+  '\t\t\tconst unnumbered = new Set();',
+  '\t\t\tconst numberEmpty = (entry, pageSlot) => {',
+  '\t\t\t\tentry.slot = pageSlot;',
+  // The walk may have left out pages before this one, or a node PDFium can take as a page.
+  '\t\t\t\tentry.slotKnown = !report.repeatsStopped && report.unreadKids.count === 0;',
+  '\t\t\t};',
+  '\t\t\tconst holdUnnumbered = (level, item, before) => (level.unnumbered ??= []).push({ before: level.slots + before, item });',
+  '\t\t\tconst giveNumber = (parent, noted, before) => {',
+  '\t\t\t\tif (parent.lost) holdUnnumbered(parent, noted, before);',
+  '\t\t\t\telse if (unnumbered.delete(noted)) numberEmpty(noted.entry, slot + before);',
+  '\t\t\t};',
+  '\t\t\tconst noteEmpty = (parent, kid, target, pageSlot, list = report.emptyEntries) => {',
+  // After a loop, slot is Infinity, and so is the page number of every later entry.
+  '\t\t\t\tconst before = pageSlot === slot ? 0 : pageSlot - slot;',
+  '\t\t\t\tif (!pass(notedTo, parent)) {',
+  '\t\t\t\t\tfor (const noted of unnumbered) {',
+  '\t\t\t\t\t\tif (noted.kids !== parent.kids || noted.owner !== parent.owner || noted.next !== parent.next) continue;',
+  '\t\t\t\t\t\tgiveNumber(parent, noted, before);',
+  '\t\t\t\t\t\treturn;',
+  '\t\t\t\t\t}',
+  '\t\t\t\t\treturn;',
+  '\t\t\t\t}',
+  '\t\t\t\tinspectionPageTreeFault(list, () => {',
+  '\t\t\t\t\tconst through = kid instanceof PdfRef && target?.ref.objectNumber !== kid.objectNumber;',
+  '\t\t\t\t\tconst entry = {',
+  '\t\t\t\t\t\tcertain: false,',
+  '\t\t\t\t\t\tfault: entryFault(target),',
+  '\t\t\t\t\t\tpage: null,',
+  '\t\t\t\t\t\tpast: false,',
+  '\t\t\t\t\t\tplace: entryPlace(parent),',
+  '\t\t\t\t\t\tslot: null,',
+  '\t\t\t\t\t\tslotKnown: false,',
+  '\t\t\t\t\t\ttarget: target?.ref ? `${target.ref.objectNumber} ${target.ref.generation}` : null,',
+  '\t\t\t\t\t\tthrough: through ? `${kid.objectNumber} ${kid.generation}` : null,',
+  '\t\t\t\t\t};',
+  '\t\t\t\t\tconst noted = { entry, kids: parent.kids, next: parent.next, owner: parent.owner };',
+  '\t\t\t\t\tunnumbered.add(noted);',
+  '\t\t\t\t\tgiveNumber(parent, noted, before);',
+  '\t\t\t\t\treturn entry;',
+  '\t\t\t\t});',
+  '\t\t\t};',
+  // Numbers the entries in an empty node from the page number PDFium gives the first one, or leaves that to the node above. The first
+  // time the node is in an array is enough.
+  '\t\t\tconst numberKnown = (parent, known) => {',
+  '\t\t\t\tif (!known.unnumbered || unnumbered.size === 0) return;',
+  '\t\t\t\tif (parent.lost) {',
+  '\t\t\t\t\tif (known.heldIn !== parent.visit) holdUnnumbered(parent, known, 0);',
+  '\t\t\t\t\tknown.heldIn = parent.visit;',
+  '\t\t\t\t\treturn;',
+  '\t\t\t\t}',
+  '\t\t\t\tconst left = [{ before: slot, item: known }];',
+  '\t\t\t\twhile (left.length > 0) {',
+  '\t\t\t\t\tconst { before, item } = left.pop();',
+  '\t\t\t\t\tif (item.entry) {',
+  '\t\t\t\t\t\tif (unnumbered.delete(item)) numberEmpty(item.entry, before);',
+  '\t\t\t\t\t\tcontinue;',
+  '\t\t\t\t\t}',
+  '\t\t\t\t\tconst held = item.unnumbered ?? [];',
+  '\t\t\t\t\titem.unnumbered = null;',
+  '\t\t\t\t\tfor (let index = held.length - 1; index >= 0; index--) left.push({ before: before + held[index].before, item: held[index].item });',
+  '\t\t\t\t}',
+  '\t\t\t};',
   '\t\t\tconst walkNode = (kid, parent) => {',
   '\t\t\t\tconst target = kid instanceof PdfRef ? targetOf(kid) : { node: kid };',
   '\t\t\t\tconst ref = target?.ref;',
@@ -3353,6 +3454,7 @@ const pageWalkReplacement = [
   '\t\t\t\t\tcountsAgree = false;',
   '\t\t\t\t}',
   '\t\t\t\tif (!(target?.node instanceof PdfDict)) {',
+  '\t\t\t\t\tif (parent) noteEmpty(parent, kid, target, slot - 1);',
   '\t\t\t\t\ttally(parent, 0, 1);',
   '\t\t\t\t\treturn;',
   '\t\t\t\t}',
@@ -3361,7 +3463,8 @@ const pageWalkReplacement = [
   // PDFium doesn't follow a reference in /Type here, so a root whose /Type leads to /Pages is a page too.
   '\t\t\t\tconst type = node.getName("Type")?.value;',
   // As in PDFium, /Kids makes a node, whatever /Type says. Any other dictionary is a page, except a root with /Type /Pages.
-  // PDFium counts a stream without /Kids as a page it can't load, and the walk lists one only when it's a /Type /Page.
+  // PDFium takes a stream without /Kids for a page too, and the walk lists one only when it's a /Type /Page. PDFium loads it unless it's a
+  // /Type /Pages.
   '\t\t\t\tconst isNode = node.has("Kids");',
   '\t\t\t\tconst below = lost || parent?.lost;',
   '\t\t\t\tconst pageSlot = below ? slot - 1 : slot;',
@@ -3383,6 +3486,14 @@ const pageWalkReplacement = [
   '\t\t\t\t\t}',
   '\t\t\t\t}',
   '\t\t\t\tif (countsAgree && (isNode ? type === "Page" || own > 0 : parent && type === "Pages")) countsAgree = false;',
+  '\t\t\t\tif (!isNode && !parent && (type === "Pages" || node instanceof PdfStream)) {',
+  '\t\t\t\t\treport.rootWithoutKids = { isStream: node instanceof PdfStream, loads: type !== "Pages", place: nameOf(ref.objectNumber) };',
+  '\t\t\t\t}',
+  // A listed page behind another reference gets its issue where it's listed.
+  '\t\t\t\tif (!isNode && parent && node instanceof PdfStream) {',
+  '\t\t\t\t\tif (!indirect) noteEmpty(parent, kid, target, pageSlot, type === "Pages" ? report.emptyEntries : report.streamEntries);',
+  '\t\t\t\t\telse if (type !== "Page") noteIndirect(parent, kid, ref, null);',
+  '\t\t\t\t}',
   '\t\t\t\tif (!isNode && (node instanceof PdfStream ? type !== "Page" : !parent && type === "Pages")) return;',
   // PDFium stops at its page count. Past that, only /Type /Page objects under /Type /Pages nodes are listed, which another reader
   // may show, unless they are listed already from another node.
@@ -3391,17 +3502,18 @@ const pageWalkReplacement = [
   '\t\t\t\tif (!isNode && !(isOrdinary && !listedApart.has(ref.objectNumber)) && !countsAgree && pageSlot >= pdfiumCount()) {',
   // The node above can still give this page when the walk reaches it another way, so it doesn't count as empty or read.
   '\t\t\t\t\tif (isTyped && !isOrdinary && parent) parent.mayHoldMore = parent.heldBack = true;',
-  // An empty /Type /Pages is no page to another reader either. An array read again has had its direct pages listed or noted.
+  // An empty /Type /Pages is no page to another reader either.
   '\t\t\t\t\tif (!isOrdinary && type !== "Pages") {',
   '\t\t\t\t\t\tif (indirect) noteIndirect(parent, kid, ref, null);',
   '\t\t\t\t\t\tif (ref) leftOut.add(ref.objectNumber);',
-  '\t\t\t\t\t\telse if (!parent.reread) {',
+  '\t\t\t\t\t\telse if (isPassed(listedTo, parent)) repeatLeftOut ??= entryPlace(parent);',
+  '\t\t\t\t\t\telse if (pass(notedTo, parent)) {',
   '\t\t\t\t\t\t\treport.uncountedPage ??= entryPlace(parent);',
   '\t\t\t\t\t\t\tif (directLeftOut.count++ === 0) {',
   '\t\t\t\t\t\t\t\tdirectLeftOut.first = report.uncountedPage;',
   '\t\t\t\t\t\t\t\tleftOut.add(null);',
   '\t\t\t\t\t\t\t}',
-  '\t\t\t\t\t\t} else repeatLeftOut ??= entryPlace(parent);',
+  '\t\t\t\t\t\t}',
   '\t\t\t\t\t} else if (isOrdinary) {',
   // Listed already from a node that isn't a /Type /Pages.
   '\t\t\t\t\t\tif (indirect) noteIndirect(parent, kid, ref, null);',
@@ -3419,7 +3531,10 @@ const pageWalkReplacement = [
   '\t\t\t\t\t\treport.directStopped = true;',
   '\t\t\t\t\t\treturn;',
   '\t\t\t\t\t}',
-  '\t\t\t\t\tif (!ref) report.directPages.set(pages.length, entryPlace(parent));',
+  '\t\t\t\t\tif (!ref) {',
+  '\t\t\t\t\t\tpass(listedTo, parent);',
+  '\t\t\t\t\t\treport.directPages.set(pages.length, entryPlace(parent));',
+  '\t\t\t\t\t}',
   '\t\t\t\t\tnotePageSlot(pageSlot);',
   '\t\t\t\t\tif (below) lostPages.push(pages.length);',
   '\t\t\t\t\tpages.push(indexedRef(ref ? ref.objectNumber : parent.owner));',
@@ -3455,8 +3570,12 @@ const pageWalkReplacement = [
   '\t\t\t\t\treturn;',
   '\t\t\t\t}',
   '\t\t\t\tif (again && has(empty, id, owner)) {',
-  '\t\t\t\t\tconst { max, min, slots } = empty.get(id).get(owner);',
-  '\t\t\t\t\tif (!lost) useSlots(parent, slots);',
+  '\t\t\t\t\tconst known = empty.get(id).get(owner);',
+  '\t\t\t\t\tconst { max, min, slots } = known;',
+  '\t\t\t\t\tif (!lost) {',
+  '\t\t\t\t\t\tnumberKnown(parent, known);',
+  '\t\t\t\t\t\tuseSlots(parent, slots);',
+  '\t\t\t\t\t}',
   '\t\t\t\t\tif (lost) hidePages(parent, max);',
   '\t\t\t\t\ttally(parent, min, max);',
   '\t\t\t\t\treturn;',
@@ -3470,7 +3589,11 @@ const pageWalkReplacement = [
   '\t\t\t\t\treport.kidsEntries.push(-1, -1, -1);',
   '\t\t\t\t\treturn;',
   '\t\t\t\t}',
-  '\t\t\t\tif (!again && node.getName("Type", readObject)?.value === "Page") inspectionPageTreeFault(report.pageNodes, place);',
+  '\t\t\t\tif (!again && node.getName("Type", readObject)?.value === "Page") {',
+  '\t\t\t\t\tinspectionPageTreeFault(report.pageNodes, place);',
+  '\t\t\t\t\tconst holder = ref ? ref.objectNumber : owner;',
+  '\t\t\t\t\treport.pageNodeCounts.set(holder, (report.pageNodeCounts.get(holder) ?? 0) + 1);',
+  '\t\t\t\t}',
   '\t\t\t\tif (!kids) {',
   '\t\t\t\t\ttally(parent, 0, Infinity);',
   '\t\t\t\t\tif (!again) inspectionPageTreeFault(report.unreadKids, () => ({ place: place(), reference: node.get("Kids", readObject) instanceof PdfRef }));',
@@ -3547,7 +3670,11 @@ const pageWalkReplacement = [
   '\t\t\t\tconst parent = stack[stack.length - 1];',
   '\t\t\t\topen.get(level.id).delete(level.nodeOwner);',
   // Inside a loop, a node can come out empty only because the walk is already inside one of its kids.
-  '\t\t\t\tif (parent && !level.throughLost) parent.slots += level.slots;',
+  '\t\t\t\tconst known = { max: level.max, min: level.min, slots: level.slots, unnumbered: level.unnumbered };',
+  '\t\t\t\tif (parent && !level.throughLost) {',
+  '\t\t\t\t\tif (parent.lost) numberKnown(parent, known);',
+  '\t\t\t\t\tparent.slots += level.slots;',
+  '\t\t\t\t}',
   '\t\t\t\theights.set(level.kids, Math.max(heights.get(level.kids) ?? 0, level.height));',
   '\t\t\t\tif (parent && !level.throughLost) parent.height = Math.max(parent.height, level.height + 1);',
   '\t\t\t\tif (level.mayHoldMore && parent) parent.mayHoldMore = true;',
@@ -3556,7 +3683,7 @@ const pageWalkReplacement = [
   '\t\t\t\t\tif (!heldBack.has(level.kids)) heldBack.set(level.kids, true);',
   '\t\t\t\t}',
   '\t\t\t\tif (!level.mayHoldMore && pages.length === level.pagesBefore) {',
-  '\t\t\t\t\tempty.set(level.id, (empty.get(level.id) ?? new Map()).set(level.nodeOwner, { max: level.max, min: level.min, slots: level.slots }));',
+  '\t\t\t\t\tempty.set(level.id, (empty.get(level.id) ?? new Map()).set(level.nodeOwner, known));',
   '\t\t\t\t}',
   '\t\t\t};',
   '\t\t\tconst catalog = getCatalog();',
@@ -3586,6 +3713,7 @@ const pageWalkReplacement = [
   '\t\t\t\tconst kid = level.kids.at(level.next++);',
   '\t\t\t\tif (kid instanceof PdfRef || kid instanceof PdfDict) walkNode(kid, level);',
   '\t\t\t\telse {',
+  '\t\t\t\t\tnoteEmpty(level, kid, { node: kid }, slot);',
   '\t\t\t\t\tuseSlots(level, 1);',
   '\t\t\t\t\ttally(level, 0, 1);',
   '\t\t\t\t\tcountsAgree = false;',
@@ -3594,9 +3722,15 @@ const pageWalkReplacement = [
   // A total past PDFium's limit leaves it without pages, and only the whole tree shows that. The walk starts again when it listed
   // pages before it knew.
   '\t\t\tconst hasKids = root?.has("Kids");',
+  '\t\t\tconst hasEmpty = report.emptyEntries.count + report.streamEntries.count > 0;',
   '\t\t\tconst mayDiffer = !countsAgree || report.stopped || slot >= INSPECTION_PDFIUM_PAGE_LIMIT;',
   // Repeats the walk left out can take the count past the limit too. The pages it listed stay then, and only the count is reported.
-  '\t\t\tif (hasKids && (mayDiffer || report.repeatsStopped)) pdfiumCount();',
+  '\t\t\tif (hasKids && (mayDiffer || report.repeatsStopped || hasEmpty)) pdfiumCount();',
+  // PDFium follows two references to the root.
+  '\t\t\tconst rootTarget = pagesRef && readObject(pagesRef);',
+  '\t\t\tconst findsRoot = !(rootTarget instanceof PdfRef) || !(readObject(rootTarget) instanceof PdfRef);',
+  '\t\t\tif (report.rootWithoutKids) report.rootWithoutKids.certain = findsRoot;',
+  '\t\t\tif (report.rootWithoutKids || hasEmpty) report.sources = sources;',
   '\t\t\tif (listedUncounted && mayDiffer && counted === 0 && overLimit) {',
   '\t\t\t\tinspectionPageWalkCountsFirst = true;',
   '\t\t\t\treturn getPages();',
@@ -3631,11 +3765,23 @@ const pageWalkReplacement = [
   // The walk has left repeats out by then, so an earlier page can be the first one past the count.
   '\t\t\t\tconst fromUnsure = from !== null && repeatsStoppedAt !== null && from >= repeatsStoppedAt;',
   // Going round a loop changes what PDFium counts, unless the root gives the number.
-  '\t\t\t\tconst isKnown = !arrayInItself && (slot !== Infinity || ownCount(root) > 0);',
+  '\t\t\t\tconst isKnown = findsRoot && !countDepends && (slot !== Infinity || ownCount(root) > 0);',
+  // PDFium must also have its pages before it may run out of stack.
+  '\t\t\t\tconst countKnown = isKnown && countLevels <= INSPECTION_PDFIUM_SAFE_PAGE_LEVELS;',
+  '\t\t\t\tconst hasPages = countKnown && counted <= riskSlot;',
+  '\t\t\t\tfor (const entry of [...report.emptyEntries.first, ...report.streamEntries.first]) {',
+  '\t\t\t\t\tif (entry.slot === null) entry.certain = findsRoot;',
+  // PDFium rebuilds the cross-references when it counts no pages, and can then find other objects.
+  '\t\t\t\t\telse if (counted === 0) entry.certain = overLimit && countKnown;',
+  '\t\t\t\t\telse if (entry.slot >= counted) entry.certain = entry.past = hasPages;',
+  '\t\t\t\t\telse if (countKnown && entry.slotKnown && entry.slot < riskSlot) {',
+  '\t\t\t\t\t\tentry.certain = true;',
+  '\t\t\t\t\t\tentry.page = entry.slot + 1;',
+  '\t\t\t\t\t}',
+  '\t\t\t\t}',
   '\t\t\t\tconst difference = {',
   '\t\t\t\t\tcount: counted,',
-  // PDFium must also have its pages before it may run out of stack.
-  '\t\t\t\t\tcertain: isKnown && countLevels <= INSPECTION_PDFIUM_SAFE_PAGE_LEVELS && counted <= riskSlot,',
+  '\t\t\t\t\tcertain: hasPages,',
   // Entries behind another reference have issues of their own, and those can be all there is.
   '\t\t\t\t\texplained: !overLimit && (counted > slot ? counted - slot <= hiddenPages : leftOut.size === 0 && past > 0 && lostPages[lostPages.length - past] === from),',
   '\t\t\t\t\tleftOut: leftOut.size + Math.max(directLeftOut.count - 1, 0),',
@@ -3714,9 +3860,10 @@ export const inspectionMaxFilters:number;
 export function inspectionEncryptedObjectStreams(securityHandler:object|null):boolean;
 export function inspectionDecodeAttemptCount():number;
 export interface PageTreeFaults<T> { count:number; first:T[] }
+export interface EmptyPageTreeEntry { certain:boolean; fault:'array'|'bool'|'free'|'loop'|'missing'|'name'|'null'|'number'|'stream'|'string'|'unread'; page:number|null; past:boolean; place:string; target:string|null; through:string|null }
 export interface PageCountFault { count:number; leaf:boolean; max:number; min:number; place:string }
 export interface PageCountDifference { count:number; certain:boolean; leftOut:number; firstLeftOut:string|null; explained:boolean; listedFrom:number|null; listedFromUnsure:boolean; overLimit:boolean; overLimitByCount:boolean; place:string; repeatLeftOut:string|null; rootCount:number|null; unloadable:number|null }
-export function inspectionPageWalk():{ countFaults:PageTreeFaults<PageCountFault>; usedCountFaults:PageTreeFaults<PageCountFault>; depthPastCount:boolean; pageCount:PageCountDifference|null; directPages:Map<number,string>; directStopped:boolean; indirectEntries:PageTreeFaults<{ page:number|null; place:string; target:string; through:string }>; pageNodes:PageTreeFaults<string>; unreadKids:PageTreeFaults<{ place:string; reference:boolean }>; kidsEntries:number[]; kidsVisits:{ after:number; before:number }[]; pdfiumPages:number|null; rootPage:{ empty:boolean; place:string; reference:boolean }|null; uncountedPage:string|null; repeatsStopped:boolean; stopped:boolean };
+export function inspectionPageWalk():{ countFaults:PageTreeFaults<PageCountFault>; usedCountFaults:PageTreeFaults<PageCountFault>; depthPastCount:boolean; pageCount:PageCountDifference|null; directPages:Map<number,string>; directStopped:boolean; emptyEntries:PageTreeFaults<EmptyPageTreeEntry>; indirectEntries:PageTreeFaults<{ page:number|null; place:string; target:string; through:string }>; pageNodeCounts:Map<number,number>; pageNodes:PageTreeFaults<string>; unreadKids:PageTreeFaults<{ place:string; reference:boolean }>; kidsEntries:number[]; kidsVisits:{ after:number; before:number }[]; pdfiumPages:number|null; rootPage:{ empty:boolean; place:string; reference:boolean }|null; rootWithoutKids:{ certain:boolean; isStream:boolean; loads:boolean; place:string }|null; streamEntries:PageTreeFaults<EmptyPageTreeEntry>; uncountedPage:string|null; repeatsStopped:boolean; stopped:boolean };
 export function inspectionTakePageTreeSources():Iterable<{ bytes:Uint8Array; offset:number; decoded?:Uint8Array }|null>;
 export const inspectionMaxPageTreeEntries:number;
 export const inspectionMaxRepeatedPageTreeEntries:number;

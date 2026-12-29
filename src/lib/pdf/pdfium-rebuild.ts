@@ -3521,19 +3521,11 @@ const sectionsUse = (file: RebuildFile, entries: ReaderEntries): HeaderCountUse 
   return keepsEntries(file, entries) ? { type: 'kept' } : { loaded: new Map(), type: 'rebuilt' };
 };
 
-/**
- * Whether the inspector reads no object for a number that something refers to or is packed in, although PDFium does. PDFium ignores a
- * table's free entry with generation 0, so it still has the entry from an older section.
- */
-const losesObject = (parsed: ParsedDocument, { entries }: ReaderEntries) => {
-  const used = inUse(parsed);
-  const lost = new Set(
-    [...entries].flatMap(([objectNumber, { entry }]) => {
-      return entry.type === 'free' || used.has(objectNumber) ? [] : [objectNumber];
-    })
-  );
+/** Whether the trailer or an object the inspector reads refers to one of these objects, or is packed in one. */
+const refersToAny = (parsed: ParsedDocument, objectNumbers: number[]) => {
+  const wanted = new Set(objectNumbers);
 
-  if (!lost.size) {
+  if (!wanted.size) {
     return false;
   }
 
@@ -3541,7 +3533,7 @@ const losesObject = (parsed: ParsedDocument, { entries }: ReaderEntries) => {
 
   collectReferences(parsed.trailer, references);
 
-  for (const [objectNumber, entry] of used) {
+  for (const [objectNumber, entry] of inUse(parsed)) {
     // A packed object needs its object stream too.
     if (entry.type === 'compressed') {
       references.add(String(entry.streamObjNum));
@@ -3555,15 +3547,67 @@ const losesObject = (parsed: ParsedDocument, { entries }: ReaderEntries) => {
   }
 
   return [...references].some((id) => {
-    return lost.has(Number.parseInt(id, 10));
+    return wanted.has(Number.parseInt(id, 10));
   });
+};
+
+/**
+ * Whether the inspector reads no object for a number that something refers to or is packed in, although PDFium does. PDFium ignores a
+ * table's free entry with generation 0, so it still has the entry from an older section.
+ */
+const losesObject = (parsed: ParsedDocument, { entries }: ReaderEntries) => {
+  const used = inUse(parsed);
+
+  return refersToAny(
+    parsed,
+    [...entries].flatMap(([objectNumber, { entry }]) => {
+      return entry.type === 'free' || used.has(objectNumber) ? [] : [objectNumber];
+    })
+  );
+};
+
+/** What the checks of the sections need, without the inspector's records. */
+const sectionsFile = (bytes: Uint8Array, parsed: ParsedDocument, streamAt: ObjectStreamReader | null): RebuildFile => {
+  return { bytes, missed: false, parsed, records: [], ...keptScan({ bytes, records: [], streamAt }), streamAt };
+};
+
+/**
+ * Whether PDFium can skip an object the file uses because its number, or its object stream's, isn't below /Size. Some writers leave only
+ * the newest cross-reference stream out of /Size, which nothing refers to.
+ */
+const skipsObject = (parsed: ParsedDocument, { entries }: ReaderEntries) => {
+  const size = parsed.trailer.get('Size');
+
+  return (
+    size?.type !== 'number' ||
+    refersToAny(
+      parsed,
+      [...entries].flatMap(([objectNumber, { entry }]) => {
+        return entry.type !== 'free' && objectNumber >= size.value ? [objectNumber] : [];
+      })
+    )
+  );
+};
+
+/**
+ * Whether PDFium is known to keep the cross-reference entries it loads. When it rebuilds them by scanning the file, it can find objects
+ * that the entries mark free or leave out. It can still rebuild later, if the entries lead it to no page.
+ */
+export const keepsSections = (bytes: Uint8Array, parsed: ParsedDocument) => {
+  try {
+    const file = sectionsFile(bytes, parsed, objectStreamReader(bytes, parsed));
+    const entries = inspectionReaderEntries();
+
+    return sectionsUse(file, entries).type === 'kept' && !skipsObject(parsed, entries);
+  } catch {
+    return false;
+  }
 };
 
 /** Works out `HeaderCountUse` for a parse by that count. PDFium asks for a locked file's password before it looks for a page. */
 export const headerCountUse = (bytes: Uint8Array, parsed: ParsedDocument, locked: boolean): HeaderCountUse => {
   const root = parsed.trailer.getRef('Root');
-  const streamAt = locked ? null : objectStreamReader(bytes, parsed);
-  const file: RebuildFile = { bytes, missed: false, parsed, records: [], ...keptScan({ bytes, records: [], streamAt }), streamAt };
+  const file = sectionsFile(bytes, parsed, locked ? null : objectStreamReader(bytes, parsed));
   const entries = inspectionReaderEntries();
   const use = sectionsUse(file, entries);
 

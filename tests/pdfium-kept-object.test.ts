@@ -869,7 +869,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       expect(document.warnings.join(' ')).not.toContain('rebuilds');
     });
 
-    it.each([
+    it.each<[string, string, string[]?]>([
       ['has an array that never closes', '<< /Type /Pages /A [ >> /Kids [5 0 R] /Count 1 >>'],
       ['has an array that never closes after its kids', '<< /Type /Pages /Kids [5 0 R] /Count 1 /A [ >>'],
       ['has a string that never closes', '<< /Type /Pages /Kids [5 0 R] /Count 1 /A (text >>'],
@@ -877,11 +877,15 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       ['has a kid reference without a space before its R', '<< /Type /Pages /Kids [5 0R] /Count 0 >>'],
       ['has a count with two signs', '<< /Type /Pages /Kids [5 0 R] /Count --1 >>'],
       ['has a count that is out of range', '<< /Type /Pages /Kids [] /Count 99999999999 >>'],
-      ['names its kids after a byte that PDFium takes as whitespace', '<< /Type /Pages /Kids\u0080[] /Count 0 >>'],
-    ])('says it cannot tell when the page tree %s', async (_, body) => {
+      [
+        'names its kids after a byte that PDFium takes as whitespace',
+        '<< /Type /Pages /Kids\u0080[] /Count 0 >>',
+        ['Object 2 0: the page tree root has no /Kids, so PDFium may not load a page here.'],
+      ],
+    ])('says it cannot tell when the page tree %s', async (_, body, others = []) => {
       const { document } = await inspect([treeFirst(body, 'stray'), uriUpdate('table')], tail);
 
-      expect(document.warnings.filter(isAboutPdfium)).toEqual([NODE_LIMIT]);
+      expect(document.warnings.filter(isAboutPdfium)).toEqual([NODE_LIMIT, ...others]);
       expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-objects' });
     });
 

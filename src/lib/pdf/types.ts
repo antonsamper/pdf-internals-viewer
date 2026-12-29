@@ -74,6 +74,8 @@ export interface PdfDocumentInfo {
    * and after that visit to the array.
    */
   repeatedKids?: Int32Array;
+  /** How many /Type /Page dictionaries with /Kids the page tree has in each object, by object number. `pages` doesn't list them. */
+  pageNodes?: Map<number, number>;
   /** The first page found that `pages` leaves out because it is past the number of pages PDFium counts: its object, or its place. */
   uncountedPage?: string;
   /**
