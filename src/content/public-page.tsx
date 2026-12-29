@@ -677,10 +677,11 @@ const Limitations = function Limitations() {
       </p>
       <p>
         When the word <code>stream</code> between an object’s dictionary and its data is damaged, the inspector shows the object as a plain
-        dictionary and doesn’t read the data. Issues lists the object. Page text search says its results may be partial when a page it
-        searched has content like that, or when its <code>/Contents</code> leads to anything else that PDFium reads no content from, such as
-        a dictionary or a number. Null and an empty array get no note, because they mean the page has no content. A keyword too damaged to
-        recognise can go unnoticed, for example when <code>/Length</code> is wrong too.
+        dictionary and doesn’t read the data. Issues lists the object. Decoded search says its results are partial when it leaves out an
+        object like that. Page text search says its results may be partial when a page it searched has content like that, or when its{' '}
+        <code>/Contents</code> leads to anything else that PDFium reads no content from, such as a dictionary or a number. Null and an empty
+        array get no note, because they mean the page has no content. A keyword too damaged to recognise can go unnoticed, for example when{' '}
+        <code>/Length</code> is wrong too.
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
