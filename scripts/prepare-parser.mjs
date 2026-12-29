@@ -76,12 +76,15 @@ class InspectionFlateFault extends InspectionViewOnly {
 let inspectionViewRead = false;
 /** What went wrong with the Flate data of the decode in progress. In a filter chain, the first filter with a fault sets it. */
 let inspectionFlateFault;
+/** How much data has inflated so far, also in decodes that failed. */
+let inspectionInflatedBytes = 0;
 FlateFilter.prototype.inflate = function(data) {
   const chunks = [];
   let size = 0;
   const inf = new pako.Inflate({ chunkSize: 65536 });
   inf.onData = (chunk) => {
     size += chunk.length;
+    inspectionInflatedBytes += chunk.length;
     if (size > INSPECTION_MAX_DECODED) throw new Error('Decoded stream exceeds the 32 MiB inspection limit');
     if (size > inspectionInflateLimit) throw new InspectionInflateLimit('Decoded stream exceeds the limit of this read');
     chunks.push(chunk);
@@ -2190,14 +2193,17 @@ function inspectionScannedEntries(found, tracked) {
 function inspectionEncryptedObjectStreams(security) {
   return security?.isAuthenticated === true && security.shouldEncryptStream("ObjStm") && security.streamHandler?.algorithm !== "NONE";
 }
+/** How much the tries that find a document's object streams cut off may inflate in all. Past that, no further end is tried. */
+const INSPECTION_MAX_RETRIED = 64 * 1024 * 1024;
 /**
  * The strict reads that resolve one document's /Length references, each made once: objects by where they start, and packed ones by
  * object stream parser and index. A read that fails, or gives anything but a number or a stream, gives null. A failed decode
  * isn't kept here: the stream keeps its own failures, except those that may not last.
  */
-function inspectionLengthReads(scanner, securityHandler) {
-  const crypt = new Map();
-  // These reads don't decrypt, so in an encrypted file they can't tell what a /Crypt filter leaves as it is.
+function inspectionLengthReads(scanner, securityHandler, xref) {
+  let retriedBytes = 0;
+  const crypt = new WeakMap();
+  // A /Crypt filter's parameters can be in other objects, which these reads don't follow, so they can't tell what it leaves as it is.
   const hasCrypt = (stream) => {
     if (!securityHandler?.isAuthenticated) return false;
     if (!crypt.has(stream)) crypt.set(stream, inspectionFilterNames(stream).includes('Crypt'));
@@ -2205,7 +2211,11 @@ function inspectionLengthReads(scanner, securityHandler) {
   };
   const viewOnly = (stream) => inspectionViewData.has(stream) || hasCrypt(stream);
   const files = new Map();
-  const packed = new Map();
+  const packed = new WeakMap();
+  /** What each stream was read from, by the stream. */
+  const results = new WeakMap();
+  /** The object streams that container decrypted before getObject read them, by number. */
+  const early = new Map();
   const once = (reads, key, read) => {
     if (reads.has(key)) return reads.get(key);
     let value = null;
@@ -2214,8 +2224,105 @@ function inspectionLengthReads(scanner, securityHandler) {
     reads.set(key, kept);
     return kept;
   };
+  const isEncrypted = inspectionEncryptedObjectStreams(securityHandler);
+  const at = (offset) => once(files, inspectionObjectStart(scanner.bytes, offset), () => {
+    const result = new IndirectObjectParser(scanner).parseObjectAt(offset);
+    if (result.value instanceof PdfStream) results.set(result.value, result);
+    return result.value;
+  });
+  let shared;
+  /** Whether several object numbers share an offset. */
+  const isShared = (offset) => {
+    if (!shared) {
+      shared = new Map();
+      for (const entry of xref.values()) {
+        if (entry.type !== 'uncompressed') continue;
+        const start = inspectionObjectStart(scanner.bytes, entry.offset);
+        shared.set(start, shared.has(start));
+      }
+    }
+    return shared.get(inspectionObjectStart(scanner.bytes, offset)) === true;
+  };
+  /**
+   * Whether an encrypted object stream gives lengths before getObject has read it. Of the numbers that share an offset, only the one in
+   * the object's header does. The limit on decrypted copies may leave out others, and reading one here first would change which.
+   */
+  const givesLengths = (number, offset) => {
+    const stored = at(offset);
+    if (!(stored instanceof PdfStream) || stored.getName('Type')?.value !== 'ObjStm' || hasCrypt(stored)) return false;
+    return results.get(stored).objNum === number || !isShared(offset);
+  };
+  /**
+   * Decrypts an object stream that was read up to endstream. The parser leaves out a line end before endstream, which can be part of
+   * the encrypted data. With AES the data is whole blocks. With RC4 only a filter that needs those bytes shows that they're missing,
+   * so it's decoded again with each byte more. A document's further tries stop at INSPECTION_MAX_RETRIED, which leaves the first end.
+   */
+  const decryptToEndstream = (stream, decrypt) => {
+    const start = stream.data.byteOffset - scanner.bytes.byteOffset;
+    let ends = [start + stream.data.length];
+    while (ends.length < 3 && [10, 13].includes(scanner.bytes[ends.at(-1)])) ends.push(ends.at(-1) + 1);
+    if (securityHandler.streamHandler.algorithm.startsWith('AES')) ends = [ends.find((end) => (end - start) % 16 === 0) ?? ends[0]];
+    let first;
+    for (const end of ends) {
+      const data = scanner.bytes.subarray(start, end);
+      const read = { length: data.length, stream: decrypt(new PdfStream(stream, data)) };
+      first ??= read;
+      const inflatedBefore = inspectionInflatedBytes;
+      try {
+        read.stream.getDecodedData();
+        return read;
+      } catch (error) {
+        // More data helps only where Flate data ends too early.
+        if (!(error instanceof InspectionFlateFault) || error.reason) break;
+        // The next try inflates about as much as this one.
+        retriedBytes += inspectionInflatedBytes - inflatedBefore;
+        if (retriedBytes > INSPECTION_MAX_RETRIED) break;
+      }
+    }
+    return first;
+  };
   return {
-    at: (offset) => once(files, inspectionObjectStart(scanner.bytes, offset), () => new IndirectObjectParser(scanner).parseObjectAt(offset).value),
+    at,
+    isEncrypted,
+    /**
+     * The object stream to read a packed /Length from. An encrypted one is the object itself, so it's decrypted and decoded once.
+     * When its own /Length is packed too, reading the object could loop, so it's read up to endstream until getObject has read it.
+     * The same goes for one whose /Length leads to no number, as getObject may leave out the end of its data.
+     * One that shares its offset is also decrypted here, as getObject counts its copies in the order it reads them.
+     */
+    container(number, offset, { cache, decryptObject, getObject }) {
+      const stored = at(offset);
+      if (!isEncrypted) return stored;
+      const ref = PdfRef.of(number, 0);
+      if (cache.has(number + ' 0')) return getObject(ref);
+      if (!givesLengths(number, offset)) return null;
+      const own = stored.get('Length');
+      const ownEntry = own?.type === 'ref' ? xref.get(own.objectNumber) : undefined;
+      const inFile = own?.type !== 'ref' || (ownEntry?.type === 'uncompressed' && at(ownEntry.offset) instanceof PdfNumber);
+      if (inFile && !isShared(offset)) return getObject(ref);
+      return inspectionReadOnce(early, number, () => {
+        const decodedBefore = inspectionDecodedBytes;
+        let length;
+        const stream = inspectionDecryptShared({ result: results.get(stored) }, undefined, ref, () => {
+          const read = decryptToEndstream(stored, (value) => decryptObject(value, number, 0));
+          length = read.length;
+          return read.stream;
+        });
+        return { decoded: inspectionDecodedBytes - decodedBefore, length, stream };
+      }).stream;
+    },
+    /**
+     * What container decrypted for getObject to use, when both read the same bytes. If they didn't, that copy no longer counts towards
+     * the limit on decoded data, as getObject's own replaces it.
+     */
+    decrypted(ref, { data }) {
+      const read = ref.generation === 0 ? early.get(ref.objectNumber)?.value : undefined;
+      if (!read) return undefined;
+      early.delete(ref.objectNumber);
+      if (read.length === data.length) return read.stream;
+      inspectionDecodedBytes -= read.decoded;
+      return undefined;
+    },
     /** Whether lengths aren't read from an object stream, though its objects are read for view. */
     viewOnly,
     /** Runs unshare when only a read for view decodes the object stream, as those reads need a parser of their own for it. */
@@ -2575,18 +2682,23 @@ for (const [spread, replacement] of [
 
 // The engine keeps what a /Length reference leads to only when it's a number, and by number and generation. Anything else, such
 // as an object that doesn't parse, was read again for each stream that names it. The adapter keeps every strict read the
-// resolver makes by where it was read, so the generation in the reference doesn't matter.
+// resolver makes by where it was read, so the generation in the reference doesn't matter. It also read an encrypted object
+// stream without decrypting it, and getObject then took every object packed in it from that copy.
 for (const [shape, replacement] of [
-  ['\t\tconst lengthResolver = (ref) => {', '\t\tconst inspectionReads = inspectionLengthReads(this.scanner, securityHandler);\n\t\tconst inspectionViewNumbers = new Set();\n\t\tconst inspectionParsers = new Map();\n\t\tconst lengthResolver = (ref) => {'],
+  ['\t\tconst lengthResolver = (ref) => {', '\t\tconst inspectionReads = inspectionLengthReads(this.scanner, securityHandler, xref);\n\t\tconst inspectionViewNumbers = new Set();\n\t\tconst inspectionParsers = new WeakMap();\n\t\tlet inspectionOtherWarnings = 0;\n\t\tconst lengthResolver = (ref) => {'],
   ['lengthObj = new IndirectObjectParser(this.scanner).parseObjectAt(entry.offset).value;', 'lengthObj = inspectionReads.at(entry.offset);'],
   [
-    'const streamResult = new IndirectObjectParser(this.scanner).parseObjectAt(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamResult.value instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = new ObjectStreamParser(streamResult.value);',
-    'const streamValue = inspectionReads.at(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamValue instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = inspectionReadOnce(inspectionParsers, streamValue, () => new ObjectStreamParser(streamValue));',
+    'const streamResult = new IndirectObjectParser(this.scanner).parseObjectAt(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamResult.value instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = new ObjectStreamParser(streamResult.value);\n\t\t\t\t\t\t\t\tobjectStreamCache.set(entry.streamObjNum, objStreamParser);',
+    // What reading the object stream warns about isn't about the object that names the length.
+    'const inspectionWarnings = this.warnings.length - inspectionOtherWarnings;\n\t\t\t\t\t\t\tconst streamValue = inspectionReads.container(entry.streamObjNum, streamEntry.offset, { cache, decryptObject, getObject });\n\t\t\t\t\t\t\tinspectionOtherWarnings = this.warnings.length - inspectionWarnings;\n\t\t\t\t\t\t\tif (streamValue instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = inspectionReadOnce(inspectionParsers, streamValue, () => new ObjectStreamParser(streamValue, inspectionReads.isEncrypted ? recoveryOptions : void 0));\n\t\t\t\t\t\t\t\tif (!inspectionReads.isEncrypted) objectStreamCache.set(entry.streamObjNum, objStreamParser);',
   ],
   // Which object is read first doesn't change a length, so one from a stream that only a read for view decodes doesn't count.
   ['if (cached instanceof PdfNumber) return cached.value;', 'if (cached instanceof PdfNumber && !inspectionViewNumbers.has(cacheKey)) return cached.value;'],
   ['lengthObj = objStreamParser.getObject(entry.indexInStream);', 'lengthObj = inspectionReads.packed(objStreamParser, entry.indexInStream, () => objectStreamCache.delete(entry.streamObjNum));'],
-  // Container numbers that share an offset share a stream, so they share its parser too. The two reads never give the same stream object.
+  // A number from an encrypted one isn't kept as the object, as container may not have all the data yet. getObject reads it.
+  ['\t\t\t\t\tcache.set(cacheKey, lengthObj);', '\t\t\t\t\tif (entry.type === "uncompressed" || !inspectionReads.isEncrypted) cache.set(cacheKey, lengthObj);'],
+  // Container numbers that share an offset share a stream, so they share its parser too. In an encrypted file, so do
+  // the /Length read and getObject.
   ['streamParser = new ObjectStreamParser(streamObj, recoveryOptions);', 'streamParser = inspectionReadOnce(inspectionParsers, streamObj, () => new ObjectStreamParser(streamObj, recoveryOptions));'],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected length resolver shape: ${shape.trim().slice(0, 40)}`); }
@@ -2611,7 +2723,7 @@ for (const [shape, replacement] of [
   ['\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue\n\t\t};', '\t\treturn {\n\t\t\tobjNum,\n\t\t\tgenNum,\n\t\t\tvalue,\n\t\t\tend,\n\t\t\tstop\n\t\t};'],
   [
     '\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);',
-    '\t\t\t\t\t\tconst inspectionStart = inspectionObjectStart(this.scanner.bytes, entry.offset);\n\t\t\t\t\t\tconst shared = inspectionReadOnce(inspectionOffsets, inspectionStart, () => {\n\t\t\t\t\t\t\tconst warnings = this.warnings.length;\n\t\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);\n\t\t\t\t\t\t\treturn { result, clean: this.warnings.length === warnings, read: this.scanner.position - inspectionStart };\n\t\t\t\t\t\t});\n\t\t\t\t\t\tconst { result } = shared;',
+    '\t\t\t\t\t\tconst inspectionStart = inspectionObjectStart(this.scanner.bytes, entry.offset);\n\t\t\t\t\t\tconst shared = inspectionReadOnce(inspectionOffsets, inspectionStart, () => {\n\t\t\t\t\t\t\tconst warnings = this.warnings.length - inspectionOtherWarnings;\n\t\t\t\t\t\t\tconst result = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions).parseObjectAt(entry.offset);\n\t\t\t\t\t\t\treturn { result, clean: this.warnings.length - inspectionOtherWarnings === warnings, read: this.scanner.position - inspectionStart };\n\t\t\t\t\t\t});\n\t\t\t\t\t\tconst { result } = shared;',
   ],
   // The generation in each object's header, by number, for the walks of the page tree, and the read each object came from, which
   // object numbers that share an offset share.
@@ -2641,7 +2753,7 @@ for (const [shape, replacement] of [
   ['obj = streamParser.getObject(entry.indexInStream);', 'const inspectionPacked = inspectionReadForView(() => inspectionPackedObject(streamParser, entry.indexInStream));\n\t\t\t\t\t\tobj = inspectionPacked?.object ?? null;\n\t\t\t\t\t\tif (obj instanceof PdfNumber && inspectionReads.viewOnly(streamParser.stream)) inspectionViewNumbers.add(key);\n\t\t\t\t\t\tinspectionObjectReads.set(key, inspectionPacked);'],
   [
     'if (securityHandler?.isAuthenticated) obj = decryptObject(obj, ref.objectNumber, ref.generation);',
-    'if (securityHandler?.isAuthenticated) obj = inspectionDecryptShared(shared, inspectionCopied, ref, (value) => decryptObject(value, ref.objectNumber, ref.generation));',
+    'if (securityHandler?.isAuthenticated) {\n\t\t\t\t\t\t\tconst inspectionEarly = inspectionReads.decrypted(ref, obj);\n\t\t\t\t\t\t\tif (inspectionEarly) shared.differs = true;\n\t\t\t\t\t\t\tobj = inspectionEarly ?? inspectionDecryptShared(shared, inspectionCopied, ref, (value) => decryptObject(value, ref.objectNumber, ref.generation));\n\t\t\t\t\t\t}',
   ],
   // The Identity crypt filter gives the same bytes back.
   [
