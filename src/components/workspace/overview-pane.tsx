@@ -270,10 +270,10 @@ const XrefPlaceNote = ({ from, headerOffset, otherSection, range, section }: Sta
 };
 
 const XrefEntryPoint = ({ bytes, document, onSelectRange }: Pick<DocumentProps, 'bytes' | 'document' | 'onSelectRange'>) => {
-  const { recovered, startXref } = document;
+  const { recovered, startXref, xrefFromHeader } = document;
   const place = useMemo(() => {
-    return startXref === undefined ? undefined : startXrefPlace(bytes, startXref, recovered);
-  }, [bytes, recovered, startXref]);
+    return startXref === undefined ? undefined : startXrefPlace(bytes, startXref, recovered, xrefFromHeader);
+  }, [bytes, recovered, startXref, xrefFromHeader]);
 
   if (startXref === undefined || !place) {
     return <OverviewText>No reliable startxref location available.</OverviewText>;

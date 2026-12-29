@@ -13,9 +13,12 @@ import {
   InspectionScanner,
   InspectionXRefParser,
   inspectionClearObjectLocations,
+  inspectionCountsFromHeader,
   inspectionDescribeDecoded,
   inspectionOtherCryptFilter,
+  inspectionHeaderLeadsToSection,
   inspectionPageWalk,
+  inspectionParseFromHeader,
   inspectionTakePageTreeSources,
   inspectionRecoveryReport,
   inspectionReadDecoded,
@@ -60,7 +63,7 @@ import {
 } from './limits.ts';
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
-import { pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
+import { headerCountUse, headerCountWarnings, pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
 import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
@@ -146,8 +149,8 @@ const preparedPasswordForm = (parsed: ParsedDocument): PreparedPasswordForm => {
  * Parses with the password as typed and, when that leaves the file locked, tries its prepared form: SASLprep for AES-256,
  * NFC for revisions 2 to 4. The typed password goes first so a file from a writer that doesn't prepare it still opens.
  */
-const parseWithPassword = (bytes: Uint8Array, password: string | undefined) => {
-  const parsed = parseDocument(bytes, password);
+const parseWithPassword = (bytes: Uint8Array, password: string | undefined, parse = parseDocument) => {
+  const parsed = parse(bytes, password);
 
   if (password === undefined || parsed.isAuthenticated || !parsed.securityHandler) {
     return { parsed, preparedPassword: undefined };
@@ -164,9 +167,40 @@ const parseWithPassword = (bytes: Uint8Array, password: string | undefined) => {
 
   // The parser keeps module state for the document it read last, so the second parse replaces the first one's result.
   resetParserState();
-  const retried = parseDocument(bytes, prepared);
+  const retried = parse(bytes, prepared);
 
   return { parsed: retried, preparedPassword: retried.isAuthenticated ? form : undefined };
+};
+
+const isLocked = (parsed: ParsedDocument) => {
+  return parsed.isEncrypted && !parsed.isAuthenticated;
+};
+
+/** Parses by offsets that count from a header with other bytes before it. Gives undefined when that leads to no section. */
+const parseFromHeader = (bytes: Uint8Array, password: string | undefined) => {
+  try {
+    const header = parseWithPassword(bytes, password, inspectionParseFromHeader);
+
+    return { header, use: headerCountUse(bytes, header.parsed, isLocked(header.parsed)) };
+  } catch {
+    return inspectionHeaderLeadsToSection(bytes) ? { header: undefined, use: { type: 'unknown' } as const } : undefined;
+  }
+};
+
+/**
+ * Parses a file by the count its offsets use. Writers count from the header or from the start of the file, and PDFium from the header.
+ * So that count is only kept when PDFium is known to use it. `headerUse` is set when it leads to a section but isn't kept.
+ */
+const parseCounted = (bytes: Uint8Array, password: string | undefined) => {
+  const { header, use } = parseFromHeader(bytes, password) ?? {};
+
+  if (header && use?.type === 'kept') {
+    return { ...header, headerUse: undefined };
+  }
+
+  resetParserState();
+
+  return { ...parseWithPassword(bytes, password), headerUse: use };
 };
 
 const findStartXref = (bytes: Uint8Array) => {
@@ -598,6 +632,10 @@ const recoveryFields = ({ recoveredCatalog, recoveredTrailer }: OpenedDocument) 
   return { ...(recoveredCatalog ? { recoveredCatalog } : {}), ...(recoveredTrailer ? { recoveredTrailer } : {}) };
 };
 
+const headerCountField = (parsed: ParsedDocument) => {
+  return !parsed.recoveredViaBruteForce && inspectionCountsFromHeader() ? { xrefFromHeader: true as const } : {};
+};
+
 const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   const { bytes, parsed } = opened;
   const root = parsed.trailer.getRef('Root');
@@ -631,6 +669,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     version: parsed.version,
     warnings: [...new Set([...opened.warnings, ...parsed.warnings])],
     ...(opened.xrefConflicts ? { xrefConflicts: opened.xrefConflicts } : {}),
+    ...headerCountField(parsed),
     xrefFormat: opened.xrefFormat,
   };
 };
@@ -855,11 +894,11 @@ export class PdfInspector {
     this.streams.clear();
     this.rawStreams.clear();
     resetParserState();
-    const { parsed, preparedPassword } = parseWithPassword(bytes, password);
+    const { headerUse, parsed, preparedPassword } = parseCounted(bytes, password);
 
     this.encrypted = parsed.isEncrypted;
     const startXref = findStartXref(bytes);
-    const locked = parsed.isEncrypted && !parsed.isAuthenticated;
+    const locked = isLocked(parsed);
     const lockedReason = encryptionError(parsed, locked);
     const warnings = documentWarnings(parsed, locked, lockedReason);
     // A recovered file's object index comes from a scan, not from the cross-reference sections the conflicts were read from.
@@ -901,7 +940,7 @@ export class PdfInspector {
     // means the objects the check reads are already parsed.
     const { conflicts, rebuild } = pdfiumReports({ bytes, conflictList, locked, parsed, records });
 
-    warnings.push(...rebuild.warnings);
+    warnings.push(...rebuild.warnings, ...(headerUse ? headerCountWarnings(bytes, parsed, [...records.values()], headerUse) : []));
     // The conflicts are about the file as a whole, so they come before the warnings about its objects.
     warnings.splice(conflictsAt, 0, ...conflicts.warnings);
 

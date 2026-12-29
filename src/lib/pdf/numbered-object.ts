@@ -129,7 +129,7 @@ const headerAt = (bytes: Uint8Array, offset: number) => {
     : { reached: keyword.end };
 };
 
-/** Whether the file starts with its header. PDFium counts offsets from the header, and the inspector from the start of the file. */
+/** Whether the file starts with its header. When it doesn't, the inspector and PDFium may count offsets from different places. */
 export const startsWithHeader = (bytes: Uint8Array) => {
   return String.fromCharCode(...bytes.subarray(0, 4)) === '%PDF';
 };

@@ -748,9 +748,11 @@ const Limitations = function Limitations() {
       </p>
       <p>
         Some files have bytes before the <code>%PDF</code> header. PDFium counts cross-reference offsets from the header, and the inspector
-        counts them from the start of the file. When the offsets count from the header, the inspector rebuilds the cross-references, so it
-        may read a different copy of an object. File structure still selects the section <code>startxref</code> names, and says where the
-        offset counts from.
+        does too when it can tell that PDFium finds a page that way. Otherwise it counts from the start of the file, or rebuilds the
+        cross-references, and may read a different copy of an object than PDFium. Issues says so when counting from the header leads to a
+        cross-reference section, unless it can tell that both read the same copies. File structure says where the <code>startxref</code>{' '}
+        offset counts from. Every offset the inspector shows is a place in the file, so it can differ from the number written in the
+        cross-references.
       </p>
       <p>
         The page list follows <code>/Kids</code> however deep the page tree goes, reading up to{' '}

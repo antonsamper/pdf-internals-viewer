@@ -7034,11 +7034,12 @@ test('says startxref leads to a section whichever way it counts', async ({ page 
   await chooseSection(page, /^File structure/);
 
   await expect(page.getByText('before its %PDF header')).toHaveText(
-    `The file has ${gap} bytes before its %PDF header. This offset leads to a cross-reference section whichever way it counts: the one at ${hex(gap + older)} when it counts from the start of the file, and the one at ${hex(gap * 2 + older)} when it counts from the header, as PDFium does. The button selects the one at ${hex(gap + older)}.`
+    `The file has ${gap} bytes before its %PDF header. This offset leads to a cross-reference section whichever way it counts: the one at ${hex(gap + older)} when it counts from the start of the file, and the one at ${hex(gap * 2 + older)} when it counts from the header, as PDFium does. The button selects the one at ${hex(gap * 2 + older)}.`
   );
   await startXrefLink(page).click();
   await expect(page.locator('[data-hex-status]')).toContainText('32 bytes selected');
-  expect(await selectedText(page)).toMatch(/^xref/);
+  // Only the newest table starts with object 3.
+  expect(await selectedText(page)).toMatch(/^xref\n3 1\n/);
 });
 
 test('says a startxref offset is outside the file only when it counts from the header', async ({ page }) => {
