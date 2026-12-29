@@ -11672,6 +11672,7 @@ test('keeps the scroll position when a resize moves focus within the header', as
 
   await resizeWidth(page, 761);
   await expect(mainLink('Overview')(page)).toBeFocused();
+  await settledDocumentScroll(page);
   expect(
     await page.evaluate(() => {
       return document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
@@ -11684,6 +11685,11 @@ const readingScroll = (page: Page) => {
   return page.evaluate(() => {
     return Math.round(window.scrollY + document.querySelector('[data-reading-page]')!.scrollTop);
   });
+};
+
+/** WebKit focuses a control before it scrolls to it, so a position read straight after the focus can miss the scroll. */
+const settledDocumentScroll = async (page: Page) => {
+  return Math.round(await settledScrollTop(page.locator('html')));
 };
 
 const scrollReadingPage = async (page: Page) => {
@@ -11723,7 +11729,7 @@ for (const path of ['/guide', '/features', '/limitations']) {
     for (const control of wideHeader) {
       await tabToNextControl(page);
       await expect(control(page)).toBeFocused();
-      expect(await readingScroll(page)).toBe(scroll);
+      expect(await settledDocumentScroll(page)).toBe(scroll);
     }
   });
 }
@@ -11752,7 +11758,7 @@ test('keeps the scroll position of a static page while tabbing through the open 
   for (const name of ['Overview', 'Guides', 'Examples']) {
     await tabToNextControl(page);
     await expect(mainLink(name)(page)).toBeFocused();
-    expect(await readingScroll(page)).toBe(scroll);
+    expect(await settledDocumentScroll(page)).toBe(scroll);
   }
 });
 
@@ -11770,9 +11776,16 @@ test('keeps article links on static pages clear of the sticky header while tabbi
 
   // Backwards, so each link comes into view from behind the header.
   for (let index = count - 2; index >= 0; index -= 1) {
+    const link = links.nth(index);
+
     await pressTab(page, 'Shift+Tab');
-    await expect(links.nth(index)).toBeFocused();
-    expect((await links.nth(index).boundingBox())!.y).toBeGreaterThan(banner.y + banner.height);
+    await expect(link).toBeFocused();
+    // Polled, because WebKit scrolls to the link only after focusing it.
+    await expect
+      .poll(async () => {
+        return (await link.boundingBox())!.y;
+      })
+      .toBeGreaterThan(banner.y + banner.height);
   }
 });
 
