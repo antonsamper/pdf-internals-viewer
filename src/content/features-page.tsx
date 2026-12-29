@@ -246,7 +246,10 @@ const SearchSection = function SearchSection() {
         <dt>File hex</dt>
         <dd>A sequence of hexadecimal byte values.</dd>
         <dt>Decoded streams</dt>
-        <dd>Text in the first {MAX_DISPLAY_BYTES / 1024} KiB of each decoded stream.</dd>
+        <dd>
+          Text in the first {MAX_DISPLAY_BYTES / 1024} KiB of each decoded stream. When the search can’t read all of a stream, the results
+          say they are partial.
+        </dd>
       </dl>
       <p>
         Step through results with the previous and next buttons or the arrow keys. See{' '}

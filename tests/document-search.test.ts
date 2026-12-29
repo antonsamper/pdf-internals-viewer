@@ -11,6 +11,7 @@ import { ENCRYPT_TRAILER, ENCRYPT_TRAILER_RC4, encryptBody } from '../scripts/fi
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { runDocumentSearch } from '../src/lib/pdf/document-search';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { documentIssues } from '../src/lib/pdf/issues';
 import { MAX_ARRAY_ITEMS, MAX_OBJECT_VALUES, PAGE_TEXT_MAPPING_MS } from '../src/lib/pdf/limits';
 import { property } from '../src/lib/pdf/navigation';
 
@@ -277,6 +278,131 @@ describe('decoded stream search', () => {
 
     expect(outcome?.found).toHaveLength(1);
     expect(outcome?.message).toBe('2 streams unsupported or incomplete. Results are partial.');
+  });
+
+  describe('with a damaged stream keyword', () => {
+    const DRAWN = 'BT (Hello) Tj ET';
+    const damaged = `<< /Length ${DRAWN.length} >>\nstrexm\n${DRAWN}\nendstream`;
+    const whole = damaged.replace('strexm', 'stream');
+    const unsupported = '<< /Length 3 /Filter /LZWDecode >>\nstream\nabc\nendstream';
+    const lostEnd = `<< /Length ${DRAWN.length} >>`;
+
+    /** Searches a file with these objects from number 3, and lists the objects that Issues says have a damaged keyword. */
+    const searchFile = async (bodies: string[], options = {}) => {
+      const { bytes, offsets } = classicPdf(
+        [
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+          ...bodies.map((body, index) => {
+            return [index + 3, body];
+          }),
+        ],
+        options
+      );
+      const file = Buffer.from(bytes);
+
+      bodies.forEach((body, index) => {
+        if (body === lostEnd) {
+          const end = file.indexOf('endobj', offsets.get(index + 3));
+
+          file.fill(' ', end, end + 'endobj'.length);
+        }
+      });
+
+      const inspector = new PdfInspector();
+      const document = await inspector.open(new Uint8Array(file));
+      const readStream = vi.fn(async (id: string, mode: 'raw' | 'decoded') => {
+        return inspector.readStream(id, mode);
+      });
+      const outcome = await runDocumentSearch(request('decoded', { objects: document.objects, readStream, term: 'hello' }));
+
+      expect(document.recovered).toBe(false);
+
+      return {
+        found: outcome?.found.map(({ id }) => {
+          return id;
+        }),
+        listed: documentIssues(document)
+          .filter(({ title }) => {
+            return title === 'Damaged stream keyword';
+          })
+          .map(({ objectId }) => {
+            return objectId;
+          }),
+        message: outcome?.message,
+        read: readStream.mock.calls.map(([id]) => {
+          return id;
+        }),
+      };
+    };
+
+    it.each([
+      ['a misspelt keyword', damaged],
+      ['no keyword', damaged.replace('strexm\n', '')],
+    ])('says its results are partial for %s', async (_, body) => {
+      expect(await searchFile([body])).toEqual({
+        found: [],
+        listed: ['3 0'],
+        message: '1 stream unsupported or incomplete. Results are partial.',
+        read: [],
+      });
+    });
+
+    it('counts it with the streams it cannot decode', async () => {
+      expect(await searchFile([damaged, unsupported, whole, lostEnd])).toEqual({
+        found: ['5 0'],
+        listed: ['3 0'],
+        message: '2 streams unsupported or incomplete. Results are partial.',
+        read: ['4 0', '5 0'],
+      });
+    });
+
+    it('counts it once when another object number leads to it', async () => {
+      const { listed, message } = await searchFile([damaged], { sameOffset: new Map([[4, 3]]) });
+
+      expect(listed).toEqual(['3 0']);
+      expect(message).toBe('1 stream unsupported or incomplete. Results are partial.');
+    });
+
+    it.each([
+      ['a dictionary', '<< /Length 16 >>'],
+      ['a dictionary that has only lost its endobj', lostEnd],
+    ])('leaves the note out for %s', async (_, body) => {
+      expect(await searchFile([body, whole])).toEqual({ found: ['4 0'], listed: [], message: '', read: ['4 0'] });
+    });
+
+    it.each([
+      ['before', `${NOTICE} 1 stream unsupported or incomplete. Results are partial.`],
+      ['after', NOTICE],
+    ])('counts only what it reached when the object comes %s the result limit', async (place, message) => {
+      const streams = fonts(501).map(({ id }) => {
+        return decodedStream(id);
+      });
+      const object = record('999 0', dictionary({}), { damagedKeyword: true });
+      const outcome = await runDocumentSearch(
+        request('decoded', {
+          objects: place === 'before' ? [object, ...streams] : [...streams, object],
+          readStream: async (objectId) => {
+            return { bytes: new TextEncoder().encode('x'), mode: 'decoded', objectId, text: 'x', truncated: false };
+          },
+        })
+      );
+
+      expect(outcome?.message).toBe(message);
+    });
+
+    it('gives no note once the search is cancelled', async () => {
+      const outcome = await runDocumentSearch(
+        request('decoded', {
+          isCurrent: () => {
+            return false;
+          },
+          objects: [record('4 0', dictionary({}), { damagedKeyword: true })],
+        })
+      );
+
+      expect(outcome).toBeNull();
+    });
   });
 
   it('reports both the result limit and the partial results', async () => {
