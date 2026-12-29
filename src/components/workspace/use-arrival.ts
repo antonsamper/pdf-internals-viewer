@@ -1,7 +1,9 @@
+import type { Dispatch, SetStateAction } from 'react';
+
 import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
-import { selectedPreviewPage } from '@/lib/pdf/preview-page';
+import { previewPageAfter } from '@/lib/pdf/preview-page';
 
 import type { Section, Selection } from './types';
 import type { useSourceReveal } from './use-source-reveal';
@@ -13,7 +15,7 @@ interface ArrivalDeps {
   setNotice: (notice: string | null) => void;
   setObjectScroll: (top: number) => void;
   setPreview: (preview: boolean) => void;
-  setPreviewPage: (page: PreviewPage) => void;
+  setPreviewPage: Dispatch<SetStateAction<PreviewPage>>;
 }
 
 /** View state to reset whenever the user arrives at a new selection. */
@@ -26,10 +28,9 @@ export const useArrival = ({ document, objectMap, reveal, setNotice, setObjectSc
 
     setNotice(next.notice ?? null);
     setPreview(false);
-    const page = selectedPreviewPage(next, document, objectMap);
 
-    if (page) {
-      setPreviewPage(page);
-    }
+    setPreviewPage((earlier) => {
+      return previewPageAfter(earlier, next, document, objectMap);
+    });
   };
 };
