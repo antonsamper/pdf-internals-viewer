@@ -142,20 +142,30 @@ export const startXrefRange = (offset: number, byteCount: number): ByteRange | u
   return { end: Math.min(byteCount, offset + PREVIEW_BYTES), start: offset };
 };
 
-const likelyCount = (sections: Record<StartXrefPlace['from'], number | undefined>, recovered: boolean) => {
+const likelyCount = (sections: Record<StartXrefPlace['from'], number | undefined>, prefersHeader?: boolean) => {
   if (sections.file === undefined) {
     return 'header';
   }
 
-  return recovered && sections.header !== undefined ? 'header' : 'file';
+  return prefersHeader && sections.header !== undefined ? 'header' : 'file';
+};
+
+/** Where the offset leads to a section, counted from the header. The parser's place counts even when `sectionStart` doesn't recognise it. */
+const headerSection = (bytes: Uint8Array, startXref: number, headerOffset: number, parsed?: boolean) => {
+  if (headerOffset === -1) {
+    return undefined;
+  }
+
+  return sectionStart(bytes, startXref + headerOffset) ?? (parsed ? startXref + headerOffset : undefined);
 };
 
 /**
- * Finds the section `startxref` names. PDFium counts the offset from the header and the inspector's parser from the start of the
- * file, which only differ when bytes come before the header. Writers do either, so this follows the parser when it read a section,
- * and otherwise prefers PDFium's place unless only the parser's holds a section. When both do, nothing shows which was meant.
+ * Finds the section `startxref` names. PDFium counts the offset from the header, which only differs from the start of the file when
+ * bytes come before the header. Writers do either, so this follows the parser when it read a section, and `fromHeader` says that it
+ * counted from the header. In a `recovered` file it prefers PDFium's place unless only the other holds a section. When both do,
+ * nothing shows which was meant.
  */
-export const startXrefPlace = (bytes: Uint8Array, startXref: number, recovered: boolean): StartXrefPlace => {
+export const startXrefPlace = (bytes: Uint8Array, startXref: number, recovered: boolean, fromHeader?: boolean): StartXrefPlace => {
   const found = byteText(bytes.subarray(0, MAX_HEADER_OFFSET + HEADER.length)).indexOf(HEADER);
   const placeAt = (from: StartXrefPlace['from'], start: number, section?: boolean): StartXrefPlace => {
     return { from, headerOffset: found === -1 ? undefined : found, range: startXrefRange(start, bytes.length), section };
@@ -165,11 +175,12 @@ export const startXrefPlace = (bytes: Uint8Array, startXref: number, recovered: 
     return placeAt('file', startXref);
   }
 
+  const prefersHeader = recovered || fromHeader;
   const sections = {
-    file: recovered ? sectionStart(bytes, startXref) : startXref,
-    header: found === -1 ? undefined : sectionStart(bytes, startXref + found),
+    file: prefersHeader ? sectionStart(bytes, startXref) : startXref,
+    header: headerSection(bytes, startXref, found, fromHeader),
   };
-  const from = found === -1 ? 'file' : likelyCount(sections, recovered);
+  const from = found === -1 ? 'file' : likelyCount(sections, prefersHeader);
   const start = sections[from] ?? startXref + (from === 'header' ? found : 0);
   const other = sections[from === 'file' ? 'header' : 'file'];
   const place = placeAt(from, start, sections[from] !== undefined);

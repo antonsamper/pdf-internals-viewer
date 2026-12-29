@@ -85,6 +85,8 @@ export interface PdfDocumentInfo {
    * no object can start at its offset.
    */
   xrefConflicts?: XRefConflicts;
+  /** Whether the parser counted cross-reference offsets from a header with other bytes before it. The offsets here are places in the file. */
+  xrefFromHeader?: true;
   /** How recovery chose the catalogue, for a file whose cross-references were rebuilt by scanning it. */
   recoveredCatalog?: RecoveredCatalog;
   /** Which trailers in the file the values of the trailer recovery builds come from, for a file recovered by scanning it. */

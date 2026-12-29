@@ -52,14 +52,15 @@ const lineAt = (bytes: Uint8Array, start: number) => {
 describe('startXrefPlace', () => {
   it.each([
     ['from the header, as PDFium counts', 'header', true],
-    ['from the start of the file, as the parser counts', 'file', false],
-  ] as const)('finds the section when a file with bytes before its header counts %s', async (_case, from, recovered) => {
+    ['from the start of the file', 'file', undefined],
+  ] as const)('finds the section when a file with bytes before its header counts %s', async (_case, from, xrefFromHeader) => {
     const { bytes, xref } = minimalPdf({ before: `${'x'.repeat(19)}\n`, countFrom: from });
     const document = await new PdfInspector().open(bytes);
 
-    expect(document.recovered).toBe(recovered);
+    expect(document).toMatchObject({ recovered: false });
+    expect(document.xrefFromHeader).toBe(xrefFromHeader);
     expect(document.startXref).toBe(from === 'header' ? xref - 20 : xref);
-    expect(startXrefPlace(bytes, document.startXref ?? 0, document.recovered)).toEqual({
+    expect(startXrefPlace(bytes, document.startXref ?? 0, document.recovered, document.xrefFromHeader)).toEqual({
       from,
       headerOffset: 20,
       range: { end: xref + 32, start: xref },
@@ -85,7 +86,11 @@ describe('startXrefPlace', () => {
     expect(startXrefPlace(bytes, 10, true)).toMatchObject({ from: 'header', range: { start }, section: true });
   });
 
-  it.each([false, true])('gives both sections when each count leads to one, and recovered is %s', async (recovered) => {
+  it.each([
+    ['the parser counted from the header', false, true, 'header'],
+    ['the parser counted from the start of the file', false, false, 'file'],
+    ['the file was rebuilt', true, false, 'header'],
+  ] as const)('gives both sections when each count leads to one and %s', async (_case, recovered, fromHeader, from) => {
     const newest = Buffer.from(incrementalPdf().bytes);
     const older = newest.indexOf('\nxref\n') + 1;
     const newer = newest.lastIndexOf('\nxref\n') + 1;
@@ -95,12 +100,14 @@ describe('startXrefPlace', () => {
     const document = await new PdfInspector().open(bytes);
     const [inFile, inHeader] = [gap + older, gap + newer];
 
-    expect(document).toMatchObject({ recovered: false, startXref: inFile });
-    expect(startXrefPlace(bytes, inFile, recovered)).toEqual({
-      from: recovered ? 'header' : 'file',
+    const [used, other] = from === 'header' ? [inHeader, inFile] : [inFile, inHeader];
+
+    expect(document).toMatchObject({ recovered: false, startXref: inFile, xrefFromHeader: true });
+    expect(startXrefPlace(bytes, inFile, recovered, fromHeader)).toEqual({
+      from,
       headerOffset: gap,
-      otherSection: recovered ? inFile : inHeader,
-      range: recovered ? { end: inHeader + 32, start: inHeader } : { end: inFile + 32, start: inFile },
+      otherSection: other,
+      range: { end: used + 32, start: used },
       section: true,
     });
   });

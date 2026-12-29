@@ -3,6 +3,7 @@ import type { ParsedDocument, ReaderEntries, RebuildEntry, RebuildLimit, XRefEnt
 
 import {
   PdfRef,
+  inspectionCountsFromHeader,
   inspectionEncryptedObjectStreams,
   inspectionReadIndirect,
   inspectionReaderEntries,
@@ -10,12 +11,14 @@ import {
   inspectionReaderSkippedNumbers,
   inspectionPdfiumMaxXRefSize,
   inspectionReaderXRefStmFailure,
+  inspectionSectionsLoad,
   inspectionRebuildScan,
   inspectionDecodeWithin,
   inspectionListedInStream,
   inspectionObjectStart,
   inspectionPackedData,
   inspectionPackedNumbers,
+  inspectionPageWalk,
   inspectionStreamMemory,
   inspectionUncounted,
 } from 'pdf-internals-viewer/inspection';
@@ -65,6 +68,7 @@ import {
 } from './numbered-object.ts';
 import { checkPlainFile, checkPlainPart } from './plain-syntax.ts';
 import { plural } from './plural.ts';
+import { collectReferences } from './value-tree.ts';
 import { entryText } from './xref-conflicts.ts';
 
 /** Why PDFium reads objects the inspector doesn't. */
@@ -2487,10 +2491,10 @@ const keepsEntries = ({ bytes }: RebuildFile, { complete, first }: ReaderEntries
 
 /**
  * Whether the file's layout hides which entries PDFium keeps. PDFium takes a packed first entry's stream number as an offset,
- * so `keepsEntries` can pass for one.
+ * so `keepsEntries` can pass for one. It counts offsets from the header, which only matters when the parser didn't.
  */
 const hidesEntries = ({ bytes }: RebuildFile, { first, renumbered }: ReaderEntries) => {
-  return renumbered || !startsWithHeader(bytes) || first?.entry.type === 'compressed';
+  return renumbered || !(startsWithHeader(bytes) || inspectionCountsFromHeader()) || first?.entry.type === 'compressed';
 };
 
 /** What PDFium reads through the entries in `kept`, or after it rebuilds, as far as the file's layout shows which it does. */
@@ -3444,6 +3448,194 @@ const withNoPage = (file: RebuildFile, check: RebuildCheck | undefined): Rebuild
   return { ...rest, ...pagelessResult(file, check, pages) };
 };
 
+/**
+ * What PDFium does with cross-references whose offsets count from a header with other bytes before it: keeps them because they lead it to a
+ * page, rebuilds them, or `unknown`. `loaded` has the entries of the objects it reads before it rebuilds, as it keeps those objects.
+ */
+export type HeaderCountUse = { type: 'kept' | 'unknown' } | { loaded: Map<number, XRefEntry>; type: 'rebuilt' };
+
+/** The object streams that hold any of these objects. */
+const containersOf = ({ entries }: ReaderEntries, objectNumbers: Set<number>) => {
+  return new Set(
+    [...objectNumbers].flatMap((objectNumber) => {
+      const entry = entries.get(objectNumber)?.entry;
+
+      return entry?.type === 'compressed' ? [entry.streamObjNum] : [];
+    })
+  );
+};
+
+const pagesUse = (file: RebuildFile, root: EngineRef, entries: ReaderEntries): HeaderCountUse => {
+  const { loaded, page } = keptPages(file, root, new Map(), entries, true);
+  const containers = containersOf(entries, loaded);
+  // PDFium may read a damaged object stream otherwise.
+  const arePlain = [...containers].every((objectNumber) => {
+    const entry = entries.entries.get(objectNumber)?.entry;
+
+    return entry?.type === 'uncompressed' && checkPlainPart(file.bytes, entry.offset) === 'plain';
+  });
+
+  if (!arePlain || page === 'unknown') {
+    return { type: 'unknown' };
+  }
+
+  // PDFium can find a page by an entry the inspector can't use. The inspector shows more of such a file by a rebuild.
+  // It also rebuilds when its count of the pages gets too high, as it then has none.
+  if (page === 'found') {
+    return { type: file.parsed.getPages().length > 0 && !inspectionPageWalk().pageCount?.overLimit ? 'kept' : 'unknown' };
+  }
+
+  return {
+    loaded: new Map(
+      [...loaded, ...containers].flatMap((objectNumber): [number, XRefEntry][] => {
+        const entry = entries.entries.get(objectNumber)?.entry;
+
+        return entry ? [[objectNumber, entry]] : [];
+      })
+    ),
+    type: 'rebuilt',
+  };
+};
+
+/** What PDFium does with the sections of a parse by that count, before it looks for a page. */
+const sectionsUse = (file: RebuildFile, entries: ReaderEntries): HeaderCountUse => {
+  const { bytes, streamAt } = file;
+  const load = inspectionSectionsLoad(bytes, (offset) => {
+    return checkPlainPart(bytes, offset) === 'plain';
+  });
+  const xrefStm = inspectionReaderXRefStmFailure(bytes, streamAt, { decodedBytes: MAX_DECODED_BYTES });
+
+  if (load === false || (load && xrefStm && 'fault' in xrefStm)) {
+    return { loaded: new Map(), type: 'rebuilt' };
+  }
+
+  // The inspector's index leaves out the entries only PDFium can read.
+  const hasUnparsed = [...entries.entries.values()].some(({ unparsed }) => {
+    return unparsed;
+  });
+
+  if (!load || hasUnparsed || entries.repeated || hiddenBy(file, entries, Boolean(xrefStm))) {
+    return { type: 'unknown' };
+  }
+
+  return keepsEntries(file, entries) ? { type: 'kept' } : { loaded: new Map(), type: 'rebuilt' };
+};
+
+/**
+ * Whether the inspector reads no object for a number that something refers to or is packed in, although PDFium does. PDFium ignores a
+ * table's free entry with generation 0, so it still has the entry from an older section.
+ */
+const losesObject = (parsed: ParsedDocument, { entries }: ReaderEntries) => {
+  const used = inUse(parsed);
+  const lost = new Set(
+    [...entries].flatMap(([objectNumber, { entry }]) => {
+      return entry.type === 'free' || used.has(objectNumber) ? [] : [objectNumber];
+    })
+  );
+
+  if (!lost.size) {
+    return false;
+  }
+
+  const references = new Set<string>();
+
+  collectReferences(parsed.trailer, references);
+
+  for (const [objectNumber, entry] of used) {
+    // A packed object needs its object stream too.
+    if (entry.type === 'compressed') {
+      references.add(String(entry.streamObjNum));
+    }
+
+    const object = parsed.getObject(PdfRef.of(objectNumber, generationOf(entry)));
+
+    if (object) {
+      collectReferences(object, references);
+    }
+  }
+
+  return [...references].some((id) => {
+    return lost.has(Number.parseInt(id, 10));
+  });
+};
+
+/** Works out `HeaderCountUse` for a parse by that count. PDFium asks for a locked file's password before it looks for a page. */
+export const headerCountUse = (bytes: Uint8Array, parsed: ParsedDocument, locked: boolean): HeaderCountUse => {
+  const root = parsed.trailer.getRef('Root');
+  const streamAt = locked ? null : objectStreamReader(bytes, parsed);
+  const file: RebuildFile = { bytes, missed: false, parsed, records: [], ...keptScan({ bytes, records: [], streamAt }), streamAt };
+  const entries = inspectionReaderEntries();
+  const use = sectionsUse(file, entries);
+
+  if (use.type !== 'kept') {
+    return use;
+  }
+
+  // Without a security handler, no password would open the file. A rebuild may find the encryption entries this count missed.
+  if (locked) {
+    return parsed.securityHandler ? use : { type: 'unknown' };
+  }
+
+  return root && !losesObject(parsed, entries) ? pagesUse(file, root, entries) : { type: 'unknown' };
+};
+
+/** Whether PDFium's rebuild is known to find what the inspector's scan finds, the last trailer included. */
+const isCertainScan = (file: Pick<RebuildFile, 'bytes' | 'parsed'>, scan: ReturnType<ReturnType<typeof keptScan>['scan']>) => {
+  return (
+    !scan.limited.length &&
+    !scan.irregular &&
+    !scan.skippedStreams &&
+    !mayReadLaterRoot(file, scan.root) &&
+    !trailerLimits(file, scan.root).length
+  );
+};
+
+/** Whether PDFium's rebuild gives the inspector's copy of every object, and of those PDFium read before it. */
+const rebuildsAlike = (bytes: Uint8Array, parsed: ParsedDocument, records: PdfObjectRecord[], loaded: Map<number, XRefEntry>) => {
+  const streamAt = objectStreamReader(bytes, parsed);
+  const scan = keptScan({ bytes, records, streamAt }).scan();
+
+  if (!isCertainScan({ bytes, parsed }, scan)) {
+    return false;
+  }
+
+  const used = inUse(parsed);
+  const rebuilt = scan.entries(new Set([...trackedNumbers(used, records), ...loaded.keys()]));
+  const isRebuilt = (entry: XRefEntry | undefined, objectNumber: number) => {
+    const pdfium = rebuilt.get(objectNumber);
+
+    return entry && pdfium ? sameLocation(bytes, entry, pdfium) : !entry && !pdfium;
+  };
+
+  return (
+    scan.root?.ref?.objectNumber === parsed.trailer.getRef('Root')?.objectNumber &&
+    [...rebuilt.keys(), ...used.keys()].every((objectNumber) => {
+      return isRebuilt(used.get(objectNumber), objectNumber);
+    }) &&
+    [...loaded].every(([objectNumber, entry]) => {
+      return isRebuilt(entry, objectNumber);
+    })
+  );
+};
+
+/** Says that PDFium may read other copies of objects than the inspector, which didn't use offsets that count from the header. */
+export const headerCountWarnings = (bytes: Uint8Array, parsed: ParsedDocument, records: PdfObjectRecord[], use: HeaderCountUse) => {
+  try {
+    // The scan takes as long as a rebuild, so a file read from the start, which PDFium doesn't read that way, goes without it.
+    if (parsed.recoveredViaBruteForce && use.type === 'rebuilt' && rebuildsAlike(bytes, parsed, records, use.loaded)) {
+      return [];
+    }
+  } catch {
+    // The scan gives no answer, so the copies may differ.
+  }
+
+  const does = parsed.recoveredViaBruteForce ? 'rebuilt the cross-references by scanning the file' : 'counts from the start of the file';
+
+  return [
+    `Cross-reference offsets: the file has bytes before its %PDF header, and PDFium counts offsets from the header. That count leads to a cross-reference section, but the inspector can't tell that PDFium reads the file by it, so it ${does}. PDFium may read different copies of objects.`,
+  ];
+};
+
 /** What PDFium reads differently from the inspector, and which cross-reference entries it uses, worked out on demand. */
 export const pdfiumReading = function pdfiumReading(bytes: Uint8Array, parsed: ParsedDocument, records: PdfObjectRecord[]) {
   const streamAt = objectStreamReader(bytes, parsed);
@@ -3487,7 +3679,7 @@ const LIMIT_TEXT: Record<CheckLimit, string> = {
   headers: `it reached the inspection limit of ${MAX_REBUILD_HEADERS.toLocaleString('en-US')} object headers`,
   kept: "PDFium may have read another copy of the object it takes as the catalogue, of one that object refers to, or of the object stream it is packed in, before the rebuild. It keeps what it read, so it may read a different catalogue, or have none if that copy isn't a dictionary",
   layout:
-    'the file has bytes before its header, an xref table that PDFium numbers differently, or an oldest xref table whose first in-use entry is for an object in an object stream, so the inspector cannot tell which entries PDFium keeps',
+    'the file has bytes before its header and offsets that count from the start of the file, an xref table that PDFium numbers differently, or an oldest xref table whose first in-use entry is for an object in an object stream, so the inspector cannot tell which entries PDFium keeps',
   nodes:
     'the inspector could not read the catalogue or a page tree node the way PDFium does, so it cannot tell whether PDFium finds a page',
   objectStreams: `it reached the inspection limit of ${MAX_REBUILD_OBJECT_STREAMS.toLocaleString('en-US')} object streams`,
