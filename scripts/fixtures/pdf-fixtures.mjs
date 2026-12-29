@@ -797,13 +797,17 @@ const objectStreamBody = (values, dict = '') => {
  * object stream, in order, by the object stream's own number. `trailer` adds trailer entries.
  */
 export const xrefStreamPdf = (objects, containers, trailer = '') => {
-    let result = ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n');
+    const parts = [ascii('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n')];
+    let length = parts[0].length;
     const offsets = new Map();
     const rows = new Map();
 
     for (const [id, value] of objects) {
-        offsets.set(id, result.length);
-        result = Buffer.concat([result, ascii(`${id} 0 obj\n`), typeof value === 'string' ? ascii(value) : value, ascii('\nendobj\n')]);
+        const object = Buffer.concat([ascii(`${id} 0 obj\n`), typeof value === 'string' ? ascii(value) : value, ascii('\nendobj\n')]);
+
+        offsets.set(id, length);
+        parts.push(object);
+        length += object.length;
     }
 
     for (const [container, numbers] of containers) {
@@ -812,7 +816,7 @@ export const xrefStreamPdf = (objects, containers, trailer = '') => {
 
     const xref = Math.max(...offsets.keys(), ...rows.keys()) + 1;
 
-    offsets.set(xref, result.length);
+    offsets.set(xref, length);
     for (const [id, offset] of offsets) { rows.set(id, [1, offset, 0]); }
 
     const table = Buffer.alloc((xref + 1) * 7);
@@ -823,8 +827,8 @@ export const xrefStreamPdf = (objects, containers, trailer = '') => {
         table.writeUInt16BE(index, id * 7 + 5);
     }
 
-    result = Buffer.concat([
-        result,
+    const result = Buffer.concat([
+        ...parts,
         ascii(`${xref} 0 obj\n<< /Type /XRef /Size ${xref + 1} /Root 1 0 R ${trailer} /W [1 4 2] /Length ${table.length} >>\nstream\n`),
         table,
         ascii(`\nendstream\nendobj\nstartxref\n${offsets.get(xref)}\n%%EOF\n`),
