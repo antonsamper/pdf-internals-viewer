@@ -174,6 +174,74 @@ export const incrementalPdf = () => {
     return { bytes: new Uint8Array(Buffer.concat([base.bytes, update, tail])), updatedOffset: offset };
 };
 
+const kidsCopy = (contents) => {
+    const pages = contents.map((id) => {
+        return `<< /Type /Page /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents ${id} 0 R >>`;
+    });
+
+    return `<< /Type /Pages /Parent 2 0 R /Kids [${pages.join(' ')}] /Count ${pages.length} >>`;
+};
+
+/**
+ * Two pages written directly in the /Kids of object 5, which has two copies. The newer copy lists "Banana term" and then "Apple term".
+ * PDFium reads the older one, which lists them the other way round, because its entry has a higher generation (`kind` is
+ * `generation`), or because only an /XRefStm stream gives the newer copy (`xrefStm`).
+ */
+export const olderKidsCopyPdf = (kind) => {
+    const text = (words) => {
+        const content = `BT /F1 12 Tf 72 700 Td (${words}) Tj ET`;
+
+        return `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
+    };
+
+    const older = kidsCopy([3, 4]);
+    const base = classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [5 0 R] /Count 2 >>'],
+        [3, text('Apple term')],
+        [4, text('Banana term')],
+        ...(kind === 'xrefStm' ? [[5, older]] : []),
+        [6, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    ]);
+    let bytes = Buffer.from(base.bytes);
+    let previous = base.xref;
+    const add = (head, body) => {
+        const offset = bytes.length;
+
+        bytes = Buffer.concat([bytes, ascii(`${head} obj\n`), Buffer.from(body, 'latin1'), ascii('\nendobj\n')]);
+
+        return offset;
+    };
+
+    const addSection = (id, offset, generation, trailer = '') => {
+        const start = bytes.length;
+        const row = `${String(offset).padStart(10, '0')} 0000${generation} n `;
+
+        bytes = Buffer.concat([bytes, ascii(`xref\n${id} 1\n${row}\ntrailer\n<< /Size 8 /Root 1 0 R /Prev ${previous} ${trailer}>>\nstartxref\n${start}\n%%EOF\n`)]);
+        previous = start;
+    };
+
+    if (kind === 'generation') {
+        addSection(5, add('5 1', older), 1);
+    }
+
+    const newer = add('5 0', kidsCopy([4, 3]));
+
+    if (kind === 'generation') {
+        addSection(5, newer, 0);
+    } else {
+        const row = Buffer.alloc(7);
+
+        row[0] = 1;
+        row.writeUInt32BE(newer, 1);
+        const xrefStm = add('7 0', `<< /Type /XRef /Size 8 /W [1 4 2] /Index [5 1] /Length 7 >>\nstream\n${row.toString('latin1')}\nendstream`);
+
+        addSection(7, xrefStm, 0, `/XRefStm ${xrefStm} `);
+    }
+
+    return { bytes: new Uint8Array(bytes) };
+};
+
 export const misleadingStreamPdf = () => {
     const objects = baseObjects();
     const data = 'opaque bytes\nendstream\nendobj\n99 0 obj\n<< /Fake true >>\nendobj\nstill actual data';

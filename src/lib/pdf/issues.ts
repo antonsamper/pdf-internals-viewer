@@ -1,7 +1,7 @@
 import type { PdfDocumentInfo } from './types';
 
 import { WORKER_FAILED } from './failure';
-import { MAX_HASHED_TEXT, MAX_PACKED_DAMAGE_ISSUES, PDFIUM_MAX_PAGE_DEPTH } from './limits.ts';
+import { MAX_HASHED_TEXT, MAX_PACKED_DAMAGE_ISSUES, PDFIUM_MAX_PAGE_DEPTH, PDFIUM_PAGE_LIMIT } from './limits.ts';
 import { plural } from './plural.ts';
 import { TextPlaces } from './text-places';
 
@@ -209,6 +209,28 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     ),
     severity: 'warning',
     title: 'Page object with /Kids',
+  },
+  {
+    explanation: `/Count should give the number of pages under a page tree node. PDFium uses the root's /Count when it is above 0 and below ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')}, and otherwise adds up the counts below the root. When the number it ends up with is too high, PDFium can't load the pages that don't exist, so the page preview and page text search, which need every page to load, don't work. When that number is too low, PDFium leaves out the last pages. Pages still lists ordinary page objects past that point, but leaves out any others. The evidence mentions PDFium only when the wrong number changes which pages it loads. It says "may" when PDFium may read these objects another way, read other copies of them, or run out of stack space in a deep page tree or a loop.`,
+    matches: matching(
+      /^(?:Object \d+ \d+(?: \S+)?: \/Count is \S+, but (?:the page tree lists|this node has no \/Kids)|Wrong \/Count values not listed:)/
+    ),
+    severity: 'warning',
+    title: "/Count doesn't match the pages",
+  },
+  {
+    explanation: `PDFium opens at most ${(PDFIUM_PAGE_LIMIT - 1).toLocaleString('en-US')} pages. It ignores a root /Count of ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')} or more and counts the pages itself. When its own count reaches that number too, it opens the file without any pages, so the page preview and page text search have nothing to show. Another reader may show the pages.`,
+    matches: matching(
+      /^Object \d+ \d+: (?:\/Count is \S+, which PDFium ignores because it is too high\. )?PDFium's own count of the pages /
+    ),
+    severity: 'warning',
+    title: 'Too many pages for PDFium',
+  },
+  {
+    explanation: `PDFium decides how many pages a file has before it looks for them. It uses the root's /Count when it is above 0 and below ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')}. Otherwise it adds up the counts below the root and counts pages by their /Type, but it then finds pages by their /Kids. The two can differ, for example at a /Pages node without /Kids, a /Type /Page object with /Kids or a loop. PDFium stops once it has as many pages as it counted. Pages still lists ordinary page objects past that point, but leaves out any others. If PDFium counts more pages than it finds, the page preview and page text search don't work.`,
+    matches: matching(/^Object \d+ \d+: PDFium (?:takes|may take) this page tree to have /),
+    severity: 'warning',
+    title: 'PDFium counts the pages differently',
   },
   {
     explanation: 'The page list may be incomplete. Inspect the page-tree objects to investigate.',

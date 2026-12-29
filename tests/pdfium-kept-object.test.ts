@@ -875,7 +875,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       ['has a string that never closes', '<< /Type /Pages /Kids [5 0 R] /Count 1 /A (text >>'],
       ['is a reference to another object', '7 0 R'],
       ['has a kid reference without a space before its R', '<< /Type /Pages /Kids [5 0R] /Count 0 >>'],
-      ['has a count with two signs', '<< /Type /Pages /Kids [] /Count --1 >>'],
+      ['has a count with two signs', '<< /Type /Pages /Kids [5 0 R] /Count --1 >>'],
       ['has a count that is out of range', '<< /Type /Pages /Kids [] /Count 99999999999 >>'],
       ['names its kids after a byte that PDFium takes as whitespace', '<< /Type /Pages /Kids\u0080[] /Count 0 >>'],
     ])('says it cannot tell when the page tree %s', async (_, body) => {

@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, Search, X } from 'lucide-react';
 import { SearchScopeSelect } from '@/components/search-scope-select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PAGE_TEXT_COVERAGE } from '@/lib/pdf/document-search';
 import { cn } from '@/lib/utils';
 
 import type { useDocumentSearch } from './use-document-search';
@@ -104,6 +105,16 @@ const ClearButton = ({ onClear }: { onClear: () => void }) => {
       <X size={14} />
     </Button>
   );
+};
+
+/**
+ * A page text search's note, for screen readers. It stays empty until the search and its check of the pages have ended, and when the
+ * note only has the text that is the same for every search.
+ */
+const finalNote = ({ checking, interrupted, message, results, resultsScope, searching }: ReturnType<typeof useDocumentSearch>) => {
+  const ended = results && resultsScope === 'pageText' && !searching && !checking && !interrupted;
+
+  return ended && message !== PAGE_TEXT_COVERAGE ? message : '';
 };
 
 export const SearchForm = ({ busy, search }: { busy: boolean; search: ReturnType<typeof useDocumentSearch> }) => {
@@ -232,6 +243,10 @@ export const SearchForm = ({ busy, search }: { busy: boolean; search: ReturnType
           }}
         />
       )}
+      {/* Outside the results, which can be closed before the check ends and would read the note again when opened. */}
+      <span className="sr-only" role="status" data-search-announcement="">
+        {finalNote(search)}
+      </span>
     </form>
   );
 };

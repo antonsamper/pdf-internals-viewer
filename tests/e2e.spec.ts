@@ -1623,6 +1623,337 @@ test('says a page text search with no match may be partial when a content stream
   await expect(page.getByText('Stream decoded only in part')).toBeVisible();
 });
 
+const textStream = (text: string) => {
+  const content = `BT /F1 12 Tf 72 700 Td (${text}) Tj ET`;
+
+  return `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
+};
+
+/** Three pages with the word "term": one without /Type, one written directly in /Kids and an ordinary one. */
+const untypedPagesPdf = () => {
+  const entries = '/MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >>';
+
+  return Buffer.from(
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, `<< /Type /Pages /Kids [3 0 R << /Type /Page ${entries} /Contents 6 0 R >> 7 0 R] /Count 3 >>`],
+      [3, `<< /Parent 2 0 R ${entries} /Contents 4 0 R >>`],
+      [4, textStream('First term')],
+      [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+      [6, textStream('Second term')],
+      [7, `<< /Type /Page /Parent 2 0 R ${entries} /Contents 8 0 R >>`],
+      [8, textStream('Third term')],
+    ]).bytes
+  );
+};
+
+const runPageTextSearch = async (page: Page, term: string) => {
+  await selectSearchScope(page, 'pageText');
+  const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+
+  await search.fill(term);
+  await search.press('Enter');
+
+  return page.getByRole('region', { name: 'Search results' });
+};
+
+test('lists page text matches on a page without /Type, and says how many are left out on one written directly in /Kids', async ({
+  page,
+}) => {
+  await cacheEngineAssets(page);
+  await page
+    .getByLabel('Open local PDF')
+    .setInputFiles({ buffer: untypedPagesPdf(), mimeType: 'application/pdf', name: 'untyped-pages.pdf' });
+  await expect(page.getByRole('contentinfo')).toContainText('8 objects indexed');
+  const results = await runPageTextSearch(page, 'term');
+  const matches = results.locator('[data-search-result]');
+  const leftOut = results.getByText(
+    '1 text match on 1 page without an object of its own is left out, because the inspector can’t tell which page in Pages it is on.'
+  );
+
+  await expect(matches).toHaveText([/^Page 11 text matchFirst term/, /^Page 31 text matchThird term/]);
+  await expect(leftOut).toBeVisible();
+  await results.getByRole('button', { name: /^Show bytes · 4 0 obj/ }).click();
+  await expect(page.locator('[data-text-source-bytes]')).toContainText('term');
+
+  await runPageTextSearch(page, 'second');
+  await expect(results).toContainText('Matches for “second” can’t be listed');
+  await expect(results).not.toContainText('No results for');
+  await expect(leftOut).toBeVisible();
+});
+
+test.describe('page text search while it checks the pages for damaged streams', () => {
+  const CHECKING = 'still checking for damage…';
+  const CUT = '1 stream on the pages searched is cut off or damaged, so results may be partial.';
+  const UNCHECKED = 'Not every page was checked for cut-off or damaged streams, so results may be partial.';
+
+  /** Three pages with a match, and a fourth without one whose content stream is cut off. */
+  const fourPages = () => {
+    const whole = deflateSync(`BT /F1 12 Tf 72 700 Td (${'Nothing to find here. '.repeat(40)}) Tj ET`);
+    const cut = whole.subarray(0, -20).toString('latin1');
+    const numbers = [3, 4, 5, 6];
+
+    return Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 /Resources << /Font << /F1 7 0 R >> >> >>'],
+        ...numbers.map((number) => {
+          return [number, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${number + 5} 0 R >>`];
+        }),
+        [7, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+        [8, textStream('First term')],
+        [9, textStream('Second term')],
+        [10, textStream('Third term')],
+        [11, `<< /Length ${cut.length} /Filter /FlateDecode >>\nstream\n${cut}\nendstream`],
+      ]).bytes
+    );
+  };
+
+  test.beforeEach(async ({ page }) => {
+    // Holds the check at its first stream until the test releases it, and keeps what live regions say.
+    await page.addInitScript(() => {
+      const postMessage = Worker.prototype.postMessage;
+      const pending: (() => void)[] = [];
+      const said: string[] = [];
+      const last = new WeakMap<Element, string>();
+      let released = false;
+
+      Worker.prototype.postMessage = function (message, transfer) {
+        const send = () => {
+          return postMessage.call(this, message, transfer as Transferable[]);
+        };
+
+        if (!released && message?.purpose === 'check') {
+          pending.push(send);
+        } else {
+          send();
+        }
+      };
+
+      window.addEventListener('release-check', () => {
+        released = true;
+        for (const send of pending) {
+          send();
+        }
+      });
+
+      new MutationObserver(() => {
+        for (const region of document.querySelectorAll('[role="status"]')) {
+          const text = region.textContent.trim();
+
+          if (text !== (last.get(region) ?? '')) {
+            last.set(region, text);
+            if (text) {
+              said.push(text);
+            }
+          }
+        }
+      }).observe(document, { characterData: true, childList: true, subtree: true });
+      Object.assign(window, { said });
+    });
+
+    await cacheEngineAssets(page);
+    await page.reload();
+    await page.getByLabel('Open local PDF').setInputFiles({ buffer: fourPages(), mimeType: 'application/pdf', name: 'four-pages.pdf' });
+    await expect(page.getByRole('contentinfo')).toContainText('11 objects indexed');
+  });
+
+  const release = (page: Page) => {
+    return page.evaluate(() => {
+      return window.dispatchEvent(new Event('release-check'));
+    });
+  };
+
+  /** What live regions said that contains `text`. */
+  const saidWith = (page: Page, text: string) => {
+    return page.evaluate((part) => {
+      return (window as unknown as { said: string[] }).said.filter((entry) => {
+        return entry.includes(part);
+      });
+    }, text);
+  };
+
+  test('shows the matches first, then the final note, and keeps the match chosen meanwhile', async ({ page }) => {
+    const results = await runPageTextSearch(page, 'term');
+    const matches = results.locator('[data-search-result]');
+
+    await expect(matches).toHaveCount(3);
+    await expect(results.getByText(CHECKING)).toBeInViewport({ ratio: 0.95 });
+    await expect(results.getByRole('status').filter({ hasText: '3 pages · page text' })).toBeAttached();
+    await matches.nth(1).click();
+    await page.getByRole('button', { name: 'Show search results' }).click();
+    await expect(matches.nth(1)).toHaveAttribute('aria-current', 'true');
+    await release(page);
+    await expect(results.getByText(CUT)).toBeVisible();
+    await expect(results).not.toContainText(CHECKING);
+    await expect(matches.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(results.getByRole('button', { exact: true, name: 'Cancel search' })).toHaveCount(0);
+    expect(await saidWith(page, CUT)).toHaveLength(1);
+    expect(await saidWith(page, CHECKING)).toHaveLength(0);
+  });
+
+  test('says the number of pages found and the final note once each', async ({ page }) => {
+    const results = await runPageTextSearch(page, 'term');
+
+    await expect(results).toContainText(CHECKING);
+    await release(page);
+    await expect(results.getByText(CUT)).toBeVisible();
+    expect(await saidWith(page, '3 pages · page text')).toHaveLength(1);
+    expect(await saidWith(page, CUT)).toHaveLength(1);
+  });
+
+  test('reads out no note when it only has the text every search has', async ({ page }) => {
+    const plain = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources << /Font << /F1 5 0 R >> >> >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>'],
+      [4, textStream('Only term')],
+      [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    ]);
+
+    await page
+      .getByLabel('Open local PDF')
+      .setInputFiles({ buffer: Buffer.from(plain.bytes), mimeType: 'application/pdf', name: 'plain.pdf' });
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    const results = await runPageTextSearch(page, 'term');
+
+    await expect(results).toContainText(CHECKING);
+    await release(page);
+    await expect(results).not.toContainText(CHECKING);
+    await expect(results).toContainText('Search coverage');
+    expect(await saidWith(page, '1 page · page text')).toHaveLength(1);
+    expect(await saidWith(page, 'Results are grouped by page')).toHaveLength(0);
+  });
+
+  for (const { height, least, width } of [
+    { height: 400, least: 165, width: 640 },
+    { height: 480, least: 200, width: 360 },
+  ]) {
+    test(`leaves the results at least ${least}px high on a ${width} by ${height} screen, during the check and after it`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ height, width });
+      const results = await runPageTextSearch(page, 'term');
+      const bodyHeight = () => {
+        return results.locator('[data-search-results-body]').evaluate((body) => {
+          return body.clientHeight;
+        });
+      };
+
+      await expect(results.getByRole('button', { exact: true, name: 'Cancel search' })).toBeVisible();
+      await expect(results.getByText(/checking( for damage)?…$/)).toBeInViewport({ ratio: 0.95 });
+      expect(await bodyHeight()).toBeGreaterThanOrEqual(least);
+      await release(page);
+      await expect(results.getByText(CUT)).toBeVisible();
+      expect(await bodyHeight()).toBeGreaterThanOrEqual(least);
+    });
+  }
+
+  test('keeps the matches when the check is cancelled, and says not every page was checked', async ({ page }) => {
+    const results = await runPageTextSearch(page, 'term');
+
+    await expect(results).toContainText(CHECKING);
+    await results.getByRole('button', { exact: true, name: 'Cancel search' }).click();
+    await expect(results.getByText(UNCHECKED)).toBeVisible();
+    await expect(results).not.toContainText(CHECKING);
+    await expect(results).not.toContainText('cancelled');
+    await expect(results.locator('[data-search-result]')).toHaveCount(3);
+    await expect(results.locator('[data-search-result]').first()).toBeEnabled();
+    await expect(page.getByRole('textbox', { exact: true, name: 'Search document' })).toBeFocused();
+    await release(page);
+    // The answer to the stream that was being checked must not change the note.
+    await expect(results.getByText(UNCHECKED)).toBeVisible();
+    expect(await saidWith(page, UNCHECKED)).toHaveLength(1);
+    expect(await saidWith(page, '3 pages · page text')).toHaveLength(1);
+  });
+
+  test('keeps the matches when Cancel is clicked just as they arrive', async ({ page }) => {
+    // Clicks Cancel as the check asks for its first stream, before the page shows that the search is over.
+    await page.evaluate(() => {
+      const postMessage = Worker.prototype.postMessage;
+
+      Worker.prototype.postMessage = function (message, transfer) {
+        if (message?.purpose === 'check') {
+          document.querySelector<HTMLButtonElement>('[aria-label="Cancel search"]')?.click();
+        }
+
+        postMessage.call(this, message, transfer as Transferable[]);
+      };
+    });
+
+    // Cancel shows once a search has run for a while.
+    await page.route('**/*.wasm', async (route) => {
+      await expect(page.getByRole('button', { exact: true, name: 'Cancel search' })).toBeVisible();
+      await route.fallback();
+    });
+
+    const results = await runPageTextSearch(page, 'term');
+
+    await expect(results.getByText(UNCHECKED)).toBeVisible();
+    await expect(results).not.toContainText(CHECKING);
+    await expect(results.locator('[data-search-result]')).toHaveCount(3);
+    await expect(results.getByRole('button', { exact: true, name: 'Cancel search' })).toHaveCount(0);
+  });
+
+  test('replaces the matches and the note when another search starts during the check', async ({ page }) => {
+    const results = await runPageTextSearch(page, 'term');
+
+    await expect(results).toContainText(CHECKING);
+    const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+
+    await search.fill('second');
+    await search.press('Enter');
+    await expect(results).toContainText('Searching for “second”…');
+    await expect(results).not.toContainText(CHECKING);
+    // The parser answers one request at a time, so the new search waits for the stream that was being checked.
+    await release(page);
+    await expect(results.getByText(CUT)).toBeVisible();
+    await expect(results.locator('[data-search-result]')).toHaveText([/Second term/]);
+    await expect(results).toContainText('1 page · page text');
+    expect(await saidWith(page, CUT)).toHaveLength(1);
+  });
+
+  test('leaves no matches or note behind when another PDF opens during the check', async ({ page }) => {
+    const results = await runPageTextSearch(page, 'term');
+
+    await expect(results).toContainText(CHECKING);
+    await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    await release(page);
+    await expect(results).toHaveCount(0);
+    await expect(page.locator('[data-search-announcement]')).toBeEmpty();
+    await expect(page.getByRole('textbox', { exact: true, name: 'Search document' })).toHaveValue('');
+    expect(await saidWith(page, CUT)).toHaveLength(0);
+  });
+
+  test('drops the matches when a PDF that needs a password opens, and the failed search once it is unlocked', async ({ page }) => {
+    const results = await runPageTextSearch(page, 'term');
+
+    await expect(results).toContainText(CHECKING);
+    await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+    await expect(page.getByLabel('PDF password', { exact: true })).toBeVisible();
+    await expect(results).toHaveCount(0);
+    await runPageTextSearch(page, 'hello');
+    await expect(results).toContainText('Unlock the PDF before searching page text.');
+    await release(page);
+    const password = page.getByLabel('PDF password', { exact: true });
+    const reopen = page.getByRole('button', { name: 'Show search results' });
+
+    // A wrong password unlocks nothing, so what the search said still holds.
+    await password.fill('wrong');
+    await page.getByRole('button', { exact: true, name: 'Unlock PDF' }).click();
+    await expect(page.getByRole('alert')).toContainText('That password did not unlock');
+    await expect(reopen).toBeVisible();
+    await password.fill('secret');
+    await page.getByRole('button', { exact: true, name: 'Unlock PDF' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked' })).toBeVisible();
+    await expect(results).toHaveCount(0);
+    await expect(reopen).toHaveCount(0);
+    await expect(page.getByRole('textbox', { exact: true, name: 'Search document' })).toHaveValue('hello');
+    expect(await saidWith(page, CUT)).toHaveLength(0);
+  });
+});
+
 test('opens other large streams after a page text search of a large file', async ({ page }) => {
   // The page's three content streams and two more come to 155 MiB, past the 128 MiB of decoded data a document can hold.
   const data = (await import('node:zlib')).deflateSync(Buffer.alloc(31 * 1024 * 1024, 32));

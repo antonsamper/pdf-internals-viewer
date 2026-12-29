@@ -59,6 +59,34 @@ const check = async (
 };
 
 describe('checkPageStreams', () => {
+  it('stops at once when told to, and keeps what it has found', async () => {
+    const stop = new AbortController();
+    const checkStream = vi.fn((id: string) => {
+      if (id === '101 0') {
+        return Promise.resolve(result({ incomplete: true }));
+      }
+
+      stop.abort();
+
+      // A stream that takes a long time to decode.
+      return new Promise<StreamResult>(() => {
+        return undefined;
+      });
+    });
+
+    const outcome = await checkPageStreams({
+      ...pagesWithStreams(3),
+      cancelled: () => {
+        return false;
+      },
+      checkStream,
+      stop: stop.signal,
+    });
+
+    expect(outcome).toEqual({ complete: false, damaged: ['101 0'] });
+    expect(checkStream).toHaveBeenCalledTimes(2);
+  });
+
   it('lists the damaged streams', async () => {
     const outcome = await check((id) => {
       return id === '102 0' ? { incomplete: true } : { byteLength: 5 };

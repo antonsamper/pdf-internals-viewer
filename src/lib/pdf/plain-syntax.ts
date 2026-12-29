@@ -31,6 +31,8 @@ const DECODE_STEPS = 2000;
 const ENCODED_BYTE_STEPS = 8;
 /** What undoing the predictor costs for each row. */
 const PREDICTOR_ROW_STEPS = 10;
+/** What each `e` in a stream's data costs besides its byte, for a check that counts them. The search for the end stops at every one. */
+const SEARCH_STOP_STEPS = 8;
 /** Dictionaries with more keys than this are checked for repeated ones by sorting. */
 const MAX_PAIRED_KEYS = 16;
 const ROW_BYTES = 20;
@@ -80,14 +82,18 @@ type StreamDecoder = (objectNumber: number, offset: number, maxBytes: number) =>
 /** Decodes the stream being checked. `rowBytes` is the length of its rows when it has a predictor. */
 type Decode = (rowBytes?: number) => Uint8Array;
 
-/** The steps a check has left, and the most dictionary keys it held at once. */
+/**
+ * The steps a check has left, and the most dictionary keys it held at once. `countsStreamData` makes each byte of a stream's data cost a
+ * step too, for checks of separate objects: their data can overlap, so the search for its end can pass the same bytes many times.
+ */
 export interface SyntaxBudget {
+  countsStreamData: boolean;
   heldKeys: number;
   steps: number;
 }
 
-export const syntaxBudget = (steps: number): SyntaxBudget => {
-  return { heldKeys: 0, steps };
+export const syntaxBudget = (steps: number, countsStreamData = false): SyntaxBudget => {
+  return { countsStreamData, heldKeys: 0, steps };
 };
 
 class UnusualSyntax extends Error {}
@@ -254,6 +260,9 @@ const tokenReader = (bytes: Uint8Array, start: number, budget: SyntaxBudget) => 
     skipSpace,
     spells,
     spend,
+    spendData: (count: number) => {
+      spend(budget.countsStreamData ? count : 0);
+    },
     symbol,
     word,
   };
@@ -570,15 +579,18 @@ const visitIntegers = (tokens: Tokens, offset: number | undefined, visit: (value
 /** Moves to the first `endstream` and returns where it is. */
 const streamDataEnd = (tokens: Tokens) => {
   const { bytes } = tokens;
-  let end = bytes.indexOf(0x65, tokens.position());
+  const from = tokens.position();
+  let end = bytes.indexOf(0x65, from);
 
   while (end !== -1 && !tokens.spells('endstream', end)) {
     // PDFium can take this for the end of the data too.
     requireThat(!tokens.spells('endobj', end));
     tokens.spend(1);
+    tokens.spendData(SEARCH_STOP_STEPS);
     end = bytes.indexOf(0x65, end + 1);
   }
 
+  tokens.spendData((end === -1 ? bytes.length : end) - from);
   requireThat(end !== -1);
   tokens.seek(end);
 
@@ -894,6 +906,22 @@ export const checkPlainPart = (bytes: Uint8Array, offset: number, budget = synta
     const { tokens, values } = readerAt(bytes, offset, budget);
 
     readPart(tokens, values);
+  });
+};
+
+/** Checks the object at an offset, which has to start there. For an object stream, `decoded` is its data, which is checked too. */
+export const checkPlainObject = (bytes: Uint8Array, offset: number, decoded: Uint8Array | undefined, budget: SyntaxBudget) => {
+  return findingOf(() => {
+    const reader = readerAt(bytes, offset, budget);
+    const { entries } = readObject(reader.tokens, reader.values);
+
+    if (decoded) {
+      requireThat(entries !== undefined);
+
+      checkObjectStream(reader, entries ?? new Map(), () => {
+        return decoded;
+      });
+    }
   });
 };
 

@@ -1,5 +1,12 @@
 import type { PdfDict, PdfStream } from '@libpdf/core';
-import type { ParsedDocument, RecoveryRoot, XRefConflict, XRefEntry } from 'pdf-internals-viewer/inspection';
+import type {
+  PageCountDifference,
+  PageCountFault,
+  ParsedDocument,
+  RecoveryRoot,
+  XRefConflict,
+  XRefEntry,
+} from 'pdf-internals-viewer/inspection';
 
 import {
   InspectionDocumentParser,
@@ -9,6 +16,7 @@ import {
   inspectionDescribeDecoded,
   inspectionOtherCryptFilter,
   inspectionPageWalk,
+  inspectionTakePageTreeSources,
   inspectionRecoveryReport,
   inspectionReadDecoded,
   inspectionResetDecodedCache,
@@ -40,16 +48,21 @@ import {
   MAX_DECODED_BYTES,
   MAX_FILTER_CHAIN,
   MAX_DIRECT_PAGES,
+  MAX_PAGE_COUNT_WARNINGS,
   MAX_PAGE_TREE_ENTRIES,
+  MAX_PLAIN_TREE_STEPS,
   MAX_REPEATED_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_WARNINGS,
   MAX_STREAM_CHECK_STEP_BYTES,
   PDFIUM_MAX_PAGE_DEPTH,
+  PDFIUM_PAGE_LIMIT,
   STREAM_CHECK_MS,
 } from './limits.ts';
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
+import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
+import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
 import { trailingData } from './trailing-data.ts';
@@ -347,6 +360,110 @@ const kidsWarnings = ({ indirectEntries, pageNodes, rootPage, unreadKids }: Retu
   ];
 };
 
+const pageNumber = (value: number) => {
+  // Rounding a fraction could give the number of pages it differs from.
+  return value.toLocaleString('en-US', { maximumFractionDigits: 20 });
+};
+
+const listedPages = ({ leaf, max, min }: PageCountFault, tooHigh: boolean) => {
+  if (leaf) {
+    return 'this node has no /Kids';
+  }
+
+  const count = tooHigh ? max : min;
+  const about = max === min ? '' : tooHigh ? 'at most ' : 'at least ';
+
+  return `the page tree lists ${count ? `${about}${plural(count, 'page', 'pages')}` : 'no pages'} under this node`;
+};
+
+const leftOutPages = ({ firstLeftOut, leftOut, repeatLeftOut }: PageCountDifference) => {
+  if (repeatLeftOut !== null) {
+    return [`Pages leaves out a repeat of ${repeatLeftOut}`];
+  }
+
+  return firstLeftOut === null
+    ? []
+    : [`Pages leaves out ${firstLeftOut}${leftOut > 1 ? ` and ${plural(leftOut - 1, 'other page', 'other pages')}` : ''}`];
+};
+
+const unreachedPages = ({ listedFrom, listedFromUnsure }: PageCountDifference, pages: string[], certain: boolean) => {
+  if (listedFromUnsure) {
+    return [`it ${certain ? "doesn't" : 'may not'} reach every page`];
+  }
+
+  if (listedFrom === null) {
+    return [];
+  }
+
+  const after = pages.length - listedFrom - 1;
+  const more = after ? ` or the ${plural(after, 'page', 'pages')} after it` : '';
+
+  return [`it ${certain ? "doesn't" : 'may not'} reach page ${pageNumber(listedFrom + 1)} in Pages (${pages[listedFrom]})${more}`];
+};
+
+/** What PDFium makes of a page tree whose page count isn't the number of pages in it. */
+const pageCountEffect = (difference: PageCountDifference, pages: string[], certain: boolean) => {
+  const { count, overLimit, unloadable } = difference;
+
+  if (overLimit) {
+    const limit = pageNumber(PDFIUM_PAGE_LIMIT);
+    const [leavesOut] = leftOutPages(difference);
+    const also = leavesOut ? ` ${leavesOut}.` : '';
+
+    return certain
+      ? `PDFium's own count of the pages reaches ${limit}, which is too many for it, so it finds no pages.${also}`
+      : `PDFium's own count of the pages may reach ${limit}, which is too many for it, and then it finds no pages.${also}`;
+  }
+
+  const takes = `PDFium ${certain ? 'takes' : 'may take'} this page tree to have ${count ? plural(count, 'page', 'pages') : 'no pages'}`;
+
+  return unloadable === null
+    ? `${takes}, so ${[...unreachedPages(difference, pages, certain), ...leftOutPages(difference)].join(', and ')}.`
+    : `${takes}, so it ${certain ? "can't" : 'may not'} load page ${pageNumber(unloadable)}.`;
+};
+
+/** A difference without a wrong /Count that explains it, such as one from a loop or from too many pages for PDFium. */
+const uncausedWarning = ({ overLimit, place, rootCount }: PageCountDifference, effect: string) => {
+  const ignored =
+    overLimit && rootCount !== null && rootCount >= PDFIUM_PAGE_LIMIT
+      ? `/Count is ${pageNumber(rootCount)}, which PDFium ignores because it is too high. `
+      : '';
+
+  return `Object ${place}: ${ignored}${effect}`;
+};
+
+/** Whether a wrong /Count that PDFium uses can cause the difference: only one that is too high makes PDFium count too many pages. */
+const countCauses = ({ overLimit, overLimitByCount, unloadable }: PageCountDifference) => {
+  return ({ count, max }: PageCountFault) => {
+    return overLimit ? overLimitByCount && count > max : count > max === (unloadable !== null);
+  };
+};
+
+/**
+ * Names the nodes whose /Count isn't the number of pages under them, and says what the wrong count means for PDFium. That goes with the
+ * first count PDFium uses that can cause it, so one fault gives one warning. PDFium can also miscount without a wrong /Count.
+ */
+const pageCountWarnings = (
+  { countFaults, pageCount, usedCountFaults }: ReturnType<typeof inspectionPageWalk>,
+  pages: string[],
+  certain: boolean
+) => {
+  const effect = pageCount ? pageCountEffect(pageCount, pages, certain) : '';
+  const faults = [...usedCountFaults.first, ...countFaults.first].slice(0, MAX_PAGE_COUNT_WARNINGS);
+  const cause = pageCount ? usedCountFaults.first.find(countCauses(pageCount)) : undefined;
+  const warnings = faults.map((fault) => {
+    const wrong = `Object ${fault.place}: /Count is ${pageNumber(fault.count)}, but ${listedPages(fault, fault.count > fault.max)}.`;
+
+    return fault === cause ? `${wrong} ${effect}` : wrong;
+  });
+
+  return [
+    ...(pageCount && !cause && !pageCount.explained ? [uncausedWarning(pageCount, effect)] : []),
+    ...warnings,
+    ...unlistedFaults('Wrong /Count values', { count: usedCountFaults.count + countFaults.count, first: faults }),
+  ];
+};
+
 /** The parser's /Kids entries for repeated pages, in the form of `PdfDocumentInfo.repeatedKids`. */
 const repeatedKids = (pages: string[], repeated: Set<string>, { kidsEntries, kidsVisits }: ReturnType<typeof inspectionPageWalk>) => {
   if (!repeated.size) {
@@ -409,6 +526,33 @@ const readsSameCopies = (parsed: ParsedDocument, warnings: string[]) => {
   );
 };
 
+/** Whether every object the page tree walk read is written in a way that PDFium reads the same. */
+const isPlainTree = (sources: ReturnType<typeof inspectionTakePageTreeSources>) => {
+  const budget = syntaxBudget(MAX_PLAIN_TREE_STEPS, true);
+
+  for (const source of sources) {
+    if (!source || checkPlainObject(source.bytes, source.offset, source.decoded, budget) !== 'plain') {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+/**
+ * What is certain about PDFium's page count: the count itself, and that PDFium has all those pages before the tree gets too deep for it.
+ * PDFium may run out of stack first, which makes only the count uncertain.
+ */
+const countCertainty = (
+  { depthPastCount, pageCount }: ReturnType<typeof inspectionPageWalk>,
+  sources: ReturnType<typeof inspectionTakePageTreeSources>,
+  certain: boolean
+) => {
+  const isPlain = certain && pageCount !== null && (pageCount.certain || depthPastCount) && isPlainTree(sources);
+
+  return { isCountCertain: isPlain && pageCount.certain, stopsBeforeDepth: isPlain && depthPastCount };
+};
+
 const pageTree = (
   parsed: ParsedDocument,
   locked: boolean,
@@ -421,15 +565,22 @@ const pageTree = (
   try {
     const refs = parsed.getPages();
     const walk = inspectionPageWalk();
+    const sources = inspectionTakePageTreeSources();
     // A page written directly in a /Kids array has no object number, so its place stands in for one.
     const pages = refs.map((ref, index) => {
       return walk.directPages.get(index) ?? refId(ref);
     });
-    const pdfium = pdfiumDepthWarning(pages, walk.pdfiumPages);
     const certain = readsSameCopies(parsed, warnings);
+    const { isCountCertain, stopsBeforeDepth } = countCertainty(walk, sources, certain);
+    const pdfium = stopsBeforeDepth ? undefined : pdfiumDepthWarning(pages, walk.pdfiumPages);
     const repeated = repeatedPages(pages);
 
-    warnings.push(...walkLimitWarnings(walk), ...repeatedPageWarnings(pages, repeated), ...kidsWarnings(walk, certain));
+    warnings.push(
+      ...walkLimitWarnings(walk),
+      ...repeatedPageWarnings(pages, repeated),
+      ...kidsWarnings(walk, certain),
+      ...pageCountWarnings(walk, pages, isCountCertain)
+    );
 
     if (pdfium) {
       warnings.push(pdfium);
