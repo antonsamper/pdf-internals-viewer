@@ -126,7 +126,12 @@ export const WorkspaceInspector = ({
         onMobilePane('bytes');
       }}
       onUnlock={(password) => {
-        return void loader.unlock(password);
+        void loader.unlock(password).then((unlocked) => {
+          // A search of the locked file can have failed for want of the password, or missed what unlocking adds.
+          if (unlocked) {
+            search.forget();
+          }
+        });
       }}
     />
   );

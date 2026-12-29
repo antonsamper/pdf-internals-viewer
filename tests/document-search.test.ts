@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { SearchRequest } from '../src/lib/pdf/document-search';
+import type { SearchOutcome, SearchRequest } from '../src/lib/pdf/document-search';
 import type { PageTextHit } from '../src/lib/pdf/page-text-search';
 import type { PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/types';
 
@@ -500,9 +500,10 @@ const pageTextFile = async (replaced: Record<number, Buffer | string> = {}) => {
     [7, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>'],
     [8, '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>'],
   ];
+  const bodies = { ...Object.fromEntries(objects), ...replaced };
   const file = classicPdf(
-    objects.map(([number, body]) => {
-      return [number, replaced[number] ?? body];
+    Object.entries(bodies).map(([number, body]) => {
+      return [Number(number), body];
     })
   );
 
@@ -513,20 +514,32 @@ const direct = (contents: number) => {
   return `<< /Type /Page /MediaBox [0 0 612 792] /Contents ${contents} 0 R >>`;
 };
 
-const kids = (list: string) => {
-  return `<< /Type /Pages /Kids ${list} /Count 2 /Resources << /Font << /F1 5 0 R >> >> >>`;
+const kids = (list: string, count = 2) => {
+  return `<< /Type /Pages /Kids ${list} /Count ${count} /Resources << /Font << /F1 5 0 R >> >> >>`;
+};
+
+const pageIds = (outcome: SearchOutcome) => {
+  return outcome?.found.map((result) => {
+    return result.pageText?.pageId;
+  });
 };
 
 const hit = (objectNumber: number, fields: Partial<PageTextHit> = {}): PageTextHit => {
   return { count: 1, matches: [], objectNumber, snippet: 'Find the term', ...fields };
 };
 
-/** The engine's answer; like the real engine, it reports when it has loaded. */
-const engineFinds = (hits: PageTextHit[], pages: [number, number][] = [], limited = false, repeated = false) => {
+/** The engine's answer; like the real engine, it reports when it has loaded. The files here use object numbers up to 8. */
+const engineFinds = (
+  hits: PageTextHit[],
+  pages: [number, number][] = [],
+  limited = false,
+  repeated = false,
+  nextObjectNumber: number | null = 9
+) => {
   engineSearch.mockImplementationOnce(async (...args: unknown[]) => {
     (args[4] as { onEngineReady?: () => void } | undefined)?.onEngineReady?.();
 
-    return { hits, limited, pages: new Map(pages), repeated };
+    return { hits, limited, nextObjectNumber, pages: new Map(pages), repeated };
   });
 };
 
@@ -688,17 +701,98 @@ describe('page text search', () => {
     ).toEqual(['Page 5', 'Page 2']);
   });
 
-  it('skips matches on objects that are not pages in the file', async () => {
+  it.each([
+    [
+      'pages of both kinds',
+      [hit(8), hit(9, { count: 2 }), hit(10), hit(3)],
+      ['3 0'],
+      4,
+      '3 text matches on 2 pages without objects of their own are left out, because the inspector can’t tell which page in Pages they are on. 1 text match on 1 page is left out, because the inspector can’t tell which page in Pages it is on.',
+    ],
+    [
+      'a page without an object of its own',
+      [hit(9)],
+      [],
+      1,
+      '1 text match on 1 page without an object of its own is left out, because the inspector can’t tell which page in Pages it is on.',
+    ],
+    [
+      'objects that are not pages in the file',
+      [hit(8, { count: 2 }), hit(6)],
+      [],
+      3,
+      '3 text matches on 2 pages are left out, because the inspector can’t tell which page in Pages they are on.',
+    ],
+  ])('leaves out and counts matches on %s', async (_, hits, ids, leftOut, note) => {
     const file = await pageTextFile();
 
-    engineFinds([hit(8), hit(9), hit(3)]);
+    engineFinds(hits);
     const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
 
-    expect(
-      outcome?.found.map((result) => {
-        return result.pageText?.pageId;
-      })
-    ).toEqual(['3 0']);
+    expect(pageIds(outcome)).toEqual(ids);
+    expect(outcome?.leftOut).toBe(leftOut);
+    expect(outcome?.message).toBe(`${note} ${PAGE_TEXT_NOTE}`);
+  });
+
+  it('leaves every match out when nothing shows which page numbers PDFium made up', async () => {
+    const file = await pageTextFile();
+
+    engineFinds(
+      [hit(3), hit(7)],
+      [
+        [3, 1],
+        [7, 2],
+      ],
+      false,
+      false,
+      null
+    );
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(outcome).toMatchObject({ found: [], leftOut: 2 });
+    expect(outcome?.message).toContain('Not every page was checked');
+    expect(outcome?.message).not.toContain('of their own');
+  });
+
+  it.each([
+    ['without /Type', ''],
+    ['with another /Type', '/Type /Template'],
+  ])('lists a match on a page %s', async (_, type) => {
+    const file = await pageTextFile({ 3: `<< ${type} /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>` });
+
+    engineFinds(
+      [hit(3), hit(7)],
+      [
+        [3, 1],
+        [7, 2],
+      ]
+    );
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(pageIds(outcome)).toEqual(['3 0', '7 0']);
+    expect(outcome).toMatchObject({ leftOut: 0, message: PAGE_TEXT_NOTE });
+    expect(outcome?.found[0]).toMatchObject({ label: 'Page 1', pageText: { pageNumber: 1, sources: [{ id: '6 0' }] } });
+  });
+
+  it.each<[string, Record<number, string>]>([
+    ['written directly in /Kids', { 2: kids(`[${direct(6)} 7 0 R]`) }],
+    ['whose made-up number is that of a page outside the page tree', { 2: kids(`[${direct(6)} 7 0 R]`), 9: direct(4) }],
+    ['whose made-up number is that of a page further on', { 2: kids(`[${direct(6)} 7 0 R 9 0 R]`, 3), 9: direct(4) }],
+    ['that Pages does not list', { 2: kids('[7 0 R]', 1) }],
+  ])('leaves out a match on a page %s', async (_, replaced) => {
+    const file = await pageTextFile(replaced);
+
+    engineFinds(
+      [hit(9), hit(7)],
+      [
+        [9, 1],
+        [7, 2],
+      ]
+    );
+    const outcome = await runDocumentSearch(request('pageText', { ...file, term: 'term' }));
+
+    expect(pageIds(outcome)).toEqual(['7 0']);
+    expect(outcome?.leftOut).toBe(1);
   });
 
   it.each([
@@ -877,11 +971,11 @@ describe('page text search', () => {
 
       expect((await messageFor(replaced, [], directFirst)).message).toBe(UNCHECKED);
 
-      // The number PDFium makes up can be that of another object, such as the font or a page outside the page tree.
-      const [, second] = directFirst;
-
-      expect((await messageFor(replaced, [], [[5, 1], second])).message).toBe(UNCHECKED);
-      expect((await messageFor(replaced, [], [[3, 1], second])).message).toBe(UNCHECKED);
+      // The number PDFium makes up can be that of an object it doesn't read, such as a font or a page outside the page tree.
+      for (const body of ['<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>', direct(6)]) {
+        // oxlint-disable-next-line react-doctor/async-await-in-loop -- each search takes the engine's next answer.
+        expect((await messageFor({ ...replaced, 9: body }, [], directFirst)).message).toBe(UNCHECKED);
+      }
     });
 
     it('says it did not check a cut-off stream whose filter is a reference', async () => {
@@ -963,14 +1057,7 @@ describe('page text search', () => {
     });
 
     it('checks a page written directly in /Kids when PDFium gives it the number of another object', async () => {
-      const { message } = await messageFor(
-        { 2: kids(`[${direct(4)} 7 0 R]`), 4: stream(drawn, 60) },
-        [],
-        [
-          [5, 1],
-          [7, 2],
-        ]
-      );
+      const { message } = await messageFor({ 2: kids(`[${direct(4)} 7 0 R]`), 4: stream(drawn, 60), 9: direct(6) }, [], directFirst);
 
       expect(message).toBe(CUT);
     });
@@ -1009,7 +1096,10 @@ describe('page text search', () => {
           [
             [madeUp, 1],
             [7, 2],
-          ]
+          ],
+          false,
+          false,
+          8
         );
         // oxlint-disable-next-line react-doctor/async-await-in-loop -- each search takes the engine's next answer.
         expect((await runDocumentSearch(request('pageText', file)))?.message).toBe(UNCHECKED);
@@ -1047,6 +1137,86 @@ describe('page text search', () => {
       }
 
       expect((await file.readStream('4 0', 'decoded')).error).toContain('128 MiB total decoded-data limit');
+    });
+
+    describe('while the check runs', () => {
+      const held = () => {
+        let release!: (result: StreamResult) => void;
+        const checkStream = vi.fn(() => {
+          return new Promise<StreamResult>((resolve) => {
+            release = resolve;
+          });
+        });
+
+        return {
+          checkStream,
+          release: (fields: Partial<StreamResult> = {}) => {
+            return release({ bytes: new Uint8Array(), mode: 'decoded', objectId: '', text: '', truncated: false, ...fields });
+          },
+        };
+      };
+
+      /** Page 7 has a match, and its content stream is the only one checked. */
+      const searching = async (overrides: Partial<SearchRequest> = {}) => {
+        const file = await pageTextFile({ 2: kids('[7 0 R]') });
+        const { checkStream, release } = held();
+        const onFound = vi.fn();
+        const settled = vi.fn();
+
+        engineFinds([hit(7)], [[7, 1]]);
+        const search = Promise.resolve(
+          runDocumentSearch(request('pageText', { ...file, checkStream, onFound, term: 'term', ...overrides }))
+        );
+
+        void search.then(settled);
+
+        await vi.waitFor(
+          () => {
+            return expect(checkStream).toHaveBeenCalledTimes(1);
+          },
+          { timeout: 20_000 }
+        );
+
+        return { onFound, release, search, settled };
+      };
+
+      it('gives the matches first, then the final note', async () => {
+        const { onFound, release, search, settled } = await searching();
+
+        expect(onFound).toHaveBeenCalledTimes(1);
+        const [[shown]] = onFound.mock.calls;
+
+        expect(shown).toMatchObject({ found: [{ label: 'Page 1' }], message: PAGE_TEXT_NOTE });
+        expect(settled).not.toHaveBeenCalled();
+        release({ incomplete: true });
+        const outcome = await search;
+
+        expect(outcome?.message).toBe(CUT);
+        expect(outcome?.found).toBe(shown.found);
+        expect(onFound).toHaveBeenCalledTimes(1);
+      });
+
+      it('keeps the matches when the check is stopped, without waiting for the stream being decoded', async () => {
+        const stop = new AbortController();
+        const { search } = await searching({ stopCheck: stop.signal });
+
+        stop.abort();
+        expect(await search).toMatchObject({ found: [{ label: 'Page 1' }], message: UNCHECKED });
+      });
+
+      it('gives nothing more once a newer search has replaced it', async () => {
+        let current = true;
+        const { onFound, release, search } = await searching({
+          isCurrent: () => {
+            return current;
+          },
+        });
+
+        current = false;
+        release({ incomplete: true });
+        expect(await search).toBeNull();
+        expect(onFound).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('says when it could not check every page', async () => {
