@@ -219,9 +219,10 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     return openFile(file);
   };
 
+  /** Gives whether the password unlocked the PDF. */
   const unlock = async (password: string) => {
     if (unlocking) {
-      return;
+      return false;
     }
 
     const token = ++requestId.current;
@@ -236,7 +237,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
       const parsed = await worker.open(bytes, filename, password);
 
       if (token !== requestId.current) {
-        return;
+        return false;
       }
 
       setDocument(parsed);
@@ -246,12 +247,16 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
         setPreviewPassword(unlockingPassword(parsed, password));
         setNotice('PDF unlocked. Structure inspection is available.');
       }
+
+      return !parsed.locked;
     } catch (reason) {
       if (token !== requestId.current) {
-        return;
+        return false;
       }
 
       setUnlockError(reason instanceof Error ? reason.message : 'Could not unlock this PDF.');
+
+      return false;
     } finally {
       if (token === requestId.current) {
         setUnlocking(false);
