@@ -423,8 +423,10 @@ describe('object numbers that share an offset', () => {
     expect(document.warnings.join(' ')).toContain('Invalid object stream index');
     expect(await countIndexReads(prepare(40), `${numbers(39).join(' 0 ')} 0 49 x `)).toBe(1);
     expect(
-      await growth(8000, prepare, (bytes) => {
-        return new PdfInspector().open(bytes);
+      await growth(1000, prepare, async (bytes) => {
+        for (let repeat = 0; repeat < 32; repeat++) {
+          await new PdfInspector().open(bytes);
+        }
       })
     ).toBeLessThan(LINEAR_GROWTH);
   });
@@ -476,8 +478,10 @@ describe('object numbers that share an offset', () => {
     expect(document.warnings.join(' ')).toContain('Invalid object stream index');
     expect(await countIndexReads(prepare(40), indexOf(40))).toBe(2);
     expect(
-      await growth(4000, prepare, (bytes) => {
-        return new PdfInspector().open(bytes);
+      await growth(1000, prepare, async (bytes) => {
+        for (let repeat = 0; repeat < 8; repeat++) {
+          await new PdfInspector().open(bytes);
+        }
       })
     ).toBeLessThan(LINEAR_GROWTH);
   });

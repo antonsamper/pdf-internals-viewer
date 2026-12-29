@@ -203,9 +203,9 @@ describe('number tokens', () => {
 
     // A number pattern that backtracks takes 16 times as long for a run 4 times the length.
     expect(
-      await growth(8 * 1024, digitRun, (run) => {
+      await growth(2 * 1024, digitRun, (run) => {
         // One pass over the smaller run takes microseconds, which is too short to measure.
-        for (let repeat = 0; repeat < 40; repeat++) {
+        for (let repeat = 0; repeat < 800; repeat++) {
           contentInstructions(`${run}a`);
           contentInstructions(`${run.slice(1)}.a`);
         }
