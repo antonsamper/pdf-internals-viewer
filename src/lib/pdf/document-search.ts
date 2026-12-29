@@ -454,23 +454,34 @@ const searchObjects = ({ objects, scope, term }: SearchRequest): SearchOutcome =
   return { found: shown, message: notice };
 };
 
+/** Whether a search of the stream's text can miss some of its data. */
+const isPartial = ({ error, incomplete, truncated }: StreamResult) => {
+  return error || incomplete || truncated;
+};
+
 const searchDecoded = async ({ isCurrent, objects, readStream, term }: SearchRequest): Promise<SearchOutcome> => {
   const found: SearchResult[] = [];
   const lowered = term.toLowerCase();
   let skipped = 0;
 
-  for (const object of objects.filter((candidate) => {
-    return candidate.stream;
+  for (const object of objects.filter(({ damagedKeyword, stream }) => {
+    return damagedKeyword || stream;
   })) {
     if (!isCurrent()) {
       return null;
+    }
+
+    // The parser read this stream as a plain dictionary, so there is no data to search.
+    if (object.damagedKeyword) {
+      skipped++;
+      continue;
     }
 
     try {
       // oxlint-disable-next-line react-doctor/async-await-in-loop -- sequential: streams are decoded one at a time so cancellation and the result limit apply immediately.
       const result = await readStream(object.id, 'decoded');
 
-      if (result.error || result.truncated || result.incomplete) {
+      if (isPartial(result)) {
         skipped++;
       }
 
