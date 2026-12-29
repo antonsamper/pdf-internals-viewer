@@ -4,38 +4,11 @@ import { localEngine, resolveDefaultWasmSource } from '@embedpdf/engine';
 
 import type { SearchSnippet } from './search-snippet';
 
-import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from './engine-load';
+import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, startEngine, withTimeout } from './engine-load';
 import { ENGINE_LOAD_TIMEOUT_MS, OPERATION_TIMEOUT_MS } from './limits';
 import { unloadablePage, unloadableSearchMessage } from './unloadable-page';
 
 const SEARCH_TIMED_OUT = `Page text search exceeded ${OPERATION_TIMEOUT_MS / 1000} seconds. Try a smaller PDF or another search mode.`;
-
-/** A blank one-page PDF with a valid cross-reference table. */
-const blankPdf = () => {
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] >>',
-  ];
-  let text = '%PDF-1.4\n';
-  const offsets = objects.map((object, index) => {
-    const offset = text.length;
-
-    text += `${index + 1} 0 obj\n${object}\nendobj\n`;
-
-    return offset;
-  });
-  const xref = text.length;
-
-  text += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
-    .map((offset) => {
-      return `${String(offset).padStart(10, '0')} 00000 n \n`;
-    })
-    .join('')}`;
-  text += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-
-  return new TextEncoder().encode(text);
-};
 
 /**
  * Downloads the engine's wasm where the engine would, but with `signal`. The engine's own download can't be stopped:
@@ -57,18 +30,12 @@ const loadWasm = async (signal: AbortSignal) => {
   return response.arrayBuffer();
 };
 
-/**
- * Waits for the engine to download and start, until `deadline`. The engine starts on its first request, so it opens a
- * blank PDF; the search's own time limit then covers only the user's file.
- */
+/** Waits for the engine to download and start, until `deadline`. The search's own time limit then covers only the user's file. */
 const loadEngine = async (engine: ReturnType<typeof localEngine>, signal: AbortSignal, abort: () => void, deadline: number) => {
   let timedOut = false;
-  const ready = engine.open({ bytes: blankPdf().buffer, kind: 'bytes' }).then((blank) => {
-    return blank.close();
-  });
 
   try {
-    await withTimeout(ready, Math.max(0, deadline - Date.now()), ENGINE_LOAD_SLOW, () => {
+    await withTimeout(startEngine(engine), Math.max(0, deadline - Date.now()), ENGINE_LOAD_SLOW, () => {
       timedOut = true;
       abort();
     });

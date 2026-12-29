@@ -67,6 +67,12 @@ export const STREAM_CHECK_MS = 2000;
 export const MAX_STREAM_CHECK_STEP_BYTES = 8 * 1024 * 1024;
 /** How long page text search waits for its engine to download and start, before the search time limit begins. */
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
+/**
+ * How long PDFium has to open a file for the page preview, once its engine has started. A real 25 MB file with 5,057 pages opens in
+ * about half a second, but 60 MB of tiny objects without a cross-reference table take 4.6 seconds, and 28 on a CPU seven times slower.
+ * Listing the pages comes after this and has no limit: 90,000 pages can take over a minute, and nothing shows how far PDFium has got.
+ */
+export const PREVIEW_OPEN_TIMEOUT_MS = 60_000;
 /** Items kept from one array in an object's properties. Above the 200,000-reference /Contents arrays the parser is tested with. */
 export const MAX_ARRAY_ITEMS = 250_000;
 /** Values built for one object's properties before later array items are left out. Bounds the size of a record sent from the worker. */

@@ -1,3 +1,5 @@
+import type { localEngine } from '@embedpdf/engine';
+
 import { ENGINE_LOAD_TIMEOUT_MS } from './limits';
 
 export const ENGINE_LOAD_FAILED =
@@ -13,12 +15,50 @@ export const withTimeout = async <T>(request: PromiseLike<T>, ms: number, messag
       Promise.resolve(request),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          onTimeout();
+          // First, because `onTimeout` can make `request` reject too.
           reject(new Error(message));
+          onTimeout();
         }, ms);
       }),
     ]);
   } finally {
     clearTimeout(timer);
   }
+};
+
+/** A blank one-page PDF with a valid cross-reference table. */
+const blankPdf = () => {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] >>',
+  ];
+  let text = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = text.length;
+
+    text += `${index + 1} 0 obj\n${object}\nendobj\n`;
+
+    return offset;
+  });
+  const xref = text.length;
+
+  text += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
+    .map((offset) => {
+      return `${String(offset).padStart(10, '0')} 00000 n \n`;
+    })
+    .join('')}`;
+  text += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+
+  return new TextEncoder().encode(text);
+};
+
+/**
+ * Settles once the engine has downloaded and started, so a time limit set after it covers only the user's file. The engine starts
+ * on its first request, so this opens a blank PDF.
+ */
+export const startEngine = async (engine: Pick<ReturnType<typeof localEngine>, 'open'>) => {
+  const blank = await engine.open({ bytes: blankPdf().buffer, kind: 'bytes' });
+
+  await blank.close();
 };
