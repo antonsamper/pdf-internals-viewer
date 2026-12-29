@@ -39,6 +39,7 @@ import {
   pageTextSearchPdf,
   predictedStreamsPdf,
   predictorPdf,
+  sharedKidsPdf,
   unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits.ts';
@@ -2362,6 +2363,117 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await expect(details).toBeHidden();
   await failure.getByText('Technical details', { exact: true }).click();
   await expect(details).toContainText('engine failed to boot');
+});
+
+/** Records the files the preview's engine is asked to open, and whether its worker is terminated afterwards. */
+const watchEngine = (page: Page) => {
+  return page.addInitScript(() => {
+    const engines = new Set<Worker>();
+    const watched = Object.assign(window, { engine: { opens: 0, terminated: 0 } });
+    const { postMessage, terminate } = Worker.prototype;
+
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      if ((args[0] as { kind?: unknown } | undefined)?.kind === 'open.fatMem') {
+        engines.add(this);
+        watched.engine.opens++;
+      }
+
+      Reflect.apply(postMessage, this, args);
+    };
+
+    Worker.prototype.terminate = function (this: Worker) {
+      watched.engine.terminated += engines.delete(this) ? 1 : 0;
+      terminate.call(this);
+    };
+  });
+};
+
+const engineCounts = (page: Page) => {
+  return page.evaluate(() => {
+    return (window as typeof window & { engine: { opens: number; terminated: number } }).engine;
+  });
+};
+
+test('stops the preview when PDFium does not finish opening a file, and previews the next one', async ({ page }) => {
+  await cacheEngineAssets(page);
+  await watchEngine(page);
+  await page.clock.install();
+  await page.reload();
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(sharedKidsPdf(20).bytes),
+    mimeType: 'application/pdf',
+    name: 'shared-kids.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+
+  // The engine opens a blank PDF first, and the limit starts with the file after it.
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ opens: 2, terminated: 0 });
+  await page.clock.fastForward(45_000);
+  await expect(preview.getByRole('status')).toHaveText('Opening local preview…');
+  await page.clock.fastForward(15_000);
+  const failure = preview.getByRole('alert');
+
+  await expect(failure).toContainText('Page preview unavailable');
+  await expect(failure).toContainText('PDFium didn’t finish opening this PDF within 60 seconds, so the preview stopped.');
+  await expect(failure).toContainText('You can continue exploring the objects and original bytes.');
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ opens: 2, terminated: 1 });
+  // Stopping the engine rejects the open too, and that mustn't read as an engine that couldn't start.
+  await expect(failure).toContainText('within 60 seconds');
+  await expect(preview.getByRole('button', { exact: true, name: 'Reload page' })).toHaveCount(0);
+  await expect(preview.locator('[aria-busy="true"]')).toHaveCount(0);
+
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'Document catalogue' })
+    .click();
+  await expect(page.getByRole('heading', { name: /1 0\s+obj/ })).toBeVisible();
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  await expect(page.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
+});
+
+test('does not count a slow engine download towards the time the preview has to open a file', async ({ page }) => {
+  await cacheEngineAssets(page);
+  await page.clock.install();
+  await openMinimal(page);
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+
+  await page.route('**/*.wasm*', async (route) => {
+    await gate;
+
+    // Fall back to the cached engine asset route rather than the network.
+    await route.fallback().catch(() => {
+      return undefined;
+    });
+  });
+
+  const loading = page.waitForRequest((request) => {
+    return request.url().includes('.wasm');
+  });
+
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  await loading;
+  await page.clock.fastForward(120_000);
+  const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+
+  await expect(preview.getByRole('status')).toHaveText('Opening local preview…');
+  release();
+  await expect(preview.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
 });
 
 test('says in plain terms when PDFium cannot load a page, in the preview and in page text search', async ({ page }) => {
