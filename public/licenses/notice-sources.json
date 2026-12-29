@@ -226,9 +226,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "lucide-react@1.87.0",
+      "key": "lucide-react@1.94.0",
       "name": "lucide-react",
-      "version": "1.87.0",
+      "version": "1.94.0",
       "declaredLicense": "ISC"
     },
     {
@@ -250,9 +250,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "react-resizable-panels@4.27.0",
+      "key": "react-resizable-panels@4.27.5",
       "name": "react-resizable-panels",
-      "version": "4.27.0",
+      "version": "4.27.5",
       "declaredLicense": "MIT"
     },
     {
@@ -262,9 +262,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "tw-animate-css@1.4.0",
+      "key": "tw-animate-css@1.5.0",
       "name": "tw-animate-css",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "declaredLicense": "MIT"
     }
   ],
@@ -488,7 +488,7 @@
     },
     {
       "package": "lucide-react",
-      "version": "1.87.0",
+      "version": "1.94.0",
       "declaredLicense": "ISC",
       "source": "lucide-react/LICENSE",
       "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
@@ -530,7 +530,7 @@
     },
     {
       "package": "react-resizable-panels",
-      "version": "4.27.0",
+      "version": "4.27.5",
       "declaredLicense": "MIT",
       "source": "react-resizable-panels/LICENSE.md",
       "sha256": "a8f1e0280bf14adcf5d017547db85eb5c3bac0feb1690ca98650874002eaa8ea"
@@ -586,7 +586,7 @@
     },
     {
       "package": "tw-animate-css",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "declaredLicense": "MIT",
       "source": "tw-animate-css/LICENSE",
       "sha256": "039184dfa0a822397b3f45a435b5b1e538721587fbade96b9fa80f86cb354109"
