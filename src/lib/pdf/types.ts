@@ -74,6 +74,11 @@ export interface PdfDocumentInfo {
   repeatedKids?: Int32Array;
   /** The first page found that `pages` leaves out because it is past the number of pages PDFium counts: its object, or its place. */
   uncountedPage?: string;
+  /**
+   * The numbers of the objects the page tree leads to. Set when some object's value leaves out array items, as the app can't find
+   * the page tree's objects from the values then.
+   */
+  pageTreeMembers?: number[];
   objects: PdfObjectRecord[];
   indexes?: InspectionIndexes;
   trailer: PdfValue;

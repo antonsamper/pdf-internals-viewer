@@ -765,9 +765,11 @@ const Limitations = function Limitations() {
         leave pages out. Issues names each <code>/Count</code> that doesn’t match the pages under it, except some inside loops, and says
         when that changes which pages PDFium loads. PDFium ignores a <code>/Count</code> of {PDFIUM_PAGE_LIMIT.toLocaleString('en-US')} or
         more, and finds no pages if its own count gets that high. When you select a page that PDFium doesn’t load, and other pages do
-        preview, the preview says so instead of showing another page. That includes a page object Pages doesn’t list, but the preview can
-        miss one that has no <code>/Type /Page</code> of its own and no <code>/Parent</code> that leads to a page tree node, and stay on the
-        earlier page. PDFium reads the tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
+        preview, the preview says so instead of showing another page. That includes a page object Pages doesn’t list, as long as its{' '}
+        <code>/Type</code>, its <code>/Parent</code> or the page tree says it’s a page. If only PDFium’s copy of the page tree lists a page,
+        the preview shows it when you select it. The preview misses such a page, and stays on the earlier one, when the page has no{' '}
+        <code>/MediaBox</code> of its own and neither its <code>/Type</code> nor its <code>/Parent</code> says it’s a page. PDFium reads the
+        tree in page order and stops at the first <code>/Pages</code> node with <code>/Kids</code>{' '}
         {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn’t load any page from there on. Issues names the
         first such page and counts the rest.
       </p>
