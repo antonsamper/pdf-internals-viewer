@@ -40,6 +40,7 @@ import {
   predictedStreamsPdf,
   predictorPdf,
   sharedKidsPdf,
+  streamPagePdf,
   unloadablePagePdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits.ts';
@@ -2476,38 +2477,50 @@ test('does not count a slow engine download towards the time the preview has to 
   await expect(preview.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
 });
 
-test('says in plain terms when PDFium cannot load a page, in the preview and in page text search', async ({ page }) => {
-  test.setTimeout(90000);
-  await cacheEngineAssets(page);
-  await page.getByLabel('Open local PDF').setInputFiles({
-    buffer: Buffer.from(unloadablePagePdf().bytes),
-    mimeType: 'application/pdf',
-    name: 'unloadable-page.pdf',
+for (const { bytes, number, what } of [
+  { bytes: unloadablePagePdf().bytes, number: 3, what: 'cannot load' },
+  { bytes: streamPagePdf().bytes, number: 2, what: 'loads from a stream' },
+]) {
+  test(`says in plain terms that a page PDFium ${what} stops the preview and page text search`, async ({ page }) => {
+    test.setTimeout(90000);
+    await cacheEngineAssets(page);
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(bytes),
+      mimeType: 'application/pdf',
+      name: 'unloadable-page.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+    const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+
+    await expect(failure).toContainText(
+      `PDFium gives page ${number} no object number, by its own count of the pages. The preview needs one for every page`,
+      {
+        timeout: 60000,
+      }
+    );
+    await expect(failure).toContainText('a page written as a stream, or a /Kids entry that is missing or isn’t a dictionary');
+    await expect(failure).not.toContainText('PDFium can’t load');
+    const details = failure.locator('pre');
+
+    await expect(details).toBeHidden();
+    await failure.getByText('Technical details', { exact: true }).click();
+    await expect(details).toContainText(`page at index ${number - 1} is a direct (non-indirect) PDF object`);
+    await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+
+    await selectSearchScope(page, 'pageText');
+    await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+    await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+    const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+    await expect(results).toContainText(
+      `PDFium gives page ${number} no object number, by its own count of the pages. Page text search needs one for every page`
+    );
+    await expect(results).toContainText('Other search modes still work.');
+    await expect(results).not.toContainText('non-indirect');
+    await expect(results).not.toContainText('PDFium can’t load');
   });
-  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
-  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
-  const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
-
-  await expect(failure).toContainText('PDFium can’t load page 3 of this PDF. The preview opens a file only when PDFium loads every page', {
-    timeout: 60000,
-  });
-  await expect(failure).toContainText('/Count is higher than the number of pages it holds');
-  const details = failure.locator('pre');
-
-  await expect(details).toBeHidden();
-  await failure.getByText('Technical details', { exact: true }).click();
-  await expect(details).toContainText('page at index 2 is a direct (non-indirect) PDF object');
-  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
-
-  await selectSearchScope(page, 'pageText');
-  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
-  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
-  const results = page.getByRole('region', { exact: true, name: 'Search results' });
-
-  await expect(results).toContainText('PDFium can’t load page 3 of this PDF. Page text search runs only when PDFium loads every page');
-  await expect(results).toContainText('Other search modes still work.');
-  await expect(results).not.toContainText('non-indirect');
-});
+}
 
 test('renders pdf syntax, references, bytes and code in the monospace token', async ({ page }) => {
   // Each element reaches the token by a different route: a utility, a utility on a button, the
