@@ -869,26 +869,49 @@ const pageNodesIn = (own: PdfValue, objects: Objects) => {
   return count;
 };
 
-/** A /Type /Page dictionary with /Kids is read as a node, as in PDFium, but another reader may show it as a page and run its actions. */
-const notePageNodes = (walk: Walk) => {
-  let first: string | undefined;
-  let count = 0;
-
+/**
+ * The same count for each object that has any. The page tree walk's own count can be higher, as it also has the ones that the display
+ * values leave out, such as those nested too deep. It can be lower when the walk stopped at a limit.
+ */
+const pageNodeCounts = (walk: Walk, inTree: NonNullable<PdfDocumentInfo['pageNodes']>) => {
+  const objects = [...walk.objects.values()];
   // Object numbers that share an offset share one value, which can be a long array.
-  const seen = new Set<PdfValue>();
+  const seen = new Map<PdfValue, number>();
+  const countIn = (value: PdfValue) => {
+    const count = seen.get(value) ?? pageNodesIn(value, walk.objects);
 
-  for (const object of walk.objects.values()) {
+    seen.set(value, count);
+
+    return count;
+  };
+
+  for (const { objectNumber, value } of objects) {
+    if (inTree.has(objectNumber)) {
+      countIn(value);
+    }
+  }
+
+  return objects.flatMap(({ id, objectNumber, value }) => {
+    const treeCount = inTree.get(objectNumber);
+
     // A page tree root can have a /Kids that isn't an array and be listed itself.
-    if (seen.has(object.value) || walk.pagesByObject.has(String(object.objectNumber))) {
-      continue;
+    if (!treeCount && (seen.has(value) || walk.pagesByObject.has(String(objectNumber)))) {
+      return [];
     }
 
-    seen.add(object.value);
-    const found = pageNodesIn(object.value, walk.objects);
+    const count = Math.max(treeCount ?? 0, countIn(value));
 
-    first ??= found ? object.id : undefined;
-    count += found;
-  }
+    return count ? [{ count, id }] : [];
+  });
+};
+
+/** A /Type /Page dictionary with /Kids is read as a node, as in PDFium, but another reader may show it as a page and run its actions. */
+const notePageNodes = (walk: Walk, inTree: PdfDocumentInfo['pageNodes'] = new Map()) => {
+  const found = pageNodeCounts(walk, inTree);
+  const first = found[0]?.id;
+  const count = found.reduce((total, object) => {
+    return total + object.count;
+  }, 0);
 
   if (first) {
     addPartialNote(
@@ -901,7 +924,7 @@ const notePageNodes = (walk: Walk) => {
   }
 };
 
-const addPages = (walk: Walk, uncounted: string | undefined) => {
+const addPages = (walk: Walk, { pageNodes, uncountedPage: uncounted }: PdfDocumentInfo) => {
   if (!walk.pagesByObject.size) {
     addPartialNote(walk, 'pages:none', 'No pages were read from the page tree, so page and annotation actions are not listed. See Issues.');
   }
@@ -915,7 +938,7 @@ const addPages = (walk: Walk, uncounted: string | undefined) => {
   }
 
   noteDirectPages(walk);
-  notePageNodes(walk);
+  notePageNodes(walk, pageNodes);
 
   // A page listed more than once has the same actions each time, so it's read once, under its first number.
   for (const { id, number } of walk.pagesByObject.values()) {
@@ -1738,7 +1761,7 @@ const walkSources = (walk: Walk, document: PdfDocumentInfo) => {
 
   // The catalogue's script tree can fill the list on its own, so later sources are named in a note instead of vanishing.
   if (!isUnread(walk, 'pages with their annotations', document.pages.length > 0)) {
-    addPages(walk, document.uncountedPage);
+    addPages(walk, document);
   }
 
   if (!catalog) {

@@ -1,5 +1,6 @@
 import type { PdfDict, PdfStream } from '@libpdf/core';
 import type {
+  EmptyPageTreeEntry,
   PageCountDifference,
   PageCountFault,
   ParsedDocument,
@@ -64,7 +65,7 @@ import {
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { parsedTreeMembers } from './page-tree-members.ts';
-import { headerCountUse, headerCountWarnings, pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
+import { headerCountUse, headerCountWarnings, keepsSections, pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
 import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
@@ -91,6 +92,7 @@ interface OpenedDocument {
   encryptionError: string | undefined;
   filename: string;
   locked: boolean;
+  pageNodes?: Map<number, number>;
   pages: string[];
   pageTreeMembers?: number[];
   repeatedKids?: Int32Array;
@@ -401,6 +403,81 @@ const pageNumber = (value: number) => {
   return value.toLocaleString('en-US', { maximumFractionDigits: 20 });
 };
 
+const ENTRY_FAULTS: Record<EmptyPageTreeEntry['fault'], string> = {
+  array: 'is an array',
+  bool: 'is a boolean',
+  free: 'is marked free',
+  loop: 'leads into a loop of references',
+  missing: 'is missing',
+  name: 'is a name',
+  null: 'is null',
+  number: 'is a number',
+  stream: 'is a /Type /Pages stream without /Kids',
+  string: 'is a string',
+  unread: "can't be read",
+};
+
+/** What a /Kids entry that gives no page leads to, such as "6 0 leads to 7 0, which is a number". */
+const entryFault = ({ fault, target, through }: EmptyPageTreeEntry) => {
+  const leads = through && target ? `${through} leads to ${target}, which` : (through ?? target ?? 'this entry');
+
+  return `${leads} ${ENTRY_FAULTS[fault]}`;
+};
+
+/** What PDFium makes of an entry it gets no page from. */
+const entryEffect = (entry: EmptyPageTreeEntry, certain: boolean) => {
+  if (!certain || !entry.certain) {
+    return 'PDFium may not load a page here.';
+  }
+
+  if (entry.page !== null) {
+    return `PDFium can't load page ${pageNumber(entry.page)}, which it counts here.`;
+  }
+
+  return `PDFium can't load a page here${entry.past ? ', but it has all its pages before this entry' : ''}.`;
+};
+
+/** A page PDFium reads from a stream has no object number, and the preview engine needs one for every page. */
+const STREAM_PAGE_MAY_FAIL = ', so the page preview and page text search may not work.';
+
+/** What becomes of an entry that leads to a stream PDFium takes for a page. */
+const streamEffect = (entry: EmptyPageTreeEntry, certain: boolean) => {
+  if (certain && entry.page !== null) {
+    return `. PDFium loads page ${pageNumber(entry.page)} from it, but the page preview and page text search can't.`;
+  }
+
+  return certain && entry.certain && entry.past ? ', but PDFium has all its pages before this entry.' : STREAM_PAGE_MAY_FAIL;
+};
+
+const rootWarning = (
+  { isStream, loads, place, ...root }: NonNullable<ReturnType<typeof inspectionPageWalk>['rootWithoutKids']>,
+  certain: boolean
+) => {
+  const fault = `Object ${place}: the page tree root ${isStream ? 'is a stream without' : 'has no'} /Kids`;
+  const isCertain = certain && root.certain;
+
+  if (loads) {
+    return `${fault}${isCertain ? ". PDFium loads it as page 1, but the page preview and page text search can't." : STREAM_PAGE_MAY_FAIL}`;
+  }
+
+  return `${fault}${isCertain ? ". PDFium counts it as page 1 and can't load it." : ', so PDFium may not load a page here.'}`;
+};
+
+/** Names what PDFium counts as a page but it or the preview can't load: some /Kids entries, and a root without /Kids. */
+const emptyEntryWarnings = ({ emptyEntries, rootWithoutKids, streamEntries }: ReturnType<typeof inspectionPageWalk>, certain: boolean) => {
+  return [
+    ...(rootWithoutKids ? [rootWarning(rootWithoutKids, certain)] : []),
+    ...emptyEntries.first.map((entry) => {
+      return `Object ${entry.place}: ${entryFault(entry)}, so ${entryEffect(entry, certain)}`;
+    }),
+    ...unlistedFaults('/Kids entries without a page', emptyEntries),
+    ...streamEntries.first.map((entry) => {
+      return `Object ${entry.place}: ${entry.target} is a stream without /Kids${streamEffect(entry, certain)}`;
+    }),
+    ...unlistedFaults('/Kids entries that lead to a stream', streamEntries),
+  ];
+};
+
 const listedPages = ({ leaf, max, min }: PageCountFault, tooHigh: boolean) => {
   if (leaf) {
     return 'this node has no /Kids';
@@ -575,25 +652,54 @@ const isPlainTree = (sources: ReturnType<typeof inspectionTakePageTreeSources>) 
   return true;
 };
 
+/** Whether a warning about the walk can say what PDFium does for certain, if every object it read has plain syntax. */
+const needsPlainTree = ({
+  depthPastCount,
+  emptyEntries,
+  pageCount,
+  rootWithoutKids,
+  streamEntries,
+}: ReturnType<typeof inspectionPageWalk>) => {
+  return (
+    (pageCount !== null && (pageCount.certain || depthPastCount)) ||
+    rootWithoutKids?.certain ||
+    [...emptyEntries.first, ...streamEntries.first].some((entry) => {
+      return entry.certain;
+    })
+  );
+};
+
+/** Whether PDFium is known to read the objects the walk did. It's only worked out when a warning depends on it. */
+const readsSameTree = (walk: ReturnType<typeof inspectionPageWalk>, bytes: Uint8Array, parsed: ParsedDocument, warnings: string[]) => {
+  const isUsed = walk.rootPage !== null || walk.indirectEntries.count > 0 || needsPlainTree(walk);
+
+  return Boolean(isUsed) && readsSameCopies(parsed, warnings) && keepsSections(bytes, parsed);
+};
+
 /**
- * What is certain about PDFium's page count: the count itself, and that PDFium has all those pages before the tree gets too deep for it.
- * PDFium may run out of stack first, which makes only the count uncertain.
+ * What is certain about how PDFium reads the page tree: that it reads the same objects the same way, its page count, and that it has
+ * all those pages before the tree gets too deep for it. PDFium may run out of stack first, which makes only the count uncertain.
  */
-const countCertainty = (
-  { depthPastCount, pageCount }: ReturnType<typeof inspectionPageWalk>,
+const treeCertainty = (
+  walk: ReturnType<typeof inspectionPageWalk>,
   sources: ReturnType<typeof inspectionTakePageTreeSources>,
   certain: boolean
 ) => {
-  const isPlain = certain && pageCount !== null && (pageCount.certain || depthPastCount) && isPlainTree(sources);
+  const isPlain = Boolean(certain && needsPlainTree(walk) && isPlainTree(sources));
 
-  return { isCountCertain: isPlain && pageCount.certain, stopsBeforeDepth: isPlain && depthPastCount };
+  return {
+    isCountCertain: isPlain && walk.pageCount !== null && walk.pageCount.certain,
+    isPlain,
+    stopsBeforeDepth: isPlain && walk.pageCount !== null && walk.depthPastCount,
+  };
 };
 
 const pageTree = (
+  bytes: Uint8Array,
   parsed: ParsedDocument,
   locked: boolean,
   warnings: string[]
-): Pick<OpenedDocument, 'pages' | 'repeatedKids' | 'uncountedPage'> => {
+): Pick<OpenedDocument, 'pageNodes' | 'pages' | 'repeatedKids' | 'uncountedPage'> => {
   if (locked) {
     return { pages: [] };
   }
@@ -606,8 +712,8 @@ const pageTree = (
     const pages = refs.map((ref, index) => {
       return walk.directPages.get(index) ?? refId(ref);
     });
-    const certain = readsSameCopies(parsed, warnings);
-    const { isCountCertain, stopsBeforeDepth } = countCertainty(walk, sources, certain);
+    const certain = readsSameTree(walk, bytes, parsed, warnings);
+    const { isCountCertain, isPlain, stopsBeforeDepth } = treeCertainty(walk, sources, certain);
     const pdfium = stopsBeforeDepth ? undefined : pdfiumDepthWarning(pages, walk.pdfiumPages);
     const repeated = repeatedPages(pages);
 
@@ -615,6 +721,7 @@ const pageTree = (
       ...walkLimitWarnings(walk),
       ...repeatedPageWarnings(pages, repeated),
       ...kidsWarnings(walk, certain),
+      ...emptyEntryWarnings(walk, isPlain),
       ...pageCountWarnings(walk, pages, isCountCertain)
     );
 
@@ -622,7 +729,12 @@ const pageTree = (
       warnings.push(pdfium);
     }
 
-    return { pages, ...repeatedKids(pages, repeated, walk), ...(walk.uncountedPage ? { uncountedPage: walk.uncountedPage } : {}) };
+    return {
+      pages,
+      ...repeatedKids(pages, repeated, walk),
+      pageNodes: walk.pageNodeCounts.size ? walk.pageNodeCounts : undefined,
+      ...(walk.uncountedPage ? { uncountedPage: walk.uncountedPage } : {}),
+    };
   } catch (error) {
     warnings.push(`Page tree: ${errorMessage(error)}`);
 
@@ -666,6 +778,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     filename: opened.filename,
     locked: opened.locked,
     objects: [...opened.records.values()],
+    pageNodes: opened.pageNodes,
     pageTreeMembers: opened.pageTreeMembers,
     pages: opened.pages,
     ...(opened.repeatedKids ? { repeatedKids: opened.repeatedKids } : {}),
@@ -961,7 +1074,7 @@ export class PdfInspector {
       encryptionError: lockedReason,
       filename,
       locked,
-      ...pageTree(parsed, locked, warnings),
+      ...pageTree(bytes, parsed, locked, warnings),
       ...cutTreeMembers(index),
       parsed,
       pdfiumRebuild: rebuild.summary,
