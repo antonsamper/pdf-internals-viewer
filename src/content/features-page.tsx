@@ -92,7 +92,8 @@ const StructureSection = function StructureSection() {
         <dd>
           Expand a page to see its content streams, resources and annotations. Resources inherited from a parent page node are labelled as
           inherited, and shared references are marked. A page the page tree lists more than once appears under each of its page numbers. A
-          page written directly in the page tree, without an object of its own, shows where it is written.
+          page written directly in the page tree, without an object of its own, shows where it is written. Issues says when a{' '}
+          <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out or can’t load because of it.
         </dd>
         <dt>File structure</dt>
         <dd>
