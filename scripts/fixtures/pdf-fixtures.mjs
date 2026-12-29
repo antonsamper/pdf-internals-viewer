@@ -707,6 +707,17 @@ export const unloadablePagePdf = (loop = false) => {
     return classicPdf(objects);
 };
 
+/** Three pages, the second written as a stream. PDFium loads it but gives it no object number, so EmbedPDF opens no page. */
+export const streamPagePdf = () => {
+    return classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+        [4, stream('', '/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]')],
+        [5, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ]);
+};
+
 /**
  * A page tree whose root `/Pages` has one `/Pages` kid, which has one, and so on, `depth` `/Pages` nodes in all, with a
  * page under the deepest. Each level in `pagesAt` also gets a page of its own, listed before the next node, and the root

@@ -1,9 +1,7 @@
-import { PDFIUM_MAX_PAGE_DEPTH } from './limits';
-
 /**
- * The one-based number of the first page PDFium couldn't load, when that is why EmbedPDF failed. EmbedPDF looks up every
- * page before it lists, renders or searches any of them, so one page that doesn't load stops them all. PDFium reports such
- * a page with object number 0, and EmbedPDF rejects it as a direct object.
+ * The one-based number, as PDFium counts pages, of the first page it gives no object number, when that is why EmbedPDF failed.
+ * EmbedPDF looks up the number of every page before it lists, renders or searches any of them, so one page without a number stops
+ * them all. PDFium reports 0 for most pages it can't load, and also for one it does load from a stream. The error doesn't say which.
  */
 export const unloadablePage = (error: unknown): number | undefined => {
   if (!(error instanceof Error) || (error as { code?: unknown }).code !== 'MalformedPdf') {
@@ -16,12 +14,17 @@ export const unloadablePage = (error: unknown): number | undefined => {
   return details?.pageObjectNumber === 0 && typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index + 1 : undefined;
 };
 
-const CAUSES = `PDFium can fail this way when the page tree’s /Count is higher than the number of pages it holds, when a /Kids entry is missing, leads back up the tree or reaches its page through another reference, or when a /Pages node with /Kids is ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root.`;
+const CAUSES =
+  'This can happen when the page tree has a fault, such as a /Count that is too high, a page written as a stream, or a /Kids entry that is missing or isn’t a dictionary. Issues may name the cause, and Limitations lists every cause.';
+
+const noObjectNumber = (pageNumber: number) => {
+  return `PDFium gives page ${pageNumber} no object number, by its own count of the pages.`;
+};
 
 export const unloadablePreviewMessage = (pageNumber: number) => {
-  return `PDFium can’t load page ${pageNumber} of this PDF. The preview opens a file only when PDFium loads every page, so it can’t show any page of this one. ${CAUSES}`;
+  return `${noObjectNumber(pageNumber)} The preview needs one for every page, so it can’t show any page of this PDF. ${CAUSES}`;
 };
 
 export const unloadableSearchMessage = (pageNumber: number) => {
-  return `PDFium can’t load page ${pageNumber} of this PDF. Page text search runs only when PDFium loads every page, so it can’t search this file. ${CAUSES} Other search modes still work.`;
+  return `${noObjectNumber(pageNumber)} Page text search needs one for every page, so it can’t search this PDF. ${CAUSES} Other search modes still work.`;
 };

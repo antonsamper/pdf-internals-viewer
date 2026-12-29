@@ -802,11 +802,13 @@ const Limitations = function Limitations() {
         except a <code>/Type /Page</code> stream, and Issues names them.
       </p>
       <p>
-        Page preview and page text search use PDFium through EmbedPDF, which loads every page before it shows or searches any. If PDFium
-        can’t load one page, neither feature works for the file, and both name the first page that failed. This can happen when the page
-        tree’s <code>/Count</code> is higher than the number of pages it holds, when a <code>/Kids</code> entry is missing or isn’t a
-        dictionary, leads back up the tree or reaches its page through another reference, or when the tree reaches the depth where PDFium
-        stops. The rest of the inspector still reads the file.
+        Page preview and page text search use PDFium through EmbedPDF, which needs an object number for every page before it shows or
+        searches any. If PDFium gives a page none, neither feature works for the file, and both name the first such page. This can happen
+        when PDFium counts more pages than it finds in the page tree, for example because <code>/Count</code> is too high, or when a page is
+        written as a stream. It can also happen when a <code>/Kids</code> entry is missing or free, can’t be read, isn’t a dictionary, leads
+        back up the tree or reaches its page through another reference, when the root has no <code>/Kids</code>, or when a{' '}
+        <code>/Pages</code> node with <code>/Kids</code> is {PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root. The rest
+        of the inspector still reads the file.
       </p>
       <p>
         Decoded search checks only the first 256 KiB of each stream and stops at 500 results. It reads decoded bytes as characters, so it is
