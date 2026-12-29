@@ -146,6 +146,11 @@ const documentWith = (total: number, size: number) => {
   });
 
   return {
+    objectNumbers: {
+      take: () => {
+        return 100;
+      },
+    },
     pages: {
       list: async () => {
         return {
@@ -182,6 +187,22 @@ describe('page text search match limit', () => {
   });
 });
 
+describe('page text search page numbers', () => {
+  it.each([100, null])('gives the first number PDFium makes up (%s)', async (first) => {
+    engine.open.mockReset();
+    engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce({
+      ...documentWith(0, 1),
+      objectNumbers: {
+        take: () => {
+          return first;
+        },
+      },
+    });
+
+    expect((await search()).nextObjectNumber).toBe(first);
+  });
+});
+
 /** A document whose search returns `batches` one after another. */
 const documentReturning = (...batches: object[][]) => {
   const query = vi.fn(async ({ cursor }: { cursor?: string }) => {
@@ -210,6 +231,7 @@ describe('page text search results', () => {
     });
 
     engine.open.mockResolvedValueOnce(blank).mockResolvedValueOnce({
+      objectNumbers: { take: vi.fn() },
       pages: {
         list: async () => {
           throw failure;

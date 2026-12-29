@@ -146,7 +146,7 @@ describe('/Kids entries PDFium reads as pages', () => {
     const document = await open(bytes);
 
     expect(document.pages).toEqual(pages);
-    expect(document.warnings).toEqual([]);
+    expect(document.warnings[0]).toMatch(/so it finds no pages\. Pages leaves out \S+ \S+(?: \S+)?\.$/);
   });
 
   it.each([

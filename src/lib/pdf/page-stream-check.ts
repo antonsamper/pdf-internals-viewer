@@ -25,29 +25,54 @@ export interface PageStreamCheckRequest {
   objects: Map<string, PdfObjectRecord>;
   /** The pages to check. One that couldn't be found is undefined, and leaves the check incomplete. */
   pages: (Pick<PdfObjectRecord, 'value'> | undefined)[];
+  /** Ends the check at once, without waiting for the stream being decoded. The check then counts as incomplete. */
+  stop?: AbortSignal;
 }
+
+/** Rejects once `signal` aborts. */
+const aborted = (signal?: AbortSignal) => {
+  const stopping = new Promise<never>((_, reject) => {
+    signal?.addEventListener(
+      'abort',
+      () => {
+        return reject(signal.reason);
+      },
+      { once: true }
+    );
+  });
+
+  // The signal can also abort when nothing waits for it any more.
+  stopping.catch(() => {
+    return undefined;
+  });
+
+  return stopping;
+};
 
 /** Finds the content streams of `pages` that are cut off or damaged, until it reaches a limit on its work. */
 export const checkPageStreams = async (
-  { cancelled, checkStream, objects, pages }: PageStreamCheckRequest,
+  { cancelled, checkStream, objects, pages, stop }: PageStreamCheckRequest,
   now = () => {
     return performance.now();
   }
 ): Promise<PageStreamCheck> => {
   const deadline = now() + PAGE_CHECK_MS;
   const pause = timeSlice(now);
+  const stopping = aborted(stop);
   const checked = new Set<string>();
   const damaged: string[] = [];
   let complete = true;
   let decodedBytes = 0;
 
   const stopped = () => {
-    return cancelled() || now() >= deadline || decodedBytes >= MAX_PAGE_CHECK_BYTES || damaged.length >= MAX_DAMAGED_STREAMS;
+    return (
+      cancelled() || stop?.aborted || now() >= deadline || decodedBytes >= MAX_PAGE_CHECK_BYTES || damaged.length >= MAX_DAMAGED_STREAMS
+    );
   };
 
   const check = async (id: string) => {
     try {
-      const { alreadyDecoded, byteLength = 0, error, incomplete } = await checkStream(id);
+      const { alreadyDecoded, byteLength = 0, error, incomplete } = await Promise.race([checkStream(id), stopping]);
 
       decodedBytes += alreadyDecoded ? 0 : byteLength;
 

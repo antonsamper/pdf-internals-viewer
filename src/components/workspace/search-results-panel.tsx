@@ -81,13 +81,14 @@ const focusSearchToggle = (search: Search) => {
 };
 
 const ResultNavigation = ({ search }: { search: Search }) => {
-  const { activeResult, move, resultsScope, searching } = search;
+  const { activeResult, checking, move, resultsScope, searching } = search;
   const results = search.results ?? [];
   const pageText = resultsScope === 'pageText';
 
   return (
     <div className="ml-auto flex items-center gap-0.5 whitespace-nowrap" aria-label="Search result navigation" role="group">
-      <span className="mr-1.5 text-detail" aria-live="polite" aria-atomic="true">
+      {/* A phone has no room for the position beside Cancel, and wrapping the header would shorten the results. */}
+      <span className={cn('mr-1.5 text-detail', checking && 'max-w480:sr-only')} aria-live="polite" aria-atomic="true">
         {pageText ? 'Page ' : 'Match '}
         {results.length ? `${(activeResult ?? 0) + 1} of ${results.length}` : '0 of 0'}
       </span>
@@ -117,8 +118,37 @@ const ResultNavigation = ({ search }: { search: Search }) => {
   );
 };
 
+/** While the pages are checked, that shows in place of the scope, so the header grows no taller. Screen readers hear the count once. */
+const ResultsStatus = ({ search }: { search: Search }) => {
+  const { checking, interrupted, results, resultsQuery, resultsScope, searching, searchingQuery } = search;
+  const query = searching || interrupted ? searchingQuery : (resultsQuery ?? undefined);
+
+  return (
+    <div
+      className={cn(
+        'relative min-w-0 flex-1 overflow-hidden',
+        'text-ellipsis whitespace-nowrap',
+        'narrow:leading-[1.4] narrow:whitespace-normal'
+      )}
+      title={checking ? 'Checking the pages for cut-off or damaged streams' : query}
+    >
+      <span className={cn(checking && 'sr-only')} role="status">
+        {statusText(search)}
+      </span>
+      {checking && (
+        <>
+          <span aria-hidden="true">{countLabel(results?.length ?? 0, resultsScope)} · </span>
+          <span>
+            <span className="max-w480:hidden">still </span>checking<span className="narrow:hidden"> for damage</span>…
+          </span>
+        </>
+      )}
+    </div>
+  );
+};
+
 const ResultsHeader = ({ search }: { search: Search }) => {
-  const { cancel, cancelReady, cancelRequest, inputRef, interrupted, resultsQuery, searching, searchingQuery } = search;
+  const { cancel, cancelReady, cancelRequest, checking, inputRef, searching } = search;
 
   return (
     <div
@@ -128,15 +158,9 @@ const ResultsHeader = ({ search }: { search: Search }) => {
         'narrow:px-2 narrow:py-1.5'
       )}
     >
-      <span
-        className={cn('min-w-0 flex-1 overflow-hidden', 'text-ellipsis whitespace-nowrap', 'narrow:leading-[1.4] narrow:whitespace-normal')}
-        role="status"
-        title={searching || interrupted ? searchingQuery : (resultsQuery ?? undefined)}
-      >
-        {statusText(search)}
-      </span>
+      <ResultsStatus search={search} />
       <ResultNavigation search={search} />
-      {searching && cancelReady === cancelRequest && (
+      {(searching || checking) && cancelReady === cancelRequest && (
         <HeaderButton
           size="xs"
           aria-label="Cancel search"
@@ -414,13 +438,17 @@ const ResultItem = ({
 };
 
 const EmptyResults = ({ search }: { search: Search }) => {
-  const { resultsQuery, resultsScope, searchAsPageText } = search;
+  const { leftOut, resultsQuery, resultsScope, searchAsPageText } = search;
 
   return (
     <div className={cn('flex min-h-25 flex-col items-center justify-center', 'gap-2.5 p-5 text-center text-muted-foreground')}>
       <Search size={22} aria-hidden="true" />
-      <p className="text-body [overflow-wrap:anywhere] text-foreground">No results for “{resultsQuery}”</p>
-      <span className="text-small">{EMPTY_HINTS[resultsScope] ?? 'Try a shorter sequence of complete hexadecimal bytes.'}</span>
+      <p className="text-body [overflow-wrap:anywhere] text-foreground">
+        {leftOut ? `Matches for “${resultsQuery}” can’t be listed` : `No results for “${resultsQuery}”`}
+      </p>
+      {!leftOut && (
+        <span className="text-small">{EMPTY_HINTS[resultsScope] ?? 'Try a shorter sequence of complete hexadecimal bytes.'}</span>
+      )}
       {['objects', 'keys', 'text', 'decoded'].includes(resultsScope) && (
         <Button className="narrow:min-h-11" size="sm" variant="secondary" onClick={searchAsPageText}>
           Search page text instead

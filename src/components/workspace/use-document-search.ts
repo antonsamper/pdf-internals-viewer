@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { InspectorTab } from '@/components/object-inspector';
-import type { SearchResult } from '@/lib/pdf/document-search';
+import type { SearchOutcome, SearchResult } from '@/lib/pdf/document-search';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
@@ -36,12 +36,17 @@ export const useDocumentSearch = (deps: SearchDeps) => {
   const resultsId = useId();
   const requestId = useRef(0);
   const abort = useRef<AbortController | null>(null);
+  /** Ends the check of the pages. Set once the search has shown its matches. */
+  const checkAbort = useRef<AbortController | null>(null);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState('objects');
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [activeResult, setActiveResult] = useState<number | null>(null);
   const [searching, setSearching] = useState(false);
+  /** True from when a page-text search shows its matches until it has checked their pages for cut-off or damaged streams. */
+  const [checking, setChecking] = useState(false);
+  const [leftOut, setLeftOut] = useState(0);
   const [engineLoading, setEngineLoading] = useState(false);
   const [cancelRequest, setCancelRequest] = useState(0);
   const [cancelReady, setCancelReady] = useState(0);
@@ -102,8 +107,10 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- scroll the active result into view when results or the active index change.
   }, [activeResult, results, open]);
 
+  const running = searching || checking;
+
   useEffect(() => {
-    if (!searching) {
+    if (!running) {
       return;
     }
 
@@ -114,7 +121,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     return () => {
       return clearTimeout(timer);
     };
-  }, [searching, cancelRequest]);
+  }, [running, cancelRequest]);
 
   useEffect(() => {
     return () => {
@@ -196,21 +203,35 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     selectResult(results[index], index);
   };
 
-  const clear = () => {
-    reveal.clear();
-    setSourceLocationsPage(null);
+  /** Drops the results and any search still running, and keeps the query. */
+  const forget = () => {
     stop();
-    setQuery('');
     setSearching(false);
+    setChecking(false);
     setResults(null);
     setOpen(false);
     setResultsQuery(null);
     setInterrupted(null);
     setActiveResult(null);
+    setSourceLocationsPage(null);
     setMessage('');
   };
 
+  const clear = () => {
+    reveal.clear();
+    forget();
+    setQuery('');
+  };
+
   const cancel = () => {
+    // Not `checking`: a click can come after the matches arrive but before they render.
+    if (checkAbort.current) {
+      // The search then ends with the matches it has shown and a note that not every page was checked.
+      checkAbort.current.abort();
+
+      return;
+    }
+
     stop();
     setSearching(false);
     setInterrupted('cancelled');
@@ -224,10 +245,13 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     setCancelRequest(token);
     abort.current?.abort();
     const controller = new AbortController();
+    const checkController = new AbortController();
 
     abort.current = controller;
+    checkAbort.current = null;
     setOpen(true);
     setSearching(true);
+    setChecking(false);
     setEngineLoading(false);
     setSearchingScope(searchScope);
     setSearchingQuery(term);
@@ -239,11 +263,12 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       return current ?? [];
     });
 
-    return { signal: controller.signal, token };
+    return { checkController, signal: controller.signal, token };
   };
 
-  const finish = (found: SearchResult[], note: string, searchScope: string, term: string) => {
+  const show = ({ found, leftOut: missing = 0, message: note }: NonNullable<SearchOutcome>, searchScope: string, term: string) => {
     setResults(found);
+    setLeftOut(missing);
     setSourceLocationsPage(null);
     setResultsScope(searchScope);
     setResultsQuery(term);
@@ -258,6 +283,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
   };
 
   const fail = (reason: unknown) => {
+    setChecking(false);
     setInterrupted('failed');
     setMessage(reason instanceof Error ? reason.message : 'Search failed.');
     setSearching(false);
@@ -273,7 +299,8 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       return;
     }
 
-    const { signal, token } = begin(searchScope, term);
+    const { checkController, signal, token } = begin(searchScope, term);
+    let shown = false;
 
     try {
       const outcome = await runDocumentSearch({
@@ -292,16 +319,33 @@ export const useDocumentSearch = (deps: SearchDeps) => {
             setEngineLoading(loading);
           }
         },
+        onFound: (matches) => {
+          if (token === requestId.current) {
+            shown = true;
+            checkAbort.current = checkController;
+            show(matches, searchScope, term);
+            setChecking(true);
+          }
+        },
         password: deps.previewPassword,
         readStream: deps.readStream,
         scope: searchScope,
         signal,
+        stopCheck: checkController.signal,
         term,
       });
 
-      if (outcome && token === requestId.current) {
-        finish(outcome.found, outcome.message, searchScope, term);
+      if (!outcome || token !== requestId.current) {
+        return;
       }
+
+      // Showing the matches again would undo what the reader has selected since.
+      if (!shown) {
+        show(outcome, searchScope, term);
+      }
+
+      setMessage(outcome.message);
+      setChecking(false);
     } catch (reason) {
       if (token === requestId.current) {
         fail(reason);
@@ -315,12 +359,15 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     cancel,
     cancelReady,
     cancelRequest,
+    checking,
     clear,
     displayedScope: searching || interrupted ? searchingScope : resultsScope,
     engineLoading,
+    forget,
     formRef,
     inputRef,
     interrupted,
+    leftOut,
     message,
     move,
     open,
@@ -333,14 +380,8 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     previewSearch,
     query,
     reset: () => {
-      stop();
-      setResults(null);
-      setOpen(false);
-      setResultsQuery(null);
-      setInterrupted(null);
-      setSearching(false);
+      forget();
       setQuery('');
-      setSourceLocationsPage(null);
     },
     results,
     resultsId,

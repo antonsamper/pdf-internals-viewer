@@ -92,7 +92,8 @@ const StructureSection = function StructureSection() {
         <dd>
           Expand a page to see its content streams, resources and annotations. Resources inherited from a parent page node are labelled as
           inherited, and shared references are marked. A page the page tree lists more than once appears under each of its page numbers. A
-          page written directly in the page tree, without an object of its own, shows where it is written.
+          page written directly in the page tree, without an object of its own, shows where it is written. Issues says when a{' '}
+          <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out or can’t load because of it.
         </dd>
         <dt>File structure</dt>
         <dd>
@@ -233,8 +234,10 @@ const SearchSection = function SearchSection() {
         <dt>Page text</dt>
         <dd>
           Words as they appear on the page, grouped by page. Where the font and stream allow it, each match maps back to the bytes that draw
-          it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream. If a searched page has a
-          content stream that is cut off or damaged, the results say they may be partial, even when nothing matches.
+          it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream. Matches appear before the
+          search has checked the pages for content streams that are cut off or damaged. If it finds one, the results say they may be
+          partial, even when nothing matches. Matches on a page written directly in the page tree, without an object of its own, are counted
+          but not listed.
         </dd>
         <dt>File text</dt>
         <dd>The original file bytes, read as Latin-1 text.</dd>

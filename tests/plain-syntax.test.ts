@@ -355,6 +355,36 @@ describe('the cost of a check', () => {
     });
   });
 
+  it('counts the data of streams checked one by one, as they can share it', () => {
+    const head = '1 0 obj << /Length 0 >> stream\n';
+    const file = bytesOf(`${head.repeat(100)}${'x'.repeat(100_000)}\nendstream endobj\n`);
+    const spentOn = (countsStreamData: boolean) => {
+      const budget = syntaxBudget(Number.MAX_SAFE_INTEGER, countsStreamData);
+
+      for (let index = 0; index < 100; index++) {
+        checkPlainPart(file, index * head.length, budget);
+      }
+
+      return Number.MAX_SAFE_INTEGER - budget.steps;
+    };
+
+    expect(spentOn(false)).toBeLessThan(100_000);
+    expect(spentOn(true)).toBeGreaterThan(10_000_000);
+  });
+
+  it('takes more for data the search for its end keeps stopping in, only when it counts the data', () => {
+    const spentOn = (byte: string, countsStreamData: boolean) => {
+      const budget = syntaxBudget(Number.MAX_SAFE_INTEGER, countsStreamData);
+
+      checkPlainPart(bytesOf(`1 0 obj << /Length 100000 >> stream\n${byte.repeat(100_000)}\nendstream endobj\n`), 0, budget);
+
+      return Number.MAX_SAFE_INTEGER - budget.steps;
+    };
+
+    expect(spentOn('e', true) - spentOn('x', true)).toBe(900_000);
+    expect(spentOn('e', false) - spentOn('x', false)).toBe(100_000);
+  });
+
   it('is limited for one trailer too', () => {
     const trailer = bytesOf(`trailer\n<< /Root 1 0 R /X [ ${NESTED.repeat(30_000)}] >>\n`);
 

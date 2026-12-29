@@ -12,6 +12,7 @@ import {
   inspectionMaxDirectPages,
   inspectionMaxRepeatedPageTreeEntries,
   inspectionPdfiumMaxPageLevel,
+  inspectionPdfiumPageLimit,
   inspectionObjectLocation,
   inspectionPageWalk,
   inspectionReadIndirect,
@@ -65,6 +66,7 @@ import {
   MAX_REPEATED_PAGE_TREE_ENTRIES,
   MAX_REPEATED_PAGE_WARNINGS,
   PDFIUM_MAX_PAGE_DEPTH,
+  PDFIUM_PAGE_LIMIT,
 } from '../src/lib/pdf/limits';
 import { pageRotationSummary } from '../src/lib/pdf/page-rotation';
 import { countReads } from './count-reads';
@@ -1169,6 +1171,7 @@ const sharedKidsReads = async (nodes: number) => {
 describe('page tree', () => {
   it('keeps its limits equal to the parser adapter', () => {
     expect(PDFIUM_MAX_PAGE_DEPTH).toBe(inspectionPdfiumMaxPageLevel);
+    expect(PDFIUM_PAGE_LIMIT).toBe(inspectionPdfiumPageLimit);
     expect(MAX_PAGE_TREE_ENTRIES).toBe(inspectionMaxPageTreeEntries);
     expect(MAX_REPEATED_PAGE_TREE_ENTRIES).toBe(inspectionMaxRepeatedPageTreeEntries);
     expect(MAX_DIRECT_PAGES).toBe(inspectionMaxDirectPages);
@@ -1227,8 +1230,8 @@ describe('page tree', () => {
     const document = await new PdfInspector().open(fixture.bytes);
 
     expect(document.pages).toEqual(['3 0']);
-    // PDFium stops at the last node, after page 1.
-    expect(inspectionPageWalk().pdfiumPages).toBe(1);
+    // PDFium has the one page /Count gives before it gets to the last node.
+    expect(inspectionPageWalk()).toMatchObject({ depthPastCount: true, pdfiumPages: 1 });
     expect(pdfiumWarnings(document)).toEqual([]);
   });
 
@@ -1426,7 +1429,7 @@ describe('page tree', () => {
     const document = await new PdfInspector().open(bytes);
 
     expect(document.pages).toEqual(['4 0', '3 0']);
-    expect(document.warnings).toEqual(['Generation mismatch for object 4: expected 1, got 0']);
+    expect(document.warnings).toContain('Generation mismatch for object 4: expected 1, got 0');
   });
 
   it('reads a /Kids array that nodes share as often for 200 generations as for 2', async () => {
