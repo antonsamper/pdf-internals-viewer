@@ -10691,7 +10691,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
   const button = resources.getByRole('button', { exact: true, name: 'Download image' });
   const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
   const gap = async () => {
-    return (await button.boundingBox())!.y - (await resources.getByText('1 × 2 · /DeviceRGB').boundingBox())!.y;
+    return (await button.boundingBox())!.y - (await resources.getByRole('heading', { exact: true, name: '1 × 2 image' }).boundingBox())!.y;
   };
 
   await button.scrollIntoViewIfNeeded();
@@ -10770,6 +10770,150 @@ const openResources = async (page: Page, bytes: Uint8Array, category: RegExp) =>
 
   return resources;
 };
+
+/** 60 fonts, then an image, a form and an attachment. */
+const manyResourcesPdf = () => {
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(notes.txt) 70 0 R] >> >> >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    ...Array.from({ length: 60 }, (_, index): [number, string] => {
+      return [index + 4, `<< /Type /Font /Subtype /Type1 /BaseFont /Font${index} >>`];
+    }),
+    [64, imageObject('/Width 2 /Height 1', 'abcdef')],
+    [65, '<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 1 >>\nstream\nq\nendstream'],
+    [70, '<< /Type /Filespec /F (notes.txt) /EF << /F 71 0 R >> >>'],
+    [71, '<< /Type /EmbeddedFile /Length 3 >>\nstream\nabc\nendstream'],
+  ]).bytes;
+};
+
+for (const width of [1440, 390]) {
+  test(`lists the resources the filter leaves in the explorer at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+
+    const resources = await openResources(page, manyResourcesPdf(), /^All 63$/);
+    const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+    const list = explorer.locator('[data-object-list]');
+    const rows = list.getByRole('button');
+    const showPane = async (name: string) => {
+      if (width < 901) {
+        await phonePane(page, name).click();
+      }
+    };
+
+    const choose = async (name: RegExp) => {
+      await showPane('Inspector');
+      await resources.getByRole('group', { name: 'Resource categories' }).getByRole('button', { name }).click();
+      await showPane('Explorer');
+    };
+
+    await showPane('Explorer');
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS63');
+
+    await list.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+
+    // Images and forms are both XObjects, so the rows name the resource type.
+    await expect(rows.filter({ hasText: '64 0' })).toHaveText('64 0Image');
+    await expect(rows.filter({ hasText: '65 0' })).toHaveText('65 0Form');
+    await expect(rows.filter({ hasText: '70 0' })).toHaveText('70 0Attachment');
+
+    // The list was scrolled past the end of the one the filter leaves.
+    await choose(/^Images 1$/);
+    await expect(rows).toHaveText(['64 0Image']);
+    await expect(rows).toBeInViewport();
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS1 of 63');
+    await expect(explorer.getByRole('button', { name: /^Resources/ })).toHaveText('Resources63');
+
+    // The opened image stays open when Forward returns to it under a filter that hides it.
+    await rows.click();
+    const heading = documentInspection(page).getByRole('heading', { level: 1, name: /64 0\s+obj/ });
+
+    await expect(heading).toBeVisible();
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await choose(/^Fonts 60$/);
+    await expect(rows.first()).toHaveText('4 0Font');
+    await expect(rows.first()).toBeInViewport();
+    await page.getByRole('button', { exact: true, name: 'Forward' }).click();
+    await expect(heading).toBeVisible();
+    await showPane('Explorer');
+    await expect(rows.first()).toHaveText('4 0Font');
+    await expect(rows.filter({ hasText: '64 0' })).toHaveCount(0);
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS60 of 63');
+
+    // The search text narrows the list too, and keeps focus while the list changes.
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await showPane('Inspector');
+    const search = resources.getByLabel('Filter resources');
+
+    await search.click();
+    await search.pressSequentially('font59');
+    await expect(search).toBeFocused();
+    await showPane('Explorer');
+    await expect(rows).toHaveText(['63 0Font']);
+    await showPane('Inspector');
+    await search.fill('no such font');
+    await showPane('Explorer');
+    await expect(list).toHaveText('No resources match this filter.');
+    await showPane('Inspector');
+    await resources.getByRole('button', { exact: true, name: 'Clear filters' }).click();
+    await showPane('Explorer');
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS63');
+  });
+}
+
+test('heads resource cards with font names and image sizes beside the object number', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+
+  const long = 'LongFontName'.repeat(50);
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    [4, '<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Georgia /Encoding << /Type /Encoding /Differences [32 /space] >> >>'],
+    [5, `<< /Type /Font /Subtype /TrueType /BaseFont /${long} >>`],
+    [6, '<< /Type /Font /Subtype /Type3 >>'],
+    [7, '<< /Type /Font /Subtype /TrueType /BaseFont /A#e2#80#aeB >>'],
+    [8, imageObject('/Width 40 /Height 30 /Filter [/ASCII85Decode /DCTDecode]', 's4IA0~>')],
+  ]);
+  const resources = await openResources(page, bytes, /^All 5$/);
+  const card = (name: string) => {
+    return resources.getByRole('article', { exact: true, name });
+  };
+
+  for (const [name, title] of [
+    ['Font 4 0', 'ABCDEF+Georgia'],
+    ['Font 5 0', `${long.slice(0, 200)}…`],
+    ['Font 6 0', 'Unnamed font'],
+    ['Font 7 0', 'A⟨U+202E⟩B'],
+    ['Image 8 0', '40 × 30 image'],
+  ]) {
+    await expect(card(name).getByRole('heading', { level: 2 })).toHaveText(title);
+    await expect(card(name)).toHaveAccessibleDescription(title);
+    await expect(card(name).getByRole('button', { exact: true, name: `${name.replace(/^\w+ /, '')} obj` })).toBeVisible();
+  }
+
+  // An inline dictionary's text has line breaks, which aren't hidden characters.
+  await expect(card('Font 4 0')).toContainText('/Differences');
+  await expect(card('Font 4 0')).not.toContainText('⟨U+');
+  await expect(card('Image 8 0')).toContainText('the filter combination /ASCII85Decode, /DCTDecode is not supported for this image');
+  expect(
+    await resources.evaluate((element) => {
+      return element.scrollWidth <= element.clientWidth;
+    })
+  ).toBe(true);
+});
+
+test('gives the file size in the same unit in the header, the overview and downloads', async ({ page }) => {
+  const resources = await openResources(page, embeddedFilesPdf().bytes, /^Attachments 1$/);
+  const size = `${(embeddedFilesPdf().bytes.length / 1024).toFixed(1)} KiB`;
+
+  await expect(page.getByRole('banner')).toContainText(size);
+  await expect(resources).toContainText('Download: 293.0 KiB');
+  await chooseSection(page, /^Overview/);
+  await expect(page.locator('[data-document-facts]')).toContainText(size);
+});
 
 for (const { height, kind, width } of [
   { height: 1000, kind: 'attachment', width: 1440 },

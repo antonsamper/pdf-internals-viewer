@@ -7,10 +7,9 @@ import type { SitePath } from '@/lib/site-content';
 import { ContentHeaderLinks, HeaderLink } from '@/components/content-navigation';
 import { SiteHeader } from '@/components/site-header';
 import { Button } from '@/components/ui/button';
+import { fileSize } from '@/lib/file-size';
 import { sitePage } from '@/lib/site-content';
 import { cn } from '@/lib/utils';
-
-import { size } from './types';
 
 type FollowLink = (event: MouseEvent<HTMLElement>) => boolean;
 
@@ -90,7 +89,7 @@ const FileName = ({ byteCount, filename }: { byteCount: number; filename: string
           >
             {filename}
           </span>
-          <span className="shrink-0 text-detail narrow:hidden">{size(byteCount)}</span>
+          <span className="shrink-0 text-detail narrow:hidden">{fileSize(byteCount)}</span>
         </>
       ) : (
         <span>Local workspace</span>

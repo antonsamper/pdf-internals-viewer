@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ValueView } from '@/components/value-view';
+import { fileSize } from '@/lib/file-size';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { pageRotationSummary } from '@/lib/pdf/page-rotation';
 import { plural } from '@/lib/pdf/plural';
@@ -32,8 +33,6 @@ import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
-
-import { size } from './types';
 
 export interface OverviewPaneProps {
   actionReport: PdfActionReport;
@@ -97,7 +96,7 @@ const DocumentFacts = ({ bytes, document, objectMap, objects }: DocumentProps) =
         {document.version}
         {document.catalogVersion ? ` (catalogue ${document.catalogVersion})` : ''}
       </Fact>
-      <Fact label="File size">{size(bytes.length)}</Fact>
+      <Fact label="File size">{fileSize(bytes.length)}</Fact>
       <Fact label="Pages">{document.locked ? 'Locked' : document.pages.length}</Fact>
       <Fact label="Page rotation">{pageRotation}</Fact>
       <Fact label="Indirect objects">{document.locked ? 'Locked' : objects.length}</Fact>

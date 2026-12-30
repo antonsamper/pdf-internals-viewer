@@ -9,7 +9,7 @@ import type { ByteRange } from '@/lib/pdf/types';
 import { Note } from '@/components/inspector/notes';
 import { SectionHeading } from '@/components/inspector/pane';
 import { ReferenceButton } from '@/components/inspector/reference-button';
-import { size } from '@/components/workspace/types';
+import { fileSize } from '@/lib/file-size';
 import { cn } from '@/lib/utils';
 
 export interface TriageHandlers {
@@ -29,7 +29,7 @@ const countText = (row: TriageRow) => {
     return '—';
   }
 
-  const count = row.bytes ? size(row.count) : String(row.count);
+  const count = row.bytes ? fileSize(row.count) : String(row.count);
 
   if (!row.minimum) {
     return count;

@@ -446,11 +446,12 @@ const ResourcesGuide = function ResourcesGuide() {
           Open the sample and choose <strong>Resources</strong> in the Explorer.
         </li>
         <li>
-          Choose <strong>Fonts</strong> to find the Helvetica font at object 5. Inspect its <code>/BaseFont</code> and <code>/Subtype</code>
-          .
+          Choose <strong>Fonts</strong> to find <strong>Helvetica</strong>, object 5. Inspect its <code>/BaseFont</code> and{' '}
+          <code>/Subtype</code>.
         </li>
         <li>
-          Choose <strong>Images</strong> to find object 6: a 1 × 1 image with <code>/ColorSpace /DeviceRGB</code> and 8 bits per component.
+          Choose <strong>Images</strong> to find <strong>1 × 1 image</strong>, object 6, with <code>/ColorSpace /DeviceRGB</code> and 8 bits
+          per component.
         </li>
         <li>Inspect the page’s parent, object 2, to see the resources inherited by the page.</li>
         <li>
@@ -473,8 +474,9 @@ const ResourcesGuide = function ResourcesGuide() {
       <h2>Image dimensions and page appearance differ</h2>
       <p>
         The sample’s 1 × 1 image is scaled by the page instructions. Download image exports the image at its stored pixel dimensions. It
-        does not apply the scaling, rotation, or positioning used on the page. Supported RGB or greyscale samples export as PNG; supported
-        standalone JPEG streams can be saved without re-encoding.
+        does not apply the scaling, rotation, or positioning used on the page. Supported RGB or greyscale samples export as PNG; a JPEG can
+        be saved without re-encoding when <code>/DCTDecode</code> is its only filter, apart from <code>/Crypt</code>. A JPEG that also has
+        any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
       </p>
       <p>
         PNG export does not support masks or custom colour spaces. JPEG extraction omits page masks and colour adjustments. PNG conversion
