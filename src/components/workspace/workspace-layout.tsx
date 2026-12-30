@@ -34,10 +34,11 @@ const PaneSwitcher = ({ shown, onShow }: { shown: string; onShow: (pane: string)
 /** On a narrow screen only the pane named `mobilePane` shows. The others stay on the page, inert and invisible. */
 const Pane = ({
   children,
+  defaultSize,
   mobilePane,
   name,
   narrow,
-  ...sizes
+  ...limits
 }: Pick<ComponentProps<typeof ResizablePanel>, 'defaultSize' | 'maxSize' | 'minSize'> & {
   children: ReactNode;
   mobilePane: string;
@@ -53,7 +54,9 @@ const Pane = ({
       className="touch-auto!"
       data-pane={name}
       inert={!shown}
-      {...(!narrow && sizes)}
+      // Kept on narrow screens too: without it the panes become equal, and after another resize the library restores that when wide.
+      defaultSize={defaultSize}
+      {...(!narrow && limits)}
     >
       {children}
     </ResizablePanel>
