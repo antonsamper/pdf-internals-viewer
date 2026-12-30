@@ -79,7 +79,7 @@ const FileName = ({ byteCount, filename }: { byteCount: number; filename: string
     >
       {filename ? (
         <>
-          <FileIcon className="max-w600:hidden" size={14} />
+          <FileIcon className="shrink-0 max-w600:hidden" size={14} />
           <span
             className={cn(
               'max-w-[50vw] overflow-hidden text-ellipsis whitespace-nowrap text-foreground',
@@ -90,7 +90,7 @@ const FileName = ({ byteCount, filename }: { byteCount: number; filename: string
           >
             {filename}
           </span>
-          <span className="text-detail narrow:hidden">{size(byteCount)}</span>
+          <span className="shrink-0 text-detail narrow:hidden">{size(byteCount)}</span>
         </>
       ) : (
         <span>Local workspace</span>
@@ -106,26 +106,20 @@ const FileButton = (props: Omit<ComponentProps<typeof Button>, 'className' | 'si
   );
 };
 
-const FileAction = ({
-  busy,
-  hasFile,
-  onClose,
-  onOpenFile,
-}: {
-  busy: boolean;
-  hasFile: boolean;
-  onClose: () => void;
-  onOpenFile: () => void;
-}) => {
-  return hasFile ? (
-    <FileButton variant="ghost" onClick={onClose} aria-label={closeLabel(busy)} title={closeLabel(busy)}>
-      <X size={15} aria-hidden="true" />
-      <ActionLabel>{closeLabel(busy)}</ActionLabel>
-    </FileButton>
-  ) : (
-    <FileButton onClick={onOpenFile} aria-label="Open PDF" title="Open PDF">
+const OpenButton = (props: Pick<ComponentProps<typeof Button>, 'onClick' | 'variant'>) => {
+  return (
+    <FileButton aria-label="Open PDF" title="Open PDF (⌘/Ctrl + O), or drop a file anywhere" {...props}>
       <FolderOpen size={15} aria-hidden="true" />
       <ActionLabel>Open PDF</ActionLabel>
+    </FileButton>
+  );
+};
+
+const CloseButton = ({ busy, onClick }: { busy: boolean; onClick: () => void }) => {
+  return (
+    <FileButton variant="ghost" onClick={onClick} aria-label={closeLabel(busy)} title={closeLabel(busy)}>
+      <X size={15} aria-hidden="true" />
+      <ActionLabel>{closeLabel(busy)}</ActionLabel>
     </FileButton>
   );
 };
@@ -134,6 +128,7 @@ const WorkspaceActions = ({
   busy,
   byteCount,
   filename,
+  narrow,
   onClose,
   onFollowLink,
   onOpenFile,
@@ -141,6 +136,7 @@ const WorkspaceActions = ({
   busy: boolean;
   byteCount: number;
   filename: string;
+  narrow: boolean;
   onClose: () => void;
   onFollowLink: FollowLink;
   onOpenFile: () => void;
@@ -163,7 +159,9 @@ const WorkspaceActions = ({
         >
           <BookOpen size={15} aria-hidden="true" /> <ActionLabel>User guide</ActionLabel>
         </HeaderLink>
-        <FileAction busy={busy} hasFile={Boolean(filename)} onClose={onClose} onOpenFile={onOpenFile} />
+        {/* At 900px and below there is no room for both, and Overview has the action instead. */}
+        {!(filename && narrow) && <OpenButton variant={filename ? 'outline' : 'default'} onClick={onOpenFile} />}
+        {filename && <CloseButton busy={busy} onClick={onClose} />}
       </div>
     </>
   );
@@ -173,6 +171,7 @@ export const WorkspaceHeader = ({
   busy,
   byteCount,
   filename,
+  narrow,
   path,
   onClose,
   onFollowLink,
@@ -182,6 +181,7 @@ export const WorkspaceHeader = ({
   busy: boolean;
   byteCount: number;
   filename: string;
+  narrow: boolean;
   path: SitePath;
   onClose: () => void;
   onFollowLink: FollowLink;
@@ -205,6 +205,7 @@ export const WorkspaceHeader = ({
           busy={busy}
           byteCount={byteCount}
           filename={filename}
+          narrow={narrow}
           onClose={onClose}
           onFollowLink={onFollowLink}
           onOpenFile={onOpenFile}

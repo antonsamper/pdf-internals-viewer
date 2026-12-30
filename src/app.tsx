@@ -14,6 +14,7 @@ import { BytePane } from '@/components/workspace/byte-pane';
 import { DropOverlay } from '@/components/workspace/drop-overlay';
 import { ErrorBanner } from '@/components/workspace/error-banner';
 import { ExplorerPane } from '@/components/workspace/explorer-pane';
+import { FileInput } from '@/components/workspace/file-input';
 import { OpeningAnnouncer } from '@/components/workspace/opening-announcer';
 import { SearchResultsPanel } from '@/components/workspace/search-results-panel';
 import { emptyPageTree } from '@/components/workspace/types';
@@ -90,10 +91,13 @@ const PdfWorkspace = ({
     path,
     setNotice,
   });
-  const { busy, bytes, document, filename } = loader;
-  const drop = useFileDrop((file) => {
+  const { busy, bytes, checking, document, filename } = loader;
+  const opening = busy || checking;
+  const openLocal = (file: File) => {
     return void loader.open(file);
-  });
+  };
+
+  const drop = useFileDrop(openLocal);
   const objects = useMemo(() => {
     return document?.objects ?? [];
   }, [document]);
@@ -166,7 +170,7 @@ const PdfWorkspace = ({
   // The toolbar shows the error itself. The home page and public pages have no toolbar, so they get a banner.
   const toolbarShown = hasWorkspace && path === '/';
 
-  useOpeningFocus({ busy, error: loader.error, hasWorkspace, unlocking: loader.unlocking });
+  useOpeningFocus({ busy, checking, error: loader.error, hasWorkspace, unlocking: loader.unlocking });
 
   useWorkspaceShortcuts(openFile, search.inputRef, search.setOpen);
 
@@ -242,6 +246,7 @@ const PdfWorkspace = ({
           bookmarks={bookmarks}
           exploration={exploration}
           loader={loader}
+          narrow={narrow}
           notice={notice}
           objectMap={objectMap}
           objects={objects}
@@ -272,27 +277,13 @@ const PdfWorkspace = ({
     <CSPProvider disableStyleElements>
       <TooltipProvider delay={250}>
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground" data-app-shell="" {...drop.handlers}>
-          <input
-            ref={input}
-            type="file"
-            accept=".pdf,application/pdf"
-            hidden
-            aria-label="Open local PDF"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-
-              if (file) {
-                void loader.open(file);
-              }
-
-              event.target.value = '';
-            }}
-          />
-          <OpeningAnnouncer busy={busy} error={loader.error} opening={loader.opening} />
+          <FileInput ref={input} onFile={openLocal} />
+          <OpeningAnnouncer busy={opening} error={loader.error} opening={loader.opening} />
           <WorkspaceHeader
             busy={busy}
             byteCount={bytes.length}
             filename={filename}
+            narrow={narrow}
             path={path}
             onClose={endSession}
             onFollowLink={followLink}
@@ -324,10 +315,11 @@ const PdfWorkspace = ({
                   canGoBack={exploration.canGoBack}
                   canGoForward={exploration.canGoForward}
                   error={loader.error}
+                  opening={opening}
                   search={search}
                   section={section}
                   trail={selection.trail}
-                  onCancelOpening={endSession}
+                  onCancelOpening={checking ? loader.cancelCheck : endSession}
                   onDismissError={loader.dismissError}
                   onSelectStep={exploration.selectTrailStep}
                   onTravel={exploration.travel}

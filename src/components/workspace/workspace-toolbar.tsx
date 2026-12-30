@@ -52,23 +52,23 @@ const OpeningError = ({ message, onDismiss }: { message: string; onDismiss: () =
  * and a click in progress would miss.
  */
 const ToolbarStatus = ({
-  busy,
   error,
+  opening,
   section,
   trail,
   onCancelOpening,
   onDismissError,
   onSelectStep,
 }: {
-  busy: boolean;
   error: string | null;
+  opening: boolean;
   section: Section;
   trail: ExplorationStep[] | undefined;
   onCancelOpening: () => void;
   onDismissError: () => void;
   onSelectStep: (index: number) => void;
 }) => {
-  if (busy) {
+  if (opening) {
     return <OpeningProgress onCancel={onCancelOpening} />;
   }
 
@@ -115,6 +115,7 @@ export const WorkspaceToolbar = ({
   canGoBack,
   canGoForward,
   error,
+  opening,
   search,
   section,
   trail,
@@ -123,10 +124,13 @@ export const WorkspaceToolbar = ({
   onSelectStep,
   onTravel,
 }: {
+  /** The workspace is waiting for a new PDF. */
   busy: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   error: string | null;
+  /** A file is opening. It can still be under its first check, with the open PDF in place. */
+  opening: boolean;
   search: ReturnType<typeof useDocumentSearch>;
   section: Section;
   trail: ExplorationStep[] | undefined;
@@ -172,8 +176,8 @@ export const WorkspaceToolbar = ({
           </TravelButton>
         </div>
         <ToolbarStatus
-          busy={busy}
           error={error}
+          opening={opening}
           section={section}
           trail={trail}
           onCancelOpening={onCancelOpening}

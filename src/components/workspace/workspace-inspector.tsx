@@ -28,6 +28,7 @@ export const WorkspaceInspector = ({
   bookmarks,
   exploration,
   loader,
+  narrow,
   notice,
   objectMap,
   objects,
@@ -53,6 +54,7 @@ export const WorkspaceInspector = ({
   bookmarks: ReturnType<typeof useBookmarks>;
   exploration: ReturnType<typeof useExploration>;
   loader: ReturnType<typeof useDocumentLoader>;
+  narrow: boolean;
   notice: string | null;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
@@ -103,6 +105,7 @@ export const WorkspaceInspector = ({
       filename={filename}
       inspectionError={loader.inspectionError}
       issues={loader.issues}
+      narrow={narrow}
       objectMap={objectMap}
       objects={objects}
       resourceObjects={resourceObjects}

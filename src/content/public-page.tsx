@@ -106,7 +106,8 @@ const Guide = function Guide() {
       </ul>
       <h2>Find your way around the workspace</h2>
       <p>
-        Open a local PDF with the file picker, or drop it anywhere in the app. Use <strong>Properties</strong> for parsed values,{' '}
+        Open a local PDF with the file picker, or drop it anywhere in the app. To replace the open PDF, use <strong>Open PDF</strong> in the
+        header, or <strong>Open another PDF</strong> in Overview on a small screen. Use <strong>Properties</strong> for parsed values,{' '}
         <strong>Source</strong> for the object representation, and <strong>Raw stream</strong> or <strong>Decoded</strong> for stream data.
         Original bytes shows the file as stored, with the selected object's range outlined when its location is known. In its text column,{' '}
         <code>↵</code> is a line feed, <code>␍</code> a carriage return, <code>→</code> a tab and <code>·</code> any other byte without a
