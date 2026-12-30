@@ -172,9 +172,14 @@ const HIGH = tree('/Kids [3 0 R 4 0 R]', [
   [4, node('/Kids [3 0 R] /Count 1048574')],
 ]);
 
-/** The same object with another key, for a later copy that differs in nothing else. */
+/** The same object with a space after its opening bracket, for a later copy that differs in nothing else. A number stays as it is. */
 const again = ([number, body, generation]: Copy): Copy => {
-  return [number, body.replace(/<<|\[/, '$& '), ...(generation === undefined ? ([] as const) : ([generation] as const))];
+  const bracket = ['<<', '['].find((opening) => {
+    return body.startsWith(opening);
+  });
+  const spaced = bracket ? `${bracket} ${body.slice(bracket.length)}` : body;
+
+  return [number, spaced, ...(generation === undefined ? ([] as const) : ([generation] as const))];
 };
 
 const inspect = async (sections: Section[], layout?: Layout) => {
