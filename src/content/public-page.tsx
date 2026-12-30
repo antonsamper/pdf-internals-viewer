@@ -42,6 +42,7 @@ import {
   PDFIUM_PAGE_LIMIT,
   PREVIEW_OPEN_TIMEOUT_MS,
 } from '@/lib/pdf/limits';
+import { PREVIEW_DRAW_TIMEOUT_MS } from '@/lib/pdf/preview-engine';
 import { PRIVACY_SUMMARY, PROJECT_URL, articleSection, isArticlePath } from '@/lib/site-content';
 import { navigationLabel } from '@/lib/site-navigation';
 import { cn } from '@/lib/utils';
@@ -617,8 +618,9 @@ const ProcessingLimits = function ProcessingLimits() {
         <dt>Page preview timeout</dt>
         <dd>
           {PREVIEW_OPEN_TIMEOUT_MS / 1000} seconds for PDFium to open the file, counted once the preview engine has loaded. After that the
-          preview stops and says so. Listing the pages and drawing them have no time limit. Safari may keep using the processor for the
-          stopped file until you close the tab.
+          preview stops and says so. Drawing a page has its own limit of {PREVIEW_DRAW_TIMEOUT_MS / 1000} seconds. Past that the preview
+          shows a message for the page, and the other pages still preview. Listing the pages has no time limit. Safari may keep using the
+          processor for a stopped file or page until you close the tab.
         </dd>
         <dt>Parser operation timeout</dt>
         <dd>

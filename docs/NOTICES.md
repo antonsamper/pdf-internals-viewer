@@ -59,15 +59,32 @@ A dependency update fails the package check until the notices are updated, and t
 1. Check out the branch. For a Dependabot pull request, use `gh pr checkout <number>`.
 2. Run `pnpm install --frozen-lockfile`. The command reads the installed packages, so an old install gives the old versions.
 3. Run `pnpm run update:package-notices`. If it stops for a licence, follow [Reviewing a licence](#reviewing-a-licence).
-4. Read the diff, run `pnpm run check:package-notices`, and push both files to the same pull request. Dependabot stops rebasing a pull request once someone else has pushed to it.
+4. Read the diff and run `pnpm run check:package-notices`.
+5. For a Dependabot pull request, [check the lockfile](#checking-a-dependabot-lockfile).
+6. Commit both files and push them to the same pull request. The `commit-msg` hook needs a `[PIV-<issue>]` title on Dependabot's branches too, such as `[PIV-<issue>] chore(infra): update the icon package's notices`. Use the number of the latest issue about that package, even if it's closed. If there isn't one, raise a short issue first. Dependabot stops rebasing a pull request once someone else has pushed to it.
 
 The command changes the headings, texts and records of the packages that differ, and moves those packages to today's date (in UTC) in the inventory note at the top of the notices. `--date YYYY-MM-DD` sets another date. It removes packages the app no longer ships. Everything else stays byte for byte the same, and running it again changes nothing. It checks the result before it writes either file, so when it stops, both files are as they were.
 
 It doesn't update the sections kept by hand, which have no `name@version` heading, or the paragraphs below the inventory note. If those paragraphs name a version that is gone, it says so.
 
+### Checking a Dependabot lockfile
+
+Dependabot can move packages the update didn't need. To see what changed, run `git fetch origin` and then:
+
+```sh
+git diff origin/main... -- pnpm-lock.yaml
+```
+
+Before you accept each extra package, check that:
+
+- it's development-only (`pnpm why --prod <name>` prints nothing), or its notices are up to date if the app ships it, which `pnpm run check:package-notices` checks
+- its `integrity` in the lockfile matches `npm view <name>@<version> dist.integrity`
+- it adds no install script, which [makes `pnpm install` fail](DEPENDENCIES.md#package-manager) until it's approved
+- its date in `npm view <name> time` is older than the `minimumReleaseAge` in `pnpm-workspace.yaml`, because [`pnpm install --frozen-lockfile` doesn't check it](DEPENDENCIES.md#package-manager)
+
 ### Reviewing a licence
 
-The command stops, names the package and changes nothing when:
+`pnpm run update:package-notices` stops, names the package and changes nothing when:
 
 - a licence file has a text the notices don't have for that package, which includes every new package
 - a new version no longer publishes a text the notices have for the version it replaces
