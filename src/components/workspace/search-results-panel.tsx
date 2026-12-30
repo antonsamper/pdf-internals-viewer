@@ -9,6 +9,7 @@ import { SearchResultsPopover } from '@/components/search-results-popover';
 import { Button } from '@/components/ui/button';
 import { PAGE_TEXT_COVERAGE } from '@/lib/pdf/document-search';
 import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
+import { plural } from '@/lib/pdf/plural';
 import { cn } from '@/lib/utils';
 
 import type { SearchResult } from './types';
@@ -33,10 +34,7 @@ const EMPTY_HINTS: Record<string, string> = {
 };
 
 const countLabel = (count: number, scope: string) => {
-  const noun = scope === 'pageText' ? 'page' : 'match';
-  const plural = scope === 'pageText' ? 'pages' : 'matches';
-
-  return `${count} ${count === 1 ? noun : plural}`;
+  return scope === 'pageText' ? plural(count, 'page') : plural(count, 'match', 'matches');
 };
 
 const statusText = ({ displayedScope, engineLoading, interrupted, results, resultsScope, searching, searchingQuery }: Search) => {

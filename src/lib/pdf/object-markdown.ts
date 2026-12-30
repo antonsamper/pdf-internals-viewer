@@ -142,7 +142,7 @@ const overview = ({ object, pages, trail }: ObjectMarkdownInput) => {
     `- Object: ${inlineCode(`${object.id} obj`)}`,
     `- Type: ${inlineCode(object.label)}`,
     `- Value: ${object.value.type}`,
-    ...(page ? [`- Page: ${count(page)} of ${count(pages.length)}`] : []),
+    ...(page ? [`- Page: ${page} of ${count(pages.length)}`] : []),
     `- Source: ${sourceLine(object)}`,
   ];
 

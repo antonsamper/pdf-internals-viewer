@@ -3,6 +3,7 @@ import type { PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, PdfValue, StreamR
 
 import { directPageOwner, isDirectPage } from './direct-page';
 import { property } from './navigation';
+import { plural } from './plural';
 import { recoveredCatalogFallback } from './recovered-catalog';
 import { seenValues } from './seen-values';
 
@@ -836,7 +837,7 @@ const noteDirectPages = (walk: Walk) => {
     walk,
     'pages:direct',
     others
-      ? `Page ${number} and ${others} other ${others === 1 ? 'page' : 'pages'} are written directly in the page tree, not as objects of their own, so their actions are not listed.`
+      ? `Page ${number} and ${plural(others, 'other page')} are written directly in the page tree, not as objects of their own, so their actions are not listed.`
       : `Page ${number} is written directly in ${directPageOwner(id)} obj, not as an object of its own, so its actions are not listed.`
   );
 };
@@ -918,7 +919,7 @@ const notePageNodes = (walk: Walk, inTree: PdfDocumentInfo['pageNodes'] = new Ma
       walk,
       'pages:nodes',
       count > 1
-        ? `${count} dictionaries with /Type /Page and /Kids, the first in ${first} obj, are not listed as pages, so their actions are not listed.`
+        ? `${count.toLocaleString('en-US')} dictionaries with /Type /Page and /Kids, the first in ${first} obj, are not listed as pages, so their actions are not listed.`
         : `A dictionary with /Type /Page and /Kids in ${first} obj is not listed as a page, so its actions are not listed.`
     );
   }
@@ -1028,7 +1029,7 @@ const walkTree = (walk: Walk, { items, owner }: Children, tree: Tree, visit: Vis
 
   for (let steps = 0; stack.length && !isFull(walk); steps++) {
     if (steps + stack.length > MAX_WALK) {
-      return addPartialNote(walk, `${tree.source}:budget`, `${label}: more than ${MAX_WALK} items. Later items are not listed.`);
+      return addPartialNote(walk, `${tree.source}:budget`, `${label}: more than ${plural(MAX_WALK, 'item')}. Later items are not listed.`);
     }
 
     const children = visitItem(walk, tree, seen, stack.pop()!, visit);
@@ -1331,7 +1332,7 @@ const notePair = (walk: Walk, note: PairNote, label: string) => {
   const names = `${DESTINATIONS_LABEL}: /Names in ${label}`;
 
   if (note === 'long') {
-    addPartialNote(walk, 'destinations:length', `${names} has a key longer than ${MAX_NAME_LENGTH} characters. It is skipped.`);
+    addPartialNote(walk, 'destinations:length', `${names} has a key longer than ${plural(MAX_NAME_LENGTH, 'character')}. It is skipped.`);
   } else {
     addNote(
       walk,
@@ -1544,7 +1545,7 @@ const readDestinationTree = (walk: Walk, index: DestinationIndex, catalog: PdfOb
       return addPartialNote(
         walk,
         'destinations:budget',
-        `${DESTINATIONS_LABEL}: more than ${MAX_WALK} tree nodes. Later names are not read.`
+        `${DESTINATIONS_LABEL}: more than ${plural(MAX_WALK, 'tree node')}. Later names are not read.`
       );
     }
 
@@ -1614,7 +1615,7 @@ const isAscii = (text: string) => {
 /** Why a name can't be matched exactly, or nothing when it can. */
 const unmatchable = (name: NamedDestination) => {
   if (name.value.length > MAX_NAME_LENGTH) {
-    return `The name is longer than ${MAX_NAME_LENGTH} characters, so it is not looked up.`;
+    return `The name is longer than ${plural(MAX_NAME_LENGTH, 'character')}, so it is not looked up.`;
   }
 
   if (name.type === 'name' && name.value.includes(UNDECODED)) {
@@ -2040,15 +2041,15 @@ const reportNotes = (walk: Walk) => {
   const notes = [...walk.partial];
 
   if (walk.total >= MAX_ACTIONS) {
-    notes.push(`The list stops at ${MAX_ACTIONS} actions. Later actions and destinations are not listed.`);
+    notes.push(`The list stops at ${plural(MAX_ACTIONS, 'action')}. Later actions and destinations are not listed.`);
   }
 
   if (walk.destinationsFull) {
-    notes.push(`The list stops at ${MAX_DESTINATIONS} destinations. Later /Dest entries are not listed.`);
+    notes.push(`The list stops at ${plural(MAX_DESTINATIONS, 'destination')}. Later /Dest entries are not listed.`);
   }
 
   if (walk.steps > MAX_STEPS) {
-    notes.push(`The list stops after ${MAX_STEPS} steps. Later actions and destinations are not listed.`);
+    notes.push(`The list stops after ${plural(MAX_STEPS, 'step')}. Later actions and destinations are not listed.`);
   }
 
   if (walk.unread.length) {

@@ -32,7 +32,7 @@ Guides and examples show a "Reviewed" date and a `dateModified` value. Change th
 
 ## Samples
 
-`/?sample=<id>` opens a bundled sample. Only IDs in `SAMPLES` or `EXAMPLE_SAMPLES` are accepted, and local files, notes and passwords never go into a URL. On the workspace URL, the parameter names the last sample opened: it is set as the sample starts loading and stays if the download fails, so a reload tries again. Opening another sample replaces it, and closing the document or opening a local file removes it. These updates replace the current history entry instead of adding one.
+`/?sample=<id>` opens a bundled sample. The other public pages ignore the parameter, About included. Only IDs in `SAMPLES` or `EXAMPLE_SAMPLES` are accepted, and local files, notes and passwords never go into a URL. On the workspace URL, the parameter names the last sample opened: it is set as the sample starts loading and stays if the download fails, so a reload tries again. Opening another sample replaces it, and closing the document or opening a local file removes it. These updates replace the current history entry instead of adding one.
 
 Going to a public page while a sample is still opening cancels it, as the Cancel button does. The history entry it was opened from keeps the parameter until the reader returns to it. Returning to the home page with nothing open and no error showing removes the parameter. A local file that is still opening carries on.
 

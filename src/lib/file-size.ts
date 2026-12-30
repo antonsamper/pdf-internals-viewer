@@ -1,18 +1,24 @@
+import { plural } from '@/lib/pdf/plural';
+
 /** "1 byte" or "1,024 bytes". */
 export const byteLabel = function byteLabel(bytes: number): string {
-  return `${bytes.toLocaleString()} ${bytes === 1 ? 'byte' : 'bytes'}`;
+  return plural(bytes, 'byte');
+};
+
+const oneDecimal = (value: number) => {
+  return value.toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 };
 
 export const fileSize = function fileSize(bytes: number): string {
   if (bytes < 1024) {
-    return `${bytes} B`;
+    return `${bytes.toLocaleString('en-US')} B`;
   }
 
   if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KiB`;
+    return `${oneDecimal(bytes / 1024)} KiB`;
   }
 
-  return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+  return `${oneDecimal(bytes / 1024 / 1024)} MiB`;
 };
 
 /**

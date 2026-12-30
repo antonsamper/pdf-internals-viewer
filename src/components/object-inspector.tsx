@@ -31,6 +31,7 @@ import { trailPage } from '@/lib/pdf/exploration-trail';
 import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { INCOMPLETE_RELATIONSHIPS_NOTE, objectName, objectRelationships, objectSummary, referenceName } from '@/lib/pdf/object-context';
+import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useListFocus } from '@/lib/use-list-focus';
@@ -78,10 +79,7 @@ const Relationships = ({ children, count, empty, title }: { children: ReactNode;
   return (
     <>
       <SectionHeading className="leading-[inherit]">
-        {title}{' '}
-        <span className="ml-1.25 text-caption leading-[inherit] text-muted-foreground">
-          {count} {count === 1 ? 'object' : 'objects'}
-        </span>
+        {title} <span className="ml-1.25 text-caption leading-[inherit] text-muted-foreground">{plural(count, 'object')}</span>
       </SectionHeading>
       <div className="grid gap-1" data-relationship-links>
         {children}

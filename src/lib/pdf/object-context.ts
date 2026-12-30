@@ -169,7 +169,7 @@ const pageTreeSummary = function pageTreeSummary(object: PdfObjectRecord, pages:
   const page = pageNumberOf(object.id, pages, trail);
 
   if (page) {
-    return `Page ${page} of ${pages.length}. Its dictionary connects the page to drawing instructions, resources, and any annotations.`;
+    return `Page ${page} of ${pages.length.toLocaleString('en-US')}. Its dictionary connects the page to drawing instructions, resources, and any annotations.`;
   }
 
   if (object.kind === 'Catalog') {

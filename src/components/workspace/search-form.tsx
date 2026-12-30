@@ -97,7 +97,7 @@ const ResultsToggle = ({
     >
       <span className="w360-w900:hidden">Results</span>{' '}
       <span className="max-w360:mr-auto narrow:text-small narrow:text-muted-foreground">
-        {count} <span className="w360-w900:hidden">{resultUnit(count, scope)}</span>
+        {count.toLocaleString('en-US')} <span className="w360-w900:hidden">{resultUnit(count, scope)}</span>
       </span>
       <ChevronDown size={12} />
     </Button>

@@ -5,6 +5,7 @@ import { Check, ShieldCheck } from 'lucide-react';
 import type { PdfDocumentInfo } from '@/lib/pdf/types';
 
 import { byteLabel } from '@/lib/file-size';
+import { plural } from '@/lib/pdf/plural';
 import { cn } from '@/lib/utils';
 
 const documentStatus = (document: PdfDocumentInfo, objectCount: number) => {
@@ -12,7 +13,7 @@ const documentStatus = (document: PdfDocumentInfo, objectCount: number) => {
     return 'Locked document';
   }
 
-  return document.recovered ? 'Recovered structure' : `${objectCount} ${objectCount === 1 ? 'object' : 'objects'} indexed`;
+  return document.recovered ? 'Recovered structure' : `${plural(objectCount, 'object')} indexed`;
 };
 
 export const StatusBar = ({

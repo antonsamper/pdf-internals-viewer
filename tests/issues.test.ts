@@ -487,6 +487,16 @@ describe('issue summary', () => {
     ).toBe('3 errors · 2 warnings · 2 inspection limitations · 2 information notes');
   });
 
+  it('separates thousands with a comma', () => {
+    expect(
+      issueSummary(
+        Array.from({ length: 5000 }, () => {
+          return issue('warning');
+        })
+      )
+    ).toBe('5,000 warnings');
+  });
+
   it('leaves out severities with no issues', () => {
     expect(issueSummary([issue('limitation'), issue('error')])).toBe('1 error · 1 inspection limitation');
     expect(issueSummary([issue('info')])).toBe('1 information note');

@@ -4,6 +4,7 @@ import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
 import { isDirectPage } from './direct-page';
 import { dereference, pageNumberOf, segmentValue } from './exploration-trail';
 import { treeMembers } from './page-tree-members';
+import { withoutThousandsCommas } from './typed-number';
 
 /** A page object that Pages doesn't list, so it has no page number. */
 interface UnlistedPage {
@@ -251,9 +252,9 @@ export const previewPosition = (page: KnownPage, listed: string[], loaded: Loade
   return { current, next: number, previous: Math.min(number - 1, loaded.length) };
 };
 
-/** The page a typed number leads to. One outside the document leads to its first or last page, and anything else to none. */
+/** The page a typed number leads to. It can have the commas that the total beside the field has. One outside the document leads to its first or last page, and anything else to none. */
 export const typedPage = (text: string, count: number) => {
-  const digits = text.trim();
+  const digits = withoutThousandsCommas(text);
 
   return /^\d+$/.test(digits) ? Math.max(1, Math.min(Number(digits), count)) : undefined;
 };
@@ -388,7 +389,7 @@ export const pageNotLoadedMessage = (page: PageListing | UnlistedPage, count: nu
     return `Pages doesn’t list ${page.id} obj and PDFium doesn’t load it as a page, so the preview can’t show it. ${loads} This can happen when no /Kids entry in the page tree leads to the page, when the page comes after the number of pages in the page tree’s /Count, or when it has /Kids of its own.`;
   }
 
-  return `PDFium doesn’t load page ${page.number.toLocaleString('en-US')} (${page.id} obj), so the preview can’t show it. ${loads} This can happen when the page tree’s /Count is lower than the number of pages it holds, when a /Kids entry leads back up the tree, or when PDFium reads another copy of the page tree.`;
+  return `PDFium doesn’t load page ${page.number} (${page.id} obj), so the preview can’t show it. ${loads} This can happen when the page tree’s /Count is lower than the number of pages it holds, when a /Kids entry leads back up the tree, or when PDFium reads another copy of the page tree.`;
 };
 
 interface PageTree {

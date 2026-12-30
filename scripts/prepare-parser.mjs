@@ -609,7 +609,7 @@ PdfStream.prototype.getDecodedData = function() {
   try {
     const filters = this.get('Filter');
     const count = filters?.type === 'array' ? filters.length : 1;
-    if (count > INSPECTION_MAX_FILTERS) throw new Error('This stream lists ' + count + ' filters; decoding stops at chains of ' + INSPECTION_MAX_FILTERS + '.');
+    if (count > INSPECTION_MAX_FILTERS) throw new Error('This stream lists ' + count.toLocaleString('en-US') + ' filters; decoding stops at chains of ' + INSPECTION_MAX_FILTERS + '.');
     const names = inspectionFilterNames(this);
     for (const name of names) {
       if (!INSPECTION_DECODE_FILTERS.includes(name) || (name === 'Crypt' && inspectionOtherCrypt.has(this))) throw new Error('Unsupported inspection stream filter: /' + name);
@@ -708,14 +708,14 @@ function inspectionPredictorRowBytes(length, params) {
   const rowSize = Math.floor((columns * colors * bpc + 7) / 8) + (png ? 1 : 0);
   const kind = png ? 'PNG' : 'TIFF';
   if (rowSize > length) {
-    const rows = Number.isSafeInteger(rowSize) ? 'rows of ' + rowSize + ' bytes,' : 'rows';
-    throw new Error('The ' + kind + ' predictor settings give ' + rows + ' longer than the ' + length + ' decoded bytes.');
+    const rows = Number.isSafeInteger(rowSize) ? 'rows of ' + rowSize.toLocaleString('en-US') + ' bytes,' : 'rows';
+    throw new Error('The ' + kind + ' predictor settings give ' + rows + ' longer than the ' + length.toLocaleString('en-US') + ' decoded bytes.');
   }
   const remainder = length % rowSize;
   if (remainder) {
-    inspectionShortRow ??= 'The data ends partway through a ' + kind + ' predictor row: the last row has ' + remainder + ' of its ' + rowSize
+    inspectionShortRow ??= 'The data ends partway through a ' + kind + ' predictor row: the last row has ' + remainder.toLocaleString('en-US') + ' of its ' + rowSize.toLocaleString('en-US')
       + ' bytes' + (png ? ', including its filter-type byte' : '') + '. '
-      + (remainder === 1 ? 'That byte is' : 'Those ' + remainder + ' bytes are') + ' left out of the decoded data.';
+      + (remainder === 1 ? 'That byte is' : 'Those ' + remainder.toLocaleString('en-US') + ' bytes are') + ' left out of the decoded data.';
   }
   return length - remainder;
 }
