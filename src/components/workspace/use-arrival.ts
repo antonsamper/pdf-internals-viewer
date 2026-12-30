@@ -1,3 +1,4 @@
+import type { RevealedPage } from '@/components/page-tree';
 import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
 import { previewPageAfter } from '@/lib/pdf/preview-page';
@@ -13,12 +14,14 @@ interface ArrivalDeps {
   reveal: ReturnType<typeof useSourceReveal>;
   setNotice: (notice: string | null) => void;
   setObjectScroll: (top: number) => void;
+  setRevealedPage: (page: RevealedPage | null) => void;
 }
 
 /** View state to reset whenever the user arrives at a new selection. */
-export const useArrival = ({ document, objectMap, preview, reveal, setNotice, setObjectScroll }: ArrivalDeps) => {
+export const useArrival = ({ document, objectMap, preview, reveal, setNotice, setObjectScroll, setRevealedPage }: ArrivalDeps) => {
   return (next: Selection, previousSection: Section) => {
     reveal.clear();
+    setRevealedPage(null);
     if (next.section !== previousSection) {
       setObjectScroll(0);
     }

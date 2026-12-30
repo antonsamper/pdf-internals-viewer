@@ -26,6 +26,7 @@ export const newViewports = () => {
     issueCoverageOpen: false,
     issueDetailsOpen: new Set() as ReadonlySet<string>,
     issueLimit: 50,
+    objectTypeLimit: 30,
     resourceLimit: 50,
     resourceLists: newListExpansion(),
   };

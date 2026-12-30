@@ -2,6 +2,30 @@ import type { SessionBookmark } from '@/components/session-bookmarks';
 
 import type { ExplorationStep } from './exploration-trail';
 import type { ByteRange } from './types';
+
+import { pageNumberOf } from './exploration-trail';
+
+const hexOffset = (offset: number) => {
+  return `0x${offset.toString(16).toUpperCase()}`;
+};
+
+/** What a bookmark on a page is called, or undefined for one on another object or on bytes. */
+export const pageBookmarkLabel = ({ id, range, tab, trail }: BookmarkSelection, pages: string[]) => {
+  const page = range ? undefined : pageNumberOf(id, pages, trail);
+
+  return page ? [`Page ${page}`, `${id} obj`, ...(tab === 'properties' ? [] : [tab])].join(' · ') : undefined;
+};
+
+export const bookmarkLabel = (selection: BookmarkSelection, pages: string[]) => {
+  const { id, range, tab } = selection;
+
+  if (range) {
+    return `Bytes ${hexOffset(range.start)}–${hexOffset(range.end - 1)}`;
+  }
+
+  return pageBookmarkLabel(selection, pages) ?? `${id} obj · ${tab}`;
+};
+
 export const documentBookmarkKey = async function documentBookmarkKey(bytes: Uint8Array<ArrayBuffer>) {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
 

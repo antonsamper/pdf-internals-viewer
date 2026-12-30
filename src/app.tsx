@@ -2,6 +2,7 @@ import { CSPProvider } from '@base-ui/react/csp-provider';
 import { useMemo, useRef, useState } from 'react';
 
 import type { Pin } from '@/components/object-comparison';
+import type { RevealedPage } from '@/components/page-tree';
 import type { Selection } from '@/components/workspace/types';
 import type { SitePath } from '@/lib/site-content';
 
@@ -23,6 +24,7 @@ import { useDocumentSearch } from '@/components/workspace/use-document-search';
 import { useExploration } from '@/components/workspace/use-exploration';
 import { useFileDrop } from '@/components/workspace/use-file-drop';
 import { useMobilePane } from '@/components/workspace/use-mobile-pane';
+import { useObjectType } from '@/components/workspace/use-object-type';
 import { useOpeningFocus } from '@/components/workspace/use-opening-focus';
 import { usePreviewState } from '@/components/workspace/use-preview-state';
 import { useResourceFilter } from '@/components/workspace/use-resource-filter';
@@ -74,9 +76,13 @@ const PdfWorkspace = ({
   const [notice, setNotice] = useState<string | null>(null);
   const preview = usePreviewState();
   const [pageTreeState, setPageTreeState] = useState(emptyPageTree);
+  const [revealedPage, setRevealedPage] = useState<RevealedPage | null>(null);
   const [objectScroll, setObjectScroll] = useState(0);
   const [pin, setPin] = useState<Pin | null>(null);
   const resourceFilter = useResourceFilter(() => {
+    setObjectScroll(0);
+  });
+  const objectType = useObjectType(() => {
     setObjectScroll(0);
   });
   const { mobilePane, narrow, setMobilePane } = useMobilePane();
@@ -112,7 +118,7 @@ const PdfWorkspace = ({
   const actionReport = useMemo(() => {
     return document?.indexes?.actions ?? NO_ACTIONS;
   }, [document]);
-  const onArrive = useArrival({ document, objectMap, preview, reveal, setNotice, setObjectScroll });
+  const onArrive = useArrival({ document, objectMap, preview, reveal, setNotice, setObjectScroll, setRevealedPage });
   const exploration = useExploration({
     document,
     objectMap,
@@ -148,8 +154,10 @@ const PdfWorkspace = ({
     preview.reset();
     setObjectScroll(0);
     setPageTreeState(emptyPageTree());
+    setRevealedPage(null);
     setPin(null);
     resourceFilter.reset();
+    objectType.reset();
   };
 
   const endSession = () => {
@@ -196,16 +204,15 @@ const PdfWorkspace = ({
         objectMap={objectMap}
         objectScroll={objectScroll}
         objects={objects}
+        objectType={objectType.type}
         pageTreeState={pageTreeState}
         resourceCategory={resourceFilter.category}
         resourceFilter={resourceFilter.text}
         resources={resources.resourceEntries}
+        revealedPage={revealedPage}
         section={section}
         selection={selection}
-        onChooseSection={(next) => {
-          exploration.chooseSection(next);
-          setObjectScroll(0);
-        }}
+        onChooseSection={exploration.chooseSection}
         onNavigate={(id) => {
           return navigate(id);
         }}
@@ -250,6 +257,7 @@ const PdfWorkspace = ({
           notice={notice}
           objectMap={objectMap}
           objects={objects}
+          objectType={objectType}
           pin={pin}
           preview={preview}
           resourceCategory={resourceFilter.category}
@@ -264,6 +272,9 @@ const PdfWorkspace = ({
           onNotice={setNotice}
           onOpenFile={openFile}
           onPin={setPin}
+          onRevealPage={(page) => {
+            setRevealedPage({ page });
+          }}
         />
       </DownloadNoticesContext>
     </PanelBoundary>

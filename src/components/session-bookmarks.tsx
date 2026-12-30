@@ -3,6 +3,11 @@ import { Bookmark, Trash2 } from 'lucide-react';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+
+const savedText = (saved: boolean) => {
+  return saved ? 'Saved in this browser for this PDF.' : 'Browser storage unavailable. Bookmarks are kept only while this file is open.';
+};
+
 export const SessionBookmarks = function SessionBookmarks<T>({
   bookmarks,
   saved,
@@ -18,18 +23,14 @@ export const SessionBookmarks = function SessionBookmarks<T>({
 }) {
   return (
     <section className="max-h-[35%] shrink-0 overflow-auto border-t px-3 py-3" aria-label="Bookmarks">
-      <h2 className="mb-3 flex items-center gap-2 text-xs font-[550]">
+      <h2 className="flex items-center gap-2 text-xs font-[550]">
         <Bookmark size={13} />
         Bookmarks <span className="text-muted-foreground">{bookmarks.length}</span>
       </h2>
-      <p className="mb-2 text-xs leading-relaxed text-muted-foreground" role="status">
-        {saved ? 'Saved in this browser for this PDF.' : 'Browser storage unavailable. Bookmarks are kept only while this file is open.'}
+      {/* Always on the page, because screen readers can miss the text a live region arrives with. */}
+      <p className={cn('text-xs leading-relaxed text-muted-foreground', bookmarks.length > 0 && 'mt-3 mb-2')} role="status">
+        {bookmarks.length > 0 && savedText(saved)}
       </p>
-      {!bookmarks.length && (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Bookmark an object or byte range to return to it later. Add a note to record what you find.
-        </p>
-      )}
       <ul className="space-y-3">
         {bookmarks.map((bookmark) => {
           return (

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { cn } from '@/lib/utils';
 
-import { focusShownPane, scrollOpenedView } from './focus-targets';
+import { focusObjectList, focusShownPane, scrollOpenedView } from './focus-targets';
 import { usePressFocus } from './use-press-focus';
 import { useSteadyScroll } from './use-steady-scroll';
 
@@ -95,7 +95,16 @@ export const WorkspaceLayout = ({
   onMobilePane: (pane: string) => void;
 }) => {
   // A control in one pane can open another, which hides the pane it was in. The buttons above the panes stay.
-  const pressFocus = usePressFocus(mobilePane, focusShownPane, scrollOpenedView);
+  // One that opens the explorer leads to its list, whose keys work from the row that has focus.
+  const pressFocus = usePressFocus(
+    mobilePane,
+    () => {
+      return focusObjectList() || focusShownPane();
+    },
+    () => {
+      return focusObjectList() || scrollOpenedView();
+    }
+  );
   const steadyScroll = useSteadyScroll(narrow);
   const view = { mobilePane, narrow };
 

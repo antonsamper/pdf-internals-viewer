@@ -15,6 +15,8 @@ import { usePressFocus } from './use-press-focus';
 const SECTION_LABELS: Partial<Record<Section, string>> = {
   actions: 'Actions',
   issues: 'Issues',
+  objects: 'All objects',
+  pages: 'Pages',
   resources: 'Resources',
   structure: 'File structure',
 };

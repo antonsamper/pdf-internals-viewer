@@ -88,6 +88,17 @@ export const scrollOpenedView = () => {
   view.addEventListener('blur', release);
 };
 
+/** The row of the explorer's object list that Tab goes to, when the explorer shows such a list. Returns whether it does. */
+export const focusObjectList = () => {
+  const row = document.querySelector<HTMLElement>(`${SHOWN_PANE} [data-object-list] [tabindex="0"]`);
+
+  // The browser's own scroll on focus can centre the row.
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+  return Boolean(row);
+};
+
 export const focusToolbar = () => {
   document.querySelector<HTMLElement>('[data-document-toolbar]')?.focus({ preventScroll: true });
 };

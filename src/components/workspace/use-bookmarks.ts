@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { SessionBookmark } from '@/components/session-bookmarks';
 
-import { documentBookmarkKey, readBookmarks, writeBookmarks } from '@/lib/pdf/bookmark-storage';
+import { bookmarkLabel, documentBookmarkKey, readBookmarks, writeBookmarks } from '@/lib/pdf/bookmark-storage';
 
 import type { Selection } from './types';
 
@@ -67,15 +67,10 @@ export const useBookmarks = () => {
     }
   };
 
-  const add = (selection: Selection) => {
+  const add = (selection: Selection, pages: string[]) => {
     if (!selection.id && !selection.range) {
       return;
     }
-
-    const rangeLabel = selection.range
-      ? `Bytes 0x${selection.range.start.toString(16).toUpperCase()}–0x${(selection.range.end - 1).toString(16).toUpperCase()}`
-      : '';
-    const label = rangeLabel || `${selection.id} obj · ${selection.tab}`;
 
     update((current) => {
       return current.concat({
@@ -83,7 +78,7 @@ export const useBookmarks = () => {
           current.reduce((max, item) => {
             return Math.max(max, item.key);
           }, 0) + 1,
-        label,
+        label: bookmarkLabel(selection, pages),
         note: '',
         selection: { ...selection },
       });

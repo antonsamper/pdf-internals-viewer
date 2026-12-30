@@ -7757,9 +7757,9 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
   await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
   const bookmarks = page.getByRole('region', { name: 'Bookmarks' });
 
-  await bookmarks.getByRole('textbox', { name: 'Note for 3 0 obj · properties' }).fill('Check inherited fonts');
+  await bookmarks.getByRole('textbox', { name: 'Note for Page 1 · 3 0 obj' }).fill('Check inherited fonts');
   await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
-  await bookmarks.getByRole('button', { exact: true, name: '3 0 obj · properties' }).click();
+  await bookmarks.getByRole('button', { exact: true, name: 'Page 1 · 3 0 obj' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await expect(bookmarks.getByRole('textbox')).toHaveValue('Check inherited fonts');
   await page.getByRole('textbox', { exact: true, name: 'Go to offset' }).fill('0');
@@ -7779,12 +7779,12 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
     mimeType: 'application/pdf',
     name: 'renamed.pdf',
   });
-  await expect(bookmarks.getByRole('textbox', { name: 'Note for 3 0 obj · properties' })).toHaveValue('Check inherited fonts');
+  await expect(bookmarks.getByRole('textbox', { name: 'Note for Page 1 · 3 0 obj' })).toHaveValue('Check inherited fonts');
   // The panes shift when indexing ends, which can move a click off its target.
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   await bookmarks.getByRole('button', { name: /^Bytes 0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
-  await bookmarks.getByRole('button', { name: 'Remove bookmark 3 0 obj · properties' }).click();
+  await bookmarks.getByRole('button', { name: 'Remove bookmark Page 1 · 3 0 obj' }).click();
   await expect(bookmarks.getByRole('textbox')).toHaveCount(1);
   await page.reload();
   await upload(page, 'minimal.pdf');
@@ -9506,10 +9506,14 @@ for (const [name, target, options] of [
     await previewButton(page).click();
     await expectImage(1, 300);
 
-    // Back to the object in Pages, then in All objects.
+    // Back to the Pages summary, which keeps the page before it, then to the object in All objects.
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await previewButton(page).click();
+    await expectImage(1, 300);
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
     await previewButton(page).click();
     await expect(warning).toContainText(message, { timeout: 60000 });
+    await page.getByRole('button', { exact: true, name: 'Forward' }).click();
     await page.getByRole('button', { exact: true, name: 'Forward' }).click();
     await previewButton(page).click();
     await expectImage(1, 300);
@@ -9699,10 +9703,7 @@ for (const [name, kids] of [
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
     await expect(inspector).toContainText('Page 3 of 4.');
     await rows.nth(0).click();
-    await page
-      .getByRole('region', { name: 'Bookmarks' })
-      .getByRole('button', { name: /^3 0 obj/ })
-      .click();
+    await page.getByRole('region', { name: 'Bookmarks' }).getByRole('button', { exact: true, name: 'Page 3 · 3 0 obj' }).click();
     await expect(trail).toContainText('Page 3');
     await expect(inspector).toContainText('Page 3 of 4.');
 
@@ -11590,7 +11591,7 @@ for (const width of [1440, 768, 390]) {
       await expect(page.locator('[data-object-list] [aria-current="true"]')).toHaveText(/^2 0/);
       // The rows passed on the way aren't in the history.
       await back.click();
-      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toHaveText('Document overview');
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toHaveText('All objects');
       await back.click();
       await expect(back).toBeDisabled();
     });
@@ -11769,6 +11770,339 @@ test('marks the open explorer section for assistive technology', async ({ page }
   await expect(current).toHaveText(['Overview']);
   await chooseSection(page, /^File structure/);
   await expect(current).toHaveText(['File structure']);
+});
+
+/** Opens a file of `count` pages with content and a font, so each page's row can be expanded. */
+const openListedPages = async (page: Page, count: number) => {
+  const ids = Array.from({ length: count }, (_, index) => {
+    return index + 5;
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [
+          2,
+          `<< /Type /Pages /Kids [${ids
+            .map((id) => {
+              return `${id} 0 R`;
+            })
+            .join(' ')}] /Count ${count} /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> >>`,
+        ],
+        [3, '<< /Length 1 >>\nstream\nq\nendstream'],
+        [4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+        ...ids.map((id) => {
+          return [id, '<< /Type /Page /Parent 2 0 R /Contents 3 0 R >>'];
+        }),
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'listed-pages.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText(`${count + 4} objects indexed`);
+  await chooseSection(page, /^Pages/);
+};
+
+test('shows six pages without scrolling at 1280 by 720, and an empty Bookmarks section on one line', async ({ page }) => {
+  await page.setViewportSize({ height: 720, width: 1280 });
+  await openListedPages(page, 60);
+  const rows = pageTree(page).getByRole('button', { name: /^Page \d/ });
+  const bookmarks = page.getByRole('region', { exact: true, name: 'Bookmarks' });
+
+  for (let index = 0; index < 6; index++) {
+    await expect(rows.nth(index)).toBeInViewport({ ratio: 1 });
+  }
+
+  await expect(rows.first()).toHaveText('Page 15 0 obj');
+  await expect(bookmarks).toHaveText('Bookmarks 0');
+  await expect(bookmarks).toBeInViewport({ ratio: 1 });
+  expect((await bookmarks.boundingBox())!.height).toBeLessThan(45);
+  expect(
+    await page.getByRole('complementary', { name: 'Structure explorer' }).evaluate((pane) => {
+      return pane.scrollHeight - pane.clientHeight;
+    })
+  ).toBe(0);
+});
+
+for (const width of [1440, 390]) {
+  test(`opens a page by its number from the Pages summary at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+    await openListedPages(page, 60);
+
+    // On a phone the list stays in view, and the summary is in the Inspector.
+    await expect(pageTree(page).getByRole('button', { name: /^Page 1 / })).toBeInViewport({ ratio: 1 });
+
+    if (width === 390) {
+      await phonePane(page, 'Inspector').click();
+    }
+
+    const summary = page.getByRole('region', { exact: true, name: 'Pages summary' });
+    const field = summary.getByRole('textbox', { exact: true, name: 'Go to page' });
+    const inspector = page.getByRole('region', { name: 'Object inspector' });
+
+    await expect(summary.getByRole('heading', { level: 1 })).toHaveText('Pages');
+    await expect(summary).toContainText('60 pages');
+    await field.fill('page two');
+    await field.press('Enter');
+    await expect(summary.getByRole('alert')).toHaveText('Type a page number from 1 to 60.');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+
+    await field.fill('42');
+    await expect(summary.getByRole('alert')).toHaveCount(0);
+    await field.press('Enter');
+    await expect(inspector).toContainText('Page 42 of 60.');
+    // As with any object opened from the keyboard.
+    await expect(page.locator('[data-inspector-title]')).toBeFocused();
+
+    if (width === 390) {
+      await phonePane(page, 'Explorer').click();
+    }
+
+    const row = pageTree(page).locator('[aria-current="true"]');
+
+    await expect(row).toHaveText('Page 4246 0 obj');
+    await expect(row).toBeInViewport({ ratio: 1 });
+
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await expect(summary).toBeVisible();
+    await field.fill('999');
+    await summary.getByRole('button', { exact: true, name: 'Open page' }).click();
+    await expect(inspector).toContainText('Page 60 of 60.');
+    await chooseSection(page, /^Pages/);
+
+    if (width === 1440) {
+      await expect(summary).toBeVisible();
+    }
+  });
+
+  test(`filters the explorer's objects by type from the All objects summary at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+    await openListedPages(page, 60);
+    await chooseSection(page, /^All objects/);
+    const showPane = async (name: string) => {
+      if (width === 390) {
+        await phonePane(page, name).click();
+      }
+    };
+
+    const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+    const summary = page.getByRole('region', { exact: true, name: 'Objects summary' });
+    const types = summary.getByRole('list', { exact: true, name: 'Object types' }).getByRole('button');
+
+    // The list was scrolled past the end of the one the type leaves.
+    await objectList(page).evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+
+    await showPane('Inspector');
+    await expect(summary).toContainText('Indirect objects64');
+    await expect(summary).toContainText('Streams1');
+    await expect(types).toHaveText(['All types 64', 'Page 60', 'Catalog 1', 'Font 1', 'Pages 1', 'Stream 1']);
+    await expect(types.first()).toHaveAttribute('aria-pressed', 'true');
+    await types.filter({ hasText: 'Font' }).click();
+    await expect(types.filter({ hasText: 'Font' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(summary.getByRole('status')).toHaveText('The explorer lists 1 of 64 objects, of type Font.');
+
+    if (width === 390) {
+      const show = summary.getByRole('button', { exact: true, name: 'Show the list' });
+
+      await show.click();
+      await expect(objectRow(page, 4)).toBeFocused();
+      await phonePane(page, 'Inspector').click();
+      await show.focus();
+      await page.keyboard.press('Enter');
+      await expect(objectRow(page, 4)).toBeFocused();
+    } else {
+      await expect(summary.getByRole('button', { exact: true, name: 'Show the list' })).toHaveCount(0);
+    }
+
+    await expect(objectList(page).getByRole('button')).toHaveText(['4 0Font']);
+    await expect(objectRow(page, 4)).toBeInViewport({ ratio: 1 });
+    await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTSFont · 1 of 64');
+
+    // Opening an object keeps the filter, which only All objects uses.
+    await objectRow(page, 4).click();
+    await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await expect(types.filter({ hasText: 'Font' })).toHaveAttribute('aria-pressed', 'true');
+    await chooseSection(page, /^File structure/);
+    await showPane('Explorer');
+    await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTS64');
+    await chooseSection(page, /^All objects/);
+    await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTSFont · 1 of 64');
+
+    // Another file starts without it.
+    await showPane('Inspector');
+    await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+    await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
+    await chooseSection(page, /^All objects/);
+    await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTS10');
+  });
+}
+
+test("shows a previewed page in the explorer's list, which Back and Forward leave where it is", async ({ page }) => {
+  await openListedPages(page, 60);
+  await chooseSection(page, /^Pages/);
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await previewPageField(page).fill('42', { timeout: 60000 });
+  await previewPageField(page).press('Enter');
+  await page.getByRole('button', { exact: true, name: 'Inspect page 42' }).click();
+  const row = pageTree(page).getByRole('button', { exact: true, name: 'Page 42 46 0 obj' });
+
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await expect(row).toBeInViewport({ ratio: 1 });
+
+  await pageTree(page).evaluate((element) => {
+    element.scrollTop = 0;
+  });
+
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await page.getByRole('button', { exact: true, name: 'Forward' }).click();
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await expect(row).not.toBeInViewport();
+});
+
+test('keeps the object list where it is when All objects is chosen again for its summary', async ({ page }) => {
+  await openListedPages(page, 200);
+  await chooseSection(page, /^All objects/);
+
+  await objectList(page).evaluate((element) => {
+    element.scrollTop = 5000;
+  });
+
+  // 5000 / 42 is the 120th row.
+  await objectRow(page, 125).click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('125 0 obj');
+  await chooseSection(page, /^All objects/);
+  await expect(page.getByRole('region', { exact: true, name: 'Objects summary' })).toBeVisible();
+  await expect(objectRow(page, 125)).toBeInViewport({ ratio: 1 });
+
+  // Another section starts from the top.
+  await chooseSection(page, /^File structure/);
+  await expect(objectRow(page, 1)).toBeInViewport({ ratio: 1 });
+});
+
+test('goes to a page by the number it is listed under, and says when it has no object', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(repeatedPagesPdf({ count: 4, kids: '[4 0 R 3 0 R 3 0 R << /Type /Page /Parent 2 0 R >>]' }).bytes),
+    mimeType: 'application/pdf',
+    name: 'repeated.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await chooseSection(page, /^Pages/);
+  const field = page.getByRole('textbox', { exact: true, name: 'Go to page' });
+
+  await field.fill('4');
+  await field.press('Enter');
+  await expect(page.getByText('This page is written directly in 2 0 obj, so it has no object of its own to open.')).toBeVisible();
+  await expect(field).toBeFocused();
+  await field.fill('3');
+  await field.press('Enter');
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 3 of 4.');
+  await expect(pageTree(page).locator('[aria-current="true"]')).toHaveText('Page 33 0 obj');
+});
+
+test('names bookmarks on a page after the page, including ones saved under the object number', async ({ page }) => {
+  await openMinimal(page);
+  const bookmarks = page.getByRole('region', { exact: true, name: 'Bookmarks' });
+  const names = bookmarks.getByRole('listitem').getByRole('button', { name: /^(?!Remove)/ });
+  const bookmark = page.getByRole('button', { exact: true, name: 'Bookmark' });
+
+  await openFirstPage(page).click();
+  await bookmark.click();
+  await page.getByRole('tab', { exact: true, name: 'Source' }).click();
+  await bookmark.click();
+  await page.getByRole('tab', { exact: true, name: 'Properties' }).click();
+  await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await bookmark.click();
+  await expect(names).toHaveText(['Page 1 · 3 0 obj', 'Page 1 · 3 0 obj · source', '4 0 obj · properties']);
+
+  await page.evaluate(() => {
+    for (const [key, value] of Object.entries(localStorage)) {
+      localStorage.setItem(key, value.replace('Page 1 · 3 0 obj"', '3 0 obj · properties"'));
+    }
+  });
+
+  // The sample opens again by itself.
+  await page.reload();
+  await expect(names.first()).toHaveText('Page 1 · 3 0 obj');
+  await names.first().click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 1 of 1.');
+});
+
+test('shows a dash for the pages of a locked file, not a count of zero', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+  await expect(page.getByLabel('PDF password', { exact: true })).toBeVisible();
+  const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+
+  await expect(explorer.locator('[data-slot="badge"]').first()).toHaveText('—');
+  await expect(explorer.getByRole('button', { name: /^Pages/ })).toHaveText('Pages—');
+  await chooseSection(page, /^Pages/);
+  await expect(explorer.getByText(/^PAGE CONNECTIONS/)).toHaveText('PAGE CONNECTIONS—');
+  await expect(pageTree(page)).toHaveText('Object inspection is locked.');
+  await expect(page.getByRole('region', { exact: true, name: 'Pages summary' })).toContainText('Unlock it from Overview.');
+  await chooseSection(page, /^All objects/);
+  await expect(page.getByRole('region', { exact: true, name: 'Objects summary' })).toContainText('Unlock it from Overview.');
+});
+
+for (const width of [900, 390]) {
+  test(`gives the explorer's sections and page rows 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    await openListedPages(page, 3);
+    const sections = page.getByRole('navigation', { name: 'Document sections' }).getByRole('button');
+
+    await expect(sections).toHaveCount(8);
+
+    for (const row of [
+      ...(await sections.all()),
+      pageTree(page).getByRole('button', { exact: true, name: 'Page 2 6 0 obj' }),
+      pageTree(page).getByRole('button', { exact: true, name: 'Expand Page 2 6 0' }),
+    ]) {
+      const { across, down } = await rowTapArea(row);
+
+      expect.soft(down, `${row}`).toBeGreaterThanOrEqual(TAP_AREA);
+      expect.soft(across, `${row}`).toBeGreaterThanOrEqual(TAP_AREA);
+    }
+  });
+}
+
+test('keeps a long list of object types short until more are asked for', async ({ page }) => {
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+        ...Array.from({ length: 40 }, (_, index) => {
+          return [index + 3, `<< /Type /Kind${index} >>`];
+        }),
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'many-types.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('42 objects indexed');
+  await chooseSection(page, /^All objects/);
+  const items = page.getByRole('list', { exact: true, name: 'Object types' }).getByRole('listitem');
+  const more = page.getByRole('button', { exact: true, name: 'Show 12 more types' });
+
+  await expect(items).toHaveCount(31);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveCount(0);
+  await expect(items).toHaveCount(43);
+  await expect(items.nth(31)).toBeFocused();
+
+  // The chosen type is past the 30 a new visit starts with.
+  const chosen = items.last().getByRole('button');
+
+  await chosen.click();
+  await chooseSection(page, /^File structure/);
+  await chooseSection(page, /^All objects/);
+  await expect(chosen).toHaveAttribute('aria-pressed', 'true');
+  await items.first().getByRole('button').click();
+  await expect(items).toHaveCount(43);
 });
 
 test('puts the state of the search results on their button, not on the text field', async ({ page }) => {

@@ -225,9 +225,9 @@ describe('/Kids entries PDFium reads as pages', () => {
       })
     );
 
-    expect(html).toContain('<span>Page 2</span><code class="text-caption text-muted-foreground">2 0 /Kids[1]</code>');
+    expect(html).toMatch(/<span>Page 2<\/span><code[^>]*>2 0 \/Kids\[1\]<\/code><\/span>/);
     expect(html).toContain('Written directly in 2 0 obj, so it has no object to open');
-    expect(html).toContain('<span>Page 3</span><code class="text-caption text-muted-foreground">5 0 obj</code>');
+    expect(html).toMatch(/<span>Page 3<\/span><code[^>]*>5 0 obj<\/code><\/button>/);
     expect(html).not.toContain('Unavailable reference');
   });
 

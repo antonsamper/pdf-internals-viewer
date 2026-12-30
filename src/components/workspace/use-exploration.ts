@@ -192,9 +192,12 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
   };
 
   const chooseSection = (next: Section) => {
-    if (next === 'overview' || next === 'structure' || next === 'resources' || next === 'issues' || next === 'actions') {
+    if (next === 'pages' || next === 'objects') {
+      // The explorer lists these, so a small screen stays on it. The inspector has the summary.
+      visit({ id: null, section: next, tab: 'properties' });
+    } else if (next !== 'catalog') {
       navigate(null, 'properties', next);
-    } else if (next === 'catalog' && document?.catalogId) {
+    } else if (document?.catalogId) {
       navigate(document.catalogId, 'properties', next);
     } else {
       visit({ ...selection, section: next });
