@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM scripts have no declaration file.
 import { fingerprintInputs, importGraph, mutateFiles, pruneBaseline } from '../scripts/mutation-baseline.mjs';
+import { temporaryFolder } from './temporary-folder';
 
 type Location = { end: { column: number; line: number }; start: { column: number; line: number } };
 type Mutant = { coveredBy?: string[]; killedBy?: string[]; location: Location; static?: boolean; status?: string };
@@ -100,7 +100,7 @@ const statuses = (saved: Report) => {
 };
 
 const project = (files: Record<string, string>) => {
-  const directory = mkdtempSync(join(tmpdir(), 'mutation-graph-'));
+  const directory = temporaryFolder('mutation-graph-');
 
   for (const [name, source] of Object.entries(files)) {
     writeFileSync(join(directory, name), source);
@@ -234,7 +234,7 @@ describe('mutation baseline pruning', () => {
 
 describe('mutation baseline command', () => {
   it('deletes a saved result it cannot read, so Stryker tests every mutant', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'mutation-baseline-'));
+    const directory = temporaryFolder('mutation-baseline-');
     const file = join(directory, 'result.json');
 
     writeFileSync(file, '{');
@@ -244,7 +244,7 @@ describe('mutation baseline command', () => {
   });
 
   it('writes the pruned result back', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'mutation-baseline-'));
+    const directory = temporaryFolder('mutation-baseline-');
     const file = join(directory, 'result.json');
 
     writeFileSync(file, JSON.stringify(report()));

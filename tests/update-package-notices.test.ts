@@ -1,12 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM scripts have no declaration file.
 import { buildToolPackages, shippedPackages } from '../scripts/check-package-notices.mjs';
 // @ts-expect-error Node ESM scripts have no declaration file.
 import { run, updateNotices } from '../scripts/update-package-notices.mjs';
+import { temporaryFolder } from './temporary-folder';
 
 type Files = Record<string, string>;
 
@@ -54,18 +54,8 @@ const INSTALLED: Files = {
   'package.json': '{"name":"app","version":"0.0.1"}',
 };
 
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0)) {
-    rmSync(root, { force: true, recursive: true });
-  }
-});
-
 const project = (files: Files) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'update-notices-')));
-
-  roots.push(root);
+  const root = realpathSync(temporaryFolder('update-notices-'));
 
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });

@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -12,6 +11,7 @@ import {
   shippedPackages,
   traceBuild,
 } from '../scripts/check-package-notices.mjs';
+import { temporaryFolder } from './temporary-folder';
 
 const RULE = '='.repeat(72);
 
@@ -20,7 +20,7 @@ const section = (headings: string[], text: string) => {
 };
 
 const project = (files: Record<string, string>) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'package-notices-')));
+  const root = realpathSync(temporaryFolder('package-notices-'));
 
   for (const [path, text] of Object.entries({ 'package.json': '{"name":"app","version":"0.0.1"}', ...files })) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
