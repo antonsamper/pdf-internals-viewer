@@ -60,6 +60,7 @@ import {
   FindTextSourceExample,
 } from './more-examples';
 import { AudiencePage, InspectorVsViewerPage } from './overview-pages';
+import { ReaderDifferencesPage } from './reader-differences-page';
 import { AttachmentsGuide, SearchGuide, SuspiciousFeaturesGuide } from './task-guides';
 const SampleLinks = function SampleLinks({ sample, label }: { sample: string; label: string }) {
   return (
@@ -863,7 +864,8 @@ const Limitations = function Limitations() {
         can reach when every page shares one large annotation array. The catalogue, including its document-level scripts, is read before
         pages, form fields and the outline, so a large script tree can fill the list. A note then names the sources that were not read.
         Document-level scripts are read from the <code>/Names /JavaScript</code> tree up to 32 levels deep. XFA form scripts and actions
-        stored elsewhere need a search. Nothing is run, so the list cannot show what a reader would do with an action.
+        stored elsewhere need a search. Nothing is run, so the list cannot show what a reader would do with an action. Another reader may
+        also run actions that aren’t listed, for the reasons in <a href="/reader-differences">why PDF readers can disagree</a>.
       </p>
       <p>
         The findings and triage counts in the document overview come from the Actions list and the attachment list, so they have the same
@@ -950,6 +952,7 @@ const PAGE_CONTENT: Record<ArticlePath, ComponentType> = {
   '/limitations': Limitations,
   '/pdf-inspector-vs-viewer': InspectorVsViewerPage,
   '/privacy': Privacy,
+  '/reader-differences': ReaderDifferencesPage,
   '/who-its-for': AudiencePage,
 };
 const Breadcrumb = function Breadcrumb({ path }: { path: SitePath }) {

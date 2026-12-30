@@ -200,142 +200,79 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
   return (
     <>
       <Lead>
-        Look for scripts, automatic actions, launch actions, and embedded files, then follow their references to understand what the PDF
-        contains.
+        To check a PDF you don’t trust, look for scripts, actions that start by themselves and files stored inside it. PDF Internals shows
+        them without running anything. It can’t prove that a file is safe.
       </Lead>
-      <h2>Start with the overview</h2>
+      <h2>1. See what was found</h2>
       <p>
-        <strong>Findings</strong>, at the top of the document overview, counts the file’s issues, scripts and attachments and says how many
-        actions run when the document opens. Select a count to open its list.
+        Open the PDF and start with <strong>Findings</strong>, at the top of the overview. It counts issues, scripts and attachments, and
+        says how many actions run when the document opens. <strong>Triage</strong>, further down, has a count for each of these checks.
+        Select a count to see what it found.
       </p>
+      <dl>
+        <dt>Run when the document opens</dt>
+        <dd>Actions and scripts that need no click. Some only go to a page.</dd>
+        <dt>Additional actions</dt>
+        <dd>Actions tied to other events, such as opening a page or entering a form field. Some of these need no click either.</dd>
+        <dt>Scripts</dt>
+        <dd>JavaScript, which forms also use to calculate and check values.</dd>
+        <dt>Launch actions</dt>
+        <dd>Requests to open a file or start an application.</dd>
+        <dt>Form data actions</dt>
+        <dd>Requests to send form data somewhere, or load it from a file.</dd>
+        <dt>Web links and links to other files</dt>
+        <dd>Web addresses, other PDFs and embedded PDFs that the file can open, usually when someone clicks.</dd>
+        <dt>Embedded files</dt>
+        <dd>Files stored inside the PDF. The pages may not mention them.</dd>
+        <dt>XFA form</dt>
+        <dd>A kind of form that can hold scripts Actions doesn’t list.</dd>
+        <dt>Object streams</dt>
+        <dd>Objects packed together, usually compressed. Ordinary PDFs have them too, but File text search usually can’t see inside.</dd>
+        <dt>Data after the end</dt>
+        <dd>
+          Bytes after the last <code>%%EOF</code>, not counting whitespace. They aren’t part of the PDF’s structure and most readers ignore
+          them. They can be padding or another file, such as a ZIP archive.
+        </dd>
+      </dl>
       <p>
-        The <strong>Triage</strong> section further down counts everything this guide looks for: actions that run when the document opens,{' '}
-        <code>/AA</code> entries, scripts, launch and form data actions, web links, links to other files, embedded files, an XFA form,
-        object streams and data after the last <code>%%EOF</code>. Select a count to open Actions, the attachments in Resources, the object,
-        or the bytes in the hex view. The action counts come from the Actions list, so they miss what it misses, as the next sections
-        explain. A zero doesn’t prove a PDF is safe.
+        A zero doesn’t prove a PDF is safe. <strong>At least 4</strong> means there may be more, because part of the file may not have been
+        read. <strong>None found, check incomplete</strong> means the same for a zero. Checks that ran in full and found nothing are under{' '}
+        <strong>Show checks that found nothing</strong>.
       </p>
+      <h2>2. See what starts each action</h2>
       <p>
-        Triage lists what it found. The checks that ran in full and found nothing are under <strong>Show checks that found nothing</strong>.
-        A count that reads <strong>At least 4</strong> may be too low, because a source was only partly read, the file’s structure was
-        recovered or an object couldn’t be read. At zero it reads <strong>None found, check incomplete</strong> and stays in the list.
+        Choose <strong>Actions</strong> in the explorer. Each row shows what starts the action, its type, its target and the object that
+        holds it. Actions that run a script, open a file or app, or send or load form data have a label and an orange line. They come first,
+        along with any action that leads to one.
       </p>
-      <p>
-        Bytes after the last <code>%%EOF</code> aren’t part of the PDF’s structure, and most readers ignore them. They can be padding, or
-        another file appended to this one, such as a ZIP archive. Whitespace after the marker isn’t counted.
-      </p>
-      <h2>List the actions</h2>
-      <ol>
+      <ul>
         <li>
-          Open the PDF and choose <strong>Actions</strong> in the explorer.
+          <strong>When the document opens</strong> means the file asks for the action without a click. It comes from the catalogue’s{' '}
+          <code>/OpenAction</code> entry, or from a document-level script in its <code>/Names /JavaScript</code> tree.{' '}
+          <code>/OpenAction</code> isn’t always a script. It can also just go to a page.
         </li>
         <li>
-          Each row shows the trigger, the <code>/S</code> action type, a short target and the object that holds the action. Rows for{' '}
-          <code>/JavaScript</code>, <code>/Launch</code>, <code>/SubmitForm</code> and <code>/ImportData</code>, and rendition actions that
-          carry a script, have an orange rule and a label. They come first in the list, along with any action that leads to one through{' '}
-          <code>/Next</code>. Other actions follow, then destinations. Actions chained with <code>/Next</code> are indented under the action
-          before them. Control and text-direction characters in targets are shown as code points, such as <code>⟨U+202E⟩</code>, so a file
-          name can't disguise itself.
+          <code>/AA</code> in a row marks an additional action. The row names the event that starts it.
         </li>
         <li>
-          For a script stored in a stream, choose <strong>Show decoded script</strong>. The text is decoded and nothing runs. Choose{' '}
-          <strong>Inspect</strong> to open the stream, and check <strong>Original bytes</strong> when you need the exact syntax stored in
-          the file.
+          Indented actions run after the one above them, through <code>/Next</code>. Check the whole chain.
         </li>
         <li>
-          Document-level scripts sit in the catalogue’s <code>/Names /JavaScript</code> tree and run when the file opens. Each entry gets
-          its own row, named after its key. <strong>Inspect holder</strong> opens the tree node that lists it. A node written inline has no
-          object of its own, so the button opens the object that contains it.
-        </li>
-        <li>
-          A <code>/GoTo</code> action, or an <code>/OpenAction</code> destination, also shows the page it goes to, such as{' '}
-          <strong>Goes to page 8 (resolved)</strong>. Many links and outline items (bookmarks) skip the action and hold a <code>/Dest</code>{' '}
-          entry instead. Each one gets its own row under <strong>Destinations</strong>, after the actions, with the page it goes to. Many
-          files give the destination a name instead of a page, often an opaque ID, so the name is looked up in <code>/Names /Dests</code> or
-          the catalogue’s <code>/Dests</code>, matching its bytes exactly. The page number is worked out from the page tree, not stored in
-          the file. Use it to check that a table of contents goes where its labels say. <strong>Inspect page</strong> opens the page object.
+          A code such as <code>⟨U+202E⟩</code> in a target is a hidden character that could disguise a file name.
         </li>
         <li>An action that is malformed or points to a missing object stays in the list with a note.</li>
-      </ol>
-      <h2>Search for what Actions leaves out</h2>
+      </ul>
       <p>
-        Actions reads the catalogue and its <code>/Names /JavaScript</code> tree, pages, annotations, form fields and outline, and lists the{' '}
-        <code>/Dest</code> entries of links and outline items. Scripts inside XFA forms and actions stored anywhere else are not listed. The
-        panel says the same under <strong>What this list covers</strong>. Notes at the top of the list say when the document has an XFA
-        form, when a source was only partly read, and which sources the list stopped before. The first note of each kind for each source is
-        always shown. To find what Actions misses, select <strong>Keys</strong> in search and look for <code>JS</code>, the key that holds
-        the script of every JavaScript action. Keys matches key names only, so a search for <code>JavaScript</code> finds the{' '}
-        <code>/Names /JavaScript</code> tree but not <code>/S /JavaScript</code>. Then search for <code>OpenAction</code> and{' '}
-        <code>AA</code>. Select a result to inspect the dictionary that holds it.
+        <strong>Destinations</strong>, after the actions, are links, bookmarks and opening destinations that go to a place in the same PDF.
+        To practise on a harmless file, try the <a href="/examples/opening-action">opening action sample</a>.
       </p>
+      <h2>3. Read the script</h2>
       <p>
-        A note also appears when the xref table and the <code>/XRefStm</code> cross-reference stream of a hybrid-reference file give the
-        same object number different objects. Actions reads the object from the table, unless no object can start at the table offset.
-        Issues lists each conflict and the entry PDFium uses, which is the stream’s when that has a higher generation. A reader that uses
-        the other entry may run different actions, and the object it would use is not listed.
+        A script stored as a string appears in its row. For one stored in a stream, choose <strong>Show decoded script</strong>. The text is
+        decoded and nothing runs. <strong>Inspect</strong> opens the stream, <strong>Inspect holder</strong> opens the object that holds the
+        action, and <strong>Original bytes</strong> shows the exact syntax in the file.
       </p>
-      <p>
-        Another note appears when PDFium would rebuild a hybrid-reference file’s cross-references because the <code>/XRefStm</code> entries
-        it skips hold the catalogue or the pages. PDFium then reads the last copy of each object, which may hold actions that Actions and
-        Keys search do not show. In an encrypted file it rebuilds before it decrypts the file, so it skips the copies in object streams.
-        Issues gives the offset of each copy PDFium reads; go to that offset in the Hex view to read it.
-      </p>
-      <p>
-        A note also appears when the cross-references give the catalogue no in-use entry, for example because the xref table marks it free.
-        The inspector then has no catalogue, so Actions lists nothing from it, but PDFium still reads a copy, usually the last one in the
-        file, and may run its <code>/OpenAction</code>. Issues gives that copy’s offset; go to it in the Hex view to read it.
-      </p>
-      <p>
-        The same happens when an entry PDFium reads first, in an older section or the same section’s <code>/XRefStm</code> stream, has a
-        higher generation than the entry that lists the catalogue in use. Actions reads the catalogue the in-use entry gives, but PDFium
-        keeps the first entry. If it marks the catalogue free, PDFium rebuilds the cross-references and reads another copy; if it is in use,
-        PDFium reads the copy it points to, or rebuilds when no object is there. Issues names that copy under PDFium reads a different
-        catalogue. If the copy PDFium keeps isn’t a dictionary, or a reference to one, PDFium can’t open the file unless the last trailer
-        names another catalogue, so it runs none of the actions listed. Issues says so under PDFium can’t use the catalogue it keeps. If
-        PDFium rebuilds and then finds no such catalogue, Issues says so under PDFium finds no usable catalogue, or under PDFium may find no
-        usable catalogue when the inspector can’t be certain. If that catalogue leads to no page, look under PDFium finds no page, or under
-        PDFium may find no page. The evidence says whether PDFium can’t open the file or opens it without pages. PDFium also keeps a copy of
-        the catalogue it read before the rebuild. When it may have read one, Issues and Actions say it may read a different catalogue from
-        the last copy in the file.
-      </p>
-      <p>
-        Any other object can be swapped the same way, such as the action the catalogue’s <code>/OpenAction</code> names or the page tree.
-        Actions lists the object the newer entry gives, but PDFium reads the older copy with the higher generation and may run a different
-        action. Issues gives that copy’s offset under PDFium reads a different object.
-      </p>
-      <p>
-        An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same. Issues lists the
-        parse error, but PDFium still reads the stream, and if it frees the catalogue or points it at another copy, Issues names the copy
-        PDFium reads under the same heading and Actions notes it.
-      </p>
-      <p>
-        PDFium also rebuilds the cross-references when it can’t load the <code>/XRefStm</code> stream of any section but the oldest, for
-        example because its <code>/W</code> array has fewer than three widths or its <code>/Size</code> is negative. This happens whether or
-        not the inspector could parse the stream. Issues names the stream and the fault and lists each object PDFium reads differently, and
-        Actions notes that PDFium may run actions it doesn’t list.
-      </p>
-      <p>
-        PDFium rebuilds the cross-references of any file when it counts no pages, or 1,048,575 or more. The file then opens with whatever
-        PDFium finds after the rebuild, which can include pages and actions the inspector doesn’t show. When the inspector can tell what
-        PDFium counts, Issues lists each object PDFium reads differently, and Actions notes that PDFium may run actions it doesn’t list.
-      </p>
-      <p>
-        In an encrypted file whose cross-references were rebuilt, the catalogue or its page tree can be in an encrypted object stream. The
-        inspector decrypts the stream and Actions reads that catalogue, but PDFium rebuilds before it decrypts the file, so it can’t read
-        the stream. A note says whether PDFium reads another copy or doesn’t open the file.
-      </p>
-      <p>
-        A file can also hold more than one catalogue. Actions reads the one named by the trailer’s <code>/Root</code>, and a note names the
-        others, which it does not read. In a file whose cross-references were rebuilt, a reader that picks another catalogue may run
-        different actions, so inspect the others too.
-      </p>
-      <h2>Read what you found</h2>
-      <p>
-        <code>/OpenAction</code> identifies an action or destination used when opening a document; it is not always a script.{' '}
-        <code>/AA</code> holds additional actions associated with events. In an action dictionary, <code>/S /JavaScript</code> identifies a
-        JavaScript action and <code>/JS</code> holds its script or a reference to it. <code>/S /Launch</code> identifies a launch action.
-      </p>
-      <p>These illustrative entries connect a catalogue’s opening action to a script stream. They are not part of the bundled samples:</p>
+      <p>In this made-up example, the catalogue’s opening action leads to a script in object 9:</p>
       <pre>
         <code>{`1 0 obj
 << /Type /Catalog /Pages 2 0 R /OpenAction 8 0 R >>
@@ -346,37 +283,60 @@ endobj
 endobj`}</code>
       </pre>
       <p>
-        Actions shows this as one row: <strong>When the document opens</strong>, <code>/S /JavaScript</code>, with the script in stream 9.
-        To trace it by hand, start at object 1, follow <code>/OpenAction 8 0 R</code>, then <code>/JS 9 0 R</code> to inspect the script
-        stream. Record the references and bookmark the relevant objects. Finding the word “JavaScript” alone gives less context than tracing
-        this relationship.
+        Actions shows it as one row: <strong>When the document opens</strong>, <code>/S /JavaScript</code>, with the script in stream 9. To
+        trace it by hand, start at object 1 and follow <code>/OpenAction 8 0 R</code>, then <code>/JS 9 0 R</code>.
       </p>
-      <h2>Check embedded files and known strings</h2>
+      <h2>4. Search for what Actions leaves out</h2>
       <p>
-        Use <a href="/guides/find-pdf-attachments">Resources → Attachments</a> to inspect embedded files and their file specifications. For
-        a known string, choose <strong>Decoded streams</strong>; for a known byte sequence, choose <strong>File hex</strong>. If Resources
-        says attachments may be missing, open each object it names and check its <strong>Source</strong> for <code>/EF</code> entries.
+        Actions doesn’t list scripts inside XFA forms, or actions stored outside the places it reads. Triage counts actions from the same
+        list, so it misses them too. <strong>What this list covers</strong> names those places. To look further, choose{' '}
+        <strong>Keys</strong> in search and try:
       </p>
-      <h2>Review reported issues</h2>
+      <ul>
+        <li>
+          <code>JS</code>, the key that holds the script of every JavaScript action. Searching for <code>JavaScript</code> finds the{' '}
+          <code>/Names /JavaScript</code> tree but not <code>/S /JavaScript</code>, because Keys looks at key names only.
+        </li>
+        <li>
+          <code>OpenAction</code> and <code>AA</code>, for actions that start by themselves.
+        </li>
+      </ul>
       <p>
-        Open <strong>Issues</strong> for parser diagnostics and object warnings, with links to affected objects or file structure. Error and
-        warning counts are separate from inspection limitations and information notes. Stream-read failures appear when you inspect or
-        search those streams; preview and download errors stay beside the relevant action.
+        Keys can’t find scripts in an XFA form. If Triage lists one, open its object, follow <code>/XFA</code> and read the{' '}
+        <strong>Decoded</strong> streams. If you know the text you’re looking for, search <strong>Decoded streams</strong>, which covers the
+        first {MAX_DISPLAY_BYTES / 1024} KiB of each one. For known bytes, search <strong>File hex</strong>.
+      </p>
+      <h2>5. Check embedded files</h2>
+      <p>
+        Open <strong>Resources → Attachments</strong> to see each file’s name and the object that describes it. The{' '}
+        <a href="/guides/find-pdf-attachments">attachments guide</a> explains how to inspect and save them. If Resources says attachments
+        may be missing, open each object it names and look for <code>/EF</code> in its <strong>Source</strong>.
+      </p>
+      <h2>6. Read the notes and issues</h2>
+      <p>
+        Notes at the top of Actions say when part of the file wasn’t read. They also say when the file has more than one catalogue, or when
+        another PDF reader may use a different copy of an object and run actions that aren’t listed. Treat a note like that as something to
+        investigate. <a href="/reader-differences">Why PDF readers can disagree</a> explains each case and how to find the other copy.
       </p>
       <p>
-        A clean result means the checks detected no issues; they do not validate every stream, page appearance, signature, or PDF
-        conformance requirement. Open <strong>What this list covers</strong> to see what is left out. Locked and recovered documents
-        identify incomplete coverage.
-      </p>
-      <h2>Interpret the results carefully</h2>
-      <p>
-        These features can have legitimate uses. A match identifies something to investigate; it does not establish that a file is
-        malicious. PDF Internals does not run an antivirus signature scan, analyse what a payload would do when run, or declare a file safe.
+        <strong>Issues</strong> lists the errors and warnings found while reading the file, with links to the objects they affect. Entries
+        called <strong>Inspection limited</strong> mean that part of the file wasn’t checked. Problems in a stream appear once you open or
+        search it. If the file’s structure was recovered, the lists may be incomplete. If the document is locked, unlock it in the overview
+        first, because its actions and embedded files aren’t checked until then.
       </p>
       <p>
-        An empty search does not establish safety. Compression, encryption, unsupported filters, obfuscation, and unavailable objects can
-        hide content. Decoded search covers only the first {MAX_DISPLAY_BYTES / 1024} KiB per stream. Review the{' '}
-        <a href="/limitations">inspection limits</a> before drawing conclusions.
+        Bookmark the objects you check, or note their references, such as <code>8 0 R</code>, so that you can find them again.
+      </p>
+      <h2>What the results don’t tell you</h2>
+      <p>
+        All these features have legitimate uses, so finding one doesn’t make a file malicious. PDF Internals doesn’t scan for viruses, work
+        out what a script would do or declare a file safe.
+      </p>
+      <p>
+        An empty search does not establish safety. Compression, encryption, unsupported filters, obfuscation and objects that can’t be read
+        can all hide content. An empty Issues list means only that the checks found no problem. They don’t cover every stream, how pages
+        look, signatures or whether the file follows the PDF standard. Read the <a href="/limitations">limitations</a> before you draw
+        conclusions.
       </p>
     </>
   );

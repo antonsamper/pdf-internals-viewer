@@ -1,6 +1,6 @@
 # Public content and samples
 
-Besides the inspector, the site has an About page, a features page, overview pages, task guides, examples, and privacy and limitations pages. They are rendered to static HTML at build time and work without JavaScript.
+Besides the inspector, the site has an About page, a features page, overview pages, task guides, examples, and privacy, limitations and reader differences pages. They are rendered to static HTML at build time and work without JavaScript.
 
 ## Where the content lives
 
@@ -11,6 +11,7 @@ Besides the inspector, the site has an About page, a features page, overview pag
 | `src/content/public-page.tsx`                   | The article shell, `/guide`, the objects, streams and fonts guides, `/privacy` and `/limitations`                                                       |
 | `src/content/task-guides.tsx`                   | The attachments, search and suspicious-features guides                                                                                                  |
 | `src/content/overview-pages.tsx`                | `/who-its-for` and `/pdf-inspector-vs-viewer`                                                                                                           |
+| `src/content/reader-differences-page.tsx`       | `/reader-differences`: when PDFium reads other objects than the inspector. The suspicious-features guide links to it instead of explaining each case    |
 | `src/content/features-page.tsx`                 | `/features`, the list of everything the inspector can do. Update it whenever a user-facing feature changes                                              |
 | `src/content/examples.tsx`, `more-examples.tsx` | `/examples` and the ten examples                                                                                                                        |
 | `src/components/about-page.tsx`                 | The About page                                                                                                                                          |
