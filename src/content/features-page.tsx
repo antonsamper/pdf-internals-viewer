@@ -68,10 +68,11 @@ const OpenSection = function OpenSection() {
         <dt>Document overview</dt>
         <dd>
           Starts with the findings: how many issues, scripts and attachments the file has, each with a link to its list, and how many
-          actions run when the document opens. Shortcuts to the catalogue, the first page and the page preview follow, then the PDF version,
-          file size, page count and rotation, the number of indirect objects, the cross-reference format (or “rebuilt” when the
-          cross-references had to be rebuilt by scanning the file) and the encryption status. The triage counts are below them. A locked
-          file shows its password form above the findings, which say Locked until you unlock it.
+          actions run when the document opens. Shortcuts to the catalogue, the first page and the page preview follow, then the title,
+          author, producer, and creation and modification dates when the file has them, with a link to the object they come from. Dates keep
+          the time zone the file gives. Next come the PDF version, file size, page count and rotation, the number of indirect objects, the
+          cross-reference format (or “rebuilt” when the cross-references had to be rebuilt by scanning the file) and the encryption status.
+          The triage counts are below them. A locked file shows its password form above the findings, which say Locked until you unlock it.
         </dd>
       </dl>
       <p>
@@ -92,7 +93,8 @@ const StructureSection = function StructureSection() {
           Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources, Issues and
           Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
           inspector. The Resources list follows the type and search text chosen in the resource browser, and says how many of the resources
-          it shows.
+          it shows. Every section except Pages shows a list of objects. In it, the arrow keys, Home, End, Page Up and Page Down move between
+          objects, and Tab leaves the list.
         </dd>
         <dt>Page tree</dt>
         <dd>
@@ -276,12 +278,12 @@ const PreviewSection = function PreviewSection() {
         <dt>Page preview</dt>
         <dd>
           Render any page locally with PDFium, at 50% to 200% zoom. The preview opens at the page you last selected. Step through the pages,
-          or type a page number to go straight there. Your selection, Back and Forward stay as they were until you choose{' '}
-          <strong>Inspect page</strong>, which opens the page you are looking at in the inspector. A page written directly in the page tree
-          has no object to open, and the preview says so. A very long or very large page renders at a lower resolution, or shows a message
-          if it’s too large to preview. If you select a page that PDFium doesn’t load, the preview says so. It also stops with a message if
-          PDFium takes too long to open the file or draw a page. After a slow page, you can still preview the others. See the{' '}
-          <a href="/limitations">preview limits</a>.
+          or type a page number to go straight there. When the page is larger than its pane, press Tab to reach it and scroll with the arrow
+          keys, Page Up and Page Down. Your selection, Back and Forward stay as they were until you choose <strong>Inspect page</strong>,
+          which opens the page you are looking at in the inspector. A page written directly in the page tree has no object to open, and the
+          preview says so. A very long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If
+          you select a page that PDFium doesn’t load, the preview says so. It also stops with a message if PDFium takes too long to open the
+          file or draw a page. After a slow page, you can still preview the others. See the <a href="/limitations">preview limits</a>.
         </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>

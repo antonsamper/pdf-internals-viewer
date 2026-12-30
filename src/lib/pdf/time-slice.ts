@@ -2,7 +2,7 @@
 export const SLICE_MS = 10;
 
 /** Resolves in a new task. Browsers clamp nested `setTimeout` calls to 4 ms, so a message is used instead. */
-const nextTask = () => {
+export const nextTask = () => {
   return new Promise<void>((resolve) => {
     const channel = new MessageChannel();
 

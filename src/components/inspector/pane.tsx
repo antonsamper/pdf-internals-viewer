@@ -28,6 +28,28 @@ export const PaneScrollArea = ({ className, ...props }: ComponentProps<'div'>) =
   );
 };
 
+/**
+ * Content and overlay scrollbars can paint over a scroll area's own outline, so this draws its focus ring above them. It goes
+ * right after the area, which has the `peer` class, in a positioned parent.
+ */
+export const ScrollFocusRing = ({ className, ...props }: ComponentProps<'div'>) => {
+  return (
+    <div
+      className={cn(
+        'pointer-events-none absolute inset-0',
+        'rounded-[4px] -outline-offset-2',
+        'peer-focus-visible:outline-2 peer-focus-visible:outline-ring',
+        // Set while the area has focus only so that Page Down scrolls it.
+        'peer-data-scroll-target:outline-none',
+        className
+      )}
+      data-focus-ring=""
+      aria-hidden="true"
+      {...props}
+    />
+  );
+};
+
 /** A pane's scrolling body. Tab panels render it through `render={<PaneBody />}`. */
 export const PaneBody = ({ className, ...props }: ComponentProps<'div'>) => {
   return <PaneScrollArea className={cn('p-5.5 max-w480:p-4.5', className)} {...props} />;

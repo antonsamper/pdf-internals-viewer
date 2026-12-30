@@ -55,6 +55,38 @@ export interface PdfObjectRecord {
   damagedKeyword?: true;
   warnings: string[];
 }
+export type DetailKey = 'Title' | 'Author' | 'Producer' | 'CreationDate' | 'ModDate';
+/** Why a value can't be shown: its references lead to no value, or to one of another type. */
+export type DetailProblem = 'unresolved' | { found: string };
+/** The start of a text string, decoded from its bytes. Hidden characters are still in it, so show it through `visibleDetail`. */
+export interface DetailText {
+  text: string;
+  /** Set when the string goes on after `text`. */
+  cut?: true;
+  /** The encoding some of the bytes aren't valid in. U+FFFD stands for them in `text`. */
+  invalid?: 'PDFDocEncoding' | 'UTF-8' | 'UTF-16';
+}
+export type DocumentDetail = {
+  key: DetailKey;
+  /** The object that holds the value, when the dictionary refers to one. */
+  id?: string;
+} & (DetailText | { problem: DetailProblem });
+export interface DocumentDetails {
+  /** The values the document information dictionary has. A key it leaves out isn't listed. */
+  details: DocumentDetail[];
+  /**
+   * Set when the newest trailer has no /Info, so another one named the dictionary: one from an earlier version of the file, or one that
+   * comes later in the file, as in a linearised file.
+   */
+  from?: 'earlier-version' | 'other-trailer';
+  /** The dictionary's object. Unset when the trailer holds the dictionary itself. */
+  id?: string;
+  /**
+   * Why the dictionary couldn't be read. A locked file still says that it has one. `encryption-left-out` means that an older trailer has
+   * encryption settings and the newest has none, so any text in the dictionary may be encrypted.
+   */
+  problem?: 'locked' | 'encryption-left-out' | DetailProblem;
+}
 export interface PdfDocumentInfo {
   filename: string;
   size: number;
@@ -67,6 +99,8 @@ export interface PdfDocumentInfo {
   preparedPassword?: 'nfc' | 'saslprep';
   recovered: boolean;
   catalogId?: string;
+  /** Unset when no trailer names a document information dictionary, or one without any of the details. */
+  details?: DocumentDetails;
   pages: string[];
   /**
    * The /Kids entries that list a page the page tree lists more than once, sorted by the first three of the five numbers for each:

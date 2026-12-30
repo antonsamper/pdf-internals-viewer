@@ -81,6 +81,13 @@ const entryId = (number: number, entry: XRefEntry | undefined) => {
   return `${number} ${entryGeneration(entry)}`;
 };
 
+/** The indexed object with a number, and its id. Like PDFium, it ignores the generation a reference gives. */
+export const objectByNumber = ({ objects, parsed }: ObjectIndex, number: number) => {
+  const id = entryId(number, parsed.xref.get(number));
+
+  return { id, object: objects.get(id) };
+};
+
 const isValidOffset = (offset: number, length: number) => {
   return Number.isSafeInteger(offset) && offset > 0 && offset < length;
 };

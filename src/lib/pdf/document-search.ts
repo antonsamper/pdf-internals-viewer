@@ -4,6 +4,7 @@ import type { PageTextHit } from '@/lib/pdf/page-text-search';
 import type { SearchSnippet } from '@/lib/pdf/search-snippet';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 
+import { startAwakeTimer } from '@/lib/pdf/awake-timer';
 import { directPageOwner } from '@/lib/pdf/direct-page';
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from '@/lib/pdf/engine-load';
 import { ENGINE_LOAD_TIMEOUT_MS, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
@@ -239,7 +240,7 @@ const searchedPages = (
 };
 
 /** The page-text search code is fetched on first use, so loading it counts towards the engine loading limit. */
-const loadPageTextSearch = async (signal: AbortSignal, deadline: number) => {
+const loadPageTextSearch = async (signal: AbortSignal) => {
   let timedOut = false;
 
   try {
@@ -254,7 +255,7 @@ const loadPageTextSearch = async (signal: AbortSignal, deadline: number) => {
     });
     const module = await withTimeout(
       Promise.race([import('@/lib/pdf/page-text-search'), stopped]),
-      deadline - Date.now(),
+      ENGINE_LOAD_TIMEOUT_MS,
       ENGINE_LOAD_SLOW,
       () => {
         timedOut = true;
@@ -347,12 +348,12 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     throw new Error('Unlock the PDF before searching page text.');
   }
 
-  const deadline = Date.now() + ENGINE_LOAD_TIMEOUT_MS;
+  const stopClock = startAwakeTimer(Number.POSITIVE_INFINITY);
 
   onEngineLoading?.(true);
-  const runPageSearch = await loadPageTextSearch(signal, deadline);
+  const runPageSearch = await loadPageTextSearch(signal).finally(stopClock);
   const pageSearch = await runPageSearch(bytes, term, password, signal, {
-    deadline,
+    loadMs: ENGINE_LOAD_TIMEOUT_MS - stopClock(),
     onEngineReady: () => {
       return onEngineLoading?.(false);
     },

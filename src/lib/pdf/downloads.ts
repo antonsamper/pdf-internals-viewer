@@ -55,14 +55,14 @@ const UNSAFE_FILENAME_CHARS =
  * A variation selector stays only after a letter, digit, symbol or emoji outside ASCII and the Latin script, as U+2764 U+FE0F and CJK variants
  * need it, or in a keycap such as 1 U+FE0F U+20E3. No name needs one after a Latin letter, where lookalikes matter most.
  */
-const STRAY_VARIATION_SELECTORS =
+export const STRAY_VARIATION_SELECTORS =
   /(?<!(?![ -~]|\p{Script=Latin})[\p{L}\p{N}\p{S}\p{Extended_Pictographic}]|[0-9#*])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]|(?<=[0-9#*])[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}](?!\u20e3)/gu;
 
 /**
  * A joiner stays only after a letter or emoji outside the Latin script, with any marks after it, and before another, as Persian, Indic and
  * emoji sequence names need it.
  */
-const STRAY_JOINERS =
+export const STRAY_JOINERS =
   /(?<!(?!\p{Script=Latin})[\p{L}\p{Extended_Pictographic}\p{Emoji_Modifier}]\p{M}*)[\u200c\u200d]|[\u200c\u200d](?!(?!\p{Script=Latin})[\p{L}\p{M}\p{Extended_Pictographic}])/gu;
 
 /** Windows opens a device for these stems whatever follows the first dot, so `CON.txt` and `com1.tar.gz` can't be saved. */

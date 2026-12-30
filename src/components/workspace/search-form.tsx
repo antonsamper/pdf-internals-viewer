@@ -59,7 +59,19 @@ const resultUnit = (count: number, scope: string) => {
   return plural ? 'matches' : 'match';
 };
 
-const ResultsToggle = ({ count, onToggle, open, scope }: { count: number; onToggle: () => void; open: boolean; scope: string }) => {
+const ResultsToggle = ({
+  count,
+  onToggle,
+  open,
+  resultsId,
+  scope,
+}: {
+  count: number;
+  onToggle: () => void;
+  open: boolean;
+  resultsId: string;
+  scope: string;
+}) => {
   return (
     <Button
       size="xs"
@@ -80,6 +92,7 @@ const ResultsToggle = ({ count, onToggle, open, scope }: { count: number; onTogg
       )}
       aria-haspopup="dialog"
       aria-expanded={open}
+      aria-controls={open ? resultsId : undefined}
       onClick={onToggle}
     >
       <span className="w360-w900:hidden">Results</span>{' '}
@@ -159,9 +172,6 @@ export const SearchForm = ({ busy, search }: { busy: boolean; search: ReturnType
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
-        aria-expanded={results !== null && open}
-        aria-haspopup="dialog"
-        aria-controls={results !== null && open ? resultsId : undefined}
         onClick={() => {
           if (results !== null) {
             setOpen(true);
@@ -229,6 +239,7 @@ export const SearchForm = ({ busy, search }: { busy: boolean; search: ReturnType
         <ResultsToggle
           count={results.length}
           open={open}
+          resultsId={resultsId}
           scope={resultsScope}
           onToggle={() => {
             return setOpen(!open);

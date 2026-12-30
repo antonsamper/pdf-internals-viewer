@@ -9,7 +9,7 @@ import type { Preview, PreviewPages } from '@/lib/pdf/preview-engine';
 import type { LoadedPages, PreviewPage } from '@/lib/pdf/preview-page';
 import type { PreviewRenderPlan } from '@/lib/pdf/preview-render';
 
-import { PaneScrollArea } from '@/components/inspector/pane';
+import { PaneScrollArea, ScrollFocusRing } from '@/components/inspector/pane';
 import { PreviewPageField } from '@/components/preview-page-field';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
@@ -17,6 +17,8 @@ import { PREVIEW_DRAW_TIMEOUT_MS, startPreview } from '@/lib/pdf/preview-engine'
 import { loadedPages, pageNotLoadedMessage, previewPosition, shownPage } from '@/lib/pdf/preview-page';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
 import { unloadablePage, unloadablePreviewMessage } from '@/lib/pdf/unloadable-page';
+import { cn } from '@/lib/utils';
+
 /** The engine's refusal of a render over `maxOutputPixels`, made before it allocates the bitmap. */
 const isBudgetRefusal = (error: unknown) => {
   return error instanceof Error && (error as { code?: unknown }).code === 'InvalidArg' && /pixel budget/.test(error.message);
@@ -461,6 +463,71 @@ const usePageImage = (preview: Preview | null, listedPage: PreviewPages[number] 
   };
 };
 
+/**
+ * Whether the area has anything to scroll, which decides if Tab stops on it. A page being drawn briefly takes no room, so the
+ * last answer stands until it shows.
+ */
+const useScrollable = (busy: boolean, content: string | null) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  const measure = useEffectEvent(() => {
+    const area = ref.current;
+
+    if (area && !busy) {
+      setScrollable(area.scrollHeight > area.clientHeight || area.scrollWidth > area.clientWidth);
+    }
+  });
+
+  useLayoutEffect(() => {
+    measure();
+  }, [busy, content]);
+
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      measure();
+    });
+
+    observer.observe(ref.current!);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  return { ref, scrollable };
+};
+
+/**
+ * The part of the preview that scrolls. The browser's own keys scroll it while it has focus. It always has a `tabindex`, because
+ * removing one takes focus away, and a page can start to fit while the area has focus.
+ */
+const PageScrollArea = ({ busy, children, content }: { busy: boolean; children: ReactNode; content: string | null }) => {
+  const { ref, scrollable } = useScrollable(busy, content);
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <PaneScrollArea
+        ref={ref}
+        className="peer relative bg-muted/40 p-5 outline-none"
+        role="group"
+        aria-label="Rendered page"
+        aria-busy={busy}
+        tabIndex={scrollable ? 0 : -1}
+      >
+        {children}
+      </PaneScrollArea>
+      <ScrollFocusRing
+        className={cn(
+          // The page is white in every theme, and the ring is light in dark mode. The border shows 2px of the pane's colour between them.
+          'peer-focus-visible:border-4 peer-focus-visible:border-background',
+          'peer-data-scroll-target:border-0',
+          'forced-colors:peer-focus-visible:border-[Canvas]'
+        )}
+      />
+    </div>
+  );
+};
+
 /** Read-only local rendering. Never save/rewrite these bytes for the inspector. */
 export const PdfPreview = ({
   bytes,
@@ -608,7 +675,7 @@ export const PdfPreview = ({
     <section aria-label="Rendered page preview" className="flex h-full min-h-0 flex-col">
       <PreviewToolbar opening={opening} pageCount={pages.length} position={position} zoom={zoom} onNavigate={navigate} onZoom={setZoom} />
 
-      <PaneScrollArea className="relative bg-muted/40 p-5" aria-busy={opening || rendering}>
+      <PageScrollArea busy={opening || rendering} content={imageUrl}>
         <PreviewBody
           engineFailed={engineFailed}
           error={error}
@@ -632,7 +699,7 @@ export const PdfPreview = ({
             )
           }
         />
-      </PaneScrollArea>
+      </PageScrollArea>
 
       <PreviewFooter hasPage={loadedPage !== undefined} matchCount={searchMatches.length} search={search} unmatchedPage={unmatchedPage} />
     </section>

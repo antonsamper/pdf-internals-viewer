@@ -4,6 +4,11 @@ import { useEffect, useEffectEvent } from 'react';
 
 import { ALL_SAMPLES } from '@/lib/site-content';
 
+/** Caps Lock sends a letter in upper case, as Shift does, but Shift makes it another shortcut. */
+const shortcutKey = ({ key, shiftKey }: KeyboardEvent) => {
+  return shiftKey ? key : key.toLowerCase();
+};
+
 /** ⌘/Ctrl+O opens a file; ⌘/Ctrl+K focuses the search box. */
 export const useWorkspaceShortcuts = (
   openFile: () => void,
@@ -18,12 +23,14 @@ export const useWorkspaceShortcuts = (
         return;
       }
 
-      if (event.key === 'o') {
+      const key = shortcutKey(event);
+
+      if (key === 'o') {
         event.preventDefault();
         open();
       }
 
-      if (event.key === 'k') {
+      if (key === 'k') {
         event.preventDefault();
         setSearchOpen(true);
         searchInput.current?.focus();

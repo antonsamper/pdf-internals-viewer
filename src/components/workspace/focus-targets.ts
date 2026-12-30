@@ -58,7 +58,7 @@ export const scrollOpenedView = () => {
     return;
   }
 
-  // A section or the preview takes focus only while it is the scroll target. A permanent `tabindex` would change where Tab stops.
+  // A section takes focus only while it is the scroll target. A permanent `tabindex` would change where Tab stops.
   const addsTabIndex = !view.hasAttribute('tabindex');
 
   if (addsTabIndex) {

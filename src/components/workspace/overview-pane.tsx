@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
+import { OverviewDetails } from './overview-details';
 import { OverviewFindings } from './overview-findings';
 
 export interface OverviewPaneProps {
@@ -449,6 +450,17 @@ const DocumentOverview = (props: DocumentProps) => {
         }}
       />
       <ExploreSection {...props} />
+      {document.details && (
+        <OverviewDetails
+          canUnlock={!document.encryptionError}
+          details={document.details}
+          objectMap={objectMap}
+          recovered={document.recovered}
+          onNavigate={(id) => {
+            return props.onNavigate(id);
+          }}
+        />
+      )}
       <SectionHeading>File details</SectionHeading>
       <DocumentFacts {...props} />
       <TriageSummary

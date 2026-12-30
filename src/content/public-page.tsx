@@ -14,6 +14,7 @@ import {
   MAX_OBJECTS,
   MAX_DAMAGED_STREAMS,
   MAX_DECODED_BYTES,
+  MAX_DETAIL_LENGTH,
   MAX_FILTER_CHAIN,
   OPERATION_TIMEOUT_MS,
   MAX_ARRAY_ITEMS,
@@ -115,10 +116,11 @@ const Guide = function Guide() {
       </p>
       <p>
         Use <strong>Back</strong> and <strong>Forward</strong> to retrace objects, inspector tabs, sections, and selected byte ranges. Each
-        visit restores its scroll positions. <strong>File structure</strong> opens the trailer and cross-reference entry point.{' '}
-        <strong>Actions</strong> lists the actions in the catalogue, its document-level scripts, pages, annotations, form fields and
-        outline, with the destinations of links and outline items, and <strong>Issues</strong> collects parser diagnostics. Visiting a guide
-        or example keeps your open PDF and selection in memory; choose <strong>Back to the workspace</strong> to continue.
+        visit restores its scroll positions. <strong>Overview</strong> gives the title, author, producer and dates the file has, and{' '}
+        <strong>File structure</strong> opens the trailer and cross-reference entry point. <strong>Actions</strong> lists the actions in the
+        catalogue, its document-level scripts, pages, annotations, form fields and outline, with the destinations of links and outline
+        items, and <strong>Issues</strong> collects parser diagnostics. Visiting a guide or example keeps your open PDF and selection in
+        memory; choose <strong>Back to the workspace</strong> to continue.
       </p>
       <p>
         Expand <strong>Pages</strong> to browse each page's content streams, resources, and annotations. In the Inspector, follow{' '}
@@ -145,6 +147,30 @@ const Guide = function Guide() {
           <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd>
         </dt>
         <dd>Focus the workspace search field.</dd>
+        <dt>
+          <kbd>↑</kbd> / <kbd>↓</kbd>, with an object in the Explorer's list focused
+        </dt>
+        <dd>
+          Move to the previous/next object. The list is one <kbd>Tab</kbd> stop, so the next <kbd>Tab</kbd> leaves it.
+        </dd>
+        <dt>
+          <kbd>Home</kbd> / <kbd>End</kbd>, with an object in the list focused
+        </dt>
+        <dd>Move to the first/last object in the list.</dd>
+        <dt>
+          <kbd>Page Up</kbd> / <kbd>Page Down</kbd>, with an object in the list focused
+        </dt>
+        <dd>Move back/forward by about as many objects as the list shows.</dd>
+        <dt>
+          <kbd>Enter</kbd> or <kbd>Space</kbd>, with an object in the list focused
+        </dt>
+        <dd>Open the object in the Inspector.</dd>
+        <dt>
+          Arrow keys, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Home</kbd> and <kbd>End</kbd>, with the page preview focused
+        </dt>
+        <dd>
+          Scroll the page. <kbd>Tab</kbd> stops on the page when it is larger than its pane, after the zoom buttons.
+        </dd>
         <dt>Arrow keys, with the Original bytes grid focused</dt>
         <dd>Move the selected byte: left/right by one byte, or up/down by one row.</dd>
         <dt>
@@ -622,19 +648,20 @@ const ProcessingLimits = function ProcessingLimits() {
         <dd>
           {PREVIEW_OPEN_TIMEOUT_MS / 1000} seconds for PDFium to open the file, counted once the preview engine has loaded. After that the
           preview stops and says so. Drawing a page has its own limit of {PREVIEW_DRAW_TIMEOUT_MS / 1000} seconds. Past that the preview
-          shows a message for the page, and the other pages still preview. Listing the pages has no time limit. Safari may keep using the
+          shows a message for the page, and the other pages still preview. If your phone suspends the tab while the file opens, for example
+          because you use another app, the first time doesn’t count. Listing the pages has no time limit. Safari may keep using the
           processor for a stopped file or page until you close the tab.
         </dd>
         <dt>Parser operation timeout</dt>
         <dd>
           {OPERATION_TIMEOUT_MS / 1000} seconds for each operation, counted from when it is sent to the parser. Time spent waiting for
-          another operation to finish doesn’t count.
+          another operation to finish doesn’t count. Neither does the first time your phone suspends the tab during an operation.
         </dd>
         <dt>Page text search timeout</dt>
         <dd>
           {OPERATION_TIMEOUT_MS / 1000} seconds for each step (opening the file, listing pages, each batch of 25 pages), counted once the
           page text engine has loaded. Loading the search code and the engine may take up to {ENGINE_LOAD_TIMEOUT_MS / 60_000} minutes, and
-          the search panel says so while it loads.
+          the search panel says so while it loads. The first time your phone suspends the tab during a step doesn’t count.
         </dd>
         <dt>Page text source mapping</dt>
         <dd>
@@ -719,6 +746,16 @@ const Limitations = function Limitations() {
         Use Original bytes to check exactly what the file contains. Properties shows the parser’s interpretation, which may change how
         values are written and keep only one value for duplicate dictionary keys. Compressed objects are located within their decoded
         container; they have no separate offset in the original file. Recovery from damaged files may be incomplete.
+      </p>
+      <p>
+        Document details in the overview come from the document information dictionary that the newest trailer names in <code>/Info</code>.
+        The overview doesn’t read XMP metadata, so a title or date stored only there isn’t shown, and one that differs isn’t mentioned. When
+        an update leaves <code>/Info</code> out of its trailer, they come from the newest older trailer that has one, and the overview says
+        so. The dictionary is always read as it is in the file now. If an update removed only the link, the old details still show. If it
+        deleted the dictionary itself, they don’t. If an update leaves out <code>/Encrypt</code>, the details may be encrypted and aren’t
+        shown. When the cross-references are rebuilt by scanning, they can come from an older trailer, and the overview says so. Values
+        longer than {MAX_DETAIL_LENGTH} characters are cut short. The overview reads UTF-8 text, but Properties still shows it as
+        PDFDocEncoding, so accented letters look different there. A date that breaks the PDF format is shown as stored.
       </p>
       <p>
         In a hybrid-reference file, the xref table and its <code>/XRefStm</code> cross-reference stream can give the same object number
