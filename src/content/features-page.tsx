@@ -67,9 +67,11 @@ const OpenSection = function OpenSection() {
         </dd>
         <dt>Document overview</dt>
         <dd>
-          PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference format (or “rebuilt” when the
-          cross-references had to be rebuilt by scanning the file) and the encryption status, with shortcuts to the catalogue, the first
-          page and the page preview. The triage counts sit below them.
+          Starts with the findings: how many issues, scripts and attachments the file has, each with a link to its list, and how many
+          actions run when the document opens. Shortcuts to the catalogue, the first page and the page preview follow, then the PDF version,
+          file size, page count and rotation, the number of indirect objects, the cross-reference format (or “rebuilt” when the
+          cross-references had to be rebuilt by scanning the file) and the encryption status. The triage counts are below them. A locked
+          file shows its password form above the findings, which say Locked until you unlock it.
         </dd>
       </dl>
       <p>
@@ -361,7 +363,9 @@ const ActionsSection = function ActionsSection() {
           Counts in the document overview of what to check in a file you don’t trust: actions that run when the document opens,{' '}
           <code>/AA</code> entries, scripts, launch actions, form data actions, web links, links to other files, embedded files, an XFA
           form, object streams and bytes after the last <code>%%EOF</code>. Each count links to Actions, the attachments in Resources, the
-          object or the byte range. A count from a source that was only partly read is shown as a minimum. The counts give no verdict.
+          object or the byte range. Checks that ran in full and found nothing are under “Show checks that found nothing”. When a source was
+          only partly read, the structure was recovered or an object couldn’t be read, a count is shown as a minimum, and a zero reads “None
+          found, check incomplete” and stays in view. The counts give no verdict.
         </dd>
         <dt>Go-to targets</dt>
         <dd>
