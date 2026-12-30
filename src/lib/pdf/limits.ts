@@ -79,6 +79,8 @@ export const MAX_ARRAY_ITEMS = 250_000;
 export const MAX_OBJECT_VALUES = 500_000;
 /** Levels of arrays and dictionaries the parser builds in one object's properties. */
 export const MAX_NESTING_DEPTH = 60;
+/** The title, author and other document details in the overview, in characters each. */
+export const MAX_DETAIL_LENGTH = 500;
 /** The raw value that stands in for a value nested past `MAX_NESTING_DEPTH`. */
 export const NESTING_LIMIT_TEXT = '[Nesting limit reached]';
 /** Items an array keeps past the object's value budget, if they aren't arrays or dictionaries. At the page-text /Contents limit, so a cut /Contents always lists more references than page text follows. */

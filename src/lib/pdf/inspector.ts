@@ -37,6 +37,7 @@ import type { ChainUse, UnusedChain } from './pdfium-rebuild.ts';
 import type { PreparedPasswordForm } from './prepared-password.ts';
 import type {
   ByteRange,
+  DocumentDetails,
   PdfDocumentInfo,
   PdfiumRebuild,
   PdfObjectRecord,
@@ -47,6 +48,7 @@ import type {
 } from './types';
 
 import { warnCutOffRows } from './cut-off-rows.ts';
+import { documentDetails } from './document-details.ts';
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import {
   MAX_INPUT_BYTES,
@@ -99,6 +101,7 @@ interface ParsedFile {
 /** Details of one opening operation that end up in the document summary. */
 interface OpenedDocument {
   bytes: Uint8Array;
+  details?: DocumentDetails;
   encryptionError: string | undefined;
   filename: string;
   locked: boolean;
@@ -858,6 +861,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   return {
     catalogId: root ? refId(root) : undefined,
     catalogVersion: catalog?.getName('Version')?.value,
+    details: opened.details,
     encrypted: parsed.isEncrypted,
     encryptionError: opened.encryptionError,
     filename: opened.filename,
@@ -1169,6 +1173,7 @@ export class PdfInspector {
 
     return documentInfo({
       bytes,
+      details: documentDetails(index, locked),
       encryptionError: lockedReason,
       filename,
       locked,

@@ -14,6 +14,7 @@ import {
   MAX_OBJECTS,
   MAX_DAMAGED_STREAMS,
   MAX_DECODED_BYTES,
+  MAX_DETAIL_LENGTH,
   MAX_FILTER_CHAIN,
   OPERATION_TIMEOUT_MS,
   MAX_ARRAY_ITEMS,
@@ -115,10 +116,11 @@ const Guide = function Guide() {
       </p>
       <p>
         Use <strong>Back</strong> and <strong>Forward</strong> to retrace objects, inspector tabs, sections, and selected byte ranges. Each
-        visit restores its scroll positions. <strong>File structure</strong> opens the trailer and cross-reference entry point.{' '}
-        <strong>Actions</strong> lists the actions in the catalogue, its document-level scripts, pages, annotations, form fields and
-        outline, with the destinations of links and outline items, and <strong>Issues</strong> collects parser diagnostics. Visiting a guide
-        or example keeps your open PDF and selection in memory; choose <strong>Back to the workspace</strong> to continue.
+        visit restores its scroll positions. <strong>Overview</strong> gives the title, author, producer and dates the file has, and{' '}
+        <strong>File structure</strong> opens the trailer and cross-reference entry point. <strong>Actions</strong> lists the actions in the
+        catalogue, its document-level scripts, pages, annotations, form fields and outline, with the destinations of links and outline
+        items, and <strong>Issues</strong> collects parser diagnostics. Visiting a guide or example keeps your open PDF and selection in
+        memory; choose <strong>Back to the workspace</strong> to continue.
       </p>
       <p>
         Expand <strong>Pages</strong> to browse each page's content streams, resources, and annotations. In the Inspector, follow{' '}
@@ -719,6 +721,16 @@ const Limitations = function Limitations() {
         Use Original bytes to check exactly what the file contains. Properties shows the parser’s interpretation, which may change how
         values are written and keep only one value for duplicate dictionary keys. Compressed objects are located within their decoded
         container; they have no separate offset in the original file. Recovery from damaged files may be incomplete.
+      </p>
+      <p>
+        Document details in the overview come from the document information dictionary that the newest trailer names in <code>/Info</code>.
+        The overview doesn’t read XMP metadata, so a title or date stored only there isn’t shown, and one that differs isn’t mentioned. When
+        an update leaves <code>/Info</code> out of its trailer, they come from the newest older trailer that has one, and the overview says
+        so. The dictionary is always read as it is in the file now. If an update removed only the link, the old details still show. If it
+        deleted the dictionary itself, they don’t. If an update leaves out <code>/Encrypt</code>, the details may be encrypted and aren’t
+        shown. When the cross-references are rebuilt by scanning, they can come from an older trailer, and the overview says so. Values
+        longer than {MAX_DETAIL_LENGTH} characters are cut short. The overview reads UTF-8 text, but Properties still shows it as
+        PDFDocEncoding, so accented letters look different there. A date that breaks the PDF format is shown as stored.
       </p>
       <p>
         In a hybrid-reference file, the xref table and its <code>/XRefStm</code> cross-reference stream can give the same object number
