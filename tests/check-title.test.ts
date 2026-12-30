@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM scripts have no declaration file.
 import { AREAS, MAX_LENGTH, commitSubjectProblem, titleProblem } from '../scripts/check-title.mjs';
+import { temporaryFolder } from './temporary-folder';
 
 const script = resolve('scripts/check-title.mjs');
 
@@ -86,7 +86,7 @@ describe('check-title command', () => {
   });
 
   it('reads a commit message file', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'check-title-')), 'COMMIT_EDITMSG');
+    const file = join(temporaryFolder('check-title-'), 'COMMIT_EDITMSG');
 
     writeFileSync(file, 'add page-text search\n');
     expect(run(['--commit-msg-file', file]).status).toBe(1);
@@ -95,7 +95,7 @@ describe('check-title command', () => {
   });
 
   it('runs the check when started through a symlink', () => {
-    const link = join(mkdtempSync(join(tmpdir(), 'check-title-')), 'check-title.mjs');
+    const link = join(temporaryFolder('check-title-'), 'check-title.mjs');
 
     symlinkSync(script, link);
     expect(run(['[PIV-1] chore: x'], { path: link }).status).toBe(1);
