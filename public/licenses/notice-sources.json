@@ -250,9 +250,9 @@
       "declaredLicense": "MIT"
     },
     {
-      "key": "react-resizable-panels@4.27.7",
+      "key": "react-resizable-panels@4.28.0",
       "name": "react-resizable-panels",
-      "version": "4.27.7",
+      "version": "4.28.0",
       "declaredLicense": "MIT"
     },
     {
@@ -530,7 +530,7 @@
     },
     {
       "package": "react-resizable-panels",
-      "version": "4.27.7",
+      "version": "4.28.0",
       "declaredLicense": "MIT",
       "source": "react-resizable-panels/LICENSE.md",
       "sha256": "a8f1e0280bf14adcf5d017547db85eb5c3bac0feb1690ca98650874002eaa8ea"
