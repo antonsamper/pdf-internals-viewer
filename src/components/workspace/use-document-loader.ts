@@ -29,6 +29,26 @@ const unlockingPassword = (document: PdfDocumentInfo, password: string) => {
   return document.preparedPassword ? (preparePassword(password, document.preparedPassword) ?? password) : password;
 };
 
+/** Why the size alone rules a file out, if it does. */
+const sizeProblem = (file: File) => {
+  if (file.size > MAX_INPUT_BYTES) {
+    return 'That file is over the 64 MiB limit. Choose a smaller PDF.';
+  }
+
+  return file.size ? undefined : 'That file is empty. Choose a PDF with content.';
+};
+
+/** Reads one byte, which fails for a folder or a file that has moved, without holding a second PDF in memory. */
+const canRead = async (file: File) => {
+  try {
+    await file.slice(0, 1).arrayBuffer();
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 // The browser's own text for a dropped connection differs between browsers and doesn't say what to do next.
 const downloadSample = async (file: string, signal: AbortSignal) => {
   try {
@@ -48,14 +68,19 @@ const downloadSample = async (file: string, signal: AbortSignal) => {
 export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNotice }: LoaderDeps) => {
   const client = useRef<PdfWorkerClient | null>(null);
   const requestId = useRef(0);
+  /** Counts the files chosen, so a slow check of one can't replace a newer one. */
+  const choice = useRef(0);
   const sampleDownload = useRef<AbortController | null>(null);
   /** The request that opens a sample, from its download until it is parsed. */
   const sampleRequestId = useRef<number | null>(null);
   const [bytes, setBytes] = useState(EMPTY);
   const [filename, setFilename] = useState('');
+  const [localFile, setLocalFile] = useState(false);
   const [document, setDocument] = useState<PdfDocumentInfo | null>(null);
   const [observedIssues, setObservedIssues] = useState<PdfIssue[]>([]);
   const [busy, setBusy] = useState(false);
+  /** The next file is being checked, and the open PDF stays usable until it passes. */
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Counts the files the reader has opened. It tells one opening from the next when both show the same message. */
   const [opening, countOpening] = useReducer((count: number) => {
@@ -80,6 +105,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
 
   useEffect(() => {
     return () => {
+      choice.current++;
       sampleDownload.current?.abort();
       client.current?.dispose();
     };
@@ -149,26 +175,19 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     return client.current.readStream(id, 'decoded', 'image');
   }, []);
 
+  /** Names the open sample in the address, or removes the name for a local file. */
+  const nameSample = (id?: string) => {
+    setLocalFile(!id);
+    replaceSampleParam(id);
+  };
+
   const openFile = async (file: File, sampleId?: string) => {
-    goHome();
     closeAll();
-    replaceSampleParam(sampleId);
+    nameSample(sampleId);
     const token = requestId.current;
 
     if (sampleId) {
       sampleRequestId.current = token;
-    }
-
-    if (file.size > MAX_INPUT_BYTES) {
-      setError('This file exceeds the current 64 MiB limit. Choose a smaller PDF.');
-
-      return;
-    }
-
-    if (!file.size) {
-      setError('This file is empty. Choose a PDF with content.');
-
-      return;
     }
 
     setBusy(true);
@@ -213,10 +232,45 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     }
   };
 
-  const open = (file: File) => {
-    countOpening();
+  const cancelCheck = () => {
+    choice.current++;
+    setChecking(false);
+  };
 
-    return openFile(file);
+  /** Opens a local file. The open PDF closes only once the file's size is allowed and it can be read. */
+  const open = async (file: File) => {
+    cancelCheck();
+    const chosen = choice.current;
+    const problem = sizeProblem(file);
+
+    countOpening();
+    setError(problem ?? null);
+
+    if (problem) {
+      return;
+    }
+
+    // Public pages have no toolbar to show that a file is opening.
+    goHome();
+
+    if (bytes.length) {
+      setChecking(true);
+      const readable = await canRead(file);
+
+      if (chosen !== choice.current) {
+        return;
+      }
+
+      setChecking(false);
+
+      if (!readable) {
+        setError("That file can't be read. Choose another PDF.");
+
+        return;
+      }
+    }
+
+    await openFile(file);
   };
 
   /** Gives whether the password unlocked the PDF. */
@@ -269,10 +323,11 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
       return item.file === file;
     })?.id;
 
+    cancelCheck();
     countOpening();
     closeAll();
     // Name the sample while it downloads, and after a failed download, so a reload tries it again.
-    replaceSampleParam(id);
+    nameSample(id);
     const token = requestId.current;
     const download = new AbortController();
 
@@ -310,11 +365,13 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     setError(null);
   };
 
-  useSampleNavigation({ cancelSample, empty: !bytes.length && !busy && !error, path });
+  useSampleNavigation({ cancelSample, noSample: localFile || (!bytes.length && !busy && !error), path });
 
   return {
     busy,
     bytes,
+    cancelCheck,
+    checking,
     closeDocument,
     dismissError,
     document,

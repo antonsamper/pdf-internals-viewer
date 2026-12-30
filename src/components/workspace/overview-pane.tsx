@@ -1,6 +1,6 @@
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
-import { ArrowUpRight, FileCode2, Files, FolderOpen, Image, LockKeyhole } from 'lucide-react';
+import { ArrowUpRight, FileCode2, FilePlus2, Files, FolderOpen, Image, LockKeyhole } from 'lucide-react';
 import { useMemo } from 'react';
 
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
@@ -46,6 +46,8 @@ export interface OverviewPaneProps {
   filename: string;
   inspectionError: string | null;
   issues: PdfIssue[];
+  /** The header has room for its own Open button only above 900px. */
+  narrow: boolean;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
   resourceObjects: PdfObjectRecord[];
@@ -328,7 +330,7 @@ const StructureSection = ({ bytes, document, onFollowReference, onSelectRange }:
   );
 };
 
-const ExploreSection = ({ document, objects, resourceObjects, onNavigate, onPreview }: DocumentProps) => {
+const ExploreSection = ({ document, narrow, objects, resourceObjects, onNavigate, onOpenFile, onPreview }: DocumentProps) => {
   return (
     <>
       <SectionHeading>Start exploring</SectionHeading>
@@ -357,6 +359,12 @@ const ExploreSection = ({ document, objects, resourceObjects, onNavigate, onPrev
           <Image size={15} />
           Page preview
         </ActionButton>
+        {narrow && (
+          <ActionButton className="tap-area" onClick={onOpenFile}>
+            <FilePlus2 size={15} />
+            Open another PDF
+          </ActionButton>
+        )}
       </ActionRow>
       <OverviewText className="mt-4">
         Follow a reference such as <code>4 0 R</code> to inspect another object. Its source bytes highlight in the hex view.

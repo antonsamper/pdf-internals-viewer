@@ -1,4 +1,5 @@
 import { ChevronRight } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 
@@ -7,7 +8,7 @@ import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
 
-import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
+import { focusInspectorTitle, focusToolbar, scrollOpenedView } from './focus-targets';
 import { uniqueKeys } from './keys';
 import { usePressFocus } from './use-press-focus';
 
@@ -27,6 +28,7 @@ export const ExplorationTrail = ({
   trail: ExplorationStep[] | undefined;
   onSelectStep: (index: number) => void;
 }) => {
+  const nav = useRef<HTMLElement>(null);
   const steps = trail ?? [];
   const keys = uniqueKeys(steps, (step) => {
     return step.id ?? 'root';
@@ -35,8 +37,21 @@ export const ExplorationTrail = ({
   const pressFocus = usePressFocus(String(steps.length), focusInspectorTitle, scrollOpenedView);
   const fallback = SECTION_LABELS[section] ?? 'Document overview';
 
+  // An opening error takes the trail's place while the open PDF, and focus on one of these steps, stays. This cleanup runs
+  // before the step leaves the page.
+  useLayoutEffect(() => {
+    const shown = nav.current;
+
+    return () => {
+      if (shown?.contains(document.activeElement)) {
+        focusToolbar();
+      }
+    };
+  }, []);
+
   return (
     <nav
+      ref={nav}
       className={cn(
         'flex min-w-0 flex-1 items-center overflow-x-auto',
         'ml-2 [scrollbar-width:thin] gap-1 text-xs',

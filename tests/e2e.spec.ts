@@ -3712,7 +3712,7 @@ test('announces an opening error once while moving between the workspace and pub
 });
 
 for (const { error, file, shownIn } of [
-  { error: 'This file is empty.', file: { ...notPdf, buffer: Buffer.alloc(0) }, shownIn: 'on the home page' },
+  { error: 'That file is empty.', file: { ...notPdf, buffer: Buffer.alloc(0) }, shownIn: 'on the home page' },
   { error: 'no objects found', file: notPdf, shownIn: 'in the workspace' },
 ]) {
   test(`announces a new error with the same text as the last ${shownIn}`, async ({ page }) => {
@@ -3912,13 +3912,302 @@ for (const width of [1440, 390]) {
       await expect(homePage(page)).toBeFocused();
     });
 
-    test('stays on the header button that opened a local file', async ({ page }) => {
+    test(`${width > 900 ? 'stays on the header button that opened' : 'moves to the toolbar when the header button opens'} a local file`, async ({
+      page,
+    }) => {
       await chooseFile(page.getByRole('button', { exact: true, name: 'Open PDF' }), samplePath('minimal.pdf'));
       await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
-      await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toBeFocused();
+      // A phone's header has no Open button while a file is open.
+      await expect(width > 900 ? page.getByRole('button', { exact: true, name: 'Open PDF' }) : documentToolbar(page)).toBeFocused();
     });
   });
 }
+
+const emptyPdf = { ...notPdf, buffer: Buffer.alloc(0), name: 'empty.pdf' };
+
+/** Gives the app a file of this size, dropped on the window or as if the file picker returned it. */
+const giveFile = (page: Page, size: number, how: 'drop' | 'picker') => {
+  return page.evaluate(
+    ({ dropped, length }) => {
+      const dataTransfer = new DataTransfer();
+
+      dataTransfer.items.add(new File([new Uint8Array(length)], 'next.pdf', { type: 'application/pdf' }));
+
+      if (dropped) {
+        document.querySelector('main')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+      } else {
+        const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+
+        input.files = dataTransfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    },
+    { dropped: how === 'drop', length: size }
+  );
+};
+
+/** Makes the check of a chosen file wait until `settleReads`, then pass, or fail as it does for a folder or a file that has moved. */
+const holdFileChecks = (page: Page, outcome: 'fail' | 'pass' = 'fail') => {
+  return page.evaluate((result) => {
+    const read = Blob.prototype.arrayBuffer;
+
+    Blob.prototype.arrayBuffer = function (this: Blob) {
+      if (this.size !== 1) {
+        return read.call(this);
+      }
+
+      return new Promise((done, reject) => {
+        window.addEventListener(
+          'settle-reads',
+          () => {
+            if (result === 'pass') {
+              done(new ArrayBuffer(1));
+            } else {
+              reject(new DOMException('The file could not be read.', 'NotReadableError'));
+            }
+          },
+          { once: true }
+        );
+      });
+    };
+  }, outcome);
+};
+
+const settleReads = (page: Page) => {
+  return page.evaluate(() => {
+    window.dispatchEvent(new Event('settle-reads'));
+  });
+};
+
+/** Leaves an object, a pin and a search open, and returns a check that all of it is still there, on the same elements. */
+const leavePlace = async (page: Page) => {
+  const inspection = documentInspection(page);
+  const search = documentToolbar(page).getByRole('textbox', { name: 'Search document' });
+  const results = page.getByRole('button', { exact: true, name: 'Show search results' });
+
+  // A search opens its first match, so it runs before the rest.
+  await search.fill('Type');
+  await search.press('Enter');
+  await expect(results).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await openFirstPage(page).click();
+  await inspection.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+  await inspection.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
+  await expect(inspection.getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+  const found = await results.innerText();
+  const pinned = inspection.getByRole('region', { exact: true, name: 'Object comparison' });
+
+  await expect(pinned).toContainText('3 0 obj');
+
+  await page.locator('[data-workspace]').evaluate((workspace) => {
+    workspace.setAttribute('data-kept', '');
+  });
+
+  return async () => {
+    await expect(page.locator('[data-workspace][data-kept]')).toBeVisible();
+    await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+    await expect(inspection.getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+    await expect(pinned).toContainText('3 0 obj');
+    await expect(search).toHaveValue('Type');
+    await expect(results).toHaveText(found, { useInnerText: true });
+    await expect(page.getByRole('button', { exact: true, name: 'Back' })).toBeEnabled();
+  };
+};
+
+const TOO_LARGE = 64 * 1024 * 1024 + 1;
+
+for (const width of [1440, 390]) {
+  for (const how of ['picker', 'drop'] as const) {
+    test(`keeps the place, pin and search when the next file from a ${how} can't be opened at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ height: 844, width });
+      await openMinimal(page);
+
+      const expectPlace = await leavePlace(page);
+      const panes = await page.locator('[data-workspace]').boundingBox();
+
+      for (const [size, error] of [
+        [0, 'That file is empty.'],
+        [TOO_LARGE, 'That file is over the 64 MiB limit.'],
+      ] as const) {
+        await giveFile(page, size, how);
+        await expect(documentToolbar(page)).toContainText(error);
+        await expect(page.getByRole('alert')).toContainText(error);
+        await expectPlace();
+        expect(await page.locator('[data-workspace]').boundingBox()).toEqual(panes);
+      }
+
+      await holdFileChecks(page);
+      await giveFile(page, 5000, how);
+      await expect(documentToolbar(page)).toContainText('Opening PDF…');
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expectPlace();
+      await settleReads(page);
+      await expect(documentToolbar(page)).toContainText("That file can't be read.");
+      await expectPlace();
+
+      await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
+      await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toContainText('4 0');
+      await expectPlace();
+    });
+  }
+}
+
+test('keeps the open PDF when the check of the next file is cancelled', async ({ page }) => {
+  await openMinimal(page);
+  const expectPlace = await leavePlace(page);
+
+  await holdFileChecks(page);
+  await giveFile(page, 5000, 'picker');
+  await pressButton(page.getByRole('button', { exact: true, name: 'Cancel' }));
+  await expect(documentToolbar(page)).toBeFocused();
+  await settleReads(page);
+  await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toContainText('4 0');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expectPlace();
+});
+
+test('opens the file chosen last when an earlier one is still being checked', async ({ page }) => {
+  await openMinimal(page);
+  await holdFileChecks(page);
+  await giveFile(page, 5000, 'picker');
+  await expect(documentToolbar(page)).toContainText('Opening PDF…');
+  await page.getByLabel('Open local PDF').setInputFiles(emptyPdf);
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await settleReads(page);
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+});
+
+test('clears the error of a rejected file when the next one opens', async ({ page }) => {
+  await openMinimal(page);
+  await page.getByLabel('Open local PDF').setInputFiles(emptyPdf);
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await upload(page, 'resources.pdf');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(documentToolbar(page)).not.toContainText('That file is empty.');
+});
+
+test('keeps the page, the sample address and the open PDF when a file is rejected on a public page', async ({ page }) => {
+  await page.goto('/?sample=minimal');
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await page.getByLabel('Open local PDF').setInputFiles(emptyPdf);
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await expect(page).toHaveURL(/\/\?sample=minimal$/);
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await page.getByLabel('Open local PDF').setInputFiles(emptyPdf);
+  await expect(page.getByRole('button', { exact: true, name: 'Dismiss error' })).toBeVisible();
+  await expect(page).toHaveURL(/\/guide$/);
+  await page.goBack();
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+});
+
+for (const width of [1440, 390]) {
+  test(`moves focus to the toolbar while a second PDF opens and removes the button that had it at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    await openMinimal(page);
+    await holdParser(page);
+
+    if (width > 900) {
+      await openFirstPage(page).focus();
+      await giveFile(page, 5000, 'drop');
+    } else {
+      await chooseFile(page.getByRole('button', { exact: true, name: 'Open another PDF' }), samplePath('resources.pdf'));
+    }
+
+    await expect(page.getByRole('button', { exact: true, name: 'Cancel opening PDF' })).toBeVisible();
+    await expect(documentToolbar(page)).toBeFocused();
+    await tabToNextControl(page);
+    await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeFocused();
+  });
+}
+
+test('leaves a public page to show that a local file is opening', async ({ page }) => {
+  await openMinimal(page);
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await holdFileChecks(page);
+  await giveFile(page, 5000, 'picker');
+  await expect(documentToolbar(page)).toContainText('Opening PDF…');
+  await settleReads(page);
+  await expect(documentToolbar(page)).toContainText("That file can't be read.");
+  await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+});
+
+test('stops naming a sample in the address when a local file replaces it from behind a public page', async ({ page }) => {
+  await page.goto('/?sample=minimal');
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await holdFileChecks(page, 'pass');
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+  await expect(documentToolbar(page)).toContainText('Opening PDF…');
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await settleReads(page);
+  await page.goBack();
+  await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test('keeps a long filename and its size on one line beside Open and Close at 901px', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 901 });
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: await readFile(samplePath('minimal.pdf')),
+    mimeType: 'application/pdf',
+    name: 'a-very-long-document-filename-for-header-layout-testing-that-goes-on-and-on.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  const filename = page.locator('[data-filename]');
+  const actions = await page.locator('[data-header-actions]').boundingBox();
+  const fileSize = await filename.getByText('605 B').boundingBox();
+  const icon = await filename.locator('svg').boundingBox();
+
+  expect(icon!.width).toBe(14);
+  expect(fileSize!.height).toBeLessThan(20);
+  expect(fileSize!.x + fileSize!.width).toBeLessThanOrEqual(actions!.x);
+  await expect(page.getByRole('button', { exact: true, name: 'Open PDF' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { exact: true, name: 'Close PDF' })).toBeInViewport({ ratio: 1 });
+});
+
+test('keeps focus on the header button that chose a rejected file', async ({ page }) => {
+  await openMinimal(page);
+  const open = page.getByRole('button', { exact: true, name: 'Open PDF' });
+
+  await chooseFile(open, emptyPdf);
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await expect(open).toBeFocused();
+});
+
+test('opens another PDF from Overview on a phone', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await openMinimal(page);
+  await expect(page.getByRole('button', { exact: true, name: 'Open PDF' })).toHaveCount(0);
+  const another = documentInspection(page).getByRole('button', { exact: true, name: 'Open another PDF' });
+
+  await centre(another);
+  expect((await tapArea(another)).side).toBeGreaterThanOrEqual(TAP_AREA);
+  await chooseFile(another, emptyPdf);
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await expect(another).toBeFocused();
+  await chooseFile(another, samplePath('resources.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('moves focus to the toolbar when an error replaces the trail step that had it', async ({ page }) => {
+  await openMinimal(page);
+  await leavePlace(page);
+  const step = page.getByRole('navigation', { name: 'Exploration trail' }).getByRole('button').first();
+
+  await step.focus();
+  const chooser = page.waitForEvent('filechooser');
+
+  await page.keyboard.press('ControlOrMeta+o');
+  await (await chooser).setFiles(emptyPdf);
+  await expect(documentToolbar(page)).toContainText('That file is empty.');
+  await expect(documentToolbar(page)).toBeFocused();
+});
 
 /**
  * Reloads the home page with React's scheduled work held back until the returned function runs it, as a busy browser can.
@@ -6926,7 +7215,7 @@ test('uploads and replaces local PDFs while clearing stale navigation', async ({
     mimeType: 'application/pdf',
     name: 'empty.pdf',
   });
-  await expect(page.getByRole('alert')).toContainText('This file is empty.');
+  await expect(page.getByRole('alert')).toContainText('That file is empty.');
   await upload(page, 'minimal.pdf');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
@@ -11014,6 +11303,22 @@ for (const pane of ['Explorer', 'Inspector', 'Original bytes']) {
     await expect(inspectorTitle(page)).toBeFocused();
     await tabToNextControl(page);
     await expect(previewButton(page)).toBeFocused();
+  });
+}
+
+for (const { from, name, to } of [
+  { from: 1440, name: 'Open PDF', to: 390 },
+  { from: 390, name: 'Open another PDF', to: 1440 },
+]) {
+  test(`moves focus from ${name} when a resize to ${to}px removes it`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width: from });
+    await openMinimal(page);
+    const button = page.getByRole('button', { exact: true, name });
+
+    await tabTo(page, button);
+    await crossTo(page, to);
+    await expect(button).toHaveCount(0);
+    await expect(inspectorTitle(page)).toBeFocused();
   });
 }
 

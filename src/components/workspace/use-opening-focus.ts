@@ -32,23 +32,26 @@ const recoverFocus = (target = shownView(), disabledForm?: HTMLFormElement | nul
  * Opening a PDF replaces the home page with the workspace, a failed download brings the home page back, Cancel goes when
  * opening ends, and Dismiss error goes with its error. Whichever held keyboard focus is removed, so this moves it to what
  * is showing now. The password form loses focus too: it is disabled while a PDF unlocks and removed afterwards. Focus on a
- * control that is still there, such as the header's Close PDF button, is left alone.
+ * control that is still there, such as the header's Open PDF button, is left alone.
  */
 export const useOpeningFocus = ({
   busy,
+  checking,
   error,
   hasWorkspace,
   unlocking,
 }: {
   busy: boolean;
+  /** Apart from `busy`, because the control that chose the file goes only when the check ends and the opening starts. */
+  checking: boolean;
   error: string | null;
   hasWorkspace: boolean;
   unlocking: boolean;
 }) => {
   useEffect(() => {
     recoverFocus();
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- neither is read here, but controls and pages go away when they change.
-  }, [busy, hasWorkspace]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- none is read here, but controls and pages go away when they change.
+  }, [busy, checking, hasWorkspace]);
 
   useEffect(() => {
     // A new error removes nothing, and moving focus as it appears could interrupt its announcement.

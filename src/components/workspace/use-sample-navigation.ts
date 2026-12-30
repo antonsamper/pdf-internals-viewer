@@ -11,19 +11,19 @@ import { replaceSampleParam } from '@/lib/site-route';
  */
 export const useSampleNavigation = ({
   cancelSample,
-  empty,
+  noSample,
   path,
 }: {
   cancelSample: () => void;
-  /** No document is open or opening, and no error is showing. */
-  empty: boolean;
+  /** A local file is open, or no document is open or opening and no error is showing. */
+  noSample: boolean;
   path: SitePath;
 }) => {
   const shownPath = useRef(path);
   const navigated = useEffectEvent(() => {
     if (path !== '/') {
       cancelSample();
-    } else if (empty) {
+    } else if (noSample) {
       replaceSampleParam();
     }
   });
