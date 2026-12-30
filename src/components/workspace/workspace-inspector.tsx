@@ -204,8 +204,14 @@ export const WorkspaceInspector = ({
         return onNotice(null);
       }}
       onFilterChange={onFilterChange}
+      onActionCoverageOpenChange={(actionCoverageOpen) => {
+        return exploration.updateViewports({ actionCoverageOpen });
+      }}
       onActionLimitChange={(actionLimit) => {
         return exploration.updateViewports({ actionLimit });
+      }}
+      onIssueCoverageOpenChange={(issueCoverageOpen) => {
+        return exploration.updateViewports({ issueCoverageOpen });
       }}
       onIssueLimitChange={(issueLimit) => {
         return exploration.updateViewports({ issueLimit });

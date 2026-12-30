@@ -5,8 +5,9 @@ import { FileWarning, CircleAlert, TriangleAlert, Info, ScanLine } from 'lucide-
 import type { PdfIssue, IssueSeverity } from '@/lib/pdf/issues';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
+import { ListCoverage, RecoveredNote } from '@/components/inspector/list-coverage';
 import { IssueNote } from '@/components/inspector/notes';
-import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/inspector/pane';
+import { PaneBody, PaneIntro, PaneSubtitle } from '@/components/inspector/pane';
 import { SeverityPill } from '@/components/inspector/severity-pill';
 import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { Badge } from '@/components/ui/badge';
@@ -51,9 +52,15 @@ export const IssueSummary = ({ empty: Empty, issues }: { empty: ComponentType<Co
   );
 };
 
+const NoIssues = ({ className, ...props }: ComponentProps<'p'>) => {
+  return <PaneSubtitle className={cn('mb-2', className)} {...props} />;
+};
+
 export const IssuesPanel = ({
+  coverageOpen,
   issues,
   limit,
+  onCoverageOpenChange,
   onLimitChange,
   scrollPositionRef,
   locked,
@@ -61,8 +68,10 @@ export const IssuesPanel = ({
   onNavigate,
   onStructure,
 }: {
+  coverageOpen: boolean;
   scrollPositionRef: ScrollPosition;
   limit: number;
+  onCoverageOpenChange: (open: boolean) => void;
   onLimitChange: (limit: number) => void;
   issues: PdfIssue[];
   locked: boolean;
@@ -80,25 +89,25 @@ export const IssuesPanel = ({
     <PaneBody {...scroll} role="region" aria-label="PDF issues">
       <PaneIntro icon={FileWarning} title="Issues">
         {locked ? (
-          <PaneSubtitle role="status">Structure checks unavailable while the document is locked.</PaneSubtitle>
+          <PaneSubtitle role="status" className="mb-2">
+            Structure checks unavailable while the document is locked.
+          </PaneSubtitle>
         ) : (
-          <IssueSummary issues={issues} empty={PaneSubtitle} />
+          <IssueSummary issues={issues} empty={NoIssues} />
         )}
       </PaneIntro>
-      <div className="mt-5 border-t py-3.5 text-small leading-[1.7]">
-        <SectionHeading className="leading-[1.7]">Checks and coverage</SectionHeading>
-        <IssueNote>
-          {locked
-            ? 'Unlock the PDF from Overview to check its structure.'
-            : 'Collected parser diagnostics, object source checks and reference resolution.'}
-        </IssueNote>
-        {recovered && <IssueNote>Structure was recovered. The inspected object set may be incomplete.</IssueNote>}
+      <div className="text-small leading-[1.7]">
+        {locked && <IssueNote>Unlock the PDF from Overview to check its structure.</IssueNote>}
+        <IssueNote>A clean result only means no issues were detected by these checks.</IssueNote>
+      </div>
+      <ListCoverage open={coverageOpen} onOpenChange={onCoverageOpenChange}>
+        {!locked && <IssueNote>Collected parser diagnostics, object source checks and reference resolution.</IssueNote>}
         <IssueNote>
           Stream failures are added as streams are inspected. Streams are not all decoded automatically; page rendering, visual correctness,
           signatures and PDF standard conformance are not validated here.
         </IssueNote>
-        <IssueNote>A clean result only means no issues were detected by these checks.</IssueNote>
-      </div>
+      </ListCoverage>
+      {recovered && <RecoveredNote />}
       <ol>
         {sorted.slice(0, limit).map((issue, index) => {
           const Icon = severityIcons[issue.severity];

@@ -55,7 +55,14 @@ export interface InspectorPaneProps {
   hasRange: boolean;
   inspectorContent: ReactNode;
   issues: PdfIssue[];
-  limits: { actionLimit: number; issueLimit: number; resourceLimit: number; resourceLists: ListExpansion };
+  limits: {
+    actionCoverageOpen: boolean;
+    actionLimit: number;
+    issueCoverageOpen: boolean;
+    issueLimit: number;
+    resourceLimit: number;
+    resourceLists: ListExpansion;
+  };
   notice: string | null;
   objectMap: Map<string, PdfObjectRecord>;
   overview: ReactNode;
@@ -83,7 +90,9 @@ export interface InspectorPaneProps {
   onCategoryChange: (category: ResourceCategory) => void;
   onDismissNotice: () => void;
   onFilterChange: (filter: string) => void;
+  onActionCoverageOpenChange: (open: boolean) => void;
   onActionLimitChange: (limit: number) => void;
+  onIssueCoverageOpenChange: (open: boolean) => void;
   onIssueLimitChange: (limit: number) => void;
   onNavigate: (id: string, page?: number) => void;
   onOverview: (event: MouseEvent) => void;
@@ -275,6 +284,8 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
       <IssuesPanel
         key={filename}
         issues={issues}
+        coverageOpen={limits.issueCoverageOpen}
+        onCoverageOpenChange={props.onIssueCoverageOpenChange}
         limit={limits.issueLimit}
         onLimitChange={props.onIssueLimitChange}
         scrollPositionRef={scrollPositionRef}
@@ -293,6 +304,8 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         locked={document.locked}
         recovered={document.recovered}
         report={props.actionReport}
+        coverageOpen={limits.actionCoverageOpen}
+        onCoverageOpenChange={props.onActionCoverageOpenChange}
         limit={limits.actionLimit}
         onLimitChange={props.onActionLimitChange}
         scrollPositionRef={scrollPositionRef}

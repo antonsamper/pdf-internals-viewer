@@ -16,11 +16,13 @@ export const emptyPageTree = (): PageTreeState => {
 
 export const newViewports = () => {
   return {
+    actionCoverageOpen: false,
     actionLimit: ACTION_PAGE_SIZE,
     bytes: {} as ScrollPosition,
     downloadNotices: newDownloadNotices(),
     inspector: {} as ScrollPosition,
     inspectorLists: newListExpansion(),
+    issueCoverageOpen: false,
     issueLimit: 50,
     resourceLimit: 50,
     resourceLists: newListExpansion(),

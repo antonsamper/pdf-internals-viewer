@@ -920,8 +920,189 @@ test('lists document actions without running them, with notes and an empty state
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
   await sections.getByRole('button', { name: /^Actions/ }).click();
-  await expect(panel.getByRole('status')).toHaveText('No actions found in the sources below');
+  await expect(panel.getByRole('status')).toHaveText('No actions found in the sources this list covers');
   await expect(panel.getByRole('list', { name: 'Actions' }).getByRole('listitem')).toHaveCount(0);
+  await expect(panel.getByText('An empty list doesn’t prove a PDF is safe.')).toBeVisible();
+});
+
+/** The heading of each row in a list, chained rows left out. */
+const rowHeadings = (list: Locator) => {
+  return list.locator(':scope > li > div:first-child').getByRole('heading');
+};
+
+/** A page with 60 link destinations before a web link, a link that runs a script next, and a form submission. */
+const mixedActionsPdf = () => {
+  const link = (entry: string) => {
+    return `<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] ${entry} >>`;
+  };
+
+  const annotations = [
+    ...Array.from({ length: 60 }, () => {
+      return link('/Dest [3 0 R /Fit]');
+    }),
+    link('/A << /S /URI /URI (https://example.com/) >>'),
+    link('/A << /S /URI /URI (https://example.com/chained) /Next << /S /JavaScript /JS (chained script) >> >>'),
+    link('/A << /S /SubmitForm /F (https://example.com/form) >>'),
+  ].join(' ');
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [${annotations}] >>`],
+  ]);
+};
+
+test('lists flagged actions first, then other actions, then destinations in their own group', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(mixedActionsPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'mixed-actions.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Actions/ })
+    .click();
+  const panel = page.getByRole('region', { name: 'PDF actions' });
+  const actions = panel.getByRole('list', { exact: true, name: 'Actions' }).locator(':scope > li');
+  const destinations = panel.getByRole('list', { exact: true, name: 'Destinations' }).locator(':scope > li');
+
+  await expect(panel.getByRole('status')).toHaveText('4 actions · 60 destinations · 2 marked for review');
+  await expect(actions).toHaveCount(3);
+  // The web link that runs a script next is flagged with it, so the script isn't listed after unflagged rows.
+  await expect(actions.nth(0)).toContainText('chained script');
+  await expect(actions.nth(1)).toHaveAttribute('data-action-type', 'SubmitForm');
+  await expect(actions.nth(2)).toContainText('https://example.com/');
+  await expect(panel.getByRole('heading', { exact: true, level: 2, name: 'Destinations' })).toBeVisible();
+  await expect(destinations).toHaveCount(60);
+  await expect(rowHeadings(panel.getByRole('list', { exact: true, name: 'Destinations' })).first()).toHaveJSProperty('tagName', 'H3');
+});
+
+test('shows the first issue and the first action without scrolling on a phone', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /Missing 99 0 R /OpenAction << /S /JavaScript /JS (sample) >> >>'],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'phone.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Files stay on your device');
+  for (const [section, region] of [
+    ['Issues', 'PDF issues'],
+    ['Actions', 'PDF actions'],
+  ] as const) {
+    await page.getByRole('button', { exact: true, name: 'Explorer' }).click();
+    await page
+      .getByRole('navigation', { name: 'Document sections' })
+      .getByRole('button', { name: new RegExp(`^${section}`) })
+      .click();
+    const panel = page.getByRole('region', { name: region });
+
+    await expect(rowHeadings(panel.locator('ol').first()).first()).toBeInViewport({ ratio: 1 });
+    expect(
+      await panel.evaluate((element) => {
+        return element.scrollTop;
+      })
+    ).toBe(0);
+    // A tap target of at least 44px.
+    const summary = await panel.locator('summary').boundingBox();
+
+    expect(summary!.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test('keeps general coverage in a closed disclosure and notes about the file outside it', async ({ page }) => {
+  await page.goto('/');
+  // Recovered, and its last trailer names no usable catalogue.
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(recoveredCatalogPdf({ trailers: [{ root: 'missing' }] }).bytes),
+    mimeType: 'application/pdf',
+    name: 'recovered.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  for (const [section, region, always, general] of [
+    ['Issues', 'PDF issues', 'A clean result only means no issues were detected by these checks.', /Streams are not all decoded/],
+    ['Actions', 'PDF actions', 'An empty list doesn’t prove a PDF is safe.', /XFA form scripts and actions inside other objects/],
+  ] as const) {
+    await sections.getByRole('button', { name: new RegExp(`^${section}`) }).click();
+    const panel = page.getByRole('region', { name: region });
+    const summary = panel.locator('summary');
+
+    await expect(summary).toHaveText('What this list covers');
+    await expect(panel.getByText(always)).toBeVisible();
+    await expect(panel.getByText('Structure was recovered. The inspected object set may be incomplete.')).toBeVisible();
+    await expect(panel.getByText(general)).toBeHidden();
+    await expect(panel.getByText('Collected parser diagnostics')).toHaveCount(section === 'Issues' ? 1 : 0);
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await expect(panel.getByText(general)).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(panel.getByText(general)).toBeHidden();
+  }
+});
+
+test('does not say a locked file was checked in the Issues disclosure', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(encryptedPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'locked.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('Locked document');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  const panel = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(panel.getByRole('status')).toHaveText('Structure checks unavailable while the document is locked.');
+  await expect(panel.getByText('Unlock the PDF from Overview to check its structure.')).toBeVisible();
+  await panel.locator('summary').click();
+  await expect(panel.getByText(/Streams are not all decoded automatically/)).toBeVisible();
+  await expect(panel).not.toContainText('Collected parser diagnostics');
+});
+
+test('keeps the coverage disclosure open, and the scroll position, after Back', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(mixedActionsPdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'mixed-actions.pdf',
+  });
+  await page.getByRole('button', { exact: true, name: 'Explorer' }).click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Actions/ })
+    .click();
+  const panel = page.getByRole('region', { name: 'PDF actions' });
+  const inspect = panel
+    .getByRole('list', { exact: true, name: 'Destinations' })
+    .locator(':scope > li')
+    .nth(20)
+    .getByRole('button', { name: 'Inspect holder 3 0 obj' });
+
+  await panel.locator('summary').click();
+  await inspect.scrollIntoViewIfNeeded();
+  const before = (await inspect.boundingBox())!;
+
+  await inspect.click();
+  await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(panel.locator('details')).toHaveAttribute('open', '');
+  await expect
+    .poll(async () => {
+      return Math.abs((await inspect.boundingBox())!.y - before.y);
+    })
+    .toBeLessThan(2);
 });
 
 test('shows that the outline was cut short after 200 other notes, and the tip finds the bookmark script in Keys', async ({ page }) => {
@@ -937,10 +1118,12 @@ test('shows that the outline was cut short after 200 other notes, and the tip fi
   await sections.getByRole('button', { name: /^Actions/ }).click();
   const actions = page.getByRole('region', { name: 'PDF actions' });
 
-  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources below · 201 parse notes');
+  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources this list covers · 201 parse notes');
   await expect(actions.getByText('Outline: more than 10000 items. Later items are not listed.')).toBeVisible();
   await expect(actions).not.toContainText('more notes are not shown');
-  await expect(actions).toContainText('Search Keys for JS to look for JavaScript actions that aren’t listed.');
+  await actions.locator('summary').click();
+  await expect(actions.getByText('Search Keys for JS to look for JavaScript actions that aren’t listed.')).toBeVisible();
+  await actions.locator('summary').click();
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('crowded-notes-actions.png') });
   const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
@@ -1108,7 +1291,7 @@ test('says which catalogue a recovered file with no trailer is read from, in Act
   await sections.getByRole('button', { name: /^Actions/ }).click();
   const actions = page.getByRole('region', { name: 'PDF actions' });
 
-  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources below · 2 parse notes');
+  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources this list covers · 2 parse notes');
   await expect(actions).toContainText(
     'No readable trailer names a /Root. Actions reads 1 0 obj, the first catalogue found by scanning the file. PDFium does not open such a file.'
   );
@@ -1142,7 +1325,7 @@ test('notes the catalogue PDFium reads after rebuilding the cross-references of 
   await sections.getByRole('button', { name: /^Actions/ }).click();
   const actions = page.getByRole('region', { name: 'PDF actions' });
 
-  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources below · 1 parse note');
+  await expect(actions.getByRole('status')).toHaveText('No actions found in the sources this list covers · 1 parse note');
   await expect(actions).toContainText(
     "Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file and reads a different object for object number 1."
   );
@@ -11978,7 +12161,7 @@ test('collects PDF issues with evidence links and resets on document replacement
   await expect(panel).toContainText('No issues detected by these checks.');
   await expect(panel.getByRole('listitem')).toHaveCount(0);
   await page.setViewportSize({ height: 844, width: 390 });
-  await expect(panel.getByRole('heading', { name: 'Checks and coverage' })).toBeVisible();
+  await expect(panel.getByText('A clean result only means no issues were detected by these checks.')).toBeVisible();
 });
 
 test('records unsupported stream inspection as a limitation and deduplicates retries', async ({ page }) => {
@@ -14153,8 +14336,11 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
       return `/F${index} ${id} 0 R`;
     })
     .join(' ');
+  // The last 30 are destinations, so the last click reveals rows of the second list.
   const links = Array.from({ length: 210 }, (_, index) => {
-    return `<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI (https://example.com/${index}) >> >>`;
+    return `<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] ${
+      index < 180 ? `/A << /S /URI /URI (https://example.com/${index}) >>` : '/Dest [3 0 R /Fit]'
+    } >>`;
   }).join(' ');
   const fixture = classicPdf([
     [1, '<< /Type /Catalog /Pages 2 0 R >>'],
@@ -14202,7 +14388,8 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
 
   await sections.getByRole('button', { name: /^Actions/ }).click();
   const actions = page.getByRole('region', { name: 'PDF actions' });
-  const actionRows = actions.getByRole('list', { name: 'Actions' }).locator(':scope > li');
+  // One limit covers the actions and then the destinations, so the row the last click reveals first is a destination.
+  const actionRows = actions.locator('ol[aria-label="Actions"] > li, ol[aria-label="Destinations"] > li');
 
   await actions.getByRole('button', { name: 'Show more (110 remaining)' }).focus();
   await page.keyboard.press('Enter');
