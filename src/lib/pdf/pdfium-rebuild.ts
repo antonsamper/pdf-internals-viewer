@@ -3975,12 +3975,12 @@ const withNoPage = (file: RebuildFile, check: RebuildCheck | undefined): Rebuild
 };
 
 /**
- * What PDFium does with cross-references whose offsets count from a header with other bytes before it: keeps them because they lead it to a
- * page, rebuilds them, or `unknown`. `loaded` has the entries of the objects it reads before it rebuilds, as it keeps those objects.
+ * What PDFium does with the cross-reference sections of a parse the inspector is unsure about: keeps them because they lead it to a page,
+ * rebuilds them, or `unknown`. `loaded` has the entries of the objects it reads before it rebuilds, as it keeps those objects.
  */
-export type HeaderCountUse = { type: 'kept' | 'unknown' } | { loaded: Map<number, XRefEntry>; type: 'rebuilt' };
+export type ChainUse = { type: 'kept' | 'unknown' } | { loaded: Map<number, XRefEntry>; type: 'rebuilt' };
 
-const pagesUse = (file: RebuildFile, root: EngineRef, entries: ReaderEntries): HeaderCountUse => {
+const pagesUse = (file: RebuildFile, root: EngineRef, entries: ReaderEntries): ChainUse => {
   const { loaded, page } = keptPages(file, root, new Map(), entries, true);
   const containers = containersOf(entries, loaded);
   // PDFium may read a damaged object stream otherwise.
@@ -4012,15 +4012,20 @@ const pagesUse = (file: RebuildFile, root: EngineRef, entries: ReaderEntries): H
   };
 };
 
-/** What PDFium does with the sections of a parse by that count, before it looks for a page. */
-const sectionsUse = (file: RebuildFile, entries: ReaderEntries): HeaderCountUse => {
+/** What PDFium does with the sections of a parse, before it looks for a page. */
+const sectionsUse = (file: RebuildFile, entries: ReaderEntries): ChainUse => {
   const { bytes, streamAt } = file;
   const load = inspectionSectionsLoad(bytes, (offset) => {
     return checkPlainPart(bytes, offset) === 'plain';
   });
+
+  if (!load) {
+    return load === false ? { loaded: new Map(), type: 'rebuilt' } : { type: 'unknown' };
+  }
+
   const xrefStm = inspectionReaderXRefStmFailure(bytes, streamAt, { decodedBytes: MAX_DECODED_BYTES });
 
-  if (load === false || (load && xrefStm && 'fault' in xrefStm)) {
+  if (xrefStm && 'fault' in xrefStm) {
     return { loaded: new Map(), type: 'rebuilt' };
   }
 
@@ -4029,7 +4034,7 @@ const sectionsUse = (file: RebuildFile, entries: ReaderEntries): HeaderCountUse 
     return unparsed;
   });
 
-  if (!load || hasUnparsed || entries.repeated || hiddenBy(file, entries, Boolean(xrefStm))) {
+  if (hasUnparsed || entries.repeated || hiddenBy(file, entries, Boolean(xrefStm))) {
     return { type: 'unknown' };
   }
 
@@ -4121,8 +4126,8 @@ export const keepsSections = (bytes: Uint8Array, parsed: ParsedDocument) => {
   }
 };
 
-/** Works out `HeaderCountUse` for a parse by that count. PDFium asks for a locked file's password before it looks for a page. */
-export const headerCountUse = (bytes: Uint8Array, parsed: ParsedDocument, locked: boolean): HeaderCountUse => {
+/** Works out `ChainUse` for a parse. PDFium asks for a locked file's password before it looks for a page. */
+export const chainUse = (bytes: Uint8Array, parsed: ParsedDocument, locked: boolean): ChainUse => {
   const root = parsed.trailer.getRef('Root');
   const file = sectionsFile(bytes, parsed, locked ? null : objectStreamReader(bytes, parsed));
   const entries = inspectionReaderEntries();
@@ -4132,7 +4137,7 @@ export const headerCountUse = (bytes: Uint8Array, parsed: ParsedDocument, locked
     return use;
   }
 
-  // Without a security handler, no password would open the file. A rebuild may find the encryption entries this count missed.
+  // Without a security handler, no password would open the file. A rebuild may find the encryption entries these sections missed.
   if (locked) {
     return parsed.securityHandler ? use : { type: 'unknown' };
   }
@@ -4179,8 +4184,14 @@ const rebuildsAlike = (bytes: Uint8Array, parsed: ParsedDocument, records: PdfOb
   );
 };
 
-/** Says that PDFium may read other copies of objects than the inspector, which didn't use offsets that count from the header. */
-export const headerCountWarnings = (bytes: Uint8Array, parsed: ParsedDocument, records: PdfObjectRecord[], use: HeaderCountUse) => {
+/** Why the inspector didn't use the sections PDFium may read: offsets that count from the header, or a gap that an offset leads to. */
+export interface UnusedChain {
+  cause: 'gap' | 'header';
+  use: ChainUse;
+}
+
+/** Says that PDFium may read other copies of objects than the inspector, which didn't use the sections PDFium may read. */
+export const unusedChainWarnings = (bytes: Uint8Array, parsed: ParsedDocument, records: PdfObjectRecord[], { cause, use }: UnusedChain) => {
   try {
     // The scan takes as long as a rebuild, so a file read from the start, which PDFium doesn't read that way, goes without it.
     if (parsed.recoveredViaBruteForce && use.type === 'rebuilt' && rebuildsAlike(bytes, parsed, records, use.loaded)) {
@@ -4188,6 +4199,16 @@ export const headerCountWarnings = (bytes: Uint8Array, parsed: ParsedDocument, r
     }
   } catch {
     // The scan gives no answer, so the copies may differ.
+  }
+
+  if (cause === 'gap') {
+    const does = parsed.recoveredViaBruteForce
+      ? 'so it rebuilt the cross-references by scanning the file'
+      : 'but a scan of the file found less, so it used the sections';
+
+    return [
+      `Cross-reference sections: whitespace or a comment comes before a section, so the offset that leads there may be wrong. The inspector can't tell that PDFium reads the file by its sections, ${does}. PDFium may read different copies of objects.`,
+    ];
   }
 
   const does = parsed.recoveredViaBruteForce ? 'rebuilt the cross-references by scanning the file' : 'counts from the start of the file';

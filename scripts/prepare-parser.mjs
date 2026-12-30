@@ -1108,8 +1108,8 @@ function inspectionReaderSkippedNumbers() {
  * The /XRefStm offset PDFium reads from an xref table section's trailer, or 0. It reads a direct number only, as it can't
  * resolve references before it loads a section, and skips an offset of 0 or less.
  */
-function inspectionStmOffset(trailer) {
-  return trailer.type === 'stream' ? 0 : inspectionSectionOffset(inspectionPdfiumInteger(trailer.get('XRefStm')));
+function inspectionStmOffset(bytes, trailer) {
+  return trailer.type === 'stream' ? 0 : inspectionSectionOffset(bytes, inspectionPdfiumInteger(trailer.get('XRefStm')));
 }
 /** Whether a value is a reference or holds one. */
 function inspectionHoldsReference(value, spend) {
@@ -1453,10 +1453,80 @@ let inspectionSkippedIn = null;
 function inspectionEntryOffset(offset) {
   return inspectionSkippedIn && offset > 0 ? offset + inspectionSkippedBytes : offset;
 }
-/** Where the section at an offset from startxref, /Prev or /XRefStm is in the file. As in PDFium, whitespace or comments may come first. */
-function inspectionSectionOffset(offset) {
+/** Where the whitespace and comments at positions a step apart end, by the bytes they're in, as many offsets can lead into one long run. */
+const inspectionGapEnds = new WeakMap();
+/** As inspectionSkipGap, to the end of the file. */
+function inspectionGapEnd(bytes, offset) {
+  const passed = [];
+  const ends = inspectionGapEnds.get(bytes) ?? new Map();
+  let comment = false;
+  let at = offset;
+  for (; at < bytes.length; at++) {
+    if (at % INSPECTION_SPACE_STEP === 0) {
+      // The same byte can be part of a comment for one offset, and the first byte after the gap for another.
+      const place = comment ? -at : at;
+      const end = ends.get(place);
+      if (end !== undefined) {
+        at = end;
+        break;
+      }
+      passed.push(place);
+    }
+    const byte = bytes[at];
+    if (comment) comment = byte !== 10 && byte !== 13;
+    else if (byte === 37) comment = true;
+    else if (![0, 9, 10, 12, 13, 32, 128, 255].includes(byte)) break;
+  }
+  for (const place of passed) ends.set(place, at);
+  if (passed.length) inspectionGapEnds.set(bytes, ends);
+  return at;
+}
+/** The lowest startxref offset PDFium follows: it rebuilds the cross-references for one inside the header. /Prev and /XRefStm can be lower. */
+const INSPECTION_PDFIUM_MIN_STARTXREF = 9;
+/**
+ * Whether whitespace and comments before a section are skipped, as PDFium does. When bytes come before the header and offsets count from
+ * the start of the file, PDFium doesn't find the sections there, so the offsets are left as they are.
+ */
+let inspectionSkipsGaps = false;
+/** Where the section at an offset from /Prev or /XRefStm is in the file. An offset that leads to no section only counts from the header. */
+function inspectionSectionOffset(bytes, offset) {
   const start = inspectionEntryOffset(offset);
-  return start === offset ? offset : inspectionSkipGap(inspectionSkippedIn, start, Math.min(inspectionSkippedIn.length, start + INSPECTION_MAX_HEADER_BYTES));
+  if (!inspectionSkipsGaps || !(offset > 0)) return start;
+  const at = inspectionGapEnd(bytes, start);
+  // An xref table starts with an x, and a cross-reference stream with its object number.
+  return bytes[at] === 120 || (bytes[at] >= 48 && bytes[at] <= 57) ? at : start;
+}
+/** Whether the offset from startxref led to a section only after whitespace or comments. */
+let inspectionStartsWithGap = false;
+/** The same for the offset from startxref, which the engine reads first. */
+function inspectionStartOffset(bytes, offset) {
+  const start = inspectionEntryOffset(offset);
+  inspectionSkipsGaps = inspectionSkippedIn !== null || inspectionHeaderOffset(bytes) === 0;
+  const at = offset < INSPECTION_PDFIUM_MIN_STARTXREF ? start : inspectionSectionOffset(bytes, offset);
+  inspectionStartsWithGap = at !== start;
+  return at;
+}
+/**
+ * Which offset led to a section only after whitespace or comments, among the sections just read that PDFium reads too. It ignores the
+ * /XRefStm of the oldest section, and one in a cross-reference stream.
+ */
+function inspectionSectionGap() {
+  if (inspectionStartsWithGap) return 'startxref';
+  // inspectionEntryOffset only adds the bytes before the header while the sections are being read.
+  const skips = (offset, at) => (offset > 0 ? offset + inspectionSkippedBytes : offset) !== at;
+  // Sections can share an /XRefStm stream, which is read for the first of them.
+  const streams = new Set();
+  for (const { unparsed, xrefStm, xrefStmAt } of inspectionSectionEntries) if (xrefStm && !unparsed) streams.add(xrefStmAt);
+  const hasGap = inspectionSectionEntries.some(({ stmOffset, trailer }, i) => {
+    const older = inspectionSectionEntries[i + 1];
+    if (older && skips(trailer.getNumber('Prev')?.value, older.at)) return true;
+    return (older || inspectionChainCut) && streams.has(stmOffset) && skips(inspectionPdfiumInteger(trailer.get('XRefStm')), stmOffset);
+  });
+  return hasGap ? 'other' : undefined;
+}
+/** Parses a file by scanning it, whatever its cross-reference sections say. */
+function inspectionParseByScanning(bytes, credentials) {
+  return new DocumentParser(new Scanner(bytes), { credentials, lenient: true }).parseWithRecovery();
 }
 /**
  * Parses a file with bytes before its header by offsets that count from the header, as PDFium does. Throws when the file starts with its
@@ -1494,7 +1564,7 @@ function inspectionHeaderLeadsToSection(bytes) {
   if (!skipped || word === -1) return false;
   const digits = inspectionSkipGap(bytes, word + 9, bytes.length);
   const start = Number.parseInt(String.fromCharCode(...bytes.subarray(digits, digits + INSPECTION_PDFIUM_NUMBER_DIGITS)), 10);
-  if (!(start > 0)) return false;
+  if (!(start >= INSPECTION_PDFIUM_MIN_STARTXREF)) return false;
   const at = inspectionSkipGap(bytes, start + skipped, bytes.length);
   if (inspectionWordIs(bytes, at, at + 4, 'xref')) return !inspectionWordIs(bytes, at - 5, at, 'start');
   const { read, missing, other } = inspectionXRefStmObject(bytes, at);
@@ -1541,6 +1611,8 @@ function inspectionIsPlainStartXRef(bytes) {
 }
 /** The keys of a cross-reference stream that PDFium reads while it loads one. It resolves a reference in them, and keeps that object. */
 const INSPECTION_SECTION_KEYS = ['Size', 'W', 'Index', 'Prev', 'Length', 'Filter', 'DecodeParms'];
+/** Sections checked for what PDFium loads after a gap. Past this, the check can't tell, as reading each of them again could take seconds. */
+const INSPECTION_MAX_CHECKED_SECTIONS = 10000;
 /**
  * Whether PDFium loads each section of the /Prev chain just read, or undefined when that can't be told. isPlain says whether
  * the trailer or object at an offset has no syntax that PDFium may read otherwise. A fault in an /XRefStm stream doesn't count here.
@@ -1548,27 +1620,36 @@ const INSPECTION_SECTION_KEYS = ['Size', 'W', 'Index', 'Prev', 'Length', 'Filter
 function inspectionSectionsLoad(bytes, isPlain) {
   const unknown = () => { throw INSPECTION_UNKNOWN; };
   const known = (isKnown) => isKnown || unknown();
-  const streamAt = (offset) => {
+  // Many sections can name one /XRefStm stream, so each offset is read once.
+  const once = (check) => {
+    const results = new Map();
+    return (offset) => {
+      if (!results.has(offset)) results.set(offset, check(offset));
+      return results.get(offset);
+    };
+  };
+  const isPlainPart = once(isPlain);
+  const streamAt = once((offset) => {
     const object = inspectionXRefStmObject(bytes, offset);
     const dict = object.read?.value;
     known(dict?.type !== 'stream' || !INSPECTION_SECTION_KEYS.some((key) => inspectionHoldsReference(dict.get(key), () => {})));
     return object;
-  };
+  });
   // PDFium adds up every width in /W for the length of a row, and the engine only the first three.
   const hasThreeWidths = ({ read }) => read.value.get('W').length === 3;
   try {
-    known(inspectionIsPlainStartXRef(bytes));
+    known((inspectionSectionEntries.length <= INSPECTION_MAX_CHECKED_SECTIONS || !inspectionSectionGap()) && inspectionIsPlainStartXRef(bytes));
     // Newest first, as PDFium follows /Prev, so a fault is only certain when every section before it was.
     for (const { at, kind, stmOffset, xrefStm } of inspectionSectionEntries) {
       if (kind === 'stream') {
         const object = streamAt(at);
         if (inspectionXRefStmFault(object, unknown, () => {})) return false;
         // PDFium ignores an /XRefStm here, and the engine reads it.
-        known(hasThreeWidths(object) && !object.read.value.has('XRefStm') && isPlain(at));
+        known(hasThreeWidths(object) && !object.read.value.has('XRefStm') && isPlainPart(at));
       } else {
-        known(inspectionIsPlainTable(bytes, at, isPlain));
+        known(inspectionIsPlainTable(bytes, at, isPlainPart));
         const object = stmOffset > 0 ? streamAt(stmOffset) : {};
-        known((!xrefStm || hasThreeWidths(object)) && (!object.read || isPlain(stmOffset)));
+        known((!xrefStm || hasThreeWidths(object)) && (!object.read || isPlainPart(stmOffset)));
       }
     }
     return true;
@@ -1581,7 +1662,7 @@ function inspectionSectionsLoad(bytes, isPlain) {
 function inspectionCountsFromHeader() {
   return inspectionSkippedBytes > 0;
 }
-export { inspectionCountsFromHeader, inspectionHeaderLeadsToSection, inspectionParseFromHeader, inspectionSectionsLoad };
+export { inspectionCountsFromHeader, inspectionHeaderLeadsToSection, inspectionParseByScanning, inspectionParseFromHeader, inspectionSectionGap, inspectionSectionsLoad };
 /** The conflicts found by the latest parse of the cross-reference chain. */
 function inspectionXRefConflictList() {
   return inspectionXRefConflicts.slice();
@@ -3201,7 +3282,7 @@ for (const [shape, replacement] of [
     '\t\tconst combinedXRef = /* @__PURE__ */ new Map();',
     '\t\tconst combinedXRef = /* @__PURE__ */ new Map();\n\t\tinspectionXRefConflicts.length = 0;\n\t\tinspectionStreamEntriesUsed.length = 0;\n\t\tinspectionSectionEntries.length = 0;\n\t\tinspectionSectionFailed = false;\n\t\tinspectionChainCut = false;\n\t\tinspectionChainLooped = false;\n\t\tinspectionRowsRenumbered = false;\n\t\tinspectionRowsRepeated = false;\n\t\tinspectionXRefSections = 0;',
   ],
-  ['\t\t\t\tconst xrefData = xrefParser.parseAt(offset);', '\t\t\t\tconst xrefData = xrefParser.parseAt(offset);\n\t\t\t\tconst inspectionSection = inspectionXRefSections++;\n\t\t\t\tinspectionSectionEntries.push({ kind: xrefData.trailer.type === "stream" ? "stream" : "table", at: offset, entries: xrefData.entries, stmOffset: inspectionStmOffset(xrefData.trailer), trailer: xrefData.trailer });'],
+  ['\t\t\t\tconst xrefData = xrefParser.parseAt(offset);', '\t\t\t\tconst xrefData = xrefParser.parseAt(offset);\n\t\t\t\tconst inspectionSection = inspectionXRefSections++;\n\t\t\t\tinspectionSectionEntries.push({ kind: xrefData.trailer.type === "stream" ? "stream" : "table", at: offset, entries: xrefData.entries, stmOffset: inspectionStmOffset(this.scanner.bytes, xrefData.trailer), trailer: xrefData.trailer });'],
   [
     '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
     '\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStm = stmData.entries;\n\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStmAt = xrefStmOffset;\n\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
@@ -3228,16 +3309,16 @@ for (const [shape, replacement] of [
   browserSource = browserSource.replace(shape, replacement);
 }
 
-// Offsets can count from the header when other bytes come before it. The adapter turns each into its place in the file where the
-// engine reads it, so everything after that uses places in the file.
+// Offsets can count from the header when other bytes come before it, and whitespace and comments can come before a section. The
+// adapter turns each offset into its place in the file where the engine reads it, so everything after that uses places in the file.
 for (const [shape, replacement] of [
   [
     '\t\tconst startXRef = xrefParser.findStartXRef();\n\t\tconst { xref, trailer } = this.parseXRefChain(xrefParser, startXRef);',
-    '\t\tconst startXRef = inspectionSectionOffset(xrefParser.findStartXRef());\n\t\tconst { xref, trailer } = this.parseXRefChain(xrefParser, startXRef);',
+    '\t\tconst startXRef = inspectionStartOffset(this.scanner.bytes, xrefParser.findStartXRef());\n\t\tconst { xref, trailer } = this.parseXRefChain(xrefParser, startXRef);',
   ],
-  ['\t\t\tprev: trailer.getNumber("Prev")?.value', '\t\t\tprev: inspectionSectionOffset(trailer.getNumber("Prev")?.value)'],
-  ['\t\t\tprev: stream.getNumber("Prev")?.value', '\t\t\tprev: inspectionSectionOffset(stream.getNumber("Prev")?.value)'],
-  ['xrefData.trailer.getNumber("XRefStm")?.value;', 'inspectionSectionOffset(xrefData.trailer.getNumber("XRefStm")?.value);'],
+  ['\t\t\tprev: trailer.getNumber("Prev")?.value', '\t\t\tprev: inspectionSectionOffset(this.scanner.bytes, trailer.getNumber("Prev")?.value)'],
+  ['\t\t\tprev: stream.getNumber("Prev")?.value', '\t\t\tprev: inspectionSectionOffset(this.scanner.bytes, stream.getNumber("Prev")?.value)'],
+  ['xrefData.trailer.getNumber("XRefStm")?.value;', 'inspectionSectionOffset(this.scanner.bytes, xrefData.trailer.getNumber("XRefStm")?.value);'],
   ['\t\t\ttype: "uncompressed",\n\t\t\toffset,\n', '\t\t\ttype: "uncompressed",\n\t\t\toffset: inspectionEntryOffset(offset),\n'],
   ['\t\t\t\t\t\toffset: field2,\n', '\t\t\t\t\t\toffset: inspectionEntryOffset(field2),\n'],
 ]) {
@@ -3245,6 +3326,13 @@ for (const [shape, replacement] of [
 
   browserSource = browserSource.replace(shape, replacement);
 }
+
+// The engine only found a header that ends in the first 1,024 bytes.
+const headerLimit = '\t\tconst searchLimit = Math.min(bytes.length, HEADER_SEARCH_LIMIT);';
+
+if (browserSource.split(headerLimit).length !== 2) { throw new Error('Unexpected header search shape'); }
+
+browserSource = browserSource.replace(headerLimit, '\t\tconst searchLimit = Math.min(bytes.length, INSPECTION_MAX_HEADER_OFFSET + PDF_HEADER.length);');
 
 // PDFium reads an /XRefStm stream the engine rejects for a missing /Size or for /Index ranges that run past its data, and
 // reads the /Index ranges as inspectionFittingRanges describes. When the engine rejects one, the adapter reads it again in
@@ -4097,7 +4185,9 @@ export interface XRefConflict { objectNumber:number; table:XRefEntry; stream:XRe
 export function inspectionXRefConflictList():XRefConflict[];
 export function inspectionCountsFromHeader():boolean;
 export function inspectionHeaderLeadsToSection(bytes:Uint8Array):boolean;
+export function inspectionParseByScanning(bytes:Uint8Array, credentials?:string):ParsedDocument;
 export function inspectionParseFromHeader(bytes:Uint8Array, credentials?:string):ParsedDocument;
+export function inspectionSectionGap():'startxref'|'other'|undefined;
 export function inspectionSectionsLoad(bytes:Uint8Array, isPlain:(offset:number)=>boolean):boolean|undefined;
 export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other'; trailerKeys:{ key:'Encrypt'|'ID'|'Info'; offset:number; kind:'trailer'|'stream' }[] }
 export function inspectionRecoveryReport():RecoveryRoot|null;

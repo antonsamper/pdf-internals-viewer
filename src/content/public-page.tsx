@@ -776,6 +776,12 @@ const Limitations = function Limitations() {
         cross-references.
       </p>
       <p>
+        An offset can lead to whitespace or a comment before a cross-reference section. The inspector reads the section after it, as PDFium
+        does, when it can tell that PDFium finds a page that way. Otherwise it rebuilds the cross-references by scanning the file, or
+        sometimes keeps the sections when a scan finds less, and may read a different copy of an object than PDFium. Issues says so, unless
+        the inspector can tell that both read the same copies.
+      </p>
+      <p>
         The page list follows <code>/Kids</code> however deep the page tree goes, reading up to{' '}
         {MAX_PAGE_TREE_ENTRIES.toLocaleString('en-US')} <code>/Kids</code> entries. Past that, Issues says the list may be incomplete. A
         page the tree lists more than once appears each time with its own number, as in PDFium, and Issues gives its numbers. In{' '}

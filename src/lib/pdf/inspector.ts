@@ -19,7 +19,9 @@ import {
   inspectionOtherCryptFilter,
   inspectionHeaderLeadsToSection,
   inspectionPageWalk,
+  inspectionParseByScanning,
   inspectionParseFromHeader,
+  inspectionSectionGap,
   inspectionTakePageTreeSources,
   inspectionRecoveryReport,
   inspectionReadDecoded,
@@ -31,6 +33,7 @@ import {
 } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
+import type { ChainUse, UnusedChain } from './pdfium-rebuild.ts';
 import type { PreparedPasswordForm } from './prepared-password.ts';
 import type {
   ByteRange,
@@ -65,7 +68,7 @@ import {
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { parsedTreeMembers } from './page-tree-members.ts';
-import { followsCount, headerCountUse, headerCountWarnings, keepsSections, pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
+import { chainUse, followsCount, keepsSections, pdfiumReading, pdfiumRebuildReport, unusedChainWarnings } from './pdfium-rebuild.ts';
 import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
 import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
@@ -85,6 +88,13 @@ const ONLY_VECTOR = 'The stream has no encrypted data after its initialisation v
 /** What the parser and pako say about Flate data that nothing could be inflated from. PDFium reads such a stream as empty. */
 const NOTHING_INFLATED =
   /^(?:Flate decoding failed$|header crc mismatch$|incorrect |invalid (?:bit|block|code|distance|literal|stored|window)|too many length or distance symbols$|unknown (?:compression method|header flags set)$)/;
+
+interface ParsedFile {
+  parsed: ParsedDocument;
+  preparedPassword: PreparedPasswordForm | undefined;
+  /** Set when PDFium may read the file by sections the inspector left out. */
+  unused?: UnusedChain;
+}
 
 /** Details of one opening operation that end up in the document summary. */
 interface OpenedDocument {
@@ -185,26 +195,89 @@ const parseFromHeader = (bytes: Uint8Array, password: string | undefined) => {
   try {
     const header = parseWithPassword(bytes, password, inspectionParseFromHeader);
 
-    return { header, use: headerCountUse(bytes, header.parsed, isLocked(header.parsed)) };
+    return { header, use: chainUse(bytes, header.parsed, isLocked(header.parsed)) };
   } catch {
     return inspectionHeaderLeadsToSection(bytes) ? { header: undefined, use: { type: 'unknown' } as const } : undefined;
   }
 };
 
-/**
- * Parses a file by the count its offsets use. Writers count from the header or from the start of the file, and PDFium from the header.
- * So that count is only kept when PDFium is known to use it. `headerUse` is set when it leads to a section but isn't kept.
- */
-const parseCounted = (bytes: Uint8Array, password: string | undefined) => {
-  const { header, use } = parseFromHeader(bytes, password) ?? {};
+const gapUse = (bytes: Uint8Array, parsed: ParsedDocument): ChainUse => {
+  try {
+    return chainUse(bytes, parsed, isLocked(parsed));
+  } catch {
+    return { type: 'unknown' };
+  }
+};
 
-  if (header && use?.type === 'kept') {
-    return { ...header, headerUse: undefined };
+const pagesIn = (parsed: ParsedDocument) => {
+  try {
+    return parsed.getPages().length;
+  } catch {
+    return 0;
+  }
+};
+
+/** Undefined when the scan finds no objects. */
+const parseByScanning = (bytes: Uint8Array, password: string | undefined) => {
+  try {
+    return parseWithPassword(bytes, password, inspectionParseByScanning);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Parses a file by offsets that count from its start. One that leads to whitespace or a comment before a section can be slightly wrong, and
+ * the offsets in the section with it. So such a file is scanned, unless PDFium is known to use its sections.
+ */
+const parseFromStart = (bytes: Uint8Array, password: string | undefined): ParsedFile => {
+  const result = parseWithPassword(bytes, password);
+  const gap = result.parsed.recoveredViaBruteForce ? undefined : inspectionSectionGap();
+
+  if (!gap) {
+    return result;
+  }
+
+  const use = gapUse(bytes, result.parsed);
+
+  if (use.type === 'kept') {
+    return result;
+  }
+
+  const unused: UnusedChain = { cause: 'gap', use };
+  // With an exact startxref, the offsets in the newest section are likely to be right.
+  const pages = gap === 'other' ? pagesIn(result.parsed) : 0;
+
+  resetParserState();
+
+  const scanned = parseByScanning(bytes, password);
+
+  // A scan can find no objects, and leaves out those in a damaged object stream, which the sections still give.
+  if (scanned && (pages === 0 || pagesIn(scanned.parsed) >= pages)) {
+    return { ...scanned, unused };
   }
 
   resetParserState();
 
-  return { ...parseWithPassword(bytes, password), headerUse: use };
+  return { ...parseWithPassword(bytes, password), unused };
+};
+
+/**
+ * Parses a file by the count its offsets use. Writers count from the header or from the start of the file, and PDFium from the header.
+ * So that count is only kept when PDFium is known to use it.
+ */
+const parseCounted = (bytes: Uint8Array, password: string | undefined): ParsedFile => {
+  const { header, use } = parseFromHeader(bytes, password) ?? {};
+
+  if (header && use?.type === 'kept') {
+    return header;
+  }
+
+  resetParserState();
+
+  const result = parseFromStart(bytes, password);
+
+  return use ? { ...result, unused: { cause: 'header', use } } : result;
 };
 
 const findStartXref = (bytes: Uint8Array) => {
@@ -1042,7 +1115,7 @@ export class PdfInspector {
     this.streams.clear();
     this.rawStreams.clear();
     resetParserState();
-    const { headerUse, parsed, preparedPassword } = parseCounted(bytes, password);
+    const { parsed, preparedPassword, unused } = parseCounted(bytes, password);
 
     this.encrypted = parsed.isEncrypted;
     const startXref = findStartXref(bytes);
@@ -1087,10 +1160,10 @@ export class PdfInspector {
     // A recovered file's index already comes from a scan, and a locked one has no objects to compare. Running after indexing
     // means the objects the check reads are already parsed.
     const { conflicts, keepsTree, rebuild, treeWarnings } = pdfiumReports({ bytes, conflictList, locked, parsed, records });
-    const headerWarnings = headerUse ? headerCountWarnings(bytes, parsed, [...records.values()], headerUse) : [];
-    const reading: TreeReading = { keepsTree, warnings: [...warnings, ...treeWarnings, ...headerWarnings] };
+    const unusedWarnings = unused ? unusedChainWarnings(bytes, parsed, [...records.values()], unused) : [];
+    const reading: TreeReading = { keepsTree, warnings: [...warnings, ...treeWarnings, ...unusedWarnings] };
 
-    warnings.push(...rebuild.warnings, ...headerWarnings);
+    warnings.push(...rebuild.warnings, ...unusedWarnings);
     // The conflicts are about the file as a whole, so they come before the warnings about its objects.
     warnings.splice(conflictsAt, 0, ...conflicts.warnings);
 

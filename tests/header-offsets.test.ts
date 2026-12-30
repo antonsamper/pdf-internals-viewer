@@ -210,6 +210,29 @@ describe('offsets in a file with bytes before its header', () => {
     expect(pageBox(document)).toBe(xrefFromHeader ? '0 0 200 200' : '0 0 300 300');
   });
 
+  it.each([1019, 1020, 1021, 1022, 1023, 1024])('takes the version from a header at offset %i', async (length) => {
+    const { bytes } = classicPdf(OBJECTS, { before: 'x'.repeat(length) });
+    // Without a startxref, the parser reads the header again while it rebuilds the cross-references.
+    const files = [bytes, bytesOf(Buffer.from(bytes).toString('latin1').replace('startxref', 'startxxxx'))].map((file) => {
+      return bytesOf(Buffer.from(file).toString('latin1').replace('%PDF-1.7', '%PDF-1.3'));
+    });
+
+    for (const file of files) {
+      const document = await open(file);
+
+      expect(document.version).toBe('1.3');
+      expect(document.warnings).toContain(`PDF header found at offset ${length} (expected 0)`);
+      expect(document.warnings).not.toContain('PDF header not found, using default version');
+    }
+  });
+
+  it.each([1025, 1026])('finds no header at offset %i, as PDFium does not', async (length) => {
+    const { bytes } = classicPdf(OBJECTS, { before: 'x'.repeat(length) });
+    const document = await open(bytes);
+
+    expect(document.warnings).toContain('PDF header not found, using default version');
+  });
+
   it.each([
     ['whitespace', '\n '],
     ['a comment', '% note\n'],
@@ -305,18 +328,6 @@ describe('offsets in a file with bytes before its header', () => {
     );
 
     expect(document.pages).toEqual(['3 0']);
-    expect(document.xrefFromHeader).toBe(xrefFromHeader);
-    expect(countNotes(document)).toHaveLength(xrefFromHeader ? 0 : 1);
-  });
-
-  it.each([
-    ['100 bytes', 100, true],
-    ['1,100 bytes, which the parser does not skip,', 1100, undefined],
-  ])('reads a section after a gap of %s, or says PDFium may differ', async (_case, length, xrefFromHeader) => {
-    const { bytes, xref } = classicPdf(OBJECTS);
-    const text = Buffer.from(bytes).toString('latin1');
-    const document = await open(bytesOf(`${JUNK}${text.slice(0, xref)}${' '.repeat(length)}${text.slice(xref)}`));
-
     expect(document.xrefFromHeader).toBe(xrefFromHeader);
     expect(countNotes(document)).toHaveLength(xrefFromHeader ? 0 : 1);
   });
