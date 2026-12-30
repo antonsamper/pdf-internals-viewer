@@ -4565,6 +4565,32 @@ test('moves focus to the toolbar when an error replaces the trail step that had 
   await expect(documentToolbar(page)).toBeFocused();
 });
 
+test('runs the letter shortcuts with Caps Lock on, and changes nothing with Shift', async ({ page }) => {
+  await openMinimal(page);
+  const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+  const chooser = page.waitForEvent('filechooser');
+
+  // An upper-case letter without Shift is what Caps Lock sends. Playwright's own CapsLock key doesn't change later keys.
+  await page.keyboard.press('ControlOrMeta+O');
+  await (await chooser).setFiles([]);
+  await page.keyboard.press('ControlOrMeta+K');
+  await expect(search).toBeFocused();
+
+  // Shift sends an upper-case letter, or a lower-case one with Caps Lock on.
+  const handled = await page.evaluate(() => {
+    // The shortcut would open a second picker.
+    HTMLInputElement.prototype.click = () => {};
+
+    return ['O', 'K', 'o', 'k'].map((key) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key, shiftKey: true });
+
+      return !document.body.dispatchEvent(event);
+    });
+  });
+
+  expect(handled).toEqual([false, false, true, true]);
+});
+
 /**
  * Reloads the home page with React's scheduled work held back until the returned function runs it, as a busy browser can.
  * React schedules through a message port, so until then the page is as it was prerendered, with the app's listeners attached.
@@ -5316,18 +5342,22 @@ const startXrefLink = (page: Page) => {
 };
 
 const previewArea = (page: Page) => {
-  return documentInspection(page).getByRole('region', { exact: true, name: 'Rendered page preview' }).locator('> [aria-busy]');
+  return documentInspection(page)
+    .getByRole('region', { exact: true, name: 'Rendered page preview' })
+    .getByRole('group', { name: 'Rendered page' });
 };
 
-/** Wherever the outline of a scroll area would be drawn. The bytes draw theirs on a layer above the grid. */
-const outlineOf = async (page: Page, view: Locator) => {
-  return (await view.getAttribute('data-hex-viewport')) === null ? view : page.locator('[data-hex-focus-ring]');
+/** Wherever the outline of a scroll area would be drawn. The bytes and the preview draw theirs on a layer above their content. */
+const outlineOf = async (view: Locator) => {
+  const ring = view.locator('xpath=following-sibling::*[@data-focus-ring]');
+
+  return (await ring.count()) ? ring : view;
 };
 
 /** A click that removes its control focuses the view it opened, not the Inspector's title, and draws no outline. */
 const expectScrollTarget = async (page: Page, view: Locator) => {
   await expect(view).toBeFocused();
-  await expect(await outlineOf(page, view)).toHaveCSS('outline-style', 'none');
+  await expect(await outlineOf(view)).toHaveCSS('outline-style', 'none');
   await expect(documentInspection(page).locator('[data-inspector-title]:focus')).toHaveCount(0);
 };
 
@@ -5387,7 +5417,6 @@ for (const width of [1440, 390]) {
       await expectScrollTarget(page, previewArea(page));
       await tabToNextControl(page);
       await expect(previewArea(page)).not.toBeFocused();
-      await expect(previewArea(page)).not.toHaveAttribute('tabindex');
     });
 
     test("is left alone by a mouse click on the pane's Preview button", async ({ page }) => {
@@ -5437,6 +5466,126 @@ for (const width of [1440, 390]) {
     });
   });
 }
+
+/** A page that is larger than its pane at every width once it is zoomed in, and fits at 50%. */
+const openZoomedPreview = async (page: Page) => {
+  await openMinimal(page);
+  await pressButton(documentInspection(page).getByRole('button', { exact: true, name: 'Preview' }));
+  await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+  await zoomPreview(page, 'in', 4);
+};
+
+const zoomPreview = async (page: Page, direction: 'in' | 'out', steps: number) => {
+  for (let step = 0; step < steps; step += 1) {
+    await pressButton(documentInspection(page).getByRole('button', { exact: true, name: `Zoom ${direction} preview` }));
+  }
+
+  await expect(previewArea(page)).toHaveAttribute('aria-busy', 'false');
+};
+
+for (const width of [1440, 768, 390]) {
+  test(`scrolls a zoomed page preview from the keyboard at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+    await openZoomedPreview(page);
+    const area = previewArea(page);
+    const position = () => {
+      return area.evaluate((element) => {
+        return { left: element.scrollLeft, top: element.scrollTop };
+      });
+    };
+
+    // Chromium and Firefox let Tab reach a scroll area without being asked to. WebKit doesn't, and none of them names it.
+    await expect(area).toHaveAttribute('tabindex', '0');
+    // At the largest zoom the other zoom button is disabled.
+    await documentInspection(page).getByRole('button', { exact: true, name: 'Zoom out preview' }).focus();
+    await tabToNextControl(page);
+    await expect(area).toBeFocused();
+    await expect(await outlineOf(area)).toHaveCSS('outline-style', 'solid');
+
+    for (const [key, axis] of [
+      ['ArrowRight', 'left'],
+      ['ArrowDown', 'top'],
+      ['PageDown', 'top'],
+    ] as const) {
+      const before = (await position())[axis];
+
+      // WebKit drops a key that is pressed while the last one still scrolls.
+      await expect(async () => {
+        await page.keyboard.press(key);
+        expect((await position())[axis], key).toBeGreaterThan(before);
+      }).toPass();
+    }
+
+    // WebKit can stop a few pixels short, on any page, when a key is pressed again while it still scrolls, so each scroll settles first.
+    await expect(async () => {
+      await settledScrollTop(area);
+      await page.keyboard.press('ArrowDown');
+      await settledScrollTop(area);
+      await page.keyboard.press('Home');
+      expect(await settledScrollTop(area), 'Home').toBeLessThanOrEqual(1);
+      await page.keyboard.press('End');
+      const bottom = await area.evaluate((element) => {
+        return element.scrollHeight - element.clientHeight;
+      });
+
+      expect(await settledScrollTop(area), 'End').toBeGreaterThanOrEqual(bottom - 1);
+    }).toPass();
+
+    await expect(area).toBeFocused();
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`draws the focus outline above a zoomed page in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await openZoomedPreview(page);
+    await documentInspection(page).getByRole('button', { exact: true, name: 'Zoom out preview' }).focus();
+    await tabToNextControl(page);
+
+    // The page now reaches every edge of the pane.
+    await previewArea(page).evaluate((element) => {
+      element.scrollTo(200, 300);
+    });
+
+    await expect
+      .poll(() => {
+        return ringGaps(previewArea(page));
+      })
+      .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+
+    // The page is white, and so is the outline with dark forced colours, so a band of the background sits between them.
+    for (const forcedColors of ['none', 'active'] as const) {
+      await page.emulateMedia({ colorScheme, forcedColors });
+      const { band, outline, width } = await (
+        await outlineOf(previewArea(page))
+      ).evaluate((element) => {
+        const style = getComputedStyle(element);
+
+        return { band: style.borderTopColor, outline: style.outlineColor, width: style.borderTopWidth };
+      });
+
+      expect(width, forcedColors).toBe('4px');
+      expect(band, forcedColors).not.toBe(outline);
+    }
+  });
+}
+
+test('makes the page preview a tab stop only while there is something to scroll, and never drops its focus', async ({ page }) => {
+  await page.setViewportSize({ height: 700, width: 1440 });
+  await openMinimal(page);
+  await pressButton(documentInspection(page).getByRole('button', { exact: true, name: 'Preview' }));
+  await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+  await zoomPreview(page, 'out', 2);
+  await expect(previewArea(page)).toHaveAttribute('tabindex', '-1');
+
+  await zoomPreview(page, 'in', 2);
+  await expect(previewArea(page)).toHaveAttribute('tabindex', '0');
+  await previewArea(page).focus();
+  // A taller window has room for the whole page.
+  await page.setViewportSize({ height: 1800, width: 1440 });
+  await expect(previewArea(page)).toHaveAttribute('tabindex', '-1');
+  await expect(previewArea(page)).toBeFocused();
+});
 
 /** Each kind of control that replaces its own phone pane with another one. */
 const phonePaneOpeners: {
@@ -5603,7 +5752,7 @@ const toolbarButton = (page: Page, name: string) => {
 
 const expectPageDownToScroll = async (page: Page, view: Locator) => {
   const before = await scrollTopOf(view);
-  const outline = await outlineOf(page, view);
+  const outline = await outlineOf(view);
 
   await expect(outline).toHaveCSS('outline-style', 'none');
   await page.keyboard.press('PageDown');
@@ -11109,6 +11258,286 @@ const manyResourcesPdf = () => {
     [71, '<< /Type /EmbeddedFile /Length 3 >>\nstream\nabc\nendstream'],
   ]).bytes;
 };
+
+/** 302 objects. Only the rows around the ones in view are on the page. */
+const openManyObjects = async (page: Page) => {
+  const fixture = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+    ...Array.from({ length: 300 }, (_, index): [number, string] => {
+      return [index + 3, `<< /Marker (object ${index + 3}) >>`];
+    }),
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(fixture.bytes),
+    mimeType: 'application/pdf',
+    name: 'many-objects.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('302 objects indexed');
+  await chooseSection(page, /^All objects/);
+};
+
+const objectList = (page: Page) => {
+  return page.locator('[data-object-list]');
+};
+
+const objectRow = (page: Page, number: number) => {
+  return objectList(page).getByRole('button', { name: new RegExp(`^${number} 0`) });
+};
+
+/** Goes to the list from the last control before it. */
+const tabToObjectList = async (page: Page) => {
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Actions/ })
+    .focus();
+  await tabToNextControl(page);
+};
+
+for (const width of [1440, 768, 390]) {
+  test.describe(`the explorer's object list from the keyboard at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    test('is one tab stop, and Tab comes back to the same row', async ({ page }) => {
+      await openManyObjects(page);
+      await expect(objectList(page)).toHaveRole('group');
+      await expect(objectList(page)).toHaveAccessibleName(/^Indirect objects/);
+      await tabToObjectList(page);
+      await expect(objectRow(page, 1)).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      await expect(objectRow(page, 3)).toBeFocused();
+      await tabToNextControl(page);
+      await expect(page.locator('[data-object-list] :focus, [data-object-list]:focus, body:focus')).toHaveCount(0);
+      await pressTab(page, 'Shift+Tab');
+      await expect(objectRow(page, 3)).toBeFocused();
+    });
+
+    test('moves with the arrow keys, Home and End, and opens only on Enter', async ({ page }) => {
+      await openManyObjects(page);
+      const back = documentToolbar(page).getByRole('button', { exact: true, name: 'Back' });
+
+      // Choosing the section was one step.
+      await back.click();
+      await expect(back).toBeDisabled();
+      await chooseSection(page, /^All objects/);
+      await tabToObjectList(page);
+
+      for (const [key, number] of [
+        ['End', 302],
+        ['ArrowDown', 302],
+        ['ArrowUp', 301],
+        ['Home', 1],
+        ['ArrowUp', 1],
+        ['ArrowDown', 2],
+      ] as const) {
+        await page.keyboard.press(key);
+        await expect(objectRow(page, number), key).toBeFocused();
+        await expect(objectRow(page, number), key).toBeInViewport({ ratio: 1 });
+      }
+
+      await expect(objectList(page).locator('[aria-current]')).toHaveCount(0);
+      await page.keyboard.press('Enter');
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('2 0 obj');
+      await expect(page.locator('[data-object-list] [aria-current="true"]')).toHaveText(/^2 0/);
+      // The rows passed on the way aren't in the history.
+      await back.click();
+      await expect(documentInspection(page).getByRole('heading', { level: 1 })).toHaveText('Document overview');
+      await back.click();
+      await expect(back).toBeDisabled();
+    });
+
+    test('moves by the rows in view with Page Down and Page Up', async ({ page }) => {
+      await openManyObjects(page);
+      await tabToObjectList(page);
+      const focused = objectList(page).locator(':focus');
+
+      await page.keyboard.press('PageDown');
+      await expect(objectRow(page, 1)).not.toBeFocused();
+      await expect(focused).toBeInViewport({ ratio: 1 });
+      // Straight after Page Down, a browser that was still scrolling would take the row out of view.
+      await page.keyboard.press('PageDown');
+      await page.keyboard.press('ArrowDown');
+      await waitFrames(page);
+      await expect(focused).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('PageUp');
+      await page.keyboard.press('PageUp');
+      await expect(objectRow(page, 1)).toBeFocused();
+    });
+
+    test('keeps focus on a row that is scrolled out of view', async ({ page }) => {
+      await openManyObjects(page);
+      await tabToObjectList(page);
+      await page.keyboard.press('ArrowDown');
+
+      await objectList(page).evaluate((element) => {
+        element.scrollTop = 8000;
+      });
+
+      await expect(objectRow(page, 193)).toBeInViewport();
+      await expect(objectRow(page, 2)).toBeFocused();
+      await expect(objectRow(page, 2)).not.toBeInViewport();
+      await page.keyboard.press('ArrowDown');
+      await expect(objectRow(page, 3)).toBeFocused();
+      await expect(objectRow(page, 3)).toBeInViewport({ ratio: 1 });
+    });
+  });
+}
+
+test('goes to the first object in view, or to the open one', async ({ page }) => {
+  await openManyObjects(page);
+
+  await objectList(page).evaluate((element) => {
+    element.scrollTop = 42 * 100;
+  });
+
+  await expect(objectRow(page, 101)).toBeInViewport();
+  await tabToObjectList(page);
+  await expect(objectRow(page, 101)).toBeFocused();
+  await objectRow(page, 103).click();
+  await page.keyboard.press('ArrowDown');
+  await expect(objectRow(page, 104)).toBeFocused();
+
+  // Opened from somewhere else.
+  await chooseSection(page, /^Document catalogue/);
+  await tabToObjectList(page);
+  await expect(objectRow(page, 1)).toBeFocused();
+  await expect(objectRow(page, 1)).toHaveAttribute('aria-current', 'true');
+});
+
+/** Presses a control as assistive technology can, without moving focus to it. */
+const pressWithoutFocus = (control: Locator) => {
+  return control.evaluate((element: HTMLElement) => {
+    element.click();
+  });
+};
+
+test('keeps focus in the explorer when the list it was in is replaced', async ({ page }) => {
+  const resources = await openResources(page, manyResourcesPdf(), /^All 63$/);
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await tabToObjectList(page);
+  await page.keyboard.press('End');
+  await expect(objectRow(page, 70)).toBeFocused();
+  await pressWithoutFocus(resources.getByRole('button', { name: /^Images 1$/ }));
+  await expect(objectList(page).getByRole('button')).toHaveText(['64 0Image']);
+  await expect(objectRow(page, 64)).toBeFocused();
+
+  // Pages has a tree in place of the list.
+  await pressWithoutFocus(sections.getByRole('button', { name: /^Pages/ }));
+  await expect(sections.getByRole('button', { name: /^Pages/ })).toBeFocused();
+});
+
+/** Opens another file with the shortcut, which leaves focus where it was. */
+const openFromKeyboard = async (page: Page, file: Parameters<FileChooser['setFiles']>[0]) => {
+  const chooser = page.waitForEvent('filechooser');
+
+  await page.keyboard.press('ControlOrMeta+o');
+  await (await chooser).setFiles(file);
+};
+
+for (const width of [1440, 390]) {
+  for (const [outcome, file, name] of [
+    ['opens', samplePath('resources.pdf'), 'resources.pdf'],
+    ['fails to open', notPdf, notPdf.name],
+  ] as const) {
+    test(`moves focus from an object row to the toolbar when another PDF ${outcome} at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ height: 900, width });
+      await openManyObjects(page);
+      await tabToObjectList(page);
+      await expect(objectRow(page, 1)).toBeFocused();
+      await openFromKeyboard(page, file);
+      await expect(page.locator('[data-filename]')).toContainText(name);
+
+      if (outcome === 'opens') {
+        await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
+        await expect(documentToolbar(page)).toBeFocused();
+      } else {
+        const dismiss = page.getByRole('button', { exact: true, name: 'Dismiss error' });
+
+        await expect(dismiss).toBeVisible();
+        await expect(documentToolbar(page)).toBeFocused();
+        await tabToNextControl(page);
+        await expect(dismiss).toBeFocused();
+      }
+    });
+  }
+}
+
+test('leaves focus alone when the section changes after another PDF replaced a focused row', async ({ page }) => {
+  await openMinimal(page);
+  // The overview lists the objects too, so opening a PDF doesn't change the section.
+  await tabToObjectList(page);
+  await expect(objectRow(page, 1)).toBeFocused();
+  await openFromKeyboard(page, samplePath('resources.pdf'));
+  await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
+  await expect(documentToolbar(page)).toBeFocused();
+
+  await documentToolbar(page).evaluate((toolbar) => {
+    toolbar.blur();
+  });
+
+  const structure = page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'File structure' });
+
+  await pressWithoutFocus(structure);
+  await expect(structure).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('[data-pane="explorer"] :focus')).toHaveCount(0);
+});
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`outlines a focused object row, open or not, in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await openManyObjects(page);
+    await tabToObjectList(page);
+
+    for (const number of [1, 2]) {
+      await expect
+        .poll(() => {
+          return ringGaps(objectRow(page, number));
+        })
+        .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+
+      if (number === 1) {
+        await page.keyboard.press('Enter');
+        await expect(objectRow(page, 1)).toHaveAttribute('aria-current', 'true');
+        await expect
+          .poll(() => {
+            return ringGaps(objectRow(page, 1));
+          })
+          .toEqual({ bottom: 0, left: 0, right: 0, top: 0 });
+        await page.keyboard.press('ArrowDown');
+      }
+    }
+  });
+}
+
+test('marks the open explorer section for assistive technology', async ({ page }) => {
+  await openMinimal(page);
+  const current = page.getByRole('navigation', { name: 'Document sections' }).locator('[aria-current="true"]');
+
+  await expect(current).toHaveText(['Overview']);
+  await chooseSection(page, /^File structure/);
+  await expect(current).toHaveText(['File structure']);
+});
+
+test('puts the state of the search results on their button, not on the text field', async ({ page }) => {
+  await openMinimal(page);
+  const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+  const toggle = page.getByRole('button', { exact: true, name: 'Show search results' });
+
+  await search.fill('page');
+  await search.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(search).not.toHaveAttribute('aria-expanded');
+  await expect(page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`)).toBeVisible();
+  await search.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).not.toHaveAttribute('aria-controls');
+});
 
 for (const width of [1440, 390]) {
   test(`lists the resources the filter leaves in the explorer at ${width}px`, async ({ page }) => {
