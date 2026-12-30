@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { useEffect, useRef } from 'react';
 
@@ -10,16 +10,20 @@ import type { PdfObjectRecord } from '@/lib/pdf/types';
 
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 
+import type { Section } from './types';
 import type { useBookmarks } from './use-bookmarks';
 import type { useDocumentLoader } from './use-document-loader';
 import type { useDocumentSearch } from './use-document-search';
 import type { useExploration } from './use-exploration';
+import type { useObjectType } from './use-object-type';
 import type { usePreviewState } from './use-preview-state';
 import type { useResourceIndex } from './use-resource-index';
 
 import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
 import { InspectorPane } from './inspector-pane';
+import { ObjectsSummary } from './objects-summary';
 import { OverviewPane } from './overview-pane';
+import { PagesSummary } from './pages-summary';
 import { SelectedObjectPane } from './selected-object-pane';
 import { usePressFocus } from './use-press-focus';
 import { usePreviewReturn } from './use-preview-return';
@@ -33,6 +37,7 @@ export const WorkspaceInspector = ({
   notice,
   objectMap,
   objects,
+  objectType,
   pin,
   preview,
   resourceCategory,
@@ -47,6 +52,7 @@ export const WorkspaceInspector = ({
   onNotice,
   onOpenFile,
   onPin,
+  onRevealPage,
 }: {
   actionReport: PdfActionReport;
   bookmarks: ReturnType<typeof useBookmarks>;
@@ -56,6 +62,7 @@ export const WorkspaceInspector = ({
   notice: string | null;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
+  objectType: ReturnType<typeof useObjectType>;
   pin: Pin | null;
   preview: ReturnType<typeof usePreviewState>;
   resourceCategory: ResourceCategory;
@@ -70,6 +77,8 @@ export const WorkspaceInspector = ({
   onNotice: (notice: string | null) => void;
   onOpenFile: () => void;
   onPin: (pin: Pin | null) => void;
+  /** Scrolls the explorer's page list to a page that was opened by its number. */
+  onRevealPage: (page: number) => void;
 }) => {
   const { busy, bytes, document, filename } = loader;
   const { navigate, section, selected, selection, viewports } = exploration;
@@ -101,6 +110,7 @@ export const WorkspaceInspector = ({
 
     if ('number' in listing) {
       navigate(listing.id, 'properties', 'pages', listing.number);
+      onRevealPage(listing.number);
     } else {
       navigate(listing.id);
     }
@@ -158,6 +168,36 @@ export const WorkspaceInspector = ({
       }}
     />
   );
+  const summaries: Partial<Record<Section, ReactNode>> = {
+    objects: (
+      <ObjectsSummary
+        limit={viewports.objectTypeLimit}
+        locked={Boolean(document?.locked)}
+        narrow={narrow}
+        objects={objects}
+        scrollPositionRef={viewports.inspector}
+        type={objectType.type}
+        onLimitChange={(objectTypeLimit) => {
+          return exploration.updateViewports({ objectTypeLimit });
+        }}
+        onShowList={() => {
+          return onMobilePane('explorer');
+        }}
+        onTypeChange={objectType.change}
+      />
+    ),
+    pages: (
+      <PagesSummary
+        count={document?.pages.length ?? 0}
+        locked={Boolean(document?.locked)}
+        scrollPositionRef={viewports.inspector}
+        onOpenPage={(page) => {
+          navigate(document!.pages[page - 1], 'properties', 'pages', page);
+          onRevealPage(page);
+        }}
+      />
+    ),
+  };
   const objectInspector = selected ? (
     <SelectedObjectPane
       attachmentGaps={attachmentGaps}
@@ -211,6 +251,7 @@ export const WorkspaceInspector = ({
       resourceFilter={resourceFilter}
       scrollPositionRef={viewports.inspector}
       section={section}
+      sectionSummary={summaries[section]}
       selected={selected}
       selectedPage={pageNumberOf(selection.id, document?.pages ?? [], selection.trail)}
       extractImage={loader.extractImage}
@@ -218,7 +259,7 @@ export const WorkspaceInspector = ({
       pageOf={exploration.pageOf}
       readStream={loader.readStream}
       onBookmark={() => {
-        return bookmarks.add(selection);
+        return bookmarks.add(selection, document?.pages ?? []);
       }}
       onBrowseResources={() => {
         return navigate(null, 'properties', 'resources');

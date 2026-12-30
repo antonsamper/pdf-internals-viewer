@@ -1,9 +1,9 @@
-import type { ComponentProps, FocusEvent, KeyboardEvent, Ref, RefObject } from 'react';
+import type { ComponentProps, FocusEvent, KeyboardEvent, ReactNode, Ref, RefObject } from 'react';
 
 import { Braces, ChevronRight, FileCode2, FileWarning, Files, FolderOpen, Layers, LayoutDashboard, ListTree, Zap } from 'lucide-react';
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { PageTreeState } from '@/components/page-tree';
+import type { PageTreeState, RevealedPage } from '@/components/page-tree';
 import type { SessionBookmark } from '@/components/session-bookmarks';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfIssue } from '@/lib/pdf/issues';
@@ -15,6 +15,8 @@ import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { PageTree } from '@/components/page-tree';
 import { SessionBookmarks } from '@/components/session-bookmarks';
 import { Badge } from '@/components/ui/badge';
+import { objectsOfType, typeLabel } from '@/lib/object-types';
+import { pageBookmarkLabel } from '@/lib/pdf/bookmark-storage';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { matchingResources } from '@/lib/resource-list';
 import { cn } from '@/lib/utils';
@@ -47,25 +49,37 @@ const LIST_HEADINGS: Partial<Record<Section, string>> = { pages: 'PAGE CONNECTIO
 /** A resource's own kind tells images from forms, which are both `XObject` as objects. */
 type ExplorerRow = PdfObjectRecord | ResourceEntry;
 
-/** The rows listed under the section buttons: the pages, the resources the filter leaves or every object. */
-const sectionRows = (
-  section: Section,
-  document: PdfDocumentInfo | null,
-  objectMap: Map<string, PdfObjectRecord>,
-  resources: ResourceEntry[],
-  objects: PdfObjectRecord[]
-): ExplorerRow[] => {
-  if (section === 'pages') {
-    return (document?.pages ?? [])
-      .map((id) => {
-        return objectMap.get(id);
-      })
-      .filter((object): object is PdfObjectRecord => {
-        return !!object;
-      });
+/** The rows listed under the section buttons: the resources or objects the section's filter leaves, or every object. */
+const useSectionRows = ({
+  objectMap,
+  objects,
+  objectType,
+  resourceCategory,
+  resourceFilter,
+  resources,
+  section,
+}: Pick<ExplorerPaneProps, 'objectMap' | 'objects' | 'objectType' | 'resourceCategory' | 'resourceFilter' | 'resources' | 'section'>): {
+  /** The type the rows are filtered by, or null when they hold every type. */
+  filteredType: string | null;
+  key: string;
+  rows: ExplorerRow[];
+  total: number;
+} => {
+  const matching = useMemo(() => {
+    return matchingResources(resources, objectMap, resourceCategory, resourceFilter);
+  }, [resources, objectMap, resourceCategory, resourceFilter]);
+  const typed = useMemo(() => {
+    return objectsOfType(objects, objectType);
+  }, [objects, objectType]);
+
+  // A new filter lists other rows, so the list starts again from the stored offset.
+  if (section === 'resources') {
+    return { filteredType: null, key: `${section} ${resourceCategory} ${resourceFilter}`, rows: matching, total: resources.length };
   }
 
-  return section === 'resources' ? resources : objects;
+  return section === 'objects' && objectType !== null
+    ? { filteredType: objectType, key: `${section} ${objectType}`, rows: typed, total: objects.length }
+    : { filteredType: null, key: section, rows: objects, total: objects.length };
 };
 
 const sectionTotals = (
@@ -75,8 +89,8 @@ const sectionTotals = (
 ): Partial<Record<Section, number>> => {
   return {
     actions: actionTotal,
-    pages: document?.pages.length,
-    // A locked document has no objects to find resources in, so its count isn't known.
+    // A locked document has no pages or objects to read, so these counts aren't known.
+    pages: document && !document.locked ? document.pages.length : undefined,
     resources: document && !document.locked ? resources.length : undefined,
   };
 };
@@ -113,10 +127,14 @@ const SectionButton = ({
   return (
     <button
       className={cn(
-        'flex items-center gap-2.25 px-2.5 py-2',
+        'flex items-center gap-2.25 px-2.5 py-1.5 narrow:min-h-11',
         'rounded-[5px] bg-transparent text-left text-detail text-muted-foreground',
         'hover:bg-accent hover:text-foreground',
-        active && 'bg-accent font-medium text-accent-foreground shadow-[inset_3px_0_var(--brand-purple)]'
+        active && [
+          'bg-accent font-medium text-accent-foreground shadow-[inset_3px_0_var(--brand-purple)]',
+          // Forced colours drop the background and the shadow.
+          'forced-colors:border-l-3 forced-colors:pl-1.75',
+        ]
       )}
       aria-current={active ? 'true' : undefined}
       onClick={() => {
@@ -387,7 +405,7 @@ const ObjectList = ({ empty, focusedRef, label, rows, scrollTop, selectedId, onN
   return (
     <div
       ref={listRef}
-      className="min-h-60 flex-1 overflow-auto px-1.75 outline-none"
+      className="min-h-50 flex-1 overflow-auto px-1.75 outline-none narrow:min-h-60"
       data-object-list
       role="group"
       aria-label={rows.length ? `${label}. Use arrow keys to move; Enter to open an object.` : label}
@@ -454,8 +472,42 @@ const useListReplacedFocus = (listKey: string, openDocument: PdfDocumentInfo | n
 };
 
 /** Pages can be written directly in the page tree, so there can be more of them than page objects. */
-const listCount = (section: Section, document: PdfDocumentInfo | null, rows: ExplorerRow[]) => {
-  return section === 'pages' ? (document?.pages.length ?? 0) : rows.length;
+const listCount = (section: Section, document: PdfDocumentInfo | null, shown: number, total: number) => {
+  if (document?.locked) {
+    return '—';
+  }
+
+  if (section === 'pages') {
+    return document?.pages.length ?? 0;
+  }
+
+  return shown < total ? `${shown} of ${total}` : total;
+};
+
+/** `type` is the one the list is filtered by, or null for every type. */
+const ListHeading = ({ children, count, type }: { children: ReactNode; count: ReactNode; type: string | null }) => {
+  return (
+    <div
+      className={cn(
+        'flex justify-between gap-3 whitespace-nowrap',
+        'mx-3.75 pt-3.25 pb-2.25',
+        // A whole number of pixels, or the last row of the list below is cut off by half of one.
+        'text-micro leading-3.5 font-medium tracking-[0.06em] text-muted-foreground',
+        'border-t'
+      )}
+    >
+      {children}
+      <span className="flex min-w-0">
+        {type !== null && (
+          <>
+            <bdi className="truncate">{typeLabel(type)}</bdi>
+            <span className="shrink-0 whitespace-pre"> · </span>
+          </>
+        )}
+        <span className="shrink-0">{count}</span>
+      </span>
+    </div>
+  );
 };
 
 const emptyListText = (locked: boolean | undefined, filtered: boolean) => {
@@ -465,6 +517,37 @@ const emptyListText = (locked: boolean | undefined, filtered: boolean) => {
 
   return filtered ? 'No resources match this filter.' : 'No objects in this section.';
 };
+
+interface ExplorerPaneProps {
+  actionTotal: number | undefined;
+  bookmarks: SessionBookmark<Selection>[];
+  bookmarksSaved: boolean;
+  document: PdfDocumentInfo | null;
+  issues: PdfIssue[];
+  issueSeverity: 'error' | 'warning' | undefined;
+  objectMap: Map<string, PdfObjectRecord>;
+  objectScroll: number;
+  objects: PdfObjectRecord[];
+  /** The type All objects lists, or null for every type. */
+  objectType: string | null;
+  pageTreeState: PageTreeState;
+  resourceCategory: ResourceCategory;
+  resourceFilter: string;
+  resources: ResourceEntry[];
+  revealedPage: RevealedPage | null;
+  section: Section;
+  selection: Selection;
+  onChooseSection: (section: Section) => void;
+  onNavigate: (id: string) => void;
+  onNoteBookmark: (key: number, note: string) => void;
+  onPageNavigate: (id: string, trail: ExplorationStep[]) => void;
+  onPageTreeChange: (state: PageTreeState) => void;
+  onRemoveBookmark: (key: number) => void;
+  onScroll: (top: number) => void;
+  onVisitBookmark: (saved: Selection) => void;
+}
+
+const NO_PAGES: string[] = [];
 
 export const ExplorerPane = ({
   actionTotal,
@@ -476,10 +559,12 @@ export const ExplorerPane = ({
   objectMap,
   objectScroll,
   objects,
+  objectType,
   pageTreeState,
   resourceCategory,
   resourceFilter,
   resources,
+  revealedPage,
   section,
   selection,
   onChooseSection,
@@ -490,40 +575,25 @@ export const ExplorerPane = ({
   onRemoveBookmark,
   onScroll,
   onVisitBookmark,
-}: {
-  actionTotal: number | undefined;
-  bookmarks: SessionBookmark<Selection>[];
-  bookmarksSaved: boolean;
-  document: PdfDocumentInfo | null;
-  issues: PdfIssue[];
-  issueSeverity: 'error' | 'warning' | undefined;
-  objectMap: Map<string, PdfObjectRecord>;
-  objectScroll: number;
-  objects: PdfObjectRecord[];
-  pageTreeState: PageTreeState;
-  resourceCategory: ResourceCategory;
-  resourceFilter: string;
-  resources: ResourceEntry[];
-  section: Section;
-  selection: Selection;
-  onChooseSection: (section: Section) => void;
-  onNavigate: (id: string) => void;
-  onNoteBookmark: (key: number, note: string) => void;
-  onPageNavigate: (id: string, trail: ExplorationStep[]) => void;
-  onPageTreeChange: (state: PageTreeState) => void;
-  onRemoveBookmark: (key: number) => void;
-  onScroll: (top: number) => void;
-  onVisitBookmark: (saved: Selection) => void;
-}) => {
-  const matching = useMemo(() => {
-    return matchingResources(resources, objectMap, resourceCategory, resourceFilter);
-  }, [resources, objectMap, resourceCategory, resourceFilter]);
-  const rows = sectionRows(section, document, objectMap, matching, objects);
+}: ExplorerPaneProps) => {
+  const { filteredType, key, rows, total } = useSectionRows({
+    objectMap,
+    objectType,
+    objects,
+    resourceCategory,
+    resourceFilter,
+    resources,
+    section,
+  });
   const totals = sectionTotals(document, actionTotal, resources);
-  const filtered = section === 'resources' && matching.length < resources.length;
-  // A new filter lists other rows, so the list starts again from the stored offset.
-  const listKey = section === 'resources' ? `${section} ${resourceCategory} ${resourceFilter}` : section;
-  const { focusedRef, paneRef } = useListReplacedFocus(listKey, document);
+  const pages = document?.pages ?? NO_PAGES;
+  const { focusedRef, paneRef } = useListReplacedFocus(key, document);
+  // Bookmarks saved before pages were named have only the object number in their label.
+  const namedBookmarks = useMemo(() => {
+    return bookmarks.map((bookmark) => {
+      return { ...bookmark, label: pageBookmarkLabel(bookmark.selection, pages) ?? bookmark.label };
+    });
+  }, [bookmarks, pages]);
 
   return (
     <aside ref={paneRef} className="flex h-full min-h-0 flex-col overflow-y-auto bg-sidebar" aria-label="Structure explorer">
@@ -531,10 +601,10 @@ export const ExplorerPane = ({
         <ListTree size={15} />
         <span>Explorer</span>
         <Badge variant="outline" className="ml-auto rounded-[4px] px-1.25 py-0 text-caption leading-[calc(4/3)] text-muted-foreground">
-          {objects.length}
+          {document?.locked ? '—' : objects.length}
         </Badge>
       </PaneHeading>
-      <nav className="flex flex-col gap-0.5 px-2.25 py-3.25" aria-label="Document sections">
+      <nav className="flex flex-col gap-0.5 px-2.25 py-2 narrow:grid narrow:grid-cols-2" aria-label="Document sections">
         {SECTIONS.map((entry) => {
           return (
             <SectionButton
@@ -549,21 +619,14 @@ export const ExplorerPane = ({
           );
         })}
       </nav>
-      <div
-        className={cn(
-          'flex justify-between',
-          'mx-3.75 pt-3.25 pb-2.25',
-          'text-micro font-medium tracking-[0.06em] text-muted-foreground',
-          'border-t'
-        )}
-      >
+      <ListHeading count={listCount(section, document, rows.length, total)} type={filteredType}>
         {LIST_HEADINGS[section] ?? 'INDIRECT OBJECTS'}
-        <span>{filtered ? `${rows.length} of ${resources.length}` : listCount(section, document, rows)}</span>
-      </div>
+      </ListHeading>
       {section === 'pages' && document ? (
         <PageTree
           document={document}
           objects={objectMap}
+          revealed={revealedPage}
           selectedId={selection.id}
           selectedPage={pageNumberOf(selection.id, document.pages, selection.trail)}
           state={pageTreeState}
@@ -572,8 +635,8 @@ export const ExplorerPane = ({
         />
       ) : (
         <ObjectList
-          key={listKey}
-          empty={emptyListText(document?.locked, filtered)}
+          key={key}
+          empty={emptyListText(document?.locked, rows.length < total)}
           focusedRef={focusedRef}
           label={section === 'resources' ? 'Resource objects' : 'Indirect objects'}
           rows={rows}
@@ -584,7 +647,7 @@ export const ExplorerPane = ({
         />
       )}
       <SessionBookmarks
-        bookmarks={bookmarks}
+        bookmarks={namedBookmarks}
         saved={bookmarksSaved}
         onVisit={onVisitBookmark}
         onNote={onNoteBookmark}

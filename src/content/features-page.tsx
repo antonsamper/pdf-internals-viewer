@@ -92,9 +92,10 @@ const StructureSection = function StructureSection() {
         <dd>
           Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources, Issues and
           Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
-          inspector. The Resources list follows the type and search text chosen in the resource browser, and says how many of the resources
-          it shows. Every section except Pages shows a list of objects. In it, the arrow keys, Home, End, Page Up and Page Down move between
-          objects, and Tab leaves the list.
+          inspector. Pages also has a field that opens a page by its number. All objects counts the objects and can list only those of one
+          type, such as fonts. The Resources list follows the type and search text chosen in the resource browser, and says how many of the
+          resources it shows. Every section except Pages shows a list of objects. In it, the arrow keys, Home, End, Page Up and Page Down
+          move between objects, and Tab leaves the list.
         </dd>
         <dt>Page tree</dt>
         <dd>
@@ -401,8 +402,8 @@ const CompareSection = function CompareSection() {
       <dl>
         <dt>Bookmarks and notes</dt>
         <dd>
-          Bookmark an object or a byte range and add a note. Selecting a bookmark returns to the same object, tab and selection. Bookmarks
-          are restored when you reopen the same PDF, even under another name.
+          Bookmark an object or a byte range and add a note. A bookmark on a page is named after the page. Selecting a bookmark returns to
+          the same object, tab and selection. Bookmarks are restored when you reopen the same PDF, even under another name.
         </dd>
         <dt>Pin to compare</dt>
         <dd>

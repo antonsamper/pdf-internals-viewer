@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { documentBookmarkKey, readBookmarks, writeBookmarks } from '../src/lib/pdf/bookmark-storage';
+import { bookmarkLabel, documentBookmarkKey, readBookmarks, writeBookmarks } from '../src/lib/pdf/bookmark-storage';
 
 const bookmark = {
   key: 1,
@@ -193,5 +193,26 @@ describe('stored bookmark validation', () => {
 
     vi.stubGlobal('localStorage', stored([invalid, valid]));
     expect(readBookmarks('document')).toEqual([valid]);
+  });
+});
+
+describe('bookmark labels', () => {
+  const pages = ['3 0', '5 0', '3 0'];
+  const page = { id: '3 0', section: 'pages', tab: 'properties' } as const;
+
+  it('names a page by the number it was opened under, then its object', () => {
+    expect(bookmarkLabel(page, pages)).toBe('Page 1 · 3 0 obj');
+    expect(bookmarkLabel({ ...page, trail: [{ id: '3 0', label: 'Page 3', page: 3 }] }, pages)).toBe('Page 3 · 3 0 obj');
+    // A saved number the page list doesn't give this page.
+    expect(bookmarkLabel({ ...page, trail: [{ id: '3 0', label: 'Page 2', page: 2 }] }, pages)).toBe('Page 1 · 3 0 obj');
+  });
+
+  it('adds the tab of a page unless it is Properties', () => {
+    expect(bookmarkLabel({ ...page, tab: 'source' }, pages)).toBe('Page 1 · 3 0 obj · source');
+  });
+
+  it('names other objects by number and byte ranges by offset', () => {
+    expect(bookmarkLabel({ ...page, id: '4 0' }, pages)).toBe('4 0 obj · properties');
+    expect(bookmarkLabel({ ...page, range: { end: 32, start: 10 } }, pages)).toBe('Bytes 0xA–0x1F');
   });
 });

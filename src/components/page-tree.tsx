@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from 'react';
 
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
@@ -10,19 +11,20 @@ import { connectionLabel } from '@/lib/pdf/name-labels';
 import { effectiveResources, property } from '@/lib/pdf/navigation';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
-const TreeIntro = ({ children }: { children: ReactNode }) => {
-  return <p className="mx-1.5 mt-1.5 mb-3 text-detail leading-[1.6] text-muted-foreground">{children}</p>;
-};
 
 const NodeDetail = ({ children }: { children: ReactNode }) => {
-  return <p className="mr-1.25 mb-1.75 ml-6.5 text-caption [overflow-wrap:anywhere] text-muted-foreground">{children}</p>;
+  return <p className="mr-1.25 mb-1.75 ml-6.5 text-caption [overflow-wrap:anywhere] text-muted-foreground narrow:ml-11">{children}</p>;
 };
 
 /** The expand button, or a spacer of the same width when the node has no children. */
 const NodeToggle = ({ expanded, label, onToggle }: { expanded: boolean; label: string; onToggle?: () => void }) => {
   return onToggle ? (
     <button
-      className="grid h-7.5 w-6.5 shrink-0 grow-0 basis-6.5 place-items-center rounded-[4px]"
+      className={cn(
+        'grid min-h-7.5 w-6.5 shrink-0 place-items-center self-stretch',
+        'rounded-[4px] focus-visible:-outline-offset-2',
+        'narrow:min-h-11 narrow:w-11'
+      )}
       aria-label={label}
       aria-expanded={expanded}
       onClick={onToggle}
@@ -30,13 +32,18 @@ const NodeToggle = ({ expanded, label, onToggle }: { expanded: boolean; label: s
       {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
     </button>
   ) : (
-    <span className="h-7.5 w-6.5 shrink-0 grow-0 basis-6.5" />
+    <span className="w-6.5 shrink-0 narrow:w-11" />
   );
 };
 
-/** A node's label and object number: a button when the node opens an object. */
+/** A node's label and object number, on one line when they fit: a button when the node opens an object. */
 const NodeLabel = ({ children, current, onSelect }: { children: ReactNode; current?: boolean; onSelect?: () => void }) => {
-  const className = cn('flex min-w-0 flex-1 flex-col items-start py-1.25 pr-1.25', 'text-left text-detail [overflow-wrap:anywhere]');
+  const className = cn(
+    'flex min-w-0 flex-1 flex-wrap content-center items-baseline self-stretch',
+    'gap-x-2 py-1.25 pr-1.25 text-left text-detail [overflow-wrap:anywhere]',
+    // Rows touch, so the next one would paint over an outline drawn outside this one.
+    'focus-visible:-outline-offset-2'
+  );
 
   return onSelect ? (
     <button className={className} aria-current={current ? 'true' : undefined} onClick={onSelect}>
@@ -248,8 +255,8 @@ const NodeRow = ({
   return (
     <div
       className={cn(
-        'flex min-h-8.5 items-center rounded-[5px] hover:bg-accent',
-        selected && 'bg-accent shadow-[inset_0_0_0_1px_var(--border)]'
+        'flex min-h-7.5 items-center rounded-[5px] hover:bg-accent narrow:min-h-11',
+        selected && 'bg-accent [outline:1px_solid_var(--border)] [outline-offset:-1px]'
       )}
     >
       <NodeToggle
@@ -265,7 +272,7 @@ const NodeRow = ({
           }}
         >
           <span>{label}</span>
-          <code className="text-caption text-muted-foreground">{refId} obj</code>
+          <code className="text-caption text-muted-foreground in-aria-[current=true]:text-accent-foreground">{refId} obj</code>
         </NodeLabel>
       ) : (
         <NodeLabel>
@@ -333,9 +340,14 @@ const missingObject = (ref: string) => {
   return owner ? `Written directly in ${owner} obj, so it has no object to open` : 'Unavailable reference';
 };
 
+/** A page's label already says that it's a page. */
+const pageDetail = (object: PdfObjectRecord | undefined) => {
+  return object?.kind === 'Page' ? '' : (object?.kind ?? '');
+};
+
 const nodeDetails = ({ cycle, object, ref, resolved }: ReturnType<typeof resolveNode>, bounded: boolean, pageRoot: boolean) => {
   return [
-    kindDetail(object, ref, resolved),
+    pageRoot ? pageDetail(object) : kindDetail(object, ref, resolved),
     cycle ? 'Already in this path' : '',
     ref && !object ? missingObject(ref) : '',
     bounded ? 'Expansion limit · inspect the containing object to continue' : '',
@@ -420,9 +432,18 @@ const pageNode = (id: string, index: number): TreeNodeProps => {
   };
 };
 
+const NoPages = ({ locked }: { locked: boolean }) => {
+  return (
+    <p className="px-2 py-4 text-xs text-muted-foreground">
+      {locked ? 'Object inspection is locked.' : 'No pages available in the indexed structure.'}
+    </p>
+  );
+};
+
 export const PageTree = ({
   document,
   objects,
+  revealed,
   selectedId,
   selectedPage,
   state,
@@ -431,6 +452,8 @@ export const PageTree = ({
 }: {
   document: PdfDocumentInfo;
   objects: Map<string, PdfObjectRecord>;
+  /** A page opened by its number, whose row scrolls into view if it's in the list. */
+  revealed: RevealedPage | null;
   selectedId: string | null;
   selectedPage: number | undefined;
   state: PageTreeState;
@@ -461,11 +484,18 @@ export const PageTree = ({
   // Root pagination is cheap and does not affect expanded branches.
   const rootLimit = state.limits.root ?? 50;
   const focus = useRevealedItemFocus<HTMLLIElement>(rootLimit, document.pages.length);
+  const pagesRef = useRef<HTMLUListElement>(null);
+
+  useLayoutEffect(() => {
+    if (revealed) {
+      // The page's own line, since its branches can be taller than the list.
+      pagesRef.current?.children[revealed.page - 1]?.firstElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [revealed]);
 
   return (
-    <nav className="min-h-60 flex-1 overflow-auto px-2 pb-3" aria-label="Page relationships">
-      <TreeIntro>Expand a page to explore its connections. Shared objects can appear on several paths.</TreeIntro>
-      <ul>
+    <nav className="min-h-50 flex-1 overflow-auto px-2 pb-3 narrow:min-h-60" aria-label="Page relationships">
+      <ul ref={pagesRef}>
         {document.pages.slice(0, rootLimit).map((id, index) => {
           const root = pageNode(id, index);
 
@@ -483,7 +513,7 @@ export const PageTree = ({
           Show {Math.min(50, document.pages.length - rootLimit)} more {document.pages.length - rootLimit === 1 ? 'page' : 'pages'}
         </ShowMoreButton>
       )}
-      {!document.pages.length && <TreeIntro>No pages available in the indexed structure.</TreeIntro>}
+      {!document.pages.length && <NoPages locked={document.locked} />}
     </nav>
   );
 };
@@ -491,6 +521,11 @@ export const PageTree = ({
 const dictionary = (value: PdfValue) => {
   return value.type === 'dictionary' || value.type === 'stream';
 };
+
+/** A new object each time, so that opening the same page again scrolls to it again. */
+export interface RevealedPage {
+  page: number;
+}
 
 export interface PageTreeState {
   expanded: Set<string>;

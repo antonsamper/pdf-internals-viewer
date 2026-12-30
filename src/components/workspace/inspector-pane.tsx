@@ -80,6 +80,8 @@ export interface InspectorPaneProps {
   resourceFilter: string;
   scrollPositionRef: ScrollPosition;
   section: Section;
+  /** The view for Pages and All objects, whose lists are in the explorer. */
+  sectionSummary: ReactNode;
   selected: PdfObjectRecord | undefined;
   /** The number the selected object was opened under, if it's a page. */
   selectedPage: number | undefined;
@@ -127,6 +129,8 @@ const paneTitle = ({ busy, preview, section, selected }: Pick<InspectorPaneProps
   const titles: Partial<Record<Section, string>> = {
     actions: 'Actions',
     issues: 'Issues',
+    objects: 'All objects',
+    pages: 'Pages',
     resources: 'Resource browser',
     structure: 'File structure',
   };
@@ -386,6 +390,10 @@ const InspectorBody = (props: InspectorPaneProps) => {
 
   if (selected) {
     return <SelectedObjectView {...props} />;
+  }
+
+  if (document && props.sectionSummary) {
+    return props.sectionSummary;
   }
 
   if (document && SECTION_VIEWS.has(section)) {
