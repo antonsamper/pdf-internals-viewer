@@ -1,5 +1,6 @@
 import type { ParserRequest, ParserResponse, PdfDocumentInfo, StreamResult } from './types';
 
+import { startAwakeTimer } from './awake-timer';
 import { DocumentReceiver } from './document-transfer';
 import { workerFailure } from './failure';
 import { OPERATION_TIMEOUT_MS } from './limits';
@@ -16,13 +17,14 @@ interface Queued {
  *
  * The worker handles one message at a time, so requests are posted one at a time and each one's time limit starts when it is
  * posted. A request waiting behind a slow decode then keeps its full limit instead of timing out before the worker reaches it.
+ * The first time the page is suspended doesn't count, as the worker is suspended too.
  */
 export class PdfWorkerClient {
   private worker: Worker;
   private requestId = 0;
   private disposed = false;
   private queue: Queued[] = [];
-  private active?: Queued & { timeout: ReturnType<typeof setTimeout> };
+  private active?: Queued & { stopTimer: () => number };
   private sizes = sizeQueue((id) => {
     return this.readStream(id, 'decoded', 'size');
   });
@@ -41,7 +43,7 @@ export class PdfWorkerClient {
         return;
       }
 
-      clearTimeout(active.timeout);
+      active.stopTimer();
       this.active = undefined;
       if (response.type === 'error') {
         active.reject(new Error(response.error));
@@ -74,17 +76,17 @@ export class PdfWorkerClient {
       return;
     }
 
-    const timeout = setTimeout(() => {
-      return this.dispose(new Error('PDF operation exceeded 15 seconds. Original bytes are still available; try a smaller file.'));
-    }, OPERATION_TIMEOUT_MS);
+    const stopTimer = startAwakeTimer(OPERATION_TIMEOUT_MS, () => {
+      this.dispose(new Error('PDF operation exceeded 15 seconds. Original bytes are still available; try a smaller file.'));
+    });
 
-    this.active = { ...next, timeout };
+    this.active = { ...next, stopTimer };
     try {
       // Dedicated worker postMessage has no targetOrigin parameter.
       // oxlint-disable-next-line unicorn/require-post-message-target-origin
       this.worker.postMessage(next.request);
     } catch (error) {
-      clearTimeout(timeout);
+      stopTimer();
       this.active = undefined;
       next.reject(error instanceof Error ? error : new Error(String(error)));
       this.postNext();
@@ -145,7 +147,7 @@ export class PdfWorkerClient {
     this.disposed = true;
     this.worker.terminate();
     if (this.active) {
-      clearTimeout(this.active.timeout);
+      this.active.stopTimer();
       this.active.reject(reason);
       this.active = undefined;
     }

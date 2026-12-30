@@ -1,5 +1,6 @@
 import type { localEngine } from '@embedpdf/engine';
 
+import { startAwakeTimer } from './awake-timer';
 import { startEngine, withTimeout } from './engine-load';
 import { MAX_RENDER_PIXELS } from './limits';
 import { openPreview } from './preview-open';
@@ -37,37 +38,45 @@ export const startPreview = (
   let document: PreviewDocument | null = null;
   let engine: PreviewEngine;
   let openingMs = 0;
+  let stopClock = () => {
+    return 0;
+  };
 
   const open = async () => {
     const created = createEngine();
-    let from = 0;
 
     engine = created;
-    const openedDocument = await openPreview(
-      {
-        destroy: () => {
-          return created.destroy();
+
+    try {
+      const openedDocument = await openPreview(
+        {
+          destroy: () => {
+            return created.destroy();
+          },
+          // `openPreview` opens the file last, once the engine has loaded, so the clock leaves out a slow download.
+          open: (...input) => {
+            stopClock();
+            stopClock = startAwakeTimer(Number.POSITIVE_INFINITY);
+
+            return created.open(...input);
+          },
         },
-        // `openPreview` opens the file last, once the engine has loaded, so `from` leaves out a slow download.
-        open: (...input) => {
-          from = Date.now();
+        bytes,
+        password
+      );
 
-          return created.open(...input);
-        },
-      },
-      bytes,
-      password
-    );
+      document = openedDocument;
+      // PDFium numbers a page without an object of its own from here on. Listing the pages gives them those numbers, so a file
+      // that is opened again has to go through both for its pages to have the numbers they had before.
+      const nextObjectNumber = openedDocument.objectNumbers.take();
+      const { pages } = await openedDocument.pages.list();
 
-    document = openedDocument;
-    // PDFium numbers a page without an object of its own from here on. Listing the pages gives them those numbers, so a file
-    // that is opened again has to go through both for its pages to have the numbers they had before.
-    const nextObjectNumber = openedDocument.objectNumbers.take();
-    const { pages } = await openedDocument.pages.list();
+      openingMs = stopClock();
 
-    openingMs = Date.now() - from;
-
-    return { document: openedDocument, nextObjectNumber, pages };
+      return { document: openedDocument, nextObjectNumber, pages };
+    } finally {
+      stopClock();
+    }
   };
 
   let opened = open();
@@ -161,6 +170,7 @@ export const startPreview = (
 
   const close = () => {
     closed = true;
+    stopClock();
     // Explicit close releases document resources; destroy also terminates the
     // dedicated worker, including a renderer stuck on a malformed document.
     void document?.close().catch(ignore);

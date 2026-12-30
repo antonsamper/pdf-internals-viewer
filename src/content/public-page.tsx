@@ -622,19 +622,20 @@ const ProcessingLimits = function ProcessingLimits() {
         <dd>
           {PREVIEW_OPEN_TIMEOUT_MS / 1000} seconds for PDFium to open the file, counted once the preview engine has loaded. After that the
           preview stops and says so. Drawing a page has its own limit of {PREVIEW_DRAW_TIMEOUT_MS / 1000} seconds. Past that the preview
-          shows a message for the page, and the other pages still preview. Listing the pages has no time limit. Safari may keep using the
+          shows a message for the page, and the other pages still preview. If your phone suspends the tab while the file opens, for example
+          because you use another app, the first time doesn’t count. Listing the pages has no time limit. Safari may keep using the
           processor for a stopped file or page until you close the tab.
         </dd>
         <dt>Parser operation timeout</dt>
         <dd>
           {OPERATION_TIMEOUT_MS / 1000} seconds for each operation, counted from when it is sent to the parser. Time spent waiting for
-          another operation to finish doesn’t count.
+          another operation to finish doesn’t count. Neither does the first time your phone suspends the tab during an operation.
         </dd>
         <dt>Page text search timeout</dt>
         <dd>
           {OPERATION_TIMEOUT_MS / 1000} seconds for each step (opening the file, listing pages, each batch of 25 pages), counted once the
           page text engine has loaded. Loading the search code and the engine may take up to {ENGINE_LOAD_TIMEOUT_MS / 60_000} minutes, and
-          the search panel says so while it loads.
+          the search panel says so while it loads. The first time your phone suspends the tab during a step doesn’t count.
         </dd>
         <dt>Page text source mapping</dt>
         <dd>

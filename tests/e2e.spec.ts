@@ -2920,18 +2920,30 @@ test('stops the preview when PDFium does not finish opening a file, and previews
     name: 'shared-kids.pdf',
   });
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
-  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  // From here on only the test moves the clock, because a slow machine could pass for a suspended tab. That also stops the
+  // animation frames a normal click waits for.
+  await page.clock.pauseAt(
+    await page.evaluate(() => {
+      return Date.now() + 1000;
+    })
+  );
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click({ force: true });
   const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
 
   // The engine opens a blank PDF first, and the limit starts with the file after it.
   await expect
-    .poll(() => {
+    .poll(async () => {
+      await page.clock.runFor(100);
+
       return engineCounts(page);
     })
     .toEqual({ draws: 0, opens: 2, terminated: 0 });
-  await page.clock.fastForward(45_000);
+  // Skips time as a suspended tab does. That counts as one second.
+  await page.clock.fastForward(600_000);
+  await page.clock.runFor(45_000);
   await expect(preview.getByRole('status')).toHaveText('Opening local preview…');
-  await page.clock.fastForward(15_000);
+  await page.clock.runFor(15_000);
+  await page.clock.resume();
   const failure = preview.getByRole('alert');
 
   await expect(failure).toContainText('Page preview unavailable');
@@ -3050,7 +3062,7 @@ test('previews the other pages in a new engine when PDFium does not stop drawing
   // Leaving the page before its time is up blames neither page.
   await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
   await expect(preview.getByRole('status')).toHaveText('Rendering page…');
-  await page.clock.fastForward(5000);
+  await page.clock.runFor(5000);
   await expect(second).toBeVisible();
   expect(await engineCounts(page)).toEqual({ draws: 2, opens: 4, terminated: 1 });
   await page.clock.runFor(60_000);
@@ -3065,7 +3077,7 @@ test('previews the other pages in a new engine when PDFium does not stop drawing
     .toEqual({ draws: 3, opens: 4, terminated: 1 });
   await page.clock.runFor(60_000);
   await expect(preview.getByRole('alert')).toContainText('Page took too long to draw');
-  await page.clock.fastForward(5000);
+  await page.clock.runFor(5000);
   await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
   await expect(second).toBeVisible();
   expect(await engineCounts(page)).toEqual({ draws: 4, opens: 6, terminated: 2 });
@@ -3094,7 +3106,7 @@ test('leads back to the overview when the preview can no longer show the page th
     return route.fulfill({ body: 'Not found', status: 404 });
   });
 
-  await page.clock.fastForward(5000);
+  await page.clock.runFor(5000);
   await expect(preview.getByRole('alert')).toContainText('Page preview unavailable');
   await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
@@ -3124,7 +3136,7 @@ test('does not count a slow engine download towards the time the preview has to 
 
   await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
   await loading;
-  await page.clock.fastForward(120_000);
+  await page.clock.runFor(120_000);
   const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
 
   await expect(preview.getByRole('status')).toHaveText('Opening local preview…');
@@ -14517,7 +14529,7 @@ test('page text search waits for a slow engine download before its time limit st
 
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   await loading;
-  await page.clock.fastForward(30_000);
+  await page.clock.runFor(30_000);
   const results = page.getByRole('region', { exact: true, name: 'Search results' });
 
   await expect(results).toContainText('Loading the page text engine… · page text');
@@ -14594,7 +14606,7 @@ test('page text search blames the engine, not the file, when the engine fails to
 
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   await loading;
-  await page.clock.fastForward(121_000);
+  await page.clock.runFor(121_000);
   const results = page.getByRole('region', { exact: true, name: 'Search results' });
 
   await expect(results).toContainText('The page text engine did not load within 2 minutes. Check your connection and search again.');

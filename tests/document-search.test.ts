@@ -751,7 +751,7 @@ describe('page text search', () => {
       'term',
       'secret',
       signal,
-      expect.objectContaining({ deadline: expect.any(Number) })
+      expect.objectContaining({ loadMs: expect.any(Number) })
     );
     expect(outcome?.message).toBe(PAGE_TEXT_NOTE);
     expect(
