@@ -4,8 +4,8 @@ Inventory recorded 2026-11-12 from the installed packages; EmbedPDF
 packages re-recorded 2026-12-13; @libpdf/core, @noble/ciphers,
 @noble/hashes 2.x, @scure/base, lru-cache and @fontsource-variable/geist
 re-recorded 2026-12-19; es-module-shims added 2026-12-22; lucide-react,
-react-resizable-panels, tw-animate-css, vite and rolldown re-recorded
-2026-12-29.
+tw-animate-css, vite and rolldown re-recorded 2026-12-29;
+react-resizable-panels re-recorded 2026-12-30.
 
 This file preserves available notices for the JavaScript, CSS, and font
 packages conservatively included by the application's runtime dependency
@@ -1555,7 +1555,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-react-resizable-panels@4.27.7 — LICENSE.md
+react-resizable-panels@4.28.0 — LICENSE.md
 ========================================================================
 
 The MIT License (MIT)
