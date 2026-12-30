@@ -6846,6 +6846,44 @@ test('keeps the pane sizes when a resize goes below 900px and back', async ({ pa
   await expect.poll(width).toBe(resized);
 });
 
+for (const widths of ['default', 'dragged']) {
+  test(`keeps the ${widths} pane widths after several resizes at 900px and below`, async ({ page }) => {
+    await page.setViewportSize({ height: 700, width: 1280 });
+    await openMinimal(page);
+    const paneWidths = () => {
+      return page.locator('[data-pane]').evaluateAll((panes) => {
+        return panes.map((pane) => {
+          return Math.round(pane.getBoundingClientRect().width);
+        });
+      });
+    };
+
+    const defaults = await paneWidths();
+
+    if (widths === 'dragged') {
+      const { x } = (await paneDivider(page, 'first').boundingBox())!;
+
+      await page.mouse.move(x, 350);
+      await page.mouse.down();
+      await page.mouse.move(x + 80, 350, { steps: 8 });
+      await page.mouse.up();
+      await expect.poll(paneWidths).not.toEqual(defaults);
+    }
+
+    const before = await paneWidths();
+
+    // The panes have to settle at each width: resizes in one frame would count as one.
+    for (const width of [850, 840, 390, 1280, 850, 840, 1280]) {
+      await crossTo(page, width);
+      await waitFrames(page);
+
+      if (width > 900) {
+        expect(await paneWidths()).toEqual(before);
+      }
+    }
+  });
+}
+
 test('keeps a clicked byte in place while selecting its containing object', async ({ page }) => {
   const data = 'x'.repeat(20000);
   const fixture = classicPdf([
