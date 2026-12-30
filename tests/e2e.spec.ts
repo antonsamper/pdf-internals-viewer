@@ -1521,7 +1521,7 @@ test('keeps general coverage in a closed disclosure and notes about the file out
   ] as const) {
     await sections.getByRole('button', { name: new RegExp(`^${section}`) }).click();
     const panel = page.getByRole('region', { name: region });
-    const summary = panel.locator('summary');
+    const summary = panel.locator('summary').first();
 
     await expect(summary).toHaveText('What this list covers');
     await expect(panel.getByText(always)).toBeVisible();
@@ -1534,6 +1534,73 @@ test('keeps general coverage in a closed disclosure and notes about the file out
     await page.keyboard.press('Space');
     await expect(panel.getByText(general)).toBeHidden();
   }
+});
+
+test('says what PDFium is above a list that names it, and otherwise with what the list covers', async ({ page }) => {
+  const what = /^PDFium is the engine that shows PDFs in Chrome .* It also draws the page preview here\.$/;
+  const catalogue = '<< /Type /Catalog /Pages 2 0 R /Missing 99 0 R /OpenAction << /S /JavaScript /JS (sample) >> >>';
+
+  await page.goto('/');
+  for (const [status, bytes, shown] of [
+    [
+      '2 objects indexed',
+      classicPdf([
+        [1, catalogue],
+        [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      ]).bytes,
+      false,
+    ],
+    ['Recovered structure', recoveredCatalogPdf({ trailers: [] }).bytes, true],
+  ] as const) {
+    await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'lists.pdf' });
+    await expect(page.getByRole('contentinfo')).toContainText(status);
+    for (const [section, region] of [
+      ['Issues', 'PDF issues'],
+      ['Actions', 'PDF actions'],
+    ] as const) {
+      await page
+        .getByRole('navigation', { name: 'Document sections' })
+        .getByRole('button', { name: new RegExp(`^${section}`) })
+        .click();
+      const panel = page.getByRole('region', { name: region });
+
+      await expect(panel.getByText(what)).toHaveCount(1);
+      await expect(panel.getByText(what)).toBeVisible({ visible: shown });
+      await panel.getByText('What this list covers').click();
+      await expect(panel.getByText(what)).toBeVisible();
+    }
+  }
+});
+
+test('opens the full account of an issue from the keyboard, and keeps it open after Back', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(unloadablePagePdf().bytes),
+    mimeType: 'application/pdf',
+    name: 'count.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  const issue = page
+    .getByRole('region', { name: 'PDF issues' })
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: "/Count doesn't match the pages" }) });
+  const account = issue.getByText(/^\/Count should give the number of pages/);
+
+  await expect(issue.getByText('May affect what you see')).toBeVisible();
+  await expect(issue.getByText(/^The file claims more pages than it has, so page 3 can't be shown in Chrome\./)).toBeVisible();
+  await expect(issue.getByText(/^Object 2 0: \/Count is 3, but the page tree lists 2 pages/)).toBeVisible();
+  await expect(account).toBeHidden();
+  await issue.getByText('How PDFium decides').focus();
+  await page.keyboard.press('Enter');
+  await expect(account).toBeVisible();
+  await issue.getByRole('button', { name: 'Inspect 2 0 obj' }).click();
+  await expect(page.getByRole('heading', { name: /2 0\s+obj/ })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(account).toBeVisible();
 });
 
 test('does not say a locked file was checked in the Issues disclosure', async ({ page }) => {
@@ -13959,7 +14026,7 @@ test('records unsupported stream inspection as a limitation and deduplicates ret
 
     await expect(panel.getByRole('status')).toHaveText('1 inspection limitation');
     await expect(panel.getByRole('listitem')).toHaveCount(1);
-    await expect(panel).toContainText('does not establish a defect in the PDF');
+    await expect(panel).toContainText("That doesn't mean the file is damaged, and other readers may show the content normally.");
   }
 });
 

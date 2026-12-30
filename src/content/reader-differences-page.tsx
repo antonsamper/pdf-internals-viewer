@@ -16,7 +16,7 @@ export const ReaderDifferencesPage = function ReaderDifferencesPage() {
       <ol>
         <li>
           Open <strong>Issues</strong> and find the warning. It names the object and, when the inspector can tell, the offset of the copy
-          PDFium reads.
+          PDFium reads. Open <strong>How PDFium decides</strong> below it for the full explanation.
         </li>
         <li>
           Type that offset in <strong>Go to offset</strong>, above the hex view (on a phone, open <strong>Original bytes</strong> first),

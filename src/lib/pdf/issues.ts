@@ -14,11 +14,33 @@ const isInspectionLimit = function isInspectionLimit(evidence: string): boolean 
   return evidence === WORKER_FAILED || INSPECTION_LIMIT.test(evidence);
 };
 
-interface DiagnosticRule {
-  matches: (evidence: string) => boolean;
+/** What the reader may notice and can do, in plain words. `DESIGN.md` has the rules for these. */
+interface Opening {
+  /** Says to go to the offset of the copy PDFium reads, when the evidence gives one. */
+  copyOffset?: true;
+  /** Left out when the check can't tell. */
+  effect?: IssueEffect;
+  /** Whether the issue is about what PDFium does. */
+  pdfium?: true;
+  /** At most 40 words, without PDF keys. `$1` stands for what the variant's pattern captures. */
+  summary: string;
+}
+
+/** The opening for evidence that says more than the rule's own opening may claim. The first match is used. */
+interface OpeningVariant extends Opening {
+  matches: RegExp;
+}
+
+interface IssueText extends Opening {
+  /** The full account, shown on request. Left out when the opening and the evidence already say it all. */
+  explanation?: string;
   severity: IssueSeverity;
   title: string;
-  explanation: string;
+  variants?: OpeningVariant[];
+}
+
+interface DiagnosticRule extends IssueText {
+  matches: (evidence: string) => boolean;
 }
 
 const matching = (pattern: RegExp) => {
@@ -27,373 +49,936 @@ const matching = (pattern: RegExp) => {
   };
 };
 
-const INSPECTION_LIMITED = 'This part could not be checked by the viewer. This does not establish a defect in the PDF.';
-
 const PACKED_DAMAGE = 'Packed object may be damaged: ';
 
 /** Checked in order; the first match classifies the diagnostic. */
 const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   {
-    explanation: 'Properties are decrypted; source bytes and offsets still refer to the original encrypted file.',
     matches: matching(/Encrypted document unlocked locally/),
     severity: 'info',
+    summary:
+      'The file was unlocked on your device. Properties and decoded data show the unlocked content. Source, raw data and file offsets still show the encrypted original.',
     title: 'Document unlocked locally',
   },
   {
+    effect: 'visible',
     explanation:
       "The cross-references are broken, so the inspector rebuilt them by scanning the file. The catalogue or its page tree is in an object stream, which is encrypted, and the inspector decrypted it with the file's encryption details. PDFium rebuilds the cross-references before it decrypts the file, so it can't read that stream. The evidence says whether PDFium opens the file at all.",
     matches: matching(/^Recovered catalogue: The catalogue or its page tree is in an encrypted object stream/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "The file's index is broken, so Chrome can't find the main record that lists the pages. The inspector found it by decrypting more of the file. Chrome may not open the file.",
     title: 'Catalogue in an encrypted object stream',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /so it does not open such a file/,
+        summary:
+          "The file's index is broken, so Chrome can't find the main record that lists the pages and can't open the file. The inspector found the record by decrypting more of the file.",
+      },
+      {
+        effect: 'readers',
+        matches: /so it reads another copy/,
+        summary:
+          "The file's index is broken, and Chrome reads another copy of the main record that lists the pages. It may show other pages or run actions that aren't listed here.",
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       "The cross-references are broken, so the inspector rebuilt them by scanning the file. It decrypted the object streams it found to read the objects stored in them. PDFium rebuilds the cross-references before it decrypts the file, so it doesn't find those objects.",
     matches: matching(/^Recovered structure: the objects stored in .+ were read by decrypting/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "The file's index is broken, so the inspector rebuilt it. It had to decrypt some data to find every object. Chrome doesn't find those objects, so pages or text may be missing there.",
     title: 'Object streams decrypted during recovery',
   },
   {
+    effect: 'visible',
     explanation:
       'The cross-references are broken and the last readable trailer names no usable catalogue, or there is no trailer. The evidence says which object the inspector reads instead. PDFium does not open such a file, and another reader may pick a different catalogue.',
     matches: matching(/^Recovered catalogue:/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "The file's index is broken and doesn't lead to its contents, so Chrome can't open it. The inspector picked a starting point by scanning the file. Other readers may pick another and show something else.",
     title: 'Catalogue not from the last trailer',
   },
   {
-    explanation: INSPECTION_LIMITED,
+    effect: 'visible',
+    matches: matching(/^PDFium rebuild: the check for objects that PDFium reads differently (?:is incomplete|stopped)/),
+    pdfium: true,
+    severity: 'limitation',
+    summary:
+      "The inspector couldn't work out exactly how Chrome reads this file. Chrome may show other content or run actions that aren't listed here, or may not open the file. The message below says why.",
+    title: 'Inspection limited',
+  },
+  {
+    effect: 'visible',
     matches: isInspectionLimit,
     severity: 'limitation',
+    summary:
+      "The inspector couldn't check some or all of this file, so its lists may be incomplete. That doesn't mean the file is damaged. The message below says why.",
     title: 'Inspection limited',
+    variants: [
+      {
+        matches: /inspection does not support \//,
+        summary:
+          "The inspector can't decode the format this data is stored in. That doesn't mean the file is damaged, and other readers may show the content normally. You can still view the raw bytes.",
+      },
+      {
+        effect: 'visible',
+        matches: /^(?:Failed to (?:parse|extract) object|Object \d+ \d+:)|Unsupported inspection stream filter/,
+        summary:
+          "The inspector couldn't read an object, because of its own limits or a format it doesn't support. Pages, text or images that need the object may be missing here. That doesn't mean the file is damaged.",
+      },
+      {
+        effect: 'visible',
+        matches: /^Page tree: the walk /,
+        summary:
+          "The file's page list is too long for the inspector to read in full, so Pages may leave some pages out. That doesn't mean the file is damaged.",
+      },
+      {
+        effect: 'visible',
+        matches: /^Page tree:/,
+        summary:
+          "The inspector couldn't read the file's page list, because of its own limits or a format it doesn't support, so Pages may be empty or incomplete. That doesn't mean the file is damaged.",
+      },
+      {
+        matches: /\bpassword (?:is )?required\b/,
+        summary:
+          "The file is locked, so the inspector can't check what's in it. Unlock it from Overview to see the rest. That doesn't mean the file is damaged.",
+      },
+    ],
   },
   {
-    explanation: INSPECTION_LIMITED,
-    matches: matching(/^PDFium rebuild: the check for objects that PDFium reads differently (?:is incomplete|stopped)/),
-    severity: 'limitation',
-    title: 'Inspection limited',
-  },
-  {
+    effect: 'readers',
     explanation:
       'The main cross-reference entries and the /XRefStm cross-reference stream point the same object number at different objects. The evidence says which one the inspector shows and which one PDFium uses, when the inspector can tell. A reader that uses the other may show different content or actions.',
     matches: matching(
       /^(?:Object \d+ \d+: the (?:xref table|main cross-reference stream) and the \/XRefStm|Cross-reference conflicts not listed:)/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'The file gives two places for at least one object. Readers may pick different ones, and so show different content or run different actions.',
     title: 'Conflicting cross-reference entries',
+    variants: [
+      {
+        effect: 'readers',
+        matches: /, as PDFium does\.|leads to the same object\.$|PDFium uses it too/,
+        summary:
+          'The file gives two places for one object. The inspector and Chrome read the same object, but another reader may read the other one and show different content or run different actions.',
+      },
+      {
+        effect: 'visible',
+        matches: /it shows neither object\.$/,
+        summary:
+          "The file gives two places for one object, but Chrome can't open the file, so it reads neither. Another reader may use either one. Another issue in this list says why.",
+      },
+      {
+        effect: 'visible',
+        matches: /reads no object/,
+        summary:
+          'The file gives two places for one object, and Chrome finds nothing for it. Pages, text or actions listed here may be missing there. Another reader may use either place.',
+      },
+      {
+        effect: 'readers',
+        matches: /The check for the entry PDFium uses is incomplete/,
+        summary:
+          "The file gives two places for one object, and the inspector can't tell which one Chrome uses. Readers may show different content or run different actions.",
+      },
+      {
+        effect: 'readers',
+        matches: /PDFium (?:uses|rebuilds).*may show a different object\.$/,
+        summary:
+          "The file gives two places for one object, and Chrome may not use the same one as the inspector. It may show other content or run actions that aren't listed here.",
+      },
+    ],
   },
   {
+    copyOffset: true,
+    effect: 'visible',
     explanation:
       "The inspector reads no catalogue, so it lists no pages and no catalogue actions. PDFium still reads one. If none of the entries it applies gives the catalogue, it rebuilds the cross-references by scanning the file and takes the last copy. Because it ignores an xref table's free entry with generation 0 and some /XRefStm entries, it may instead keep an older entry, or one from an /XRefStm stream the inspector couldn't parse. It also keeps any copy it read before the rebuild. The evidence gives the copy PDFium reads, and says when it may have kept another. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^Object \d+ \d+: the cross-references give the catalogue no in-use entry/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "The file's index leaves out its main record, so the inspector lists no pages. Chrome still reads a copy and may show pages or run actions that aren't listed here.",
     title: 'Catalogue without a cross-reference entry',
   },
   {
+    effect: 'visible',
     explanation:
       "PDFium rebuilds the cross-references of this file by scanning it, and then takes the catalogue from the /Root of the last trailer in the file. It normally uses the last copy of that object with the highest generation, and follows it once when it is a reference. PDFium may not get a catalogue that way, but the inspector can't tell for certain. PDFium may read another trailer or another copy of an object than the inspector finds, or keep a copy it read before the rebuild, and then open the file. The evidence says why PDFium rebuilds and what the inspector finds, and Inspection limited says why it isn't certain. The inspector uses the cross-reference entries, as other readers do.",
     matches: matching(/^(?:Object \d+ \d+|PDFium rebuild): PDFium may not open the file after/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'Chrome may not open this file. It looks for the main record that lists the pages in another way than the inspector, and may not find one it can use. Other readers may still show the pages.',
     title: 'PDFium may find no usable catalogue',
   },
   {
+    effect: 'visible',
     explanation:
       "PDFium rebuilds the cross-references of this file by scanning it, and then takes the catalogue from the /Root of the last trailer in the file. It uses the last copy of that object with the highest generation, and follows it once when it is a reference. Here the /Root isn't a reference, or it leads to no dictionary, so PDFium has no catalogue. The evidence says why PDFium rebuilds and what it finds. The inspector uses the cross-reference entries, as other readers do.",
     matches: matching(/^(?:Object \d+ \d+|PDFium rebuild): PDFium can't open the file after/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "Chrome can't open this file. It looks for the main record that lists the pages in another way than the inspector, and finds none it can use. Other readers may still show the pages.",
     title: 'PDFium finds no usable catalogue',
   },
   {
+    effect: 'visible',
     explanation:
       "PDFium rebuilds the cross-references of this file by scanning it, and then normally reads the last copy of each object, and the catalogue the last trailer in the file names. It follows that catalogue to a page, and here it finds none. If it rebuilds while it loads the cross-references, it can't open a file without a page. If it rebuilds later, because it found no catalogue or page, it opens the file without pages. The evidence says which it does, why it rebuilds and which object it takes as the catalogue. The inspector uses the cross-reference entries, as other readers do.",
     matches: matching(/^PDFium rebuild: PDFium finds no page after/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'Chrome opens this file without any pages, because it looks for them in another way than the inspector. Open Pages to see any that the inspector found. Other readers may show those.',
     title: 'PDFium finds no page',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /so it can't open the file/,
+        summary:
+          "Chrome can't open this file. It looks for pages in another way than the inspector and finds none. Open Pages to see any that the inspector found. Other readers may show those.",
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       "PDFium rebuilds the cross-references of this file by scanning it, and then normally reads the last copy of each object, and the catalogue the last trailer in the file names. The inspector finds no page from that catalogue, but can't tell for certain that PDFium finds none either. If PDFium finds none, it may not open the file, or may open it without pages. The evidence says why it rebuilds and which object it takes as the catalogue, and Inspection limited says why it isn't certain. The inspector uses the cross-reference entries, as other readers do.",
     matches: matching(/^PDFium rebuild: PDFium may find no page after/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'Chrome may not open this file, or may open it without any pages, because it looks for them in another way than the inspector. Open Pages to see any that the inspector found.',
     title: 'PDFium may find no page',
   },
   {
+    effect: 'visible',
     explanation:
       "PDFium keeps another entry for the catalogue than the inspector: an older one that a later section doesn't replace, or one from an /XRefStm stream. The copy that entry leads to isn't a dictionary, or a reference to one, so PDFium can't use it as the catalogue. It then rebuilds the cross-references by scanning the file, but keeps that copy, so it opens the file only when the last trailer names another object that is a dictionary. The evidence gives the copy. The inspector uses the cross-reference entries, as other readers do.",
     matches: matching(/^Object \d+ \d+: PDFium (?:can't|may not) open the file/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "Chrome may not open this file. It reads another copy of the main record that lists the pages, and that copy can't be used. Other readers may still show the file.",
     title: "PDFium can't use the catalogue it keeps",
+    variants: [
+      {
+        effect: 'visible',
+        matches: /^Object \d+ \d+: PDFium can't open the file/,
+        summary:
+          "Chrome can't open this file. It reads another copy of the main record that lists the pages, and that copy can't be used. Other readers may still show the file.",
+      },
+    ],
   },
   {
+    copyOffset: true,
+    effect: 'readers',
     explanation:
       "PDFium reads the cross-reference sections oldest first, and a section's /XRefStm stream before its table, and doesn't let an in-use entry replace one with a higher generation. It also reads some /XRefStm streams the inspector can't parse, such as one without /Size. Here the entry it keeps for the catalogue marks it free or doesn't lead to it, so it rebuilds the cross-references by scanning the file and takes the last copy with the highest generation, or it points to another copy: an in-use entry with a higher generation than the inspector's, or one from such a stream. It also rebuilds them when it can't load the /XRefStm stream of any section but the oldest. The inspector uses the in-use entry it parsed, as other readers do. The evidence gives the copy PDFium reads. The inspector doesn't index that copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^Object \d+ \d+: PDFium reads a different catalogue/),
+    pdfium: true,
     severity: 'warning',
+    summary: "Chrome reads another copy of this file's main record, so it may show other pages or run actions that aren't listed here.",
     title: 'PDFium reads a different catalogue',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /a different catalogue, or none\./,
+        summary:
+          "Chrome reads another copy of this file's main record, or finds none. It may show other pages, run actions that aren't listed here, or not open the file.",
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       "PDFium rebuilds the cross-references of this file by scanning it, takes the catalogue from the /Root of the last trailer in the file, and normally uses the last copy of that object with the highest generation. It also keeps any object it read before the rebuild. The catalogue, an object it refers to or the object stream it is packed in may have another copy in this file, which PDFium may have read while it loaded the cross-references and then still uses. The inspector can't tell which one PDFium reads. The evidence says why PDFium rebuilds and gives the copy it normally reads. The inspector uses the cross-reference entries, as other readers do. It doesn't index another copy, so Actions can't list its actions and Keys search doesn't find it.",
     matches: matching(/^(?:Object \d+ \d+:|PDFium rebuild: after the rebuild,) PDFium may read a different catalogue/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "Chrome may read another copy of this file's main record, or none it can use. It may show other pages, run actions that aren't listed here, or not open the file.",
     title: 'PDFium may read a different catalogue',
   },
   {
+    effect: 'readers',
     explanation:
       "PDFium reads objects other than the inspector does. It may rebuild the cross-references of this file by scanning it, and take the last copy of each object. In an encrypted file it scans before it decrypts the file, so it skips the copies in object streams. It does so when the entries it reads give it no catalogue, or when it counts no pages or too many to open. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep an entry for it that the in-use entry doesn't replace and that marks it free or doesn't lead to it, or one from an /XRefStm stream the inspector couldn't parse. PDFium also rebuilds them when it can't load the /XRefStm stream of any section but the oldest, for example one whose /W array has fewer than three widths. It reads the sections oldest first and doesn't let an in-use entry replace one with a higher generation, so for any object it may keep an older entry and read the copy that entry gives, or none when it doesn't lead to the object. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
     matches: matching(
       /^(?:Object \d+ \d+: PDFium reads (?:a different object|an object|no object)|PDFium rebuild: (?!PDFium still counts too many pages ))/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary: "Chrome may read other copies of some objects in this file, and so show other content or run actions that aren't listed here.",
     title: 'PDFium reads a different object',
+    variants: [
+      {
+        effect: 'readers',
+        matches: /PDFium reads differently (?:is|are) not listed\.$/,
+        summary:
+          "Chrome reads other copies of more objects in this file than this list names one by one, so it may show other content or run actions that aren't listed here.",
+      },
+      {
+        effect: 'visible',
+        matches: /reads a different object for this number, or none/,
+        summary:
+          'Chrome reads another copy of this object, or finds none. It may show other content or run other actions, or content listed here may be missing there.',
+      },
+      {
+        copyOffset: true,
+        effect: 'readers',
+        matches: /reads a different object for this number/,
+        summary: "Chrome reads another copy of this object, so it may show other content or run actions that aren't listed here.",
+      },
+      {
+        effect: 'visible',
+        matches: /reads no object for this number/,
+        summary: 'Chrome finds nothing where the inspector finds this object, so pages, text or actions listed here may be missing there.',
+      },
+      {
+        copyOffset: true,
+        effect: 'visible',
+        matches: /and the inspector has none/,
+        summary: "Chrome reads an object that the inspector doesn't list, so it may show content or run actions that aren't listed here.",
+      },
+      {
+        effect: 'readers',
+        matches: /can't load the \/XRefStm stream/,
+        summary:
+          "Chrome can't read part of this file's index, so it scans the whole file instead. It may show other content or run actions that aren't listed here.",
+      },
+      {
+        effect: 'readers',
+        matches: /as the catalogue, because the last trailer/,
+        summary:
+          "Chrome starts from another main record than the inspector, so it may show other pages or run actions that aren't listed here.",
+      },
+    ],
   },
   {
-    explanation: 'The parser rebuilt the object index. Locations and relationships may be incomplete.',
+    effect: 'visible',
     matches: matching(/Recovered structure:/),
     severity: 'warning',
+    summary:
+      "The file's index was damaged, so the inspector rebuilt it by scanning the file. Objects or pages may be missing here, and other readers may not open it. If you trust where it came from, ask for a fresh copy.",
     title: 'Damaged cross-references recovered',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /the objects stored in .+ are missing/,
+        summary:
+          "The file's index was damaged, and the inspector couldn't read all the data it needed to rebuild it. Some objects are missing here, so pages, text or images may be too.",
+      },
+    ],
   },
   {
-    explanation: 'The object index points to an invalid location or a different object. Referenced content may be unavailable.',
+    effect: 'visible',
     matches: matching(/invalid cross-reference offset|different object identity/),
     severity: 'error',
+    summary:
+      "The file's index gives the wrong place for an object, so the inspector can't read it. Text, images or pages that need it may be missing here. Other readers may still find it.",
     title: 'Invalid cross-reference target',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /different object identity/,
+        summary:
+          "The file's index leads to an object with another number or version. The inspector shows that one here, so what you see may be wrong. Other readers may show something else or leave it out.",
+      },
+    ],
   },
   {
-    explanation:
-      'This object has more references without an available target than the warnings list one by one. The evidence gives how many more.',
+    effect: 'visible',
     matches: matching(/Dangling or unresolved references not listed:/),
     severity: 'warning',
+    summary:
+      'This object refers to more missing objects than the list names one by one, so some content may be missing. The message below says how many more.',
     title: 'More unresolved object references',
   },
   {
-    explanation:
-      'A reference has no available target in the inspected object set. Recovery or an earlier parsing failure may also cause this.',
+    effect: 'visible',
     matches: matching(/Dangling or unresolved reference:/),
     severity: 'warning',
+    summary:
+      "This object refers to another one that the inspector can't find, so some content may be missing. If the list has other errors, look at those first, as they may be the cause.",
     title: 'Unresolved object reference',
   },
   {
+    effect: 'visible',
     explanation: `PDFium reads the page tree in page order and stops when it reaches a /Pages node with /Kids ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root. It doesn't load the pages from that point on, even ones higher in the tree. The inspector lists every page, but readers built on PDFium may show fewer pages or none. The page preview and page text search use PDFium too.`,
     matches: matching(/^Object \d+ \d+(?: \S+)?: PDFium stops reading the page tree at a \/Pages node /),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "This file's page list is nested too deeply for Chrome, which leaves out some pages. The page preview and page text search here may not work. Open Pages to see every page the inspector found.",
     title: 'Pages PDFium does not load',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /doesn't load page ([\d,]+)/,
+        summary:
+          "This file's page list is nested too deeply for Chrome, which leaves out page $1 and any after it. The page preview and page text search here may not work. Open Pages to see every page the inspector found.",
+      },
+    ],
   },
   {
+    effect: 'readers',
     explanation:
       'A page tree should list each page once. PDFium counts a page every time the tree lists it, and so does the inspector, so this page has several numbers and later pages have higher numbers than in a reader that counts it once. The evidence gives the numbers. If the root /Count is lower than the number of pages listed, PDFium loads only that many, and the page preview shows fewer pages than Pages.',
     matches: matching(/^(?:Object \d+ \d+(?: \S+)?: the page tree lists this page |Repeated pages not listed: )/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'The file lists the same page more than once, so that page has several numbers. A reader that counts it once gives the pages after it lower numbers.',
     title: 'Page listed more than once',
   },
   {
+    effect: 'visible',
     explanation:
       'An object can hold nothing but a reference to another object. The inspector follows it to the page and lists the page. PDFium follows only the /Kids entry\'s own reference, so this entry takes up a page number and gives no page. The page preview and page text search open a file only when PDFium loads every page it counts, so they usually fail. PDFium can still load the same page through another entry, and it never gets here when it has found all the pages /Count gives. The evidence says "may not" when PDFium may read other copies of these objects.',
     matches: matching(
       /^(?:Object \d+ \d+ \S+: \d+ \d+ leads to \d+ \d+ through another reference\.|\/Kids entries that lead through another reference not listed:)/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "An entry in the file's page list points to its page in a roundabout way, which Chrome doesn't follow. A page may be missing there. The page preview and page text search here may not work.",
     title: 'Page behind another reference',
   },
   {
+    effect: 'visible',
     explanation:
       'A /Kids entry should lead to a page or to another page tree node, which are both dictionaries. PDFium gives any other entry a page number too, even when its object is missing or null, but has no page to load for it. The same goes for a /Type /Pages stream without /Kids. Pages leaves the entry out, so later pages have lower numbers there than in PDFium. The page preview and page text search need PDFium to load every page it counts, so neither works when it counts such an entry. An entry past the last page it counts does no harm. The evidence says "may not" when PDFium may read other copies of these objects, read them another way, or stop before this entry.',
     matches: matching(
       /^(?:Object \d+ \d+ \S+: .+, so PDFium (?:can't|may not) load (?:a page here|page \S+, which it counts here)|\/Kids entries without a page not listed:)/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "The inspector finds no page at an entry in the file's page list, so Pages leaves it out. Chrome may show a page there, or count one it can't show. Page preview and page text search here may not work.",
     title: '/Kids entry without a page',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /PDFium can't load a page here\.$/,
+        summary:
+          "An entry in the file's page list leads to no page, so Chrome may count a page that it can't show. The page preview and page text search here may not work.",
+      },
+      {
+        effect: 'visible',
+        matches: /PDFium can't load page ([\d,]+), which it counts here/,
+        summary:
+          "An entry in the file's page list leads to no page. Chrome counts it as page $1 and can't show it. The page preview and page text search here don't work for this file.",
+      },
+      {
+        effect: 'readers',
+        matches: /it has all its pages before this entry/,
+        summary:
+          "An entry in the file's page list leads to no page. Chrome has all its pages before it, but another reader may count the pages differently.",
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       'A page should be a dictionary, but this /Kids entry leads to a stream. PDFium takes the dictionary at the start of the stream for the page and loads it. The page preview and page text search go by the object number of each page, and PDFium gives none for a page in a stream, so neither works when it counts such an entry. One past the last page it counts does no harm. Pages lists the stream only when it is a /Type /Page object. The evidence says "may not" when PDFium may read other copies of these objects, read them another way, or stop before this entry.',
     matches: matching(/^(?:Object \d+ \d+ \S+: \d+ \d+ is a stream without \/Kids|\/Kids entries that lead to a stream not listed:)/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'A page in this file is stored in an unusual way. Pages may leave it out. The page preview and page text search here may not work.',
     title: 'Page written as a stream',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /PDFium loads page ([\d,]+) from it/,
+        summary:
+          "Page $1, as Chrome counts the pages, is stored in an unusual way. Chrome can load it. The page preview and page text search here don't work for this file.",
+      },
+      {
+        effect: 'visible',
+        matches: /PDFium has all its pages before this entry/,
+        summary:
+          'A page in this file is stored in an unusual way. Chrome has all its pages before it and leaves it out, but another reader may show it.',
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       "The root of the page tree should be a /Pages dictionary that lists the pages in its /Kids array. PDFium counts a root without /Kids as page 1. It can't load a /Type /Pages root. It does load any other stream, but gives the page no object number, which the page preview and page text search need. Neither works in either case. Pages lists the root only when it is a /Type /Page stream.",
     matches: matching(/^Object \d+ \d+: the page tree root (?:has no|is a stream without) \/Kids/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "The file's page list has no pages in it, so Chrome may count a page that it can't show. The page preview and page text search here may not work.",
     title: 'Page tree root without /Kids',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /PDFium counts it as page 1 and can't load it/,
+        summary:
+          "The file's page list has no pages in it. Chrome counts the list itself as page 1 and can't show it. The page preview and page text search here don't work for this file.",
+      },
+      {
+        effect: 'visible',
+        matches: /is a stream without \/Kids, so the page preview/,
+        summary:
+          'The file has a page where its page list should be, stored in an unusual way. Pages may leave it out. The page preview and page text search here may not work.',
+      },
+      {
+        effect: 'visible',
+        matches: /PDFium loads it as page 1/,
+        summary:
+          "The file has one page where its page list should be, stored in an unusual way. Chrome can load it as page 1. The page preview and page text search here don't work for this file.",
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       "A /Pages node lists its pages in its /Kids array, which can be written in the node or be an object it refers to. PDFium and the inspector follow one reference to it. This node's /Kids doesn't give an array that way, so Pages lists nothing from it, and PDFium may not load it either. If this is the root of the page tree, that leaves no pages, except when the root is a /Type /Page object. Then Pages lists the root itself, and PDFium loads it as page 1 when its /Count is above 0.",
     matches: matching(
       /^(?:Object \d+ \d+(?: \S+)?: \/Kids (?:leads to another reference|isn't an array)|\/Pages nodes without a readable \/Kids array not listed:)/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary: "Part of the file's page list can't be read, so pages may be missing here, in Chrome and in other readers.",
     title: '/Kids is not an array',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /finds? no pages, because/,
+        summary: "The file's page list can't be read. Pages shows the one page the inspector found, but Chrome may show none.",
+      },
+      {
+        effect: 'visible',
+        matches: /so Pages lists the object itself\.$/,
+        summary:
+          "The file's page list can't be read, so pages may be missing. The list itself is marked as a page, so Pages shows that one.",
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       'Only /Pages nodes should have /Kids. PDFium reads any dictionary with /Kids in the page tree as a /Pages node, whatever its /Type says, and the inspector does the same. Pages lists the pages under this object, if there are any, but not the object itself, and Actions leaves out its actions. Another reader may show it as a page.',
     matches: matching(
       /^(?:Object \d+ \d+(?: \S+)?: this \/Type \/Page object has \/Kids|\/Type \/Page objects read as \/Pages nodes not listed:)/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "An object marked as a page also has its own page list. The inspector and Chrome read it as a list, so it isn't in Pages, but another reader may show it as a page.",
     title: 'Page object with /Kids',
   },
   {
+    effect: 'readers',
     explanation: `/Count should give the number of pages under a page tree node. PDFium uses the root's /Count when it is above 0 and below ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')}, and otherwise adds up the counts below the root. When the number it ends up with is too high, PDFium can't load the pages that don't exist, so the page preview and page text search, which need every page to load, don't work. When that number is too low, PDFium leaves out the last pages. Pages still lists ordinary page objects past that point, but leaves out any others. The evidence mentions PDFium only when the wrong number changes which pages it loads. It says "may" when PDFium may read these objects another way, read other copies of them, or run out of stack space in a deep page tree or a loop.`,
     matches: matching(
       /^(?:Object \d+ \d+(?: \S+)?: \/Count is \S+, but (?:the page tree lists|this node has no \/Kids)|Wrong \/Count values not listed:)/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'The file gives the wrong number of pages for part of its page list, so other readers may count the pages differently. Open Pages to see the ones the inspector found.',
     title: "/Count doesn't match the pages",
+    variants: [
+      {
+        effect: 'visible',
+        matches: /so it can't load page ([\d,]+)\.$/,
+        summary:
+          "The file claims more pages than it has, so page $1 can't be shown in Chrome. The page preview and page text search here don't work for this file. Open Pages to see the ones the inspector found.",
+      },
+      {
+        effect: 'visible',
+        matches: /so it may not load page ([\d,]+)\.$/,
+        summary:
+          'The file may claim more pages than it has, so Chrome may not show page $1. The page preview and page text search here may not work. Open Pages to see the ones the inspector found.',
+      },
+      {
+        effect: 'visible',
+        matches: /(?:doesn't|may not) reach page ([\d,]+) in Pages/,
+        summary:
+          'The file claims fewer pages than it has, so Chrome and the page preview may leave out page $1 and any after it. Open Pages to see the ones the inspector found.',
+      },
+      {
+        effect: 'visible',
+        matches: /finds no pages\./,
+        summary:
+          'The file claims far too many pages, so Chrome and the page preview may show none. Open Pages to see the ones the inspector found.',
+      },
+      {
+        effect: 'visible',
+        matches: /(?:doesn't|may not) reach every page|Pages leaves out/,
+        summary:
+          'The file gives the wrong number of pages, so some may be missing from Chrome, the page preview or Pages here. The message below says which.',
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation: `PDFium opens at most ${(PDFIUM_PAGE_LIMIT - 1).toLocaleString('en-US')} pages. It ignores a root /Count of ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')} or more and counts the pages itself. When its own count reaches that number too, it rebuilds the cross-references by scanning the file and counts again. If the count is still too high, it opens the file without any pages, so the page preview and page text search have nothing to show. Another reader may show the pages.`,
     matches: matching(
       /^(?:Object \d+ \d+: (?:\/Count is \S+, which PDFium ignores because it is too high\. )?PDFium's own count of the pages |PDFium rebuild: PDFium still counts too many pages )/
     ),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'The file has or claims more pages than Chrome can open, so Chrome and the page preview may show none. Open Pages to see the ones the inspector found. Other readers may show them.',
     title: 'Too many pages for PDFium',
   },
   {
+    effect: 'visible',
     explanation: `PDFium decides how many pages a file has before it looks for them. It uses the root's /Count when it is above 0 and below ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')}. Otherwise it adds up the counts below the root and counts pages by their /Type, but it then finds pages by their /Kids. The two can differ, for example at a /Pages node without /Kids, a /Type /Page object with /Kids or a loop. PDFium stops once it has as many pages as it counted. Pages still lists ordinary page objects past that point, but leaves out any others. If PDFium counts more pages than it finds, the page preview and page text search don't work.`,
     matches: matching(/^Object \d+ \d+: PDFium (?:takes|may take) this page tree to have /),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      'Chrome may count the pages of this file differently, so some may be missing from Chrome, the page preview or Pages here. The message below says which.',
     title: 'PDFium counts the pages differently',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /so it can't load page ([\d,]+)\.$/,
+        summary:
+          "Chrome counts more pages in this file than it can load, so page $1 can't be shown there. The page preview and page text search here don't work for this file. Open Pages to see the ones the inspector found.",
+      },
+      {
+        effect: 'visible',
+        matches: /so it may not load page ([\d,]+)\.$/,
+        summary:
+          'Chrome may count more pages in this file than it can load, so it may not show page $1. The page preview and page text search here may not work. Open Pages to see the ones the inspector found.',
+      },
+      {
+        effect: 'visible',
+        matches: /(?:doesn't|may not) reach page ([\d,]+) in Pages/,
+        summary:
+          'Chrome may stop before the last page of this file, so it and the page preview may leave out page $1 and any after it. Open Pages to see the ones the inspector found.',
+      },
+    ],
   },
   {
-    explanation: 'The page list may be incomplete. Inspect the page-tree objects to investigate.',
+    effect: 'visible',
     matches: (evidence) => {
       return evidence.startsWith('Page tree:');
     },
     severity: 'warning',
+    summary:
+      "The inspector couldn't read the file's page list, so Pages may be empty or incomplete. Open Document catalogue to follow the list yourself.",
     title: 'Page tree could not be read',
   },
   {
+    effect: 'visible',
     explanation:
       "The stream's encrypted data doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them. If the whole blocks end in valid padding, those bytes are usually extra data, such as an end-of-line that /Length counts. If not, the stream was probably cut off, so its end is missing, and a compressed stream decodes only as far as its data goes. A stream that was never encrypted gives the same warning. The evidence says which applies.",
     matches: matching(/^Encrypted stream data truncated:/),
     severity: 'warning',
+    summary:
+      "This object's encrypted data may be cut off, so the end of its text, image or other content may be missing. If you trust where it came from, ask for a fresh copy.",
     title: 'Encrypted stream data truncated',
+    variants: [
+      {
+        effect: 'visible',
+        matches: /probably extra data/,
+        summary:
+          "This object's encrypted data has a few bytes left over at the end, which the inspector leaves out. They are probably extra, but if they aren't, the end of its content is missing.",
+      },
+      {
+        effect: 'visible',
+        matches: /stream is empty/,
+        summary:
+          "This object's data is empty once decrypted. It may have been empty from the start, or it may be cut off, with its text, image or other content missing.",
+      },
+    ],
   },
   {
+    effect: 'visible',
     explanation:
       "The stream's encrypted data fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector keeps all the decrypted blocks, so the end of the stream may be wrong or missing, and a compressed stream may decode only in part. If bytes were added or lost earlier in the data, everything after that point is wrong too, including any objects packed there. PDFium may leave out up to the whole last block.",
     matches: matching(/^Encrypted stream padding invalid:/),
     severity: 'warning',
+    summary:
+      "This object's encrypted data may be cut off or damaged, so its text, image or other content may be wrong or cut short. If you trust where it came from, ask for a fresh copy.",
     title: 'Encrypted stream padding invalid',
   },
   {
-    explanation:
-      "The stream's encrypted or compressed data is cut off or damaged. The inspector shows what it could decode, so the end may be missing and some of the rest may be wrong.",
+    effect: 'visible',
     matches: matching(/^The stream's (?:encrypted|Flate) data (?:ends before|is )/),
     severity: 'warning',
+    summary:
+      "This object's data is cut off or damaged. Any text, image or other content it holds may be incomplete or wrong. Open the object to see what the inspector could read.",
     title: 'Stream decoded only in part',
   },
   {
+    effect: 'visible',
     explanation:
       'A stream object has the word "stream" between its dictionary and its data. Here that word is damaged, missing or not straight after the dictionary, so the inspector reads the object as a plain dictionary. PDFium may do the same, and the page can then lack the text, image or font the data holds. The original bytes still show the data.',
     matches: matching(/^Damaged stream keyword: /),
     severity: 'warning',
+    summary:
+      "The word that marks the start of this object's data is damaged or missing, so the data isn't read. A page may lack the text, image or font it holds. The original bytes still show it.",
     title: 'Damaged stream keyword',
   },
   {
+    effect: 'visible',
     explanation:
       "The decoded data of a cross-reference stream ends partway through its last predictor row. The inspector decodes the whole rows and leaves out the bytes after them. They may be extra bytes that no entry needs. If the stream was cut off, entries for some objects are missing. When its entries run into the cut-off row, the inspector can't use the stream.",
     matches: matching(/^Cut-off row in (?:this|the) cross-reference stream/),
     severity: 'warning',
+    summary:
+      "The file's index has some bytes left over at the end. If it was cut off, some objects may be missing. If not, they are extra bytes that nothing needs.",
     title: 'Cross-reference stream ends partway through a row',
   },
   {
+    effect: 'visible',
     explanation:
       "This object stream's encrypted or compressed data is cut off or damaged, and what decodes from it ends partway through a predictor row. The inspector decodes the whole rows and leaves out the bytes after them. The last objects packed in the stream may be missing or shorter than they should be, and others may be wrong. The ones that could be read have their own warnings.",
     matches: matching(/^Cut-off row in this object stream, whose /),
     severity: 'warning',
+    summary:
+      'A block that holds several objects is cut off or damaged. The last ones may be missing or cut short, and others may be wrong. If you trust where it came from, ask for a fresh copy.',
     title: 'Object stream cut off or damaged',
   },
   {
+    effect: 'visible',
     explanation:
       'The decoded data of an object stream ends partway through its last predictor row. The inspector decodes the whole rows and leaves out the bytes after them. They may be extra bytes that no object needs. If the stream was cut off, the last objects packed in it may be missing or shorter than they should be. When its index runs into the cut-off row, none of its objects can be read.',
     matches: matching(/^Cut-off row in (?:this|the) object stream/),
     severity: 'warning',
+    summary:
+      'A block that holds several objects ends partway through. The last ones may be missing or cut short, or the left-over bytes may be extra ones that nothing needs.',
     title: 'Object stream ends partway through a row',
   },
   {
-    explanation:
-      'More cross-reference or object streams have decoded data that ends partway through a predictor row. The inspector leaves out the bytes of that row, so entries or objects at the end of those streams may be missing.',
+    effect: 'visible',
     matches: matching(/^Cut-off rows not listed:/),
     severity: 'warning',
+    summary:
+      'More blocks of data end partway through than this list names one by one. Objects at the end of them may be missing. The message below says how many more.',
     title: 'More streams end partway through a row',
   },
   {
+    effect: 'visible',
     explanation:
       "The PDF specification lets a /Crypt filter leave a stream unencrypted, and the inspector reads the objects packed in this one. PDFium ignores that filter in an encrypted file, and doesn't decode a stream that lists it before another filter. If the catalogue or a page is packed here, PDFium may show another copy of it or not open the file.",
     matches: matching(/^PDFium can't read this object stream because of its \/Crypt filter/),
+    pdfium: true,
     severity: 'warning',
+    summary:
+      "Chrome can't read this block of objects. If the main record or a page is in it, Chrome may show another copy or not open the file.",
     title: "PDFium can't read this object stream",
   },
   {
+    effect: 'visible',
     explanation:
       "This object is at the end of what the inspector could read from an object stream whose encrypted or compressed data is cut off or damaged. The data there is the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
     matches: matching(/^Packed object may be cut off or damaged:/),
     severity: 'warning',
+    summary:
+      'This object comes from the end of a block of data that is cut off or damaged, so what you see may be wrong or cut short. If you trust where it came from, ask for a fresh copy.',
     title: 'Packed object may be cut off or damaged',
   },
   {
+    effect: 'visible',
     explanation:
       "This object is in an object stream whose encrypted or compressed data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
     matches: (evidence) => {
       return evidence.startsWith(PACKED_DAMAGE);
     },
     severity: 'warning',
+    summary:
+      'This object comes from a block of data that is cut off or damaged, so what you see for it may be wrong. Nothing shows exactly where the damage is.',
     title: 'Packed object may be damaged',
   },
   {
-    explanation:
-      "More objects are in object streams whose encrypted or compressed data is cut off or damaged, so their values may be wrong too. Issues doesn't list them one by one, but each object shows its own warning.",
+    effect: 'visible',
     matches: matching(/^More packed objects may be damaged:/),
     severity: 'warning',
+    summary:
+      'More objects come from damaged blocks of data than this list names, so what you see for them may be wrong. Each one shows its own warning when you open it.',
     title: 'More packed objects may be damaged',
   },
   {
+    effect: 'visible',
     explanation:
       "The encrypted data of a string in this object doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them, so a string with no whole block is empty. The evidence gives how many strings this affects.",
     matches: matching(/^Encrypted string data truncated:/),
     severity: 'warning',
+    summary:
+      'Some encrypted text in this object may be cut off, so what you see may be cut short or empty. The message below says how many pieces are affected.',
     title: 'Encrypted string data truncated',
   },
   {
+    effect: 'visible',
     explanation:
       "The encrypted data of a string in this object fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector shows all the decrypted blocks, so the end of the string may be wrong or missing. PDFium may show less of it. The evidence gives how many strings this affects.",
     matches: matching(/^Encrypted string padding invalid:/),
     severity: 'warning',
+    summary:
+      'Some encrypted text in this object may be cut off or damaged, so the end of it may be wrong or missing. The message below says how many pieces are affected.',
     title: 'Encrypted string padding invalid',
   },
   {
-    explanation: 'The parser could not read this object. Content or relationships depending on it may be missing.',
+    effect: 'visible',
+    explanation:
+      "The cross-references are broken, so the inspector rebuilt them by scanning the file. It found the start of this object, but the object can't be parsed, or it runs into the next one or the end of the file. If the object is in the object list, its value may be wrong or cut short.",
+    matches: matching(/^Object \d+ \d+ appears corrupted or truncated$/),
+    severity: 'warning',
+    summary:
+      'This object looks cut off or damaged. The inspector may show only part of it, or none, and content that needs it may be missing. If you trust where it came from, ask for a fresh copy.',
+    title: 'Object cut off or damaged',
+  },
+  {
+    effect: 'visible',
     matches: matching(/could not be resolved|container is unavailable/),
     severity: 'warning',
+    summary:
+      "The inspector couldn't read an object in this file. Any page, text or image that needs it may be missing here. Other readers may still show it.",
     title: 'Object unavailable',
   },
 ];
 
-const PARSER_WARNING: Omit<DiagnosticRule, 'matches'> = {
-  explanation: 'The parser reported a concern. Inspect the evidence before drawing conclusions about the file.',
+const PARSER_WARNING: IssueText = {
   severity: 'warning',
+  summary:
+    "The inspector found something it didn't expect in the file, and can't tell whether it changes what you see. If something looks wrong, start with the message below.",
   title: 'Parser warning',
+  variants: [
+    {
+      effect: 'visible',
+      matches: /^Object \d+ in object stream \d+ is ignored/,
+      summary:
+        'Two objects in this file have the same number, and one holds the encryption details. The inspector uses that one and leaves out the other, so content that needs the other may be missing here.',
+    },
+    {
+      effect: 'visible',
+      matches: /^(?:Failed to (?:parse|extract) object|Object stream \d+ not found|Object stream index does not match|Object \d+ \d+: )/,
+      summary:
+        'The inspector had trouble reading an object in this file, so any page, text or image that needs it may be missing or wrong. The message below says which object, when that is known.',
+    },
+    {
+      effect: 'visible',
+      matches: /^Corrupted or truncated objects not listed/,
+      summary: 'More objects look cut off or damaged than this list names one by one. Content that needs them may be missing or wrong.',
+    },
+    {
+      effect: 'visible',
+      matches: /^(?:Normal parsing failed|Error parsing (?:xref|\/XRefStm)|Circular xref|No Catalog found)/,
+      summary:
+        "The inspector couldn't read part of the file's index, so some objects, pages or text may be missing here. Other readers may show less or more, or not open the file.",
+    },
+    {
+      effect: 'readers',
+      matches: /^Cross-reference (?:offsets|sections): /,
+      pdfium: true,
+      summary:
+        "The inspector can't tell exactly how Chrome reads this file's index. Chrome may read other copies of some objects, and so show other content or run actions that aren't listed here.",
+    },
+    {
+      effect: 'visible',
+      matches: /^Circular reference in page tree/,
+      summary:
+        "The file's page list leads back to itself. Readers may count the pages differently or leave some out. Open Pages to see the ones the inspector found.",
+    },
+    {
+      effect: 'visible',
+      matches: /^Generation mismatch/,
+      summary:
+        'The file asks for one version of an object but holds another. The inspector uses the one it found, but other readers may treat it as missing and leave content out.',
+    },
+    {
+      effect: 'visible',
+      matches: /^PDF header (?:found at offset|not found)/,
+      summary: "The file doesn't start the way a PDF should. The inspector read it anyway, but other readers may not open it.",
+    },
+    {
+      effect: 'visible',
+      matches: /Stream \/Length \S+ does not point at endstream/,
+      summary:
+        "The file gives the wrong length for some data, so the inspector searched for its end. If that isn't the right place, content may be cut short. Other readers may show less of it.",
+    },
+  ],
+};
+
+/** For a stream the inspector gives an error for, unless the error is about a limit of its own. */
+const UNREADABLE_STREAM: IssueText = {
+  effect: 'visible',
+  severity: 'warning',
+  summary:
+    "The inspector couldn't read this object's data, so any text, image or other content in it may be missing here. Other readers may still show it. This alone doesn't prove the file is damaged.",
+  title: 'Stream could not be read',
+};
+
+/** Every text an issue can have, for the tests that check them. */
+export const ISSUE_TEXTS: readonly IssueText[] = [...DIAGNOSTIC_RULES, PARSER_WARNING, UNREADABLE_STREAM];
+
+/**
+ * Whether the evidence gives the offset of the copy PDFium reads. It can also give the inspector's own, as "entry, offset 12", and a
+ * stream's. Where PDFium may have kept another copy from before a rebuild, the offset may not be that of the copy it reads.
+ */
+const givesCopyOffset = (evidence: string) => {
+  return !/ unless | may have read another copy /.test(evidence) && / at offset \d/.test(evidence.replaceAll(/stream at offset \d+/g, ''));
+};
+
+const openingOf = (text: IssueText, evidence: string) => {
+  let opening: Opening = text;
+  let captured = '';
+
+  for (const variant of text.variants ?? []) {
+    const match = variant.matches.exec(evidence);
+
+    if (match) {
+      opening = variant;
+      captured = match[1] ?? '';
+      break;
+    }
+  }
+
+  const { copyOffset, effect, pdfium, summary } = opening;
+  const where = copyOffset && givesCopyOffset(evidence) ? ' Go to the offset below to read that copy.' : '';
+
+  return { effect, pdfium: Boolean(text.pdfium ?? pdfium), summary: summary.replace('$1', captured) + where };
+};
+
+const issueFrom = (text: IssueText, evidence: string, objectId?: string): PdfIssue => {
+  return {
+    ...openingOf(text, evidence),
+    evidence,
+    explanation: text.explanation,
+    id: JSON.stringify([objectId ?? null, evidence]),
+    objectId,
+    severity: text.severity,
+    title: text.title,
+  };
 };
 
 /** Classify only known diagnostics. Unrecognised parser messages remain warnings. */
 export const diagnosticIssue = function diagnosticIssue(evidence: string, objectId?: string): PdfIssue {
-  const { explanation, severity, title } =
-    DIAGNOSTIC_RULES.find((rule) => {
-      return rule.matches(evidence);
-    }) ?? PARSER_WARNING;
+  const rule = DIAGNOSTIC_RULES.find(({ matches }) => {
+    return matches(evidence);
+  });
 
-  return {
-    evidence,
-    explanation,
-    id: JSON.stringify([objectId ?? null, evidence]),
-    objectId,
-    severity,
-    title,
-  };
+  return issueFrom(rule ?? PARSER_WARNING, evidence, objectId);
+};
+
+/** The issue for a stream that couldn't be read whole. `failed` says the inspector has nothing to show for it. */
+export const streamIssue = function streamIssue(evidence: string, objectId: string, failed: boolean): PdfIssue {
+  const issue = diagnosticIssue(evidence, objectId);
+
+  return failed && issue.severity === 'warning' ? issueFrom(UNREADABLE_STREAM, evidence, objectId) : issue;
 };
 
 /**
@@ -495,13 +1080,21 @@ export const issueSummary = function issueSummary(issues: PdfIssue[]): string {
   );
 };
 
+/** `visible`: text, pages or the file itself may be missing or wrong. `readers`: another reader may show another version of it. */
+export type IssueEffect = 'visible' | 'readers';
 export type IssueSeverity = 'error' | 'warning' | 'limitation' | 'info';
 export interface PdfIssue {
   id: string;
   severity: IssueSeverity;
   title: string;
-  explanation: string;
+  /** What the reader may notice and can do. */
+  summary: string;
+  effect?: IssueEffect;
   evidence: string;
+  /** The full account, when there is more to say than the summary and the evidence. */
+  explanation?: string;
+  /** Whether the issue is about what PDFium does. */
+  pdfium: boolean;
   objectId?: string;
 }
 export const issueOrder: IssueSeverity[] = ['error', 'warning', 'limitation', 'info'];

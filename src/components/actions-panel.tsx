@@ -8,7 +8,7 @@ import type { StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { FileNote } from '@/components/inspector/file-note';
-import { ListCoverage, RecoveredNote } from '@/components/inspector/list-coverage';
+import { ListCoverage, PdfiumNote, RecoveredNote } from '@/components/inspector/list-coverage';
 import { IssueNote } from '@/components/inspector/notes';
 import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/inspector/pane';
 import { SeverityPill } from '@/components/inspector/severity-pill';
@@ -52,6 +52,17 @@ const summary = ({ actions, notes }: PdfActionReport) => {
   ]
     .filter(Boolean)
     .join(' · ');
+};
+
+const namesPdfium = ({ actions, notes }: PdfActionReport) => {
+  return [
+    ...notes,
+    ...flattenActions(actions).flatMap((action) => {
+      return action.notes;
+    }),
+  ].some((note) => {
+    return note.includes('PDFium');
+  });
 };
 
 const InspectButton = ({ className, ...props }: ComponentProps<typeof Button>) => {
@@ -309,7 +320,7 @@ const ActionItem = ({
   );
 };
 
-const ActionCoverage = () => {
+const ActionCoverage = ({ pdfiumShown }: { pdfiumShown: boolean }) => {
   return (
     <>
       <IssueNote>
@@ -330,6 +341,7 @@ const ActionCoverage = () => {
         The page a go-to action or a destination leads to is resolved from the destination and the page tree, through{' '}
         <code>/Names /Dests</code> or the catalogue’s <code>/Dests</code> for a named destination. The file doesn’t store the number.
       </IssueNote>
+      {!pdfiumShown && <PdfiumNote />}
     </>
   );
 };
@@ -363,6 +375,7 @@ export const ActionsPanel = ({
   const total = actions.length + destinations.length;
   const shownDestinations = destinations.slice(0, Math.max(0, limit - actions.length));
   const focus = useRevealedItemFocus<HTMLLIElement>(limit, total);
+  const pdfiumShown = namesPdfium(report);
   const row = (action: PdfAction, index: number) => {
     return <ActionItem key={action.key} {...focus.itemProps(index)} action={action} readStream={readStream} onNavigate={onNavigate} />;
   };
@@ -376,8 +389,9 @@ export const ActionsPanel = ({
       </PaneIntro>
       <IssueNote className="text-small leading-[1.7]">An empty list doesn’t prove a PDF is safe.</IssueNote>
       <ListCoverage open={coverageOpen} onOpenChange={onCoverageOpenChange}>
-        <ActionCoverage />
+        <ActionCoverage pdfiumShown={pdfiumShown} />
       </ListCoverage>
+      {pdfiumShown && <PdfiumNote />}
       {recovered && <RecoveredNote />}
       <ActionNotes notes={report.notes} />
       {actions.length > 0 && <ol aria-label="Actions">{actions.slice(0, limit).map(row)}</ol>}
