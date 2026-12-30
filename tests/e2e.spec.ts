@@ -258,6 +258,14 @@ const exampleTest = test.extend<{ firstFailureTrace: void }>({
 });
 
 test.beforeEach(async ({ page }) => {
+  // Playwright intercepts file choosers only while the page has a listener, and `waitForEvent` adds and removes its own each
+  // time. A press can land before that takes effect, or a chooser can still be opening when it ends, and then no event comes.
+  // This listener keeps interception on for the whole test. Playwright 1.66 fixes only the second case, which is a Firefox bug
+  // (https://github.com/microsoft/playwright/issues/44143). Chromium still needs the listener for the first.
+  page.on('filechooser', () => {
+    return undefined;
+  });
+
   await page.goto('/');
 });
 
