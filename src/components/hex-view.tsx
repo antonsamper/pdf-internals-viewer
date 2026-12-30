@@ -7,6 +7,7 @@ import type { ByteRange } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { HexStatus } from '@/components/hex-status';
+import { ScrollFocusRing } from '@/components/inspector/pane';
 import { Button } from '@/components/ui/button';
 import { byteLabel } from '@/lib/file-size';
 import { byteGlyph, groupGap, hexByte, isPrintable, joinRanges, rangePath, selectedColumns, splitOffset } from '@/lib/hex-selection';
@@ -618,22 +619,9 @@ const HexScrollArea = (props: Pick<ComponentProps<'div'>, 'aria-describedby' | '
   );
 };
 
-/** The rows, the range and overlay scrollbars all paint over the scroll area's own outline, so its focus ring is drawn above it. */
+/** The rows and the range paint over the scroll area's own outline. */
 const HexFocusRing = () => {
-  return (
-    <div
-      className={cn(
-        'pointer-events-none absolute inset-0',
-        'rounded-[4px] -outline-offset-2',
-        'peer-focus-visible:outline-2 peer-focus-visible:outline-ring',
-        'peer-data-keyboard:outline-2 peer-data-keyboard:outline-ring',
-        // Set while the bytes have focus only so that Page Down scrolls them.
-        'peer-data-scroll-target:outline-none'
-      )}
-      data-hex-focus-ring=""
-      aria-hidden="true"
-    />
-  );
+  return <ScrollFocusRing className="peer-data-keyboard:outline-2 peer-data-keyboard:outline-ring" data-hex-focus-ring="" />;
 };
 
 const spanOf = (start: number | undefined, end: number | undefined): ByteRange | null => {

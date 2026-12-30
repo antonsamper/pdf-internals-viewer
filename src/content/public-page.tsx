@@ -147,6 +147,30 @@ const Guide = function Guide() {
           <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd>
         </dt>
         <dd>Focus the workspace search field.</dd>
+        <dt>
+          <kbd>↑</kbd> / <kbd>↓</kbd>, with an object in the Explorer's list focused
+        </dt>
+        <dd>
+          Move to the previous/next object. The list is one <kbd>Tab</kbd> stop, so the next <kbd>Tab</kbd> leaves it.
+        </dd>
+        <dt>
+          <kbd>Home</kbd> / <kbd>End</kbd>, with an object in the list focused
+        </dt>
+        <dd>Move to the first/last object in the list.</dd>
+        <dt>
+          <kbd>Page Up</kbd> / <kbd>Page Down</kbd>, with an object in the list focused
+        </dt>
+        <dd>Move back/forward by about as many objects as the list shows.</dd>
+        <dt>
+          <kbd>Enter</kbd> or <kbd>Space</kbd>, with an object in the list focused
+        </dt>
+        <dd>Open the object in the Inspector.</dd>
+        <dt>
+          Arrow keys, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Home</kbd> and <kbd>End</kbd>, with the page preview focused
+        </dt>
+        <dd>
+          Scroll the page. <kbd>Tab</kbd> stops on the page when it is larger than its pane, after the zoom buttons.
+        </dd>
         <dt>Arrow keys, with the Original bytes grid focused</dt>
         <dd>Move the selected byte: left/right by one byte, or up/down by one row.</dd>
         <dt>
