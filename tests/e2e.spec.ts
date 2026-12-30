@@ -17,6 +17,8 @@ import {
   keptObjectPdf,
 } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error local JavaScript fixture helpers have no declaration file
+import { encryptBody, PASSWORD_TRAILER } from '../scripts/fixtures/encrypt-fixture.mjs';
+// @ts-expect-error local JavaScript fixture helpers have no declaration file
 import {
   classicPdf,
   digitToUnicodePdf,
@@ -1190,6 +1192,168 @@ test('puts the password form of a locked file above findings that were not check
     'Structure checks unavailable while the document is locked.'
   );
 });
+
+/** UTF-16 with a byte order mark, as a hexadecimal PDF string. */
+const utf16String = (text: string) => {
+  return `<feff${Buffer.from(text, 'utf16le').swap16().toString('hex')}>`;
+};
+
+const infoPdf = (info: string) => {
+  return classicPdf(
+    [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+      [4, info],
+    ],
+    { trailer: '/Info 4 0 R' }
+  ).bytes;
+};
+
+const documentDetails = (page: Page) => {
+  return page.locator('[data-document-details]');
+};
+
+test('shows the document details the file has, with a link to the object they come from', async ({ page }) => {
+  const details = documentDetails(page);
+
+  await page.goto('/');
+  await openBytes(
+    page,
+    'details.pdf',
+    infoPdf("<< /Title (Annual report) /Author () /CreationDate (D:20261230160729-08'00') /ModDate (yesterday) >>")
+  );
+  await expect(details.getByRole('heading', { name: 'Document details' })).toBeVisible();
+  await expect(details.getByRole('term')).toHaveText([
+    'Title',
+    'AuthorEmpty string',
+    'Created',
+    'ModifiedNot a valid PDF date, shown as stored',
+  ]);
+  await expect(details.getByRole('definition')).toHaveText(['Annual report', '', '30 December 2026, 16:07:29 UTC−08:00', 'yesterday']);
+  await details.getByRole('button', { exact: true, name: 'Open 4 0 obj' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('4 0');
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(details).toBeVisible();
+
+  const broken = Buffer.from(infoPdf('<< /Title (Found) >>'))
+    .toString('latin1')
+    .replace(/startxref\n\d+/, 'startxref\n1');
+
+  await openBytes(page, 'rebuilt.pdf', Buffer.from(broken, 'latin1'));
+  await expect(details.getByRole('definition')).toHaveText(['Found']);
+  await expect(details).toContainText('The cross-references were rebuilt, so they may come from an older version of the file.');
+
+  // Saved again by an app that leaves /Info out of the new trailer, as pypdf does.
+  const saved = Buffer.from(infoPdf('<< /Title (Kept) >>')).toString('latin1');
+  const update = `${saved}xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 5 /Root 1 0 R /Prev ${/startxref\n(\d+)/.exec(saved)![1]} >>\nstartxref\n${saved.length}\n%%EOF\n`;
+
+  await openBytes(page, 'updated.pdf', Buffer.from(update, 'latin1'));
+  await expect(details.getByRole('definition')).toHaveText(['Kept']);
+  await expect(details).toContainText(
+    '4 0 obj. The latest update to this file left out the link to these details, so the link in an earlier version was used. The program'
+  );
+
+  await openBytes(page, 'none.pdf', onePagePdf());
+  await expect(page.getByRole('heading', { name: 'File details' })).toBeVisible();
+  await expect(details).toHaveCount(0);
+
+  await openBytes(page, 'number.pdf', infoPdf('42'));
+  await expect(details).toContainText('should be a dictionary, but it is a number, so it can’t be read. See 4 0 obj.');
+});
+
+test('says the details of a locked file are locked, and shows them once it is unlocked', async ({ page }) => {
+  const body = encryptBody(4, 0, '<< /Title (Locked) >>', { password: true });
+  const details = documentDetails(page);
+
+  await page.goto('/');
+  await openBytes(
+    page,
+    'locked-details.pdf',
+    classicPdf(
+      [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+        [4, body],
+      ],
+      { trailer: `/Info 4 0 R ${PASSWORD_TRAILER}` }
+    ).bytes
+  );
+  await expect(details).toContainText('Locked. Unlock the PDF to read any title, author, producer and dates it has.');
+  await expect(details.getByRole('definition')).toHaveCount(0);
+  await page.getByLabel('PDF password').fill('secret');
+  await page.getByRole('button', { exact: true, name: 'Unlock PDF' }).click();
+  await expect(details.getByRole('definition')).toHaveText(['Locked']);
+  await expect(details).not.toContainText('Unlock the PDF');
+
+  await openBytes(
+    page,
+    'unsupported.pdf',
+    classicPdf([[1, '<< /Type /Catalog >>']], { trailer: '/Info 4 0 R /Encrypt << /Filter /Unknown /V 9 /R 9 >>' }).bytes
+  );
+  await expect(page.getByLabel('PDF password')).toHaveCount(0);
+  await expect(details).toContainText('Locked. The inspector can’t decrypt this PDF');
+});
+
+for (const [width, colorScheme] of [
+  [390, 'light'],
+  [768, 'dark'],
+  [1440, 'light'],
+  [1440, 'dark'],
+] as const) {
+  test(`keeps hostile and long document details in their column as plain text at ${width}px in ${colorScheme} mode`, async ({ page }) => {
+    const markup = '<img src=x onerror="document.title=1"><a href="https://example.com/">https://example.com/</a>';
+    const stacked = `Z${'\u0301'.repeat(200)}`;
+    const values = [`${markup}   \nAuthor\u202eAda`, `تقرير سنوي ${'م'.repeat(300)}`, `${stacked}${'x'.repeat(2000)}`];
+
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ height: 900, width });
+    await page.goto('/');
+    await openBytes(
+      page,
+      'hostile.pdf',
+      infoPdf(
+        `<< /Title ${utf16String(values[0])} /Author ${utf16String(values[1])} /Producer ${utf16String(values[2])} /CreationDate (D:20261230160729+01'00') >>`
+      )
+    );
+
+    const details = documentDetails(page);
+    const shown = details.getByRole('definition');
+
+    await expect(shown).toHaveCount(4);
+    await expect(shown.nth(0)).toHaveText(`${markup}   ⟨U+000A⟩Author⟨U+202E⟩Ada`, { useInnerText: true });
+    await expect(shown.nth(1)).toHaveText(values[1]);
+    await expect(shown.nth(2)).toHaveText(values[2].slice(0, 500));
+    await expect(details.getByRole('term').nth(2)).toContainText('Cut short, as it is very long');
+    await expect(details.locator('a, img')).toHaveCount(0);
+    await expect(details.getByRole('button')).toHaveCount(1);
+
+    const layout = await details.evaluate((section) => {
+      const area = section.closest('[data-pane-scroll-area]')!;
+
+      return {
+        overflow: area.scrollWidth - area.clientWidth,
+        rows: [...section.querySelectorAll('dl > div')].map((element) => {
+          const [term, value] = [element.querySelector('dt')!, element.querySelector('dd')!].map((cell) => {
+            return cell.getBoundingClientRect();
+          });
+
+          const clipped = getComputedStyle(element.querySelector('dd')!).overflow === 'hidden';
+
+          return `${value.left >= term.right ? 'apart' : 'overlapping'} and ${clipped ? 'clipped' : 'spilling'}`;
+        }),
+      };
+    });
+
+    expect(layout).toEqual({
+      overflow: 0,
+      rows: Array.from(values.concat('date'), () => {
+        return 'apart and clipped';
+      }),
+    });
+  });
+}
 
 test('lists document actions without running them, with notes and an empty state', async ({ page }) => {
   const dialogs: string[] = [];

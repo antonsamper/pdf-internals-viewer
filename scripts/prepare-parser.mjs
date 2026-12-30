@@ -1251,6 +1251,15 @@ function inspectionReaderSections() {
   return inspectionSectionEntries.map((section) => section.xrefStm || !(section.stmOffset > 0) ? section : { ...section, ...shared.get(section.stmOffset) }).reverse();
 }
 /**
+ * The trailers after the newest one in the latest chain, newest first. Empty when the trailer given isn't that chain's newest, as in
+ * a file read by scanning. before says whether a trailer's section comes before the newest one in the file. In a linearised file the
+ * newest section comes first, and the one after it isn't an earlier version.
+ */
+function inspectionOlderTrailers(newestTrailer) {
+  const [newest, ...older] = inspectionSectionEntries;
+  return newest?.trailer === newestTrailer ? older.map(({ at, trailer }) => ({ before: at < newest.at, trailer })) : [];
+}
+/**
  * The latest chain's sections for inspectionEntryReplay, oldest first. When sections share a stream, the newest xref table
  * section among them has its entries. Reading the stream there gives the same entries in the end as reading it for each
  * section, and replays it once however many sections name it.
@@ -3120,7 +3129,7 @@ function inspectionViewLocation(stream, index, objectNumber) {
   return inspectionReadForView(() => inspectionCompressedLocation(stream, index, objectNumber));
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionDescribeDecoded, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionDescribeDecoded, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionOlderTrailers, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk, inspectionTakePageTreeSources,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel, INSPECTION_PDFIUM_SAFE_PAGE_LEVELS as inspectionPdfiumSafePageLevels, INSPECTION_PDFIUM_PAGE_LIMIT as inspectionPdfiumPageLimit,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries, INSPECTION_MAX_DIRECT_PAGES as inspectionMaxDirectPages };
@@ -4208,6 +4217,7 @@ export function inspectionListedInStream(objectNumber:number, container?:number)
 export function inspectionPackedData(stream:PdfStream):{ data:Uint8Array; starts:number[] };
 export function inspectionPackedNumbers(container:number):Set<number>;
 export function inspectionReaderEntries():ReaderEntries;
+export function inspectionOlderTrailers(newestTrailer:PdfDict):{ before:boolean; trailer:PdfDict }[];
 export type XRefStmFault = 'missing'|'stream'|'object-number'|'prev'|'size'|'widths'|'width-sum';
 export function inspectionReaderXRefStmFailure(bytes:Uint8Array, objectStream:((objectNumber:number, offset:number)=>PdfStream|null)|null, limits:{decodedBytes:number}):{ offset:number; fault:XRefStmFault; entry:(objectNumber:number)=>{ entry?:XRefEntry; complete:boolean } }|{ unknown:true }|undefined;
 export const inspectionPdfiumMaxXRefSize:number;

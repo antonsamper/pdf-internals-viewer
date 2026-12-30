@@ -56,6 +56,8 @@ A dedicated worker parses the document and indexes every object, reference, reso
 
 The engine reads a dictionary whose `stream` keyword is damaged as a plain dictionary, without a warning, and so does PDFium. The inspector checks what follows a dictionary when that isn't `endobj` (`src/lib/pdf/damaged-keyword.ts`). It warns when the next word looks like `stream`, or when `endstream` is where `/Length` puts it. Both tests read only a few bytes of the data, however long it is, and a dictionary that has only lost its `endobj` gets no warning. PDFium takes the bytes 0x80 and 0xFF for whitespace, so it still reads the data when one of them is next to an intact keyword. That is why Issues says PDFium "may" skip it.
 
+The engine decodes a text string as UTF-16 with a big-endian byte order mark or as PDFDocEncoding, and drops control codes and undefined bytes. The document details in the overview are decoded from the string's bytes instead (`src/lib/pdf/document-details.ts`), with UTF-8 and little-endian UTF-16 as well, and nothing is dropped. Properties and search still use the engine's text.
+
 Import the adapter as `pdf-internals-viewer/inspection`, which resolves in the browser build, the development server and the Node tests. The adapter relies on internal fields with no stable API, so upgrading LibPDF makes preparation fail until the adapter has been reviewed and the provenance tests pass again.
 
 ## Processing limits

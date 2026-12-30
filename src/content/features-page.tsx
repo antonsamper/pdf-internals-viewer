@@ -68,10 +68,11 @@ const OpenSection = function OpenSection() {
         <dt>Document overview</dt>
         <dd>
           Starts with the findings: how many issues, scripts and attachments the file has, each with a link to its list, and how many
-          actions run when the document opens. Shortcuts to the catalogue, the first page and the page preview follow, then the PDF version,
-          file size, page count and rotation, the number of indirect objects, the cross-reference format (or “rebuilt” when the
-          cross-references had to be rebuilt by scanning the file) and the encryption status. The triage counts are below them. A locked
-          file shows its password form above the findings, which say Locked until you unlock it.
+          actions run when the document opens. Shortcuts to the catalogue, the first page and the page preview follow, then the title,
+          author, producer, and creation and modification dates when the file has them, with a link to the object they come from. Dates keep
+          the time zone the file gives. Next come the PDF version, file size, page count and rotation, the number of indirect objects, the
+          cross-reference format (or “rebuilt” when the cross-references had to be rebuilt by scanning the file) and the encryption status.
+          The triage counts are below them. A locked file shows its password form above the findings, which say Locked until you unlock it.
         </dd>
       </dl>
       <p>
