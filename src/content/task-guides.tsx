@@ -220,9 +220,10 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         <li>
           Each row shows the trigger, the <code>/S</code> action type, a short target and the object that holds the action. Rows for{' '}
           <code>/JavaScript</code>, <code>/Launch</code>, <code>/SubmitForm</code> and <code>/ImportData</code>, and rendition actions that
-          carry a script, have an orange rule and a label. Actions chained with <code>/Next</code> are indented under the action before
-          them. Control and text-direction characters in targets are shown as code points, such as <code>⟨U+202E⟩</code>, so a file name
-          can't disguise itself.
+          carry a script, have an orange rule and a label. They come first in the list, along with any action that leads to one through{' '}
+          <code>/Next</code>. Other actions follow, then destinations. Actions chained with <code>/Next</code> are indented under the action
+          before them. Control and text-direction characters in targets are shown as code points, such as <code>⟨U+202E⟩</code>, so a file
+          name can't disguise itself.
         </li>
         <li>
           For a script stored in a stream, choose <strong>Show decoded script</strong>. The text is decoded and nothing runs. Choose{' '}
@@ -237,23 +238,23 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         <li>
           A <code>/GoTo</code> action, or an <code>/OpenAction</code> destination, also shows the page it goes to, such as{' '}
           <strong>Goes to page 8 (resolved)</strong>. Many links and outline items (bookmarks) skip the action and hold a <code>/Dest</code>{' '}
-          entry instead. Each one gets its own row, labelled <strong>Destination</strong>, with the page it goes to. Many files give the
-          destination a name instead of a page, often an opaque ID, so the name is looked up in <code>/Names /Dests</code> or the
-          catalogue’s <code>/Dests</code>, matching its bytes exactly. The page number is worked out from the page tree, not stored in the
-          file. Use it to check that a table of contents goes where its labels say. <strong>Inspect page</strong> opens the page object.
+          entry instead. Each one gets its own row under <strong>Destinations</strong>, after the actions, with the page it goes to. Many
+          files give the destination a name instead of a page, often an opaque ID, so the name is looked up in <code>/Names /Dests</code> or
+          the catalogue’s <code>/Dests</code>, matching its bytes exactly. The page number is worked out from the page tree, not stored in
+          the file. Use it to check that a table of contents goes where its labels say. <strong>Inspect page</strong> opens the page object.
         </li>
         <li>An action that is malformed or points to a missing object stays in the list with a note.</li>
       </ol>
       <h2>Search for what Actions leaves out</h2>
       <p>
         Actions reads the catalogue and its <code>/Names /JavaScript</code> tree, pages, annotations, form fields and outline, and lists the{' '}
-        <code>/Dest</code> entries of links and outline items. Scripts inside XFA forms and actions stored anywhere else are not listed.
-        Notes at the top of the list say when the document has an XFA form, when a source was only partly read, and which sources the list
-        stopped before. The first note of each kind for each source is always shown. To find what Actions misses, select{' '}
-        <strong>Keys</strong> in search and look for <code>JS</code>, the key that holds the script of every JavaScript action. Keys matches
-        key names only, so a search for <code>JavaScript</code> finds the <code>/Names /JavaScript</code> tree but not{' '}
-        <code>/S /JavaScript</code>. Then search for <code>OpenAction</code> and <code>AA</code>. Select a result to inspect the dictionary
-        that holds it.
+        <code>/Dest</code> entries of links and outline items. Scripts inside XFA forms and actions stored anywhere else are not listed. The
+        panel says the same under <strong>What this list covers</strong>. Notes at the top of the list say when the document has an XFA
+        form, when a source was only partly read, and which sources the list stopped before. The first note of each kind for each source is
+        always shown. To find what Actions misses, select <strong>Keys</strong> in search and look for <code>JS</code>, the key that holds
+        the script of every JavaScript action. Keys matches key names only, so a search for <code>JavaScript</code> finds the{' '}
+        <code>/Names /JavaScript</code> tree but not <code>/S /JavaScript</code>. Then search for <code>OpenAction</code> and{' '}
+        <code>AA</code>. Select a result to inspect the dictionary that holds it.
       </p>
       <p>
         A note also appears when the xref table and the <code>/XRefStm</code> cross-reference stream of a hybrid-reference file give the
@@ -352,7 +353,8 @@ endobj`}</code>
       </p>
       <p>
         A clean result means the checks detected no issues; they do not validate every stream, page appearance, signature, or PDF
-        conformance requirement. Locked and recovered documents identify incomplete coverage.
+        conformance requirement. Open <strong>What this list covers</strong> to see what is left out. Locked and recovered documents
+        identify incomplete coverage.
       </p>
       <h2>Interpret the results carefully</h2>
       <p>

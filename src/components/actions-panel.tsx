@@ -1,12 +1,14 @@
 import type { ComponentProps, Ref } from 'react';
 
-import { ShieldAlert, TriangleAlert, Zap } from 'lucide-react';
+import { ShieldAlert, Zap } from 'lucide-react';
 import { useState } from 'react';
 
 import type { PdfAction, PdfActionReport, PdfActionTarget } from '@/lib/pdf/document-actions';
 import type { StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
+import { FileNote } from '@/components/inspector/file-note';
+import { ListCoverage, RecoveredNote } from '@/components/inspector/list-coverage';
 import { IssueNote } from '@/components/inspector/notes';
 import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/inspector/pane';
 import { SeverityPill } from '@/components/inspector/severity-pill';
@@ -14,6 +16,7 @@ import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { Warning } from '@/components/inspector/warning';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { orderActions } from '@/lib/action-order';
 import { ACTION_PAGE_SIZE, flattenActions, scriptText } from '@/lib/pdf/document-actions';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
@@ -42,7 +45,7 @@ const summary = ({ actions, notes }: PdfActionReport) => {
   const actionCount = all.length - destinations;
 
   return [
-    all.length ? actionCount > 0 && plural(actionCount, 'action') : 'No actions found in the sources below',
+    all.length ? actionCount > 0 && plural(actionCount, 'action') : 'No actions found in the sources this list covers',
     destinations && plural(destinations, 'destination'),
     sensitive && `${sensitive} marked for review`,
     noteCount && plural(noteCount, 'parse note'),
@@ -249,12 +252,7 @@ const ActionLinks = ({ action, onNavigate }: { action: PdfAction; onNavigate: Na
 /** Parse notes. The walk adds each report note once; the set keeps an action's own notes unique too, so the text is the key. */
 const ActionNotes = ({ notes }: { notes: string[] }) => {
   return [...new Set(notes)].map((note) => {
-    return (
-      <Warning key={note} className="text-small">
-        <TriangleAlert size={14} className="mt-1 shrink-0" aria-hidden="true" />
-        <span>{note}</span>
-      </Warning>
-    );
+    return <FileNote key={note}>{note}</FileNote>;
   });
 };
 
@@ -273,7 +271,8 @@ const ActionItem = ({
   readStream: ReadStream;
   onNavigate: Navigate;
 }) => {
-  const Heading = chained ? 'h3' : 'h2';
+  // Destinations sit under their group's own h2.
+  const Heading = chained || action.destination ? 'h3' : 'h2';
 
   return (
     <li
@@ -310,10 +309,9 @@ const ActionItem = ({
   );
 };
 
-const Coverage = ({ recovered }: { recovered: boolean }) => {
+const ActionCoverage = () => {
   return (
-    <div className="mt-5 border-t py-3.5 text-small leading-[1.7]">
-      <SectionHeading className="leading-[1.7]">Sources and limits</SectionHeading>
+    <>
       <IssueNote>
         Read from the catalogue’s <code>/OpenAction</code> and <code>/AA</code>, its <code>/Names /JavaScript</code> tree, page{' '}
         <code>/AA</code>, annotation <code>/A</code> and <code>/AA</code>, form field <code>/A</code> and <code>/AA</code> and outline item{' '}
@@ -332,51 +330,68 @@ const Coverage = ({ recovered }: { recovered: boolean }) => {
         The page a go-to action or a destination leads to is resolved from the destination and the page tree, through{' '}
         <code>/Names /Dests</code> or the catalogue’s <code>/Dests</code> for a named destination. The file doesn’t store the number.
       </IssueNote>
-      {recovered && <IssueNote>Structure was recovered. The inspected object set may be incomplete.</IssueNote>}
-    </div>
+    </>
   );
 };
 
 export const ActionsPanel = ({
+  coverageOpen,
   limit,
   locked,
   recovered,
   report,
   scrollPositionRef,
   readStream,
+  onCoverageOpenChange,
   onLimitChange,
   onNavigate,
 }: {
+  coverageOpen: boolean;
   limit: number;
   locked: boolean;
   recovered: boolean;
   report: PdfActionReport;
   scrollPositionRef: ScrollPosition;
   readStream: ReadStream;
+  onCoverageOpenChange: (open: boolean) => void;
   onLimitChange: (limit: number) => void;
   onNavigate: Navigate;
 }) => {
   const scroll = useScrollRestoration(scrollPositionRef);
-  const { actions, notes } = report;
-  const focus = useRevealedItemFocus<HTMLLIElement>(limit, actions.length);
+  const { actions, destinations } = orderActions(report.actions);
+  // One limit covers both lists, so destinations show only once every action does.
+  const total = actions.length + destinations.length;
+  const shownDestinations = destinations.slice(0, Math.max(0, limit - actions.length));
+  const focus = useRevealedItemFocus<HTMLLIElement>(limit, total);
+  const row = (action: PdfAction, index: number) => {
+    return <ActionItem key={action.key} {...focus.itemProps(index)} action={action} readStream={readStream} onNavigate={onNavigate} />;
+  };
 
   return (
     <PaneBody {...scroll} role="region" aria-label="PDF actions">
       <PaneIntro icon={Zap} title="Actions">
-        <PaneSubtitle role="status">
+        <PaneSubtitle role="status" className="mb-2">
           {locked ? 'Actions are unavailable while the document is locked. Unlock it from Overview.' : summary(report)}
         </PaneSubtitle>
       </PaneIntro>
-      <Coverage recovered={recovered} />
-      <ActionNotes notes={notes} />
-      <ol aria-label="Actions">
-        {actions.slice(0, limit).map((action, index) => {
-          return (
-            <ActionItem key={action.key} {...focus.itemProps(index)} action={action} readStream={readStream} onNavigate={onNavigate} />
-          );
-        })}
-      </ol>
-      {actions.length > limit && (
+      <IssueNote className="text-small leading-[1.7]">An empty list doesn’t prove a PDF is safe.</IssueNote>
+      <ListCoverage open={coverageOpen} onOpenChange={onCoverageOpenChange}>
+        <ActionCoverage />
+      </ListCoverage>
+      {recovered && <RecoveredNote />}
+      <ActionNotes notes={report.notes} />
+      {actions.length > 0 && <ol aria-label="Actions">{actions.slice(0, limit).map(row)}</ol>}
+      {shownDestinations.length > 0 && (
+        <>
+          <SectionHeading>Destinations</SectionHeading>
+          <ol aria-label="Destinations">
+            {shownDestinations.map((destination, index) => {
+              return row(destination, actions.length + index);
+            })}
+          </ol>
+        </>
+      )}
+      {total > limit && (
         <Button
           variant="outline"
           size="sm"
@@ -387,7 +402,7 @@ export const ActionsPanel = ({
             onLimitChange(limit + ACTION_PAGE_SIZE);
           }}
         >
-          Show more ({actions.length - limit} remaining)
+          Show more ({total - limit} remaining)
         </Button>
       )}
     </PaneBody>
