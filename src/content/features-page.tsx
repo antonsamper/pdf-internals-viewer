@@ -59,9 +59,9 @@ const OpenSection = function OpenSection() {
         <dd>
           When the parser has to recover a damaged cross-reference table, the status bar says Recovered structure and Issues reports it. A
           damaged encrypted file is decrypted as an intact one is, object streams included. When a file can’t be parsed at all, its original
-          bytes can still be inspected. Issues lists an object whose <code>stream</code> keyword is damaged. If one view fails on part of a
-          file, it says so in place with Try again, and the other panels keep working. If PDF Internals was updated after you opened the
-          page, it asks you to reload instead.
+          bytes can still be inspected. Issues lists an object whose <code>stream</code> keyword is damaged. In a recovered file, it also
+          lists objects that are broken or cut off. If one view fails on part of a file, it says so in place with Try again, and the other
+          panels keep working. If PDF Internals was updated after you opened the page, it asks you to reload instead.
         </dd>
         <dt>Document overview</dt>
         <dd>
