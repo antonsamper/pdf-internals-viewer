@@ -14,6 +14,7 @@ import { MAX_RECOVERY_TRAILERS } from '../src/lib/pdf/limits';
 import { recoveredCatalogReport, recoveredTrailerNote } from '../src/lib/pdf/recovered-catalog';
 
 const SCRIPTED_TRAILER = { root: 'scripted' };
+const NEXT_OBJECT = '15 0 obj\n<< /B 1 >>\nendobj\n';
 
 interface Trailer {
   raw?: string;
@@ -40,6 +41,12 @@ const open = async (trailers?: Trailer[], catalogs?: boolean) => {
 const catalogueWarnings = (document: PdfDocumentInfo) => {
   return document.warnings.filter((warning) => {
     return warning.startsWith('Recovered catalogue:');
+  });
+};
+
+const corruptedWarnings = (document: PdfDocumentInfo) => {
+  return document.warnings.filter((warning) => {
+    return warning.endsWith('appears corrupted or truncated');
   });
 };
 
@@ -367,9 +374,167 @@ describe('catalogue choice in a file recovered by scanning', () => {
     const inStream = { raw: '16 0 obj\n<< /Length 18 >>\nstream\nq 17 0 obj [ 1 2 Q\nendstream\nendobj\n' };
     const { document } = await inspect(recoveredCatalogPdf({ trailers: [inString, inStream, ...trailers] }).bytes);
 
+    expect(corruptedWarnings(document)).toEqual([]);
+  });
+
+  it.each([
+    ['another header', '14 0 obj\n'],
+    ['another header, with a comment between them', '14 0 obj % cut off\n'],
+    ['an open hex string', '14 0 obj\n<414\n'],
+    ['a dictionary with an open hex string', '14 0 obj\n<< /A <414\n'],
+    [
+      'a stream that takes in the next one, with a fault in its dictionary',
+      '14 0 obj\n<< /A foo /Length 500 >>\nstream\nabc\n16 0 obj\n<< /Length 3 >>\nstream\nxyz\nendstream\nendobj\n',
+    ],
+    ['an open hex string after a comment with a bracket', '14 0 obj % >\n<414\n'],
+  ])('lists an object that runs into the next one: %s', async (_name, raw) => {
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
+    const issues = documentIssues(document).filter((issue) => {
+      return issue.evidence.includes('corrupted');
+    });
+
+    expect(issues).toMatchObject([{ evidence: 'Object 14 0 appears corrupted or truncated', objectId: '14 0' }]);
+  });
+
+  it.each([
+    ['nothing', '14 0 obj'],
+    ['a trailer', '14 0 obj\ntrailer\n<< /Size 30 /Root 4 0 R >>\n'],
+    ['a string that never closes, after a comment with one that does', '14 0 obj % (a)\n(a\n'],
+    ['a string that never closes', '14 0 obj\n(a (b)\n15 0 obj\n7\nendobj\n'],
+    ['a hex string that never closes', '14 0 obj\n<41\n'],
+    ['a string with an escaped bracket at the end', '14 0 obj\n(a \\)'],
+    ['a string with only a nested bracket at the end', '14 0 obj\n(a (b)'],
+    ['startxref, in a hex string', '14 0 obj\n<< /A <41\nstartxref\n99\n%%EOF\n'],
+  ])('lists the last object when it is cut off before %s', async (_name, raw) => {
+    const { bytes } = recoveredCatalogPdf({ trailers: [SCRIPTED_TRAILER] });
+    const { document } = await inspect(Buffer.concat([bytes, Buffer.from(raw)]));
+
+    expect(corruptedWarnings(document)).toEqual(['Object 14 0 appears corrupted or truncated']);
+  });
+
+  it('lists a header at the very end of the file, after a cut-off hex string', async () => {
+    const { bytes } = recoveredCatalogPdf({ trailers: [SCRIPTED_TRAILER] });
+    const { document } = await inspect(Buffer.concat([bytes, Buffer.from('14 0 obj\n<41\n15 0 obj')]));
+
+    expect(corruptedWarnings(document)).toEqual([
+      'Object 14 0 appears corrupted or truncated',
+      'Object 15 0 appears corrupted or truncated',
+    ]);
+  });
+
+  it('lists each object of a run that is cut off, but not a readable one that a hex string hides', async () => {
+    const run = '12 0 obj\n13 0 obj\n14 0 obj\n<< /A <414\n16 0 obj\n<< /B <41\n17 0 obj % 19 0 obj\n[(x 20 0 obj y)]\n18 0 obj\n';
+    const hidden = '15 0 obj\n<< /Length 3 >>\nstream\nabc\nendstream\nendobj\n';
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: run + hidden }, SCRIPTED_TRAILER] }).bytes);
+
+    expect(corruptedWarnings(document)).toEqual(
+      ['12 0', '13 0', '14 0', '16 0', '18 0'].map((id) => {
+        return `Object ${id} appears corrupted or truncated`;
+      })
+    );
+  });
+
+  it.each([
+    ['a number and no endobj', '14 0 obj\n7\n'],
+    ['a number on the line of the next header', '14 0 obj 7 '],
+    ['a reference and no endobj', '14 0 obj\n3 0 R\n'],
+    ['a dictionary and no endobj', '14 0 obj\n<< /A 1 >>\n'],
+    ['a string and no endobj', '14 0 obj\n(a)\n'],
+    ['a number with endobj straight after it', '14 0 obj 7endobj\n'],
+    ['a dictionary with endobj straight after it', '14 0 obj<</A 1>>endobj '],
+    ['a string after a comment with a bracket', '14 0 obj % :(\n(a)\nendobj\n'],
+    ['a spaced hex string', '14 0 obj\n< 4 1\n 42 >endobj\n'],
+    ['a header inside a string', '14 0 obj\n(x 16 0 obj y)\nendobj\n'],
+    ['a header inside a comment', '14 0 obj % 16 0 obj\n7\nendobj\n'],
+    ['headers inside stream data', '14 0 obj\n<< /Length 22 >>\nstream\n17 0 obj 18 0 obj <41 Q\nendstream\nendobj\n'],
+    ['an earlier copy that is cut off', '14 0 obj\n14 0 obj\n<< /A 1 >>\nendobj\n'],
+  ])('does not list a complete object: %s', async (_name, raw) => {
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
+
+    expect(document.recovered).toBe(true);
+    expect(corruptedWarnings(document)).toEqual([]);
+  });
+
+  it.each([
+    ['string', '16 0 obj\n(a > b 20 0 obj c)\nendobj\n'],
+    ['comment', '16 0 obj % a > b 20 0 obj\n7\nendobj\n'],
+    ['dictionary, after a comment with a header', '% 17 0 obj\n16 0 obj\n<< /B 1 >>\nendobj\n'],
+  ])('does not list a complete object after a cut-off hex string that ends in its %s', async (_name, raw) => {
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: `14 0 obj\n<41\n${raw}` }, SCRIPTED_TRAILER] }).bytes);
+
+    expect(corruptedWarnings(document)).toEqual(['Object 14 0 appears corrupted or truncated']);
+  });
+
+  it.each([
+    ['another header', '14 0 obj\n'],
+    ['an open hex string', '14 0 obj\n<414\n'],
+  ])('lists a copy cut off at %s only when no packed copy replaces it', async (_name, raw) => {
+    const packed = (id: number) => {
+      const data = `${id} 0 << /Whole true >>`;
+
+      return `8 0 obj\n<< /Type /ObjStm /N 1 /First 5 /Length ${data.length} >>\nstream\n${data}\nendstream\nendobj\n`;
+    };
+
+    const warningsWith = async (id: number) => {
+      const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + packed(id) }, SCRIPTED_TRAILER] }).bytes);
+
+      expect(
+        document.objects.some((object) => {
+          return object.id === `${id} 0` && object.source.includes('Whole');
+        })
+      ).toBe(true);
+
+      return corruptedWarnings(document);
+    };
+
+    expect(await warningsWith(14)).toEqual([]);
+    expect(await warningsWith(16)).toEqual(['Object 14 0 appears corrupted or truncated']);
+  });
+
+  it('counts the objects past the first 100 that run into the next one', async () => {
+    const cutOff = Array.from({ length: 103 }, (_, index) => {
+      return `${100 + index} 0 obj\n`;
+    }).join('');
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: cutOff + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
+
+    expect(corruptedWarnings(document)).toHaveLength(100);
+    expect(document.warnings).toContain('Corrupted or truncated objects not listed: 3 more objects run into the next one.');
+  });
+
+  it.each([
+    ['has no value', '12 0 obj\n%%EOF\n', 'Expected object value'],
+    ['is an array', '12 0 obj [ 1 2 >> ] endobj\n', 'Unexpected delimiter: >>'],
+    ['is a stream', '12 0 obj\n<< /Length 500 >>\nstream\nabc\n', 'Stream has no valid /Length and no endstream found'],
+  ])('gives the reason once for an object it cannot read that %s', async (_name, raw, reason) => {
+    const { bytes } = recoveredCatalogPdf({ trailers: [SCRIPTED_TRAILER] });
+    const { document } = await inspect(Buffer.concat([bytes, Buffer.from(raw)]));
+
     expect(
-      document.warnings.filter((warning) => {
-        return warning.endsWith('appears corrupted or truncated');
+      documentIssues(document)
+        .map((issue) => {
+          return issue.evidence;
+        })
+        .filter((evidence) => {
+          return evidence.includes('12 0');
+        })
+    ).toEqual([
+      `Failed to parse object 12 0: ${reason}`,
+      'Object 12 0 appears corrupted or truncated',
+      'Object 12 0 could not be resolved.',
+    ]);
+  });
+
+  it.each([
+    ['dictionary', '14 0 obj\n<< /A foo >>\nendobj\n'],
+    ['stream', '14 0 obj\n<< /A foo /Length 3 >>\nstream\nabc\nendstream\nendobj\n'],
+  ])('links the reason to a %s it can still read, without saying that it failed', async (_name, raw) => {
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw }, SCRIPTED_TRAILER] }).bytes);
+    const issues = documentIssues(document);
+
+    expect(issues).toContainEqual(expect.objectContaining({ evidence: 'Object 14 0: Unexpected keyword: foo', objectId: '14 0' }));
+    expect(
+      issues.filter((issue) => {
+        return issue.evidence.startsWith('Failed to parse');
       })
     ).toEqual([]);
   });

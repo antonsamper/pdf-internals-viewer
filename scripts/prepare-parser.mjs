@@ -1654,7 +1654,7 @@ function inspectionRecoveryCandidateList(bytes) {
     ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
     ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
   ].sort((a, b) => a.offset - b.offset);
-  inspectionRecoveryCandidates = { candidates, objects: structure.objects, parsed: new Map() };
+  inspectionRecoveryCandidates = { candidates, bounds: structure.bounds, suspects: structure.suspects, parsed: new Map() };
   return inspectionRecoveryCandidates;
 }
 /** The dictionary of candidate i in the list, parsed once. */
@@ -1736,16 +1736,16 @@ function inspectionRecoverySecurity(parser, xref, keys) {
  */
 function inspectionExtractObjectStreams(parser, xref, entries) {
   const streams = [];
-  const failed = [];
+  const failed = new Map();
   for (const entry of entries) {
     const warnings = parser.warnings.length;
     const stream = parser.parseFullObjectAt(entry.offset, entry.objNum, entry.genNum);
-    if (parser.warnings.length > warnings) failed.push(entry);
+    if (parser.warnings.length > warnings) failed.set(entry, parser.warnings.pop());
     if (stream?.getName("Type")?.value === "ObjStm") streams.push({ entry, stream });
   }
   const bytes = parser.data;
   inspectionRecoveryTrailer = inspectionRecoveredTrailerKeys(bytes, inspectionRecoveryCandidateList(bytes));
-  inspectionCorruptedWarnings(parser, failed, inspectionRecoveryCandidateList(bytes).objects);
+  const warnings = parser.warnings.length;
   const { handler: security, encryptNumber } = (streams.length && inspectionRecoverySecurity(parser, xref, inspectionRecoveryTrailer)) || {};
   const unlocked = security?.isAuthenticated === true;
   inspectionRecoveryLocked = streams.length > 0 && inspectionRecoveryTrailer.has("Encrypt") && !unlocked;
@@ -1787,6 +1787,10 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
       inspectionRecoveryUnread = inspectionCountStream(inspectionRecoveryUnread, entry.objNum, entry.genNum);
     }
   }
+  // These need the packed objects, but come before the warnings about them.
+  const packedWarnings = parser.warnings.splice(warnings);
+  inspectionBrokenObjectWarnings(parser, entries, failed, inspectionRecoveryCandidateList(bytes), new Set(compressed.map((entry) => entry.objNum)));
+  for (const warning of packedWarnings) parser.warnings.push(warning);
   return compressed;
 }
 function inspectionRecoveryStream(offset, result, scanner) {
@@ -1804,16 +1808,37 @@ function inspectionIsInteger(bytes, start, end) {
   for (let i = start; i < end; i++) if (bytes[i] < 48 || bytes[i] > 57) return false;
   return end > start;
 }
-/** The offset after a literal string that starts at at, honouring nested parentheses and escapes. */
+/** The offset after a literal string that starts at at, honouring nested parentheses and escapes. Past the end when it never closes. */
 function inspectionSkipString(bytes, at) {
   let depth = 0;
   while (at < bytes.length) {
     const byte = bytes[at++];
     if (byte === 92) at++;
     else if (byte === 40) depth++;
-    else if (byte === 41 && --depth === 0) break;
+    else if (byte === 41 && --depth === 0) return at;
   }
-  return at;
+  return bytes.length + 1;
+}
+/** Where each "N G obj" header inside a hex string starts. Comments and literal strings don't count. */
+function inspectionHeadersIn(bytes, start, end) {
+  const headers = [];
+  for (let at = start; at < end; at++) {
+    if (bytes[at] === 37) while (at < end && bytes[at] !== 10 && bytes[at] !== 13) at++;
+    else if (bytes[at] === 40) at += inspectionSkipString(bytes.subarray(at, end), 0) - 1;
+    if (bytes[at] !== 111 || at + 3 > end || !inspectionWordIs(bytes, at, at + 3, "obj")) continue;
+    if (at + 3 < bytes.length && !inspectionIsDelimiter(bytes[at + 3])) continue;
+    // Back over the generation and then the object number, each with whitespace after it.
+    let header = at;
+    for (let i = 0; i < 2 && header !== -1; i++) {
+      let last = header;
+      while (last > start && isWhitespace$3(bytes[last - 1])) last--;
+      let first = last;
+      while (first > start && bytes[first - 1] >= 48 && bytes[first - 1] <= 57) first--;
+      header = last < header && first < last ? first : -1;
+    }
+    if (header !== -1 && isWhitespace$3(bytes[header - 1])) headers.push(header);
+  }
+  return headers;
 }
 /** Stream ranges sorted by start, each with the furthest end reached so far, so a lookup is one binary search. */
 function inspectionStreamIndex(streams) {
@@ -1866,12 +1891,17 @@ const INSPECTION_DECODE_STEPS = 2000;
  * before it, an object starts before the one around it ends, one ends inside an array or dictionary, one of those, a string or a
  * hex string never closes, a brace or closing parenthesis stands alone, or a word or a name has a byte only PDFium takes for
  * whitespace. The optional visitor sees each "N G obj" header, at any nesting depth, and each stream object, in file order.
- * Throws INSPECTION_SCAN_LIMIT past maxSyntax bytes outside stream data. Reads from the offset in from.
+ * Throws INSPECTION_SCAN_LIMIT past maxSyntax bytes outside stream data. Reads from the offset in from. bounds has where each object
+ * starts, and each header inside a hex string, which can't hold one, so the string was cut off before it. suspects says for each
+ * bound whether that object may run past the next one: one with only a header before the next header, one with such a hex string,
+ * or one with a string that never closes.
  */
 function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, from = 0) {
   const trailers = [];
   const streams = [];
   const objects = [];
+  const bounds = [];
+  const suspects = [];
   const bodies = new Set();
   let irregular = false;
   let depth = 0;
@@ -1879,8 +1909,9 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
   // Whether the last token was "obj", and whether an object it started is still open.
   let header = false;
   let open = false;
-  // Starts of the integer tokens just read, and of the object being read.
+  // Starts of the integer tokens just read, of an integer straight after a header, and of the object being read.
   let integers = [];
+  let afterHeader = -1;
   let object = -1;
   let streamBytes = from;
   while (at < bytes.length) {
@@ -1903,12 +1934,20 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
     if (byte === 40) {
       at = inspectionSkipString(bytes, at);
       if (at >= bytes.length) irregular = true;
+      if (at > bytes.length) suspects[bounds.length - 1] = true;
     } else if (byte === 60 && bytes[at + 1] === 60) {
       depth++;
       at += 2;
     } else if (byte === 60) {
+      const start = at;
       while (at < bytes.length && bytes[at] !== 62) at++;
       if (at >= bytes.length) irregular = true;
+      // Only recovery uses the bounds, and it has no visitor.
+      for (const hidden of visit ? [] : inspectionHeadersIn(bytes, start, at)) {
+        suspects[bounds.length - 1] = true;
+        bounds.push(hidden);
+      }
+      if (at >= bytes.length) suspects[bounds.length - 1] = true;
       at++;
     } else if (byte === 62 && bytes[at + 1] === 62) {
       depth = Math.max(0, depth - 1);
@@ -1932,10 +1971,15 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
       }
       if (inspectionIsInteger(bytes, start, at)) {
         integers = [integers[integers.length - 1] ?? -1, start];
+        if (body) afterHeader = start;
         continue;
       }
       if (inspectionWordIs(bytes, start, at, "obj")) {
-        if (integers[0] >= 0) objects.push(integers[0]);
+        if (integers[0] >= 0) {
+          if (integers[0] === afterHeader) suspects[bounds.length - 1] = true;
+          objects.push(integers[0]);
+          bounds.push(integers[0]);
+        }
         if (visit && integers[0] >= 0) visit.object(integers[0], inspectionIntegerAt(bytes, integers[0]), inspectionIntegerAt(bytes, integers[1]));
         object = depth === 0 && integers[0] >= 0 ? integers[0] : -1;
         if (open || depth > 0 || !(integers[0] >= 0)) irregular = true;
@@ -1965,7 +2009,7 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
     }
     integers = [];
   }
-  return { trailers, bodies, streams, objects, irregular: irregular || depth > 0 };
+  return { trailers, bodies, streams, objects, bounds, suspects, irregular: irregular || depth > 0 };
 }
 /**
  * The object a bounded parser reads at start, after skipping tokens, read leniently. Throws when even that fails. onRead gets how many
@@ -1994,38 +2038,68 @@ function inspectionDictAt(bytes, start, end, skip, onRead) {
   }
 }
 const INSPECTION_CORRUPTED = / appears corrupted or truncated$/;
+/** Corrupted objects listed one by one when the strict parse accepted them. One more warning counts the rest. */
+const INSPECTION_MAX_CUT_OFF_WARNINGS = 100;
+/** Whether the string that is an object's value never closes. The parser reads one to the end without a warning. */
+function inspectionStringOpen(bytes, format) {
+  const reader = new TokenReader(new Scanner(bytes));
+  for (let i = 0; i < 3; i++) reader.nextToken();
+  const { position } = reader.nextToken();
+  return format === "hex" ? bytes.indexOf(62, position) === -1 : inspectionSkipString(bytes, position) > bytes.length;
+}
 /**
- * Warns, in the engine's words, about each scanned object that even a lenient parse can't read, whose array or
- * dictionary is still open where the next object starts, or whose stream data can't be read. The engine warns only while
- * it searches for a catalogue, so it misses objects after the first one, and all of them when a trailer gives the
- * catalogue. Only objects the strict parse rejected (in failed) are checked, and only at a header the tokenising pass
- * found (offsets, in file order). That pass skips strings, comments and stream data, so text such as "(5 0 obj)" is
- * neither checked nor cuts a readable object short. Each check reads up to the next header, so a malformed object can't
- * make every check read to the end of the file.
+ * How the object at start is broken, from a lenient parse up to end, the next bound: "failed" when the document parser can't read it
+ * either, or "open" when it has no value before the next header or the trailer, leaves an array, dictionary or string open, or
+ * reaches stream data. reason is why the strict parse rejected it, if it did.
  */
-function inspectionCorruptedWarnings(parser, failed, offsets) {
-  for (const entry of failed) {
+function inspectionBrokenObject(bytes, start, end, reason) {
+  let open = false;
+  try {
+    const result = inspectionLenientParse(bytes, start, end, 3, (message) => {
+      if (message.startsWith("Unterminated ")) open = true;
+    });
+    if (!result) return end === bytes.length ? "failed" : "open";
+    if (result.hasStream) return reason && (reason.startsWith("Stream has no ") ? "failed" : "open");
+    if (result.object === PdfNull.instance && /^Unexpected keyword: (?:trailer|xref|startxref)$/.test(reason)) open = true;
+    return open || (result.object instanceof PdfString && inspectionStringOpen(bytes.subarray(start, end), result.object.format)) ? "open" : undefined;
+  } catch {
+    return "failed";
+  }
+}
+/**
+ * Warns about each scanned object the strict parse rejected (in failed, with the reason), and says "appears corrupted or
+ * truncated", in the engine's words, about each object inspectionBrokenObject finds broken. The engine says that only while
+ * it searches for a catalogue, so it misses objects after the first one, and all of them when a trailer gives the
+ * catalogue. The strict parse also accepts an object cut off before the next one: "14 0 obj 15 0 obj" reads as the number
+ * 15, and a hex string runs on to the next ">". So the objects marked in suspects are checked too. Only a header the tokenising
+ * pass found (in bounds, in file order) is checked. That pass skips strings, comments and stream data, so text such as
+ * "(5 0 obj)" is neither checked nor cuts a readable object short. Each check reads up to the next bound, so a malformed
+ * object can't make every check read to the end of the file. A copy packed in an object stream replaces one of generation 0, so
+ * an object in suspects whose number is in packed isn't checked.
+ */
+function inspectionBrokenObjectWarnings(parser, entries, failed, { bounds, suspects }, packed) {
+  let cutOff = 0;
+  for (const entry of entries) {
+    const reason = failed.get(entry);
+    if (reason === undefined && entry.genNum === 0 && packed.has(entry.objNum)) continue;
     let low = 0;
-    let high = offsets.length;
+    let high = bounds.length;
     while (low < high) {
       const middle = (low + high) >> 1;
-      if (offsets[middle] <= entry.offset) low = middle + 1;
+      if (bounds[middle] <= entry.offset) low = middle + 1;
       else high = middle;
     }
     // The engine's byte scan also finds "N G obj" inside strings and stream data, which is no object at all.
-    if (offsets[low - 1] !== entry.offset) continue;
-    let corrupted = false;
-    try {
-      const result = inspectionLenientParse(parser.data, entry.offset, low < offsets.length ? offsets[low] : parser.data.length, 3, (message) => {
-        if (message.startsWith("Unterminated ")) corrupted = true;
-      });
-      // The dictionary reads, so the strict parse failed on the stream data: a /Length past it and no endstream.
-      if (result?.hasStream) corrupted = true;
-    } catch {
-      corrupted = true;
-    }
-    if (corrupted) parser.warnings.push("Object " + entry.objNum + " " + entry.genNum + " appears corrupted or truncated");
+    const real = bounds[low - 1] === entry.offset;
+    if (reason === undefined && !(real && suspects[low - 1])) continue;
+    const name = "Object " + entry.objNum + " " + entry.genNum;
+    const broken = real ? inspectionBrokenObject(parser.data, entry.offset, bounds[low] ?? parser.data.length, reason) : undefined;
+    // The document parser says "Failed to parse object" too when it can't read the object. Issues lists the same text once.
+    if (reason !== undefined) parser.warnings.push((broken === "failed" ? "Failed to parse object " + entry.objNum + " " + entry.genNum : name) + ": " + reason);
+    if (broken && (reason !== undefined || ++cutOff <= INSPECTION_MAX_CUT_OFF_WARNINGS)) parser.warnings.push(name + " appears corrupted or truncated");
   }
+  const left = cutOff - INSPECTION_MAX_CUT_OFF_WARNINGS;
+  if (left > 0) parser.warnings.push("Corrupted or truncated objects not listed: " + left.toLocaleString("en-US") + " more " + (left === 1 ? "object runs" : "objects run") + " into the next one.");
 }
 /** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */
 function inspectionCandidateDict(bytes, candidate, onRead) {
@@ -2152,7 +2226,7 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
   }
   const warnings = parser.warnings.length;
   const root = parser.findRoot(entries, compressedEntries);
-  // inspectionCorruptedWarnings has already listed most of the objects the engine finds corrupted.
+  // inspectionBrokenObjectWarnings has already listed most of the objects the engine finds corrupted.
   const listed = new Set(parser.warnings.slice(0, warnings).filter((warning) => INSPECTION_CORRUPTED.test(warning)));
   for (const warning of parser.warnings.splice(warnings)) {
     if (warning === "No Catalog found, using Pages object as root") inspectionRecovery.source = "pages";
@@ -3210,6 +3284,9 @@ for (const [shape, replacement] of [
     '\t\t\tconst result = new IndirectObjectParser(this.scanner).parseObjectAt(offset);\n\t\t\tif (result.value instanceof PdfStream) return result.value;',
     '\t\t\tconst result = new IndirectObjectParser(this.scanner).parseObjectAt(offset);\n\t\t\tif (result.value instanceof PdfStream) inspectionRecoveryStream(offset, result, this.scanner);\n\t\t\tif (result.value instanceof PdfStream) return result.value;',
   ],
+  // Keep only the reason. The engine tries every object here, so its "Failed to parse object N G as stream" is wrong for most,
+  // and inspectionBrokenObjectWarnings words the warning once it knows whether the object can be read at all.
+  ['\t\t\tthis.warnings.push(`Failed to parse object ${objNum} ${genNum} as stream: ${message}`);', '\t\t\tthis.warnings.push(message);'],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected recovery shape: ${shape.trim().slice(0, 40)}`); }
 
