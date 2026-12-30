@@ -74,6 +74,7 @@ export const CONTENT_GROUPS: ReadonlyArray<{
     items: [
       ['/privacy', 'Privacy'],
       ['/limitations', 'Limitations'],
+      ['/reader-differences', 'Reader differences'],
     ],
     label: 'Reference',
   },
@@ -102,5 +103,6 @@ const RELATED: Partial<Record<SitePath, readonly SitePath[]>> = {
   '/limitations': ['/features', '/privacy', '/guide'],
   '/pdf-inspector-vs-viewer': ['/examples/incorrect-text', '/guides/inspect-pdf-objects', '/limitations'],
   '/privacy': ['/limitations', '/guides/search-bookmark-compare', '/guide'],
+  '/reader-differences': ['/guides/investigate-suspicious-features', '/limitations', '/examples/broken-xref'],
   '/who-its-for': ['/pdf-inspector-vs-viewer', '/guide', '/examples'],
 };

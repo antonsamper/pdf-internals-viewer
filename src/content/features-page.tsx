@@ -372,7 +372,7 @@ const ActionsSection = function ActionsSection() {
         <dt>Go-to targets</dt>
         <dd>
           Go-to actions, and links and outline items (bookmarks) with a <code>/Dest</code> entry, show the page they lead to, including
-          named destinations, with a link to the page object.
+          named destinations, with a link to the page object. Use this to check that a table of contents goes where its labels say.
         </dd>
         <dt>Show decoded script</dt>
         <dd>Read a script as text. Nothing is run.</dd>
@@ -385,7 +385,8 @@ const ActionsSection = function ActionsSection() {
       <p>
         See <a href="/guides/investigate-suspicious-features">how to investigate suspicious features</a> and{' '}
         <a href="/examples/opening-action">an automatic opening action</a>. The <a href="/limitations">action limits</a> list what the
-        Actions panel doesn’t read. An empty list doesn’t prove a PDF is safe, and the panel always says so.
+        Actions panel doesn’t read, and <a href="/reader-differences">why PDF readers can disagree</a> explains the notes about PDFium. An
+        empty list doesn’t prove a PDF is safe, and the panel always says so.
       </p>
     </>
   );

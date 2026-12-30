@@ -10581,6 +10581,10 @@ test('opens task guides and returns to the selected PDF object', async ({ page }
   await page.getByRole('link', { exact: true, name: 'Investigate suspicious features' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Investigate suspicious PDF features');
   await expect(page.getByRole('main')).toContainText('An empty search does not establish safety');
+  await page.getByRole('link', { exact: true, name: 'Why PDF readers can disagree' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Why PDF readers can disagree about a file');
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Investigate suspicious PDF features');
   await page.goBack();
   await expect(page).toHaveURL(/\/guide$/);
   await page.goForward();
@@ -13309,6 +13313,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
     ['/examples/broken-xref', 'What does a PDF error look like?'],
     ['/privacy', 'Your PDFs and browser storage'],
     ['/limitations', 'Limitations'],
+    ['/reader-differences', 'Why PDF readers can disagree about a file'],
   ]) {
     const response = await reader.goto(path);
 
@@ -13324,7 +13329,9 @@ test('serves public answers without JavaScript and keeps articles free of inspec
             ? 'Download attachment'
             : path === '/guides/search-bookmark-compare'
               ? 'Pin to compare'
-              : 'sample'
+              : path === '/reader-differences'
+                ? 'PDFium keeps an older entry'
+                : 'sample'
     );
   }
 

@@ -323,6 +323,13 @@ export const SITE_PAGES = [
     path: '/limitations',
     title: 'Limitations · PDF Internals',
   },
+  {
+    description:
+      'Two PDF readers can use different copies of the same object and run different actions. Learn when PDFium does this and how to find the copy it reads.',
+    heading: 'Why PDF readers can disagree about a file',
+    path: '/reader-differences',
+    title: 'Why PDF readers can disagree about a file · PDF Internals',
+  },
 ] as const;
 export type SitePath = (typeof SITE_PAGES)[number]['path'];
 export type SitePage = (typeof SITE_PAGES)[number];
