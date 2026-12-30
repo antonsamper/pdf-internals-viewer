@@ -11,6 +11,7 @@ import { ScrollFocusRing } from '@/components/inspector/pane';
 import { Button } from '@/components/ui/button';
 import { byteLabel } from '@/lib/file-size';
 import { byteGlyph, groupGap, hexByte, isPrintable, joinRanges, rangePath, selectedColumns, splitOffset } from '@/lib/hex-selection';
+import { withoutThousandsCommas } from '@/lib/pdf/typed-number';
 import { cn } from '@/lib/utils';
 
 // The range outline is drawn in pixels, so the column widths live here and reach the classes as CSS variables.
@@ -1278,7 +1279,7 @@ export const HexView = ({
 
   const jumpToOffset = (event: FormEvent) => {
     event.preventDefault();
-    const input = jump.trim();
+    const input = withoutThousandsCommas(jump);
 
     if (!/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(input)) {
       setMessage('Enter a decimal offset, or prefix hexadecimal with 0x.');
@@ -1289,7 +1290,7 @@ export const HexView = ({
     const offset = Number(input);
 
     if (!Number.isSafeInteger(offset) || offset < 0 || offset >= bytes.length) {
-      setMessage(`Offset must be between 0 and ${Math.max(0, bytes.length - 1).toLocaleString()}.`);
+      setMessage(`Offset must be between 0 and ${Math.max(0, bytes.length - 1)}.`);
 
       return;
     }

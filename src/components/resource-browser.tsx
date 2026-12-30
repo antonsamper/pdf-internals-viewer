@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { property } from '@/lib/pdf/navigation';
+import { plural } from '@/lib/pdf/plural';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
 import { imageSize, isImageMask, matchingResources, resourceTitle } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
@@ -94,11 +95,7 @@ const AttachmentNotes = ({
 };
 
 const MorePages = ({ count }: { count: number }) => {
-  return (
-    <span className="text-muted-foreground">
-      and {count} more {count === 1 ? 'page' : 'pages'}
-    </span>
-  );
+  return <span className="text-muted-foreground">and {plural(count, 'more page')}</span>;
 };
 
 export const ResourceBrowser = function ResourceBrowser({
@@ -180,11 +177,11 @@ export const ResourceBrowser = function ResourceBrowser({
               <Icon aria-hidden="true" size={14} />
               {label}{' '}
               <span className="rounded-[4px] bg-muted px-1.25 text-caption text-muted-foreground tabular-nums">
-                {value === 'All'
-                  ? resources.length
-                  : resources.filter((entry) => {
-                      return entry.kind === value;
-                    }).length}
+                {resources
+                  .filter((entry) => {
+                    return value === 'All' || entry.kind === value;
+                  })
+                  .length.toLocaleString('en-US')}
               </span>
             </Button>
           );
@@ -212,7 +209,7 @@ export const ResourceBrowser = function ResourceBrowser({
         </Button>
       )}
       <p className="my-3 text-xs text-muted-foreground" role="status">
-        {matching.length} resource{matching.length === 1 ? '' : 's'}
+        {plural(matching.length, 'resource')}
         {access.incomplete
           ? ' · Some page-resource links may be missing: an inspection limit was reached or references were unavailable.'
           : ''}

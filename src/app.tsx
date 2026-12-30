@@ -49,7 +49,8 @@ const App = ({ initialPath = '/' }: { initialPath?: SitePath }) => {
     <PdfWorkspace
       key={session.id}
       initialPath={session.path}
-      openInitialSample={session.id === 0}
+      // The other public pages are static and ignore `?sample=`, so About does too.
+      openInitialSample={session.id === 0 && initialPath === '/'}
       onSessionEnd={() => {
         return setSession((current) => {
           return {

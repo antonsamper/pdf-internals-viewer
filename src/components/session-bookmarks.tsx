@@ -25,7 +25,7 @@ export const SessionBookmarks = function SessionBookmarks<T>({
     <section className="max-h-[35%] shrink-0 overflow-auto border-t px-3 py-3" aria-label="Bookmarks">
       <h2 className="flex items-center gap-2 text-xs font-[550]">
         <Bookmark size={13} />
-        Bookmarks <span className="text-muted-foreground">{bookmarks.length}</span>
+        Bookmarks <span className="text-muted-foreground">{bookmarks.length.toLocaleString('en-US')}</span>
       </h2>
       {/* Always on the page, because screen readers can miss the text a live region arrives with. */}
       <p className={cn('text-xs leading-relaxed text-muted-foreground', bookmarks.length > 0 && 'mt-3 mb-2')} role="status">

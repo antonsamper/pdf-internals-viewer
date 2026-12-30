@@ -120,7 +120,7 @@ describe('the page the preview shows', () => {
       'PDFium doesn’t load page 3 (5 0 obj), so the preview can’t show it. PDFium loads 2 pages from this PDF. This can happen when the page tree’s /Count is lower than the number of pages it holds, when a /Kids entry leads back up the tree, or when PDFium reads another copy of the page tree.'
     );
     expect(pageNotLoadedMessage({ id: '5 0', number: 1200 }, 1)).toContain(
-      'page 1,200 (5 0 obj), so the preview can’t show it. PDFium loads 1 page from'
+      'page 1200 (5 0 obj), so the preview can’t show it. PDFium loads 1 page from'
     );
   });
 });
@@ -607,6 +607,14 @@ describe('a typed page number', () => {
     ['page 7', undefined],
   ])('%j leads to page %s of 61', (text, page) => {
     expect(typedPage(text, 61)).toBe(page);
+  });
+
+  it('can have the commas that the total is shown with', () => {
+    expect(
+      ['1,016', '1016', '1,234,567', '10,16', '1,'].map((text) => {
+        return typedPage(text, 1200);
+      })
+    ).toEqual([1016, 1016, 1200, undefined, undefined]);
   });
 });
 

@@ -64,7 +64,7 @@ const pageTextResult = (
   { contentsLimited, limited, mappingStopped, sources }: PageTextSourceList
 ): SearchResult => {
   return {
-    detail: `${hit.count} text match${hit.count === 1 ? '' : 'es'}`,
+    detail: plural(hit.count, 'text match', 'text matches'),
     label: `Page ${pageNumber}`,
     pageText: {
       contentsLimited,
@@ -130,7 +130,7 @@ const pageTextNote = ({
   unchecked: boolean;
 }) => {
   return [
-    limited && `Showing ${pages} page${pages === 1 ? '' : 's'} for the first ${MAX_RESULTS} text matches.`,
+    limited && `Showing ${plural(pages, 'page')} for the first ${MAX_RESULTS} text matches.`,
     leftOutNote(leftOut.direct, leftOut.direct.pages === 1 ? ' without an object of its own' : ' without objects of their own'),
     leftOutNote(leftOut.other),
     mappingStopped &&
@@ -562,7 +562,7 @@ const matchesAt = (bytes: Uint8Array, needle: Uint8Array, offset: number) => {
 
 const byteResult = (bytes: Uint8Array, offset: number, length: number, hex: boolean): SearchResult => {
   return {
-    detail: `${length} original file byte${length === 1 ? '' : 's'}`,
+    detail: plural(length, 'original file byte'),
     label: `0x${offset.toString(16).toUpperCase()}`,
     range: { end: offset + length, start: offset },
     snippet: byteSearchSnippet(bytes, offset, offset + length, hex),

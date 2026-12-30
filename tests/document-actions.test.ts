@@ -273,7 +273,7 @@ describe('documentActions', () => {
 
     expect(report.total).toBe(5000);
     expect(flattenActions(report.actions)).toHaveLength(5000);
-    expect(report.notes).toContain('The list stops at 5000 actions. Later actions and destinations are not listed.');
+    expect(report.notes).toContain('The list stops at 5,000 actions. Later actions and destinations are not listed.');
   });
 
   it('stops a long chain of direct /Next dictionaries at 64 actions', async () => {
@@ -318,7 +318,7 @@ describe('documentActions', () => {
     const report = await inspect(minimal('/Outlines 9 0 R', '', [[9, '<< /Type /Outlines /First 10 0 R /Last 5010 0 R >>'], ...items]));
 
     expect(report.total).toBe(5000);
-    expect(report.notes).toEqual(['The list stops at 5000 actions. Later actions and destinations are not listed.']);
+    expect(report.notes).toEqual(['The list stops at 5,000 actions. Later actions and destinations are not listed.']);
     expect(report.partial).toBe(true);
   });
 
@@ -353,7 +353,7 @@ describe('documentActions', () => {
     expect(looped.notes).toEqual(['Form fields: a dictionary is reached more than once, so the walk stops there.']);
     const wide = await inspect(minimal(`/AcroForm << /Fields [${'<< /T (f) >> '.repeat(10_001)}] >>`));
 
-    expect(wide.notes).toEqual(['Form fields: more than 10000 items. Later items are not listed.']);
+    expect(wide.notes).toEqual(['Form fields: more than 10,000 items. Later items are not listed.']);
   });
 
   it('treats inherited JavaScript names such as /__proto__ as unknown', async () => {
@@ -601,7 +601,7 @@ describe('documentActions', () => {
     expect(report.partial).toBe(true);
     expect(report.actions.at(-1)?.context).toBe('Link annotation on page 50');
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions and destinations are not listed.',
+      'The list stops at 5,000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
     ]);
   });
@@ -624,7 +624,7 @@ describe('documentActions', () => {
     expect(report.total).toBe(5000);
     expect(report.actions.at(-1)?.context).toBe('Document-level script (s4999)');
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions and destinations are not listed.',
+      'The list stops at 5,000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: pages with their annotations, form fields, the outline.',
     ]);
   });
@@ -640,7 +640,7 @@ describe('documentActions', () => {
     );
 
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions and destinations are not listed.',
+      'The list stops at 5,000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: document-level scripts, pages with their annotations.',
     ]);
   });
@@ -654,7 +654,7 @@ describe('documentActions', () => {
     const report = await inspect(minimal('/OpenAction 10 0 R /Names 99 0 R', '', more));
 
     expect(report.notes).toEqual([
-      'The list stops at 5000 actions. Later actions and destinations are not listed.',
+      'The list stops at 5,000 actions. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: document-level scripts, pages with their annotations.',
     ]);
   });
@@ -710,7 +710,7 @@ describe('documentActions', () => {
       })
     ).toEqual([['When the page opens', 'Page 1', 'GoTo']]);
     expect(report?.notes).toEqual([
-      'The list stops after 500000 steps. Later actions and destinations are not listed.',
+      'The list stops after 500,000 steps. Later actions and destinations are not listed.',
       'The list stopped before these sources were read, so any actions in them are not listed: form fields, the outline.',
     ]);
     expect(report?.partial).toBe(true);
@@ -758,7 +758,7 @@ describe('partial-read notes', () => {
     expect(report.total).toBe(0);
     expect(report.partial).toBe(true);
     expect(report.notes).toHaveLength(201);
-    expect(report.notes[0]).toBe('Outline: more than 10000 items. Later items are not listed.');
+    expect(report.notes[0]).toBe('Outline: more than 10,000 items. Later items are not listed.');
     expect(report.notes[1]).toBe('Page 1 (3 0 obj): annotation 1 is not a dictionary');
     expect(report.notes.at(-1)).toBe('Page 1 (3 0 obj): annotation 200 is not a dictionary');
   });
@@ -767,7 +767,7 @@ describe('partial-read notes', () => {
     const one = await inspect(crowdedNotesPdf({ junk: 201 }).bytes);
 
     expect(one.notes).toHaveLength(202);
-    expect(one.notes[0]).toBe('Outline: more than 10000 items. Later items are not listed.');
+    expect(one.notes[0]).toBe('Outline: more than 10,000 items. Later items are not listed.');
     expect(one.notes.at(-2)).toBe('Page 1 (3 0 obj): annotation 200 is not a dictionary');
     expect(one.notes.at(-1)).toBe('1 more note is not shown.');
     const many = await inspect(crowdedNotesPdf({ junk: 1500 }).bytes);
@@ -1131,7 +1131,7 @@ describe('go-to destination pages', () => {
   it('stops a /Names /Dests tree with more than 10000 nodes', async () => {
     const wide = await wideTree(9999);
 
-    expect(wide.notes).toEqual(['Named destinations: more than 10000 tree nodes. Later names are not read.']);
+    expect(wide.notes).toEqual(['Named destinations: more than 10,000 tree nodes. Later names are not read.']);
     expect(wide.rows[0][1]).toEqual([
       "The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved.",
     ]);
@@ -1160,7 +1160,7 @@ describe('go-to destination pages', () => {
 
     expect(report.rows).toEqual([
       [undefined, ["The name has bytes that don't decode, so it can't be matched exactly and its page is not resolved."]],
-      [undefined, ['The name is longer than 1024 characters, so it is not looked up.']],
+      [undefined, ['The name is longer than 1,024 characters, so it is not looked up.']],
       [2, []],
       [
         undefined,
@@ -1170,7 +1170,7 @@ describe('go-to destination pages', () => {
     ]);
     expect(report.notes).toEqual([
       "Named destinations: the catalogue's /Dests has a name with bytes that don't decode. It is skipped.",
-      'Named destinations: /Names in a tree node written inline has a key longer than 1024 characters. It is skipped.',
+      'Named destinations: /Names in a tree node written inline has a key longer than 1,024 characters. It is skipped.',
     ]);
   });
 
@@ -1373,7 +1373,7 @@ describe('link and outline /Dest entries', () => {
     expect(report.total).toBe(1);
     // No action was left out, so triage counts stay exact.
     expect(report.partial).toBeUndefined();
-    expect(report.notes).toEqual(['The list stops at 5000 destinations. Later /Dest entries are not listed.']);
+    expect(report.notes).toEqual(['The list stops at 5,000 destinations. Later /Dest entries are not listed.']);
   });
 
   it('links an indirect /Dest to its object, and a broken name tree does not mark the actions partial', async () => {

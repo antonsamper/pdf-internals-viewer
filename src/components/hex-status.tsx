@@ -4,6 +4,7 @@ import type { ByteRange } from '@/lib/pdf/types';
 
 import { byteLabel } from '@/lib/file-size';
 import { byteName, hexByte } from '@/lib/hex-selection';
+import { plural } from '@/lib/pdf/plural';
 import { cn } from '@/lib/utils';
 
 /**
@@ -37,7 +38,7 @@ const RangePart = ({
   const size = byteLabel(selectedLength);
 
   if (ranges.length > 1) {
-    return <StatusPart swatch={swatch} label={`${size} selected`} value={`in ${ranges.length} ranges`} />;
+    return <StatusPart swatch={swatch} label={`${size} selected`} value={`in ${plural(ranges.length, 'range')}`} />;
   }
 
   const span = `${formatOffset(ranges[0].start)}–${formatOffset(ranges[0].end - 1)}`;

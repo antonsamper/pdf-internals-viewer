@@ -18,16 +18,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { orderActions } from '@/lib/action-order';
 import { ACTION_PAGE_SIZE, flattenActions, scriptText } from '@/lib/pdf/document-actions';
+import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 
 type ReadStream = (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
 type Navigate = (id: string, page?: number) => void;
-
-const plural = (count: number, word: string) => {
-  return `${count} ${word}${count === 1 ? '' : 's'}`;
-};
 
 const summary = ({ actions, notes }: PdfActionReport) => {
   const all = flattenActions(actions);
@@ -47,7 +44,7 @@ const summary = ({ actions, notes }: PdfActionReport) => {
   return [
     all.length ? actionCount > 0 && plural(actionCount, 'action') : 'No actions found in the sources this list covers',
     destinations && plural(destinations, 'destination'),
-    sensitive && `${sensitive} marked for review`,
+    sensitive && `${sensitive.toLocaleString('en-US')} marked for review`,
     noteCount && plural(noteCount, 'parse note'),
   ]
     .filter(Boolean)
@@ -416,7 +413,7 @@ export const ActionsPanel = ({
             onLimitChange(limit + ACTION_PAGE_SIZE);
           }}
         >
-          Show more ({total - limit} remaining)
+          Show more ({(total - limit).toLocaleString('en-US')} remaining)
         </Button>
       )}
     </PaneBody>

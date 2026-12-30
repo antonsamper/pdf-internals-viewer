@@ -68,18 +68,12 @@ const attachmentDetail = (files: number, listed: EmbeddedDownload[], partial: bo
     .join(' · ');
 };
 
-const issueDetail = (issues: PdfIssue[]) => {
-  return issueSummary(issues).replaceAll(/\d+/g, (count) => {
-    return Number(count).toLocaleString('en-US');
-  });
-};
-
 const LockedFindings = ({ issues, onShowIssues }: { issues: PdfIssue[]; onShowIssues: () => void }) => {
   return (
     <>
       <Finding
         count="Locked"
-        detail={`${issueDetail(issues)} · structure not checked`}
+        detail={`${issueSummary(issues)} · structure not checked`}
         label="Issues"
         where="Issues"
         onShow={onShowIssues}
@@ -139,7 +133,7 @@ export const OverviewFindings = ({
           <>
             <Finding
               count={issueCount.toLocaleString('en-US')}
-              detail={issueDetail(issues)}
+              detail={issueSummary(issues)}
               label="Issues"
               where="Issues"
               onShow={onShowIssues}

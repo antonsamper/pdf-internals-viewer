@@ -1074,7 +1074,7 @@ export const issueSummary = function issueSummary(issues: PdfIssue[]): string {
         }).length;
         const label = severity === 'info' ? 'information note' : severity === 'limitation' ? 'inspection limitation' : severity;
 
-        return count ? [`${count} ${label}${count === 1 ? '' : 's'}`] : [];
+        return count ? [plural(count, label)] : [];
       })
       .join(' · ') || 'No issues detected by these checks.'
   );

@@ -15,6 +15,7 @@ import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { issueOrder, issueSummary } from '@/lib/pdf/issues';
+import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
@@ -45,8 +46,7 @@ export const IssueSummary = ({ empty: Empty, issues }: { empty: ComponentType<Co
             className={cn(SEVERITY_TONE[severity], 'rounded-[5px] px-2.25 py-1.25 text-small leading-[inherit] font-semibold')}
           >
             <Icon size={14} aria-hidden="true" />
-            {count} {label}
-            {count === 1 ? '' : 's'}
+            {plural(count, label)}
           </SeverityPill>
         );
       })}
@@ -218,7 +218,7 @@ export const IssuesPanel = ({
             onLimitChange(limit + 50);
           }}
         >
-          Show more ({sorted.length - limit} remaining)
+          Show more ({(sorted.length - limit).toLocaleString('en-US')} remaining)
         </Button>
       )}
     </PaneBody>

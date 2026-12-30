@@ -374,7 +374,7 @@ const pdfiumDepthWarning = (pages: string[], pdfiumPages: number | null) => {
   }
 
   const after = pages.length - pdfiumPages - 1;
-  const which = `page ${(pdfiumPages + 1).toLocaleString('en-US')}${after ? ` or the ${after.toLocaleString('en-US')} ${after === 1 ? 'page' : 'pages'} after it` : ''}`;
+  const which = `page ${pdfiumPages + 1}${after ? ` or the ${after.toLocaleString('en-US')} ${after === 1 ? 'page' : 'pages'} after it` : ''}`;
 
   return `Object ${pages[pdfiumPages]}: PDFium stops reading the page tree at a /Pages node ${PDFIUM_MAX_PAGE_DEPTH.toLocaleString('en-US')} levels below the root, so it doesn't load ${which}.`;
 };
@@ -422,9 +422,7 @@ const repeatedPageWarnings = (pages: string[], repeated: Set<string>) => {
   });
 
   const warnings = [...numbers].map(([id, listed]) => {
-    const shown = listed.slice(0, REPEATED_PAGE_NUMBERS).map((number) => {
-      return number.toLocaleString('en-US');
-    });
+    const shown = listed.slice(0, REPEATED_PAGE_NUMBERS);
     const more = listed.length - shown.length;
     const last = more ? `${more.toLocaleString('en-US')} more` : shown.pop();
 
@@ -458,7 +456,7 @@ const kidsWarnings = ({ indirectEntries, pageNodes, rootPage, unreadKids }: Retu
         ]
       : []),
     ...indirectEntries.first.map(({ page, place, target, through }) => {
-      const listed = page === null ? '' : ` (page ${page.toLocaleString('en-US')} in Pages)`;
+      const listed = page === null ? '' : ` (page ${page} in Pages)`;
 
       return `Object ${place}: ${through} leads to ${target} through another reference. PDFium follows only one reference here, so it ${cannot} load any page from this entry${listed}.`;
     }),
@@ -474,7 +472,7 @@ const kidsWarnings = ({ indirectEntries, pageNodes, rootPage, unreadKids }: Retu
   ];
 };
 
-const pageNumber = (value: number) => {
+const exactCount = (value: number) => {
   // Rounding a fraction could give the number of pages it differs from.
   return value.toLocaleString('en-US', { maximumFractionDigits: 20 });
 };
@@ -507,7 +505,7 @@ const entryEffect = (entry: EmptyPageTreeEntry, certain: boolean) => {
   }
 
   if (entry.page !== null) {
-    return `PDFium can't load page ${pageNumber(entry.page)}, which it counts here.`;
+    return `PDFium can't load page ${entry.page}, which it counts here.`;
   }
 
   return `PDFium can't load a page here${entry.past ? ', but it has all its pages before this entry' : ''}.`;
@@ -519,7 +517,7 @@ const STREAM_PAGE_MAY_FAIL = ', so the page preview and page text search may not
 /** What becomes of an entry that leads to a stream PDFium takes for a page. */
 const streamEffect = (entry: EmptyPageTreeEntry, certain: boolean) => {
   if (certain && entry.page !== null) {
-    return `. PDFium loads page ${pageNumber(entry.page)} from it, but the page preview and page text search can't.`;
+    return `. PDFium loads page ${entry.page} from it, but the page preview and page text search can't.`;
   }
 
   return certain && entry.certain && entry.past ? ', but PDFium has all its pages before this entry.' : STREAM_PAGE_MAY_FAIL;
@@ -587,7 +585,7 @@ const unreachedPages = ({ listedFrom, listedFromUnsure }: PageCountDifference, p
   const after = pages.length - listedFrom - 1;
   const more = after ? ` or the ${plural(after, 'page', 'pages')} after it` : '';
 
-  return [`it ${certain ? "doesn't" : 'may not'} reach page ${pageNumber(listedFrom + 1)} in Pages (${pages[listedFrom]})${more}`];
+  return [`it ${certain ? "doesn't" : 'may not'} reach page ${listedFrom + 1} in Pages (${pages[listedFrom]})${more}`];
 };
 
 /** What PDFium makes of a page tree whose page count isn't the number of pages in it. */
@@ -595,7 +593,7 @@ const pageCountEffect = (difference: PageCountDifference, pages: string[], certa
   const { count, overLimit, unloadable } = difference;
 
   if (overLimit) {
-    const limit = pageNumber(PDFIUM_PAGE_LIMIT);
+    const limit = exactCount(PDFIUM_PAGE_LIMIT);
     const [leavesOut] = leftOutPages(difference);
     const also = leavesOut ? ` ${leavesOut}.` : '';
 
@@ -608,14 +606,14 @@ const pageCountEffect = (difference: PageCountDifference, pages: string[], certa
 
   return unloadable === null
     ? `${takes}, so ${[...unreachedPages(difference, pages, certain), ...leftOutPages(difference)].join(', and ')}.`
-    : `${takes}, so it ${certain ? "can't" : 'may not'} load page ${pageNumber(unloadable)}.`;
+    : `${takes}, so it ${certain ? "can't" : 'may not'} load page ${unloadable}.`;
 };
 
 /** A difference without a wrong /Count that explains it, such as one from a loop or from too many pages for PDFium. */
 const uncausedWarning = ({ overLimit, place, rootCount }: PageCountDifference, effect: string) => {
   const ignored =
     overLimit && rootCount !== null && rootCount >= PDFIUM_PAGE_LIMIT
-      ? `/Count is ${pageNumber(rootCount)}, which PDFium ignores because it is too high. `
+      ? `/Count is ${exactCount(rootCount)}, which PDFium ignores because it is too high. `
       : '';
 
   return `Object ${place}: ${ignored}${effect}`;
@@ -641,7 +639,7 @@ const pageCountWarnings = (
   const faults = [...usedCountFaults.first, ...countFaults.first].slice(0, MAX_PAGE_COUNT_WARNINGS);
   const cause = pageCount ? usedCountFaults.first.find(countCauses(pageCount)) : undefined;
   const warnings = faults.map((fault) => {
-    const wrong = `Object ${fault.place}: /Count is ${pageNumber(fault.count)}, but ${listedPages(fault, fault.count > fault.max)}.`;
+    const wrong = `Object ${fault.place}: /Count is ${exactCount(fault.count)}, but ${listedPages(fault, fault.count > fault.max)}.`;
 
     return fault === cause ? `${wrong} ${effect}` : wrong;
   });
@@ -907,7 +905,7 @@ const isNativeJpeg = (filters: string[], mode: StreamMode, purpose: StreamPurpos
 const assertDecodable = (filters: string[]) => {
   if (filters.length > MAX_FILTER_CHAIN) {
     throw new Error(
-      `Decoded inspection stops at chains of ${MAX_FILTER_CHAIN} filters, and this stream lists ${filters.length}. Raw stream bytes remain available.`
+      `Decoded inspection stops at chains of ${MAX_FILTER_CHAIN} filters, and this stream lists ${filters.length.toLocaleString('en-US')}. Raw stream bytes remain available.`
     );
   }
 

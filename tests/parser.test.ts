@@ -305,7 +305,7 @@ describe('read-only PDF inspection', () => {
   });
 
   it.each([
-    ['/Predictor 2 /Columns 100000000', /TIFF predictor settings give rows of 100000000 bytes, longer than the 8 decoded bytes\./],
+    ['/Predictor 2 /Columns 100000000', /TIFF predictor settings give rows of 100,000,000 bytes, longer than the 8 decoded bytes\./],
     ['/Predictor 2 /Columns 9', /TIFF predictor settings give rows of 9 bytes, longer than the 8 decoded bytes\./],
     ['/Predictor 12 /Columns 8', /PNG predictor settings give rows of 9 bytes, longer than the 8 decoded bytes\./],
     [

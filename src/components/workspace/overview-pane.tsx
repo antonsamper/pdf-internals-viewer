@@ -105,9 +105,9 @@ const DocumentFacts = ({ bytes, document, objectMap, objects }: DocumentProps) =
         {document.catalogVersion ? ` (catalogue ${document.catalogVersion})` : ''}
       </Fact>
       <Fact label="File size">{fileSize(bytes.length)}</Fact>
-      <Fact label="Pages">{document.locked ? 'Locked' : document.pages.length}</Fact>
+      <Fact label="Pages">{document.locked ? 'Locked' : document.pages.length.toLocaleString('en-US')}</Fact>
       <Fact label="Page rotation">{pageRotation}</Fact>
-      <Fact label="Indirect objects">{document.locked ? 'Locked' : objects.length}</Fact>
+      <Fact label="Indirect objects">{document.locked ? 'Locked' : objects.length.toLocaleString('en-US')}</Fact>
       <Fact label="Cross-references">{document.xrefFormat}</Fact>
       <Fact label="Encryption">{document.encrypted ? 'Encrypted' : 'None'}</Fact>
     </dl>
@@ -381,28 +381,21 @@ const ExploreSection = ({ document, narrow, onNavigate, onOpenFile, onPreview }:
 };
 
 const ResourceCounts = ({ objects, resourceObjects }: DocumentProps) => {
+  const fonts = resourceObjects.filter((object) => {
+    return object.kind === 'Font';
+  });
+  const images = resourceObjects.filter((object) => {
+    return hasSubtype(object, 'Image');
+  });
+  const streams = objects.filter((object) => {
+    return object.stream;
+  });
+
   return (
     <>
       <SectionHeading>Resources</SectionHeading>
       <OverviewText>
-        {
-          resourceObjects.filter((object) => {
-            return object.kind === 'Font';
-          }).length
-        }{' '}
-        font objects ·{' '}
-        {
-          resourceObjects.filter((object) => {
-            return hasSubtype(object, 'Image');
-          }).length
-        }{' '}
-        image objects ·{' '}
-        {
-          objects.filter((object) => {
-            return object.stream;
-          }).length
-        }{' '}
-        streams
+        {plural(fonts.length, 'font object')} · {plural(images.length, 'image object')} · {plural(streams.length, 'stream')}
       </OverviewText>
       <Note>Counts describe the indexed object set, including unreferenced objects. They are not a content inventory.</Note>
     </>

@@ -27,8 +27,7 @@ export const Prose = function Prose({ children, className }: { children: ReactNo
         '[&_pre]:my-6 [&_pre]:p-5 [&_pre]:leading-[1.7] [&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap',
         '[&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:bg-muted',
         '[&_strong]:font-semibold [&_strong]:text-foreground',
-        '[&_a:not([class])]:text-reference [&_a:not([class])]:underline-offset-3 [&_a:not([class])]:hover:underline',
-        '[&_p_a:not([class])]:underline',
+        '[&_a:not([class])]:text-reference [&_a:not([class])]:underline [&_a:not([class])]:underline-offset-3',
         'max-w760:[&_pre]:p-3.5',
         className
       )}

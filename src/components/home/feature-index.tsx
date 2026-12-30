@@ -79,11 +79,11 @@ export const FeatureIndex = () => {
         <p className="mt-6 home-reveal font-mono text-small text-muted-foreground">
           trailer {'<<'} /Size {FEATURES.length} /Limits [{MAX_INPUT_BYTES / 1024 / 1024} MiB, {MAX_OBJECTS.toLocaleString('en-US')}{' '}
           objects] {'>>'} ·{' '}
-          <a className="text-reference hover:underline" href="/limitations">
+          <a className="text-reference underline underline-offset-3" href="/limitations">
             read the limitations
           </a>{' '}
           ·{' '}
-          <a className="text-reference hover:underline" href="/features">
+          <a className="text-reference underline underline-offset-3" href="/features">
             every feature
           </a>
         </p>

@@ -100,11 +100,11 @@ const IssueCount = ({ issues, severity }: { issues: PdfIssue[]; severity: 'error
     <SectionCount
       className={cn(severity && ['rounded-[4px] bg-(--issue-soft) px-1.5 py-0.5 font-[650] text-(--issue-ink)', SEVERITY_TONE[severity]])}
     >
-      {
-        issues.filter((issue) => {
+      {issues
+        .filter((issue) => {
           return issue.severity !== 'info';
-        }).length
-      }
+        })
+        .length.toLocaleString('en-US')}
     </SectionCount>
   );
 };
@@ -144,7 +144,7 @@ const SectionButton = ({
       <Icon size={15} className={cn(key === 'issues' && issueSeverity && ['text-(--issue-ink)', SEVERITY_TONE[issueSeverity]])} />
       <span>{label}</span>
       {key === 'issues' && <IssueCount issues={issues} severity={issueSeverity} />}
-      {COUNTED_SECTIONS.has(key) && <SectionCount>{total ?? '—'}</SectionCount>}
+      {COUNTED_SECTIONS.has(key) && <SectionCount>{total?.toLocaleString('en-US') ?? '—'}</SectionCount>}
     </button>
   );
 };
@@ -478,10 +478,10 @@ const listCount = (section: Section, document: PdfDocumentInfo | null, shown: nu
   }
 
   if (section === 'pages') {
-    return document?.pages.length ?? 0;
+    return (document?.pages.length ?? 0).toLocaleString('en-US');
   }
 
-  return shown < total ? `${shown} of ${total}` : total;
+  return shown < total ? `${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')}` : total.toLocaleString('en-US');
 };
 
 /** `type` is the one the list is filtered by, or null for every type. */
@@ -489,7 +489,7 @@ const ListHeading = ({ children, count, type }: { children: ReactNode; count: Re
   return (
     <div
       className={cn(
-        'flex justify-between gap-3 whitespace-nowrap',
+        'flex flex-wrap justify-between gap-x-3 whitespace-nowrap',
         'mx-3.75 pt-3.25 pb-2.25',
         // A whole number of pixels, or the last row of the list below is cut off by half of one.
         'text-micro leading-3.5 font-medium tracking-[0.06em] text-muted-foreground',
@@ -497,14 +497,14 @@ const ListHeading = ({ children, count, type }: { children: ReactNode; count: Re
       )}
     >
       {children}
-      <span className="flex min-w-0">
+      <span className="flex min-w-0 flex-wrap">
         {type !== null && (
-          <>
+          <span className="flex min-w-0">
             <bdi className="truncate">{typeLabel(type)}</bdi>
             <span className="shrink-0 whitespace-pre"> · </span>
-          </>
+          </span>
         )}
-        <span className="shrink-0">{count}</span>
+        <span>{count}</span>
       </span>
     </div>
   );
@@ -601,7 +601,7 @@ export const ExplorerPane = ({
         <ListTree size={15} />
         <span>Explorer</span>
         <Badge variant="outline" className="ml-auto rounded-[4px] px-1.25 py-0 text-caption leading-[calc(4/3)] text-muted-foreground">
-          {document?.locked ? '—' : objects.length}
+          {document?.locked ? '—' : objects.length.toLocaleString('en-US')}
         </Badge>
       </PaneHeading>
       <nav className="flex flex-col gap-0.5 px-2.25 py-2 narrow:grid narrow:grid-cols-2" aria-label="Document sections">

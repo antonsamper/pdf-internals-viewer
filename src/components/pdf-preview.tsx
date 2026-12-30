@@ -13,6 +13,7 @@ import { PaneScrollArea, ScrollFocusRing } from '@/components/inspector/pane';
 import { PreviewPageField } from '@/components/preview-page-field';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
+import { plural } from '@/lib/pdf/plural';
 import { PREVIEW_DRAW_TIMEOUT_MS, startPreview } from '@/lib/pdf/preview-engine';
 import { loadedPages, pageNotLoadedMessage, previewPosition, shownPage } from '@/lib/pdf/preview-page';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
@@ -364,7 +365,7 @@ const PreviewFooter = ({
     <div className="border-t px-3 py-2 text-detail text-muted-foreground">
       {search && hasPage && (
         <p role="status" className="break-words">
-          {matchCount} text {matchCount === 1 ? 'match' : 'matches'} on this page for “{search.query}”
+          {plural(matchCount, 'text match', 'text matches')} on this page for “{search.query}”
         </p>
       )}
       {unmatchedPage !== undefined && (

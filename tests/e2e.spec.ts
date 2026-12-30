@@ -1673,7 +1673,7 @@ test('shows that the outline was cut short after 200 other notes, and the tip fi
   const actions = page.getByRole('region', { name: 'PDF actions' });
 
   await expect(actions.getByRole('status')).toHaveText('No actions found in the sources this list covers · 201 parse notes');
-  await expect(actions.getByText('Outline: more than 10000 items. Later items are not listed.')).toBeVisible();
+  await expect(actions.getByText('Outline: more than 10,000 items. Later items are not listed.')).toBeVisible();
   await expect(actions).not.toContainText('more notes are not shown');
   await actions.locator('summary').click();
   await expect(actions.getByText('Search Keys for JS to look for JavaScript actions that aren’t listed.')).toBeVisible();
@@ -2917,7 +2917,7 @@ test('lists the resources of 6,000 pages that inherit them through one 6,000-nod
     mimeType: 'application/pdf',
     name: 'long-parent-chain.pdf',
   });
-  await expect(page.getByRole('contentinfo')).toContainText('12004 objects indexed');
+  await expect(page.getByRole('contentinfo')).toContainText('12,004 objects indexed');
   await page
     .getByRole('navigation', { name: 'Document sections' })
     .getByRole('button', { name: /^Resources/ })
@@ -2926,7 +2926,7 @@ test('lists the resources of 6,000 pages that inherit them through one 6,000-nod
 
   // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
   await expect(browser.getByRole('status').first()).toHaveText('1 resource', { timeout: 3000 });
-  await expect(browser.getByRole('article', { name: 'Font 6003 0' })).toContainText('and 5970 more pages');
+  await expect(browser.getByRole('article', { name: 'Font 6003 0' })).toContainText('and 5,970 more pages');
 });
 
 test('lists the instructions of a content stream that 6,000 pages under one long /Parent chain draw', async ({ page }) => {
@@ -2935,7 +2935,7 @@ test('lists the instructions of a content stream that 6,000 pages under one long
     mimeType: 'application/pdf',
     name: 'long-parent-chain.pdf',
   });
-  await expect(page.getByRole('contentinfo')).toContainText('12004 objects indexed');
+  await expect(page.getByRole('contentinfo')).toContainText('12,004 objects indexed');
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   await page.getByRole('button', { exact: true, name: '6004 0 R' }).first().click();
   await page.getByRole('tab', { exact: true, name: 'Decoded' }).click();
@@ -2952,7 +2952,7 @@ test('lists the page under a /Kids chain 6,000 levels deep and says PDFium does 
     mimeType: 'application/pdf',
     name: 'deep-kids.pdf',
   });
-  await expect(page.getByRole('contentinfo')).toContainText('6002 objects indexed');
+  await expect(page.getByRole('contentinfo')).toContainText('6,002 objects indexed');
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('6002 0 obj');
   await page
@@ -4022,6 +4022,50 @@ for (const { colorScheme, width } of [
     }
   });
 }
+
+test('underlines every link in the text of the public pages', async ({ page }) => {
+  test.setTimeout(120000);
+  const sitemap = await (await page.request.get('/sitemap.xml')).text();
+  const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, location]) => {
+    return new URL(location).pathname;
+  });
+
+  expect(paths.length).toBeGreaterThan(20);
+  for (const path of paths) {
+    await page.goto(path);
+    const links = page.locator('article a:not([class]), p:has-text("trailer") > a');
+    const plain = await links.evaluateAll((elements) => {
+      return elements
+        .filter((element) => {
+          return getComputedStyle(element).textDecorationLine !== 'underline';
+        })
+        .map((element) => {
+          return element.textContent;
+        });
+    });
+
+    expect(plain, path).toEqual([]);
+  }
+});
+
+test('ignores ?sample= on About, like the other public pages', async ({ page }) => {
+  const samples: string[] = [];
+
+  page.on('request', (request) => {
+    if (request.url().includes('/samples/')) {
+      samples.push(request.url());
+    }
+  });
+
+  await page.goto('/about?sample=minimal');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
+  // The app moves focus here when it starts, which is also when it reads the address.
+  await expect(page.locator('[data-reading-page]')).toBeFocused();
+  await expect(page).toHaveURL(/\/about\?sample=minimal$/);
+  await page.getByRole('link', { name: 'Back to the workspace' }).click();
+  await expect(page.locator('[data-welcome]')).toBeVisible();
+  expect(samples).toEqual([]);
+});
 
 test('shows an error and clears the loading state when a sample fails to load', async ({ page }) => {
   await page.route('**/samples/minimal.pdf', (route) => {
@@ -6304,6 +6348,30 @@ test('validates hex offsets and supports keyboard byte navigation', async ({ pag
       name: /Offsets in decimal; switch to hexadecimal/,
     })
   ).toBeVisible();
+});
+
+test.describe('in a browser set to German', () => {
+  test.use({ locale: 'de-DE' });
+
+  test('writes the offset limit without a separator, and accepts an offset with commas', async ({ page }) => {
+    const bytes = Buffer.concat([await readFile(samplePath('minimal.pdf')), Buffer.alloc(400000, '\n')]);
+
+    await page.getByLabel('Open local PDF').setInputFiles({ buffer: bytes, mimeType: 'application/pdf', name: 'padded.pdf' });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    const offset = page.getByRole('textbox', { exact: true, name: 'Go to offset' });
+    const status = page.locator('[data-hex-status]');
+
+    await offset.fill('999,999');
+    await offset.press('Enter');
+    await expect(status).toContainText(`Offset must be between 0 and ${bytes.length - 1}.`);
+    // "Copy as Markdown" writes offsets this way.
+    await offset.fill('324,115');
+    await offset.press('Enter');
+    await expect(status).toContainText('Jumped to 0x4F213.');
+    await offset.fill('324,11');
+    await offset.press('Enter');
+    await expect(status).toContainText('Enter a decimal offset');
+  });
 });
 
 for (const colorScheme of ['light', 'dark'] as const) {
@@ -9383,7 +9451,7 @@ test('finds a page by its number in Objects search', async ({ page }) => {
 
   await expect(results).toContainText('1 match');
   await expect(results.locator('[data-search-result]')).toHaveText('875 0 objPage 437');
-  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 437 of 1016.');
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 437 of 1,016.');
 });
 
 test('opens the listing of a repeated page that Objects search was asked for', async ({ page }) => {
@@ -11963,6 +12031,80 @@ test("shows a previewed page in the explorer's list, which Back and Forward leav
   await expect(row).toHaveAttribute('aria-current', 'true');
   await expect(row).not.toBeInViewport();
 });
+
+test('starts the page list from the top after leaving Pages, not at a page opened by its number before', async ({ page }) => {
+  await openListedPages(page, 60);
+  const field = page.getByRole('textbox', { exact: true, name: 'Go to page' });
+  const row = (number: number) => {
+    return pageTree(page).getByRole('button', { exact: true, name: `Page ${number} ${number + 4} 0 obj` });
+  };
+
+  await field.fill('42');
+  await field.press('Enter');
+  await expect(row(42)).toBeInViewport({ ratio: 1 });
+  await chooseSection(page, /^File structure/);
+  await expect(pageTree(page)).toHaveCount(0);
+  await chooseSection(page, /^Pages/);
+  await expect(row(1)).toBeInViewport({ ratio: 1 });
+  await expect(row(42)).not.toBeInViewport();
+});
+
+for (const width of [1440, 390]) {
+  test(`shows the whole type and count above a filtered list of 25,000 objects in the narrowest explorer at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height: 900, width });
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(
+        classicPdf([
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+          ...Array.from({ length: 24998 }, (_, index) => {
+            return [index + 3, `<< /Type /${index % 2 ? 'FontDescriptor' : 'ExtGState'} >>`];
+          }),
+        ]).bytes
+      ),
+      mimeType: 'application/pdf',
+      name: 'many-objects.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('25,000 objects indexed');
+    await chooseSection(page, /^All objects/);
+    const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+
+    if (width === 1440) {
+      await page.locator('[data-workspace="desktop"]').getByRole('separator').first().focus();
+      await page.keyboard.press('Home');
+      await expect
+        .poll(async () => {
+          return Math.round((await explorer.boundingBox())!.width);
+        })
+        .toBe(180);
+    } else {
+      await phonePane(page, 'Inspector').click();
+    }
+
+    await page
+      .getByRole('list', { exact: true, name: 'Object types' })
+      .getByRole('button', { name: /^FontDescriptor/ })
+      .click();
+
+    if (width === 390) {
+      await phonePane(page, 'Explorer').click();
+    }
+
+    const heading = explorer.getByText(/^INDIRECT OBJECTS/);
+
+    await expect(heading).toHaveText('INDIRECT OBJECTSFontDescriptor · 12,499 of 25,000');
+    const { type, wide } = await heading.evaluate((element) => {
+      const name = element.querySelector('bdi')!;
+
+      return { type: name.scrollWidth - name.clientWidth, wide: element.scrollWidth - element.clientWidth };
+    });
+
+    expect(type).toBe(0);
+    expect(wide).toBe(0);
+  });
+}
 
 test('keeps the object list where it is when All objects is chosen again for its summary', async ({ page }) => {
   await openListedPages(page, 200);
@@ -16498,6 +16640,108 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
   await inspector.getByRole('button', { name: 'Show more warnings (2 remaining)' }).focus();
   await page.keyboard.press('Enter');
   await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
+});
+
+test('writes counts over 999 with a comma, and object numbers and page labels without one', async ({ page }) => {
+  test.setTimeout(120000);
+  await cacheEngineAssets(page);
+  const count = 1200;
+  const text = 'BT /F1 24 Tf 72 700 Td (Many pages) Tj ET';
+  const ids = (from: number) => {
+    return Array.from({ length: count }, (_, index) => {
+      return from + index;
+    });
+  };
+
+  const pageIds = ids(5);
+  const fontIds = ids(5 + count);
+  const kids = pageIds.map((id) => {
+    return `${id} 0 R`;
+  });
+  const fonts = fontIds.map((id) => {
+    return `/F${id} ${id} 0 R`;
+  });
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, `<< /Type /Pages /Count ${count} /Kids [${kids.join(' ')}] /Resources << /Font << /F1 3 0 R ${fonts.join(' ')} >> >> >>`],
+    [3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    [4, `<< /Length ${text.length} >>\nstream\n${text}\nendstream`],
+    // Each page has one action and one reference to a missing object, which is an issue.
+    ...pageIds.map((id) => {
+      return [
+        id,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Missing 9999 0 R /Annots [<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A << /S /JavaScript /JS (app.alert\\(1\\)) >> >>] >>`,
+      ];
+    }),
+    ...fontIds.map((id) => {
+      return [id, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+    }),
+  ]);
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(bytes),
+    mimeType: 'application/pdf',
+    name: 'counts.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('2,404 objects indexed');
+  const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+  const facts = page.locator('[data-document-facts]');
+
+  await expect(facts).toContainText('Pages1,200');
+  await expect(facts).toContainText('Indirect objects2,404');
+  await expect(page.getByText('1,201 font objects · 0 image objects · 1 stream', { exact: true })).toBeVisible();
+  await expect(explorer.getByText('2,404', { exact: true }).first()).toBeVisible();
+  await expect(explorer.getByRole('button', { name: /^Issues/ })).toHaveText(/1,200$/);
+
+  await explorer.getByRole('button', { name: /^Issues/ }).click();
+  const issues = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(issues.getByRole('status')).toHaveText('1,200 warnings');
+  await expect(issues.getByRole('button', { name: 'Show more (1,150 remaining)' })).toBeVisible();
+
+  await explorer.getByRole('button', { name: /^Actions/ }).click();
+  const actions = page.getByRole('region', { name: 'PDF actions' });
+
+  await expect(actions.getByRole('status')).toHaveText('1,200 actions · 1,200 marked for review');
+  await expect(actions.getByRole('button', { name: 'Show more (1,100 remaining)' })).toBeVisible();
+
+  await explorer.getByRole('button', { name: /^Resources/ }).click();
+  const resources = page.getByRole('region', { name: 'Visual resource browser' });
+
+  await expect(resources.getByRole('button', { name: /^Fonts/ })).toHaveText(/1,201$/);
+  await expect(resources.getByRole('status')).toContainText('1,201 resources');
+  // Object 1205 is one of the fonts. A reader may copy or search for its number.
+  await resources.getByRole('textbox', { name: 'Filter resources' }).fill('1205');
+  await expect(resources.getByRole('button', { name: /1205 0/ }).first()).toBeVisible();
+  await expect(explorer.getByText('1 of 1,201', { exact: true })).toBeVisible();
+
+  await explorer.getByRole('button', { name: /^Pages/ }).click();
+  const pages = page.getByRole('region', { exact: true, name: 'Pages summary' });
+
+  await expect(explorer.getByText(/^PAGE CONNECTIONS/)).toHaveText('PAGE CONNECTIONS1,200');
+  await expect(pages).toContainText('1,200 pages');
+  await pages.getByRole('textbox', { exact: true, name: 'Go to page' }).fill('1,016');
+  await pages.getByRole('button', { exact: true, name: 'Open page' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 1016 of 1,200.');
+
+  await explorer.getByRole('button', { name: /^All objects/ }).click();
+  const objects = page.getByRole('region', { exact: true, name: 'Objects summary' });
+  const types = objects.getByRole('list', { exact: true, name: 'Object types' }).getByRole('button');
+
+  await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTS2,404');
+  await expect(objects).toContainText('Indirect objects2,404');
+  await expect(types.first()).toHaveText('All types 2,404');
+  await types.filter({ hasText: /^Font / }).click();
+  await expect(types.filter({ hasText: /^Font / })).toHaveText('Font 1,201');
+  await expect(objects.getByRole('status')).toHaveText('The explorer lists 1,201 of 2,404 objects, of type Font.');
+  await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTSFont · 1,201 of 2,404');
+  await types.first().click();
+  await explorer.getByRole('button', { name: /^2 0/ }).click();
+  await expect(page.getByRole('heading', { name: /^References/ })).toHaveText('References 2,401 objects');
+
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByText('/ 1,200', { exact: true })).toBeVisible({ timeout: 60000 });
 });
 
 test('keeps keyboard focus in Resources, Issues and Actions after their last Show more click', async ({ page }) => {

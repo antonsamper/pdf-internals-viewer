@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { Input } from '@/components/ui/input';
+import { plural } from '@/lib/pdf/plural';
 import { typedPage } from '@/lib/pdf/preview-page';
 import { cn } from '@/lib/utils';
 
@@ -11,7 +12,7 @@ const pagePlace = (current: number | undefined, count: number) => {
     return 'No page';
   }
 
-  return current === undefined ? `${count} ${count === 1 ? 'page' : 'pages'}` : `Page ${current} of ${count}`;
+  return current === undefined ? plural(count, 'page') : `Page ${current} of ${count.toLocaleString('en-US')}`;
 };
 
 /** The number of the page shown, as a field that goes to another. It's empty on a page PDFium doesn't load, which has no number. */
@@ -116,7 +117,7 @@ export const PreviewPageField = ({
               });
             }}
           />
-          <span aria-hidden="true">/ {count}</span>
+          <span aria-hidden="true">/ {count.toLocaleString('en-US')}</span>
         </label>
       ) : (
         <span className="min-w-20 text-center text-xs" aria-hidden="true">
