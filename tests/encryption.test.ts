@@ -1225,7 +1225,10 @@ describe('encrypted files with damaged cross-references', () => {
 
   it('says PDFium reads another copy of a page tree the inspector reads from an encrypted object stream', async () => {
     const bytes = damaged(compressedFixture('AES-128-compressed-catalog.pdf'), (text) => {
-      return `${text.replace('/Root 8 0 R', '/Root 1 0 R').replace('/Pages 2 0 R', '/Pages 9 0 R')}9 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n`;
+      return text
+        .replace('/Root 8 0 R', '/Root 1 0 R')
+        .replace('/Pages 2 0 R', '/Pages 9 0 R')
+        .replace('1 0 obj', '9 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n1 0 obj');
     });
     const document = await new PdfInspector().open(bytes, 'compressed.pdf', 'secret');
 
