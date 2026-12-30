@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { startPreview } from '../src/lib/pdf/preview-engine';
+import { suspend } from './suspend';
 
 type CreateEngine = Parameters<typeof startPreview>[0];
 type Page = Parameters<ReturnType<typeof startPreview>['draw']>[0];
@@ -197,6 +198,29 @@ describe('drawing pages for the preview', () => {
     expect(engines).toHaveLength(2);
   });
 
+  it('does not wait longer for PDFium to stop because the page was suspended while the file opened', async () => {
+    const { engines, preview } = setup();
+    const { document, open } = engines[0]!;
+
+    open.mockImplementationOnce(() => {
+      return new Promise((resolve) => {
+        setTimeout(resolve, 2000, document);
+      });
+    });
+
+    await vi.advanceTimersByTimeAsync(500);
+    await suspend(50_000);
+    const left = preview.draw(page(3), 1000);
+
+    left.image.catch(vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    left.cancel();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(engines).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(engines).toHaveLength(2);
+  });
+
   it('does not draw a page again at a size that took too long, but tries another size', async () => {
     const { engines, preview } = setup();
     const slow = preview.draw(page(3), 1000);
@@ -297,5 +321,51 @@ describe('drawing pages for the preview', () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(engines).toHaveLength(1);
     expect(engines[0]!.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'PDFium cannot open the file',
+      ({ open }: ReturnType<typeof fakeEngine>) => {
+        // The blank PDF is already open, so this is for the file.
+        open.mockRejectedValueOnce(new Error('no pages'));
+      },
+      'no pages',
+    ],
+    [
+      'opening the file takes too long',
+      ({ open }: ReturnType<typeof fakeEngine>) => {
+        open.mockReturnValueOnce(new Promise(vi.fn()));
+      },
+      'within 60 seconds',
+    ],
+    [
+      'PDFium cannot list the pages',
+      ({ document }: ReturnType<typeof fakeEngine>) => {
+        document.pages.list.mockRejectedValueOnce(new Error('no page list'));
+      },
+      'no page list',
+    ],
+  ])('leaves no timer behind when %s', async (_, fail, message) => {
+    const { engines, preview } = setup();
+    const failed = vi.fn();
+
+    preview.opened.catch(failed);
+    fail(engines[0]!);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining(message) }));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves no timer behind when the preview closes while PDFium lists the pages', async () => {
+    const { engines, preview } = setup();
+
+    preview.opened.catch(vi.fn());
+    engines[0]!.document.pages.list.mockReturnValue(new Promise(vi.fn()));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    preview.close();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

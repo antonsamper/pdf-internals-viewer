@@ -30,12 +30,12 @@ const loadWasm = async (signal: AbortSignal) => {
   return response.arrayBuffer();
 };
 
-/** Waits for the engine to download and start, until `deadline`. The search's own time limit then covers only the user's file. */
-const loadEngine = async (engine: ReturnType<typeof localEngine>, signal: AbortSignal, abort: () => void, deadline: number) => {
+/** Waits `loadMs` at most for the engine to download and start. The search's own time limit then covers only the user's file. */
+const loadEngine = async (engine: ReturnType<typeof localEngine>, signal: AbortSignal, abort: () => void, loadMs: number) => {
   let timedOut = false;
 
   try {
-    await withTimeout(startEngine(engine), Math.max(0, deadline - Date.now()), ENGINE_LOAD_SLOW, () => {
+    await withTimeout(startEngine(engine), loadMs, ENGINE_LOAD_SLOW, () => {
       timedOut = true;
       abort();
     });
@@ -123,8 +123,8 @@ const collectMatches = async (
 };
 
 export interface EngineLoad {
-  /** When the engine must have loaded. The caller sets it before importing this module, so the import counts too. */
-  deadline?: number;
+  /** How long the engine has to load. The caller takes off the time it spent importing this module. */
+  loadMs?: number;
   /** Called once the engine has loaded and the search itself starts. */
   onEngineReady?: () => void;
 }
@@ -135,7 +135,7 @@ export const searchPageText = async function searchPageText(
   text: string,
   password: string | undefined,
   signal: AbortSignal,
-  { deadline = Date.now() + ENGINE_LOAD_TIMEOUT_MS, onEngineReady }: EngineLoad = {}
+  { loadMs = ENGINE_LOAD_TIMEOUT_MS, onEngineReady }: EngineLoad = {}
 ) {
   // A malformed file must not leave the search UI waiting on a stuck worker.
   const bounded = <T>(request: PromiseLike<T>) => {
@@ -159,7 +159,7 @@ export const searchPageText = async function searchPageText(
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
-    await loadEngine(engine, signal, abort, deadline);
+    await loadEngine(engine, signal, abort, loadMs);
     onEngineReady?.();
     const document = await bounded(engine.open({ bytes: bytes.slice().buffer, kind: 'bytes' }, { password }));
     // PDFium numbers a page without an object of its own from here on. The numbers below belong to objects in the file.

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isEngineStartFailure } from '../src/lib/app-files';
 import { openPreview } from '../src/lib/pdf/preview-open';
+import { suspend } from './suspend';
 
 type Engine = Parameters<typeof openPreview>[0];
 
@@ -70,6 +71,36 @@ describe('opening a file for the preview', () => {
     expect(options).toEqual({ password: 'secret' });
     expect(new Uint8Array(input.bytes)).toEqual(bytes);
     expect(input.bytes).not.toBe(bytes.buffer);
+  });
+
+  it('does not count the time a phone suspended the page', async () => {
+    const { destroy, engine, file, start } = fakeEngine();
+    const document = {};
+    const opening = openPreview(engine, bytes, undefined);
+
+    start.resolve(blank);
+    await vi.advanceTimersByTimeAsync(5000);
+    await suspend(600_000);
+    expect(destroy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    file.resolve(document);
+    expect(await opening).toBe(document);
+  });
+
+  it('still stops a file that never opens after the page was suspended', async () => {
+    const { destroy, engine, start } = fakeEngine();
+    const failed = vi.fn();
+
+    void openPreview(engine, bytes, undefined).catch(failed);
+    start.resolve(blank);
+    await vi.advanceTimersByTimeAsync(5000);
+    await suspend(600_000);
+    // The sleep counts as one second.
+    await vi.advanceTimersByTimeAsync(53_999);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: TIMED_OUT }));
+    expect(destroy).toHaveBeenCalledTimes(1);
   });
 
   it('passes on the failure of an engine that does not start', async () => {

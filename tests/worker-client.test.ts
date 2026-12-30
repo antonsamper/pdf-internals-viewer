@@ -9,6 +9,7 @@ import { DocumentTransfer } from '../src/lib/pdf/document-transfer';
 import { WORKER_FAILED, inspectionFailure } from '../src/lib/pdf/failure';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits';
+import { suspend } from './suspend';
 
 class ControlledWorker {
   static instance: ControlledWorker;
@@ -317,6 +318,68 @@ it('still stops a read that runs past its own time limit and fails the reads wai
   await Promise.all([stalled, waiting]);
   expect(worker.terminated).toBe(true);
   expect(worker.requests).toHaveLength(1);
+});
+
+it('does not count the time the page was suspended, for that request or the next', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const worker = ControlledWorker.instance;
+  const first = client.readStream('5 0', 'decoded');
+  const stalled = expect(client.readStream('6 0', 'decoded')).rejects.toThrow('exceeded 15 seconds');
+
+  await vi.advanceTimersByTimeAsync(3000);
+  await suspend(600_000);
+  expect(worker.terminated).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  worker.respond({ requestId: 1, result: streamResult('5 0'), type: 'stream' });
+  await expect(first).resolves.toEqual(streamResult('5 0'));
+
+  await vi.advanceTimersByTimeAsync(OPERATION_TIMEOUT_MS - 1);
+  expect(worker.terminated).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await stalled;
+  expect(worker.terminated).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['answers', 'closes'])(
+  'keeps to what happened first when a document %s just before its time limit stops the worker',
+  async (what) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', ControlledWorker);
+    const client = new PdfWorkerClient();
+    const worker = ControlledWorker.instance;
+    const settled = client.readStream('5 0', 'decoded').catch((error: Error) => {
+      return error.message;
+    });
+
+    // The last step has run, but not the task after it.
+    vi.advanceTimersByTime(OPERATION_TIMEOUT_MS);
+
+    if (what === 'answers') {
+      worker.respond({ requestId: 1, result: streamResult('5 0'), type: 'stream' });
+    } else {
+      client.dispose();
+    }
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await settled).toEqual(what === 'answers' ? streamResult('5 0') : 'PDF inspection was cancelled.');
+    expect(worker.terminated).toBe(what === 'closes');
+    client.dispose();
+  }
+);
+
+it('leaves no timer behind when a document closes after the page was suspended', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('Worker', ControlledWorker);
+  const client = new PdfWorkerClient();
+  const cancelled = expect(client.readStream('5 0', 'decoded')).rejects.toThrow('cancelled');
+
+  await suspend(600_000);
+  client.dispose();
+  await cancelled;
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('rejects reads that were never posted when the document closes', async () => {

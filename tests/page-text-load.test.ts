@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SearchRequest } from '../src/lib/pdf/document-search';
 
+import { suspend } from './suspend';
+
 const request = (): SearchRequest => {
   return {
     bytes: new Uint8Array([1]),
@@ -67,7 +69,6 @@ describe('page text search code loading', () => {
   it('counts the time spent loading the code towards the engine limit', async () => {
     const search = mockModule(60_000);
     const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
-    const started = Date.now();
     const result = runDocumentSearch(request());
 
     await vi.advanceTimersByTimeAsync(60_000);
@@ -77,8 +78,27 @@ describe('page text search code loading', () => {
       'term',
       undefined,
       expect.any(AbortSignal),
-      expect.objectContaining({ deadline: started + 120_000 })
+      expect.objectContaining({ loadMs: 60_000 })
     );
+  });
+
+  it('does not count the time a phone suspended the page while the code loaded', async () => {
+    const search = mockModule(10_000);
+    const { runDocumentSearch } = await import('../src/lib/pdf/document-search');
+    const result = runDocumentSearch(request());
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await suspend(600_000);
+    await result;
+    // The sleep counts as one second.
+    expect(search).toHaveBeenCalledWith(
+      expect.any(Uint8Array),
+      'term',
+      undefined,
+      expect.any(AbortSignal),
+      expect.objectContaining({ loadMs: 114_000 })
+    );
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('stops waiting for the code when the search is cancelled', async () => {
