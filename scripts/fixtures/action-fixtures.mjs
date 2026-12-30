@@ -855,12 +855,18 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };
 
+const appendGap = (writer, gap) => {
+    if (gap) {
+        writer.append(gap);
+    }
+};
+
 /**
  * A file with any number of xref table sections, oldest first, for what PDFium reads while it loads them. Each section has
  * `objects`, laid out as in `hybridLayoutPdf`, a `table` of object numbers to keys, and an optional `stream` for its /XRefStm:
  * its object number `id`, the `keys` of its dictionary as text, its `rows` and whether to `compress` them. `xrefStm` replaces the offset the trailer gives
- * for it, and `prev` the trailer's /Prev. With `format` `stream` the section is its `stream` itself, without a table. `tail` is
- * appended after the end of the file.
+ * for it, and `prev` the trailer's /Prev. With `format` `stream` the section is its `stream` itself, without a table. A `gap` is text
+ * between the place that offsets give for a table or a `stream` and where it starts. `tail` is appended after the end of the file.
  */
 export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
     const writer = fileWriter();
@@ -868,7 +874,7 @@ export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
     const packed = new Map();
     let previous;
 
-    sections.forEach(({ objects = [], table = {}, stream: entries, xrefStm, prev, format }, index) => {
+    sections.forEach(({ objects = [], table = {}, stream: entries, gap, xrefStm, prev, format }, index) => {
         layoutObjects(writer, objects, at, packed, encrypt);
         const keys = { ...table };
         const older = prev ?? previous;
@@ -880,7 +886,8 @@ export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
             const own = writer.bytes.length;
             const rows = { ...entries.rows, [entries.id]: `stream ${entries.id}` };
 
-            at.set(`stream ${entries.id}`, { generation: 0, offset: own });
+            appendGap(writer, entries.gap);
+            at.set(`stream ${entries.id}`, { generation: 0, offset: writer.bytes.length });
             const data = Buffer.concat(Object.values(rows).map((key) => { return xrefRow(layoutRow(key, at, packed)); }));
             const ranges = Object.keys(rows).map((id) => { return `${id} 1`; }).join(' ');
 
@@ -898,6 +905,7 @@ export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
 
         const xref = writer.bytes.length;
 
+        appendGap(writer, gap);
         writer.append(`xref\n${index === 0 ? '0 1\n0000000000 65535 f \n' : ''}${layoutTable(keys, at).join('')}`);
         writer.append(`trailer\n<< /Size 60 ${trailer(offset)} >>\nstartxref\n${xref}\n%%EOF\n`);
         previous = xref;

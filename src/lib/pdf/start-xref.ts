@@ -3,20 +3,23 @@ import type { ByteRange } from './types';
 import { byteText } from './engine-objects.ts';
 
 const PREVIEW_BYTES = 32;
+/** The lowest `startxref` offset PDFium follows. A lower one is inside the header. */
+const MIN_START_XREF = 9;
 /** The last offset at which PDFium looks for the header. It doesn't open a file whose header comes later. */
 const MAX_HEADER_OFFSET = 1024;
 /** Matched without the "-" that should follow, as PDFium does. */
 const HEADER = '%PDF';
-/** How much is read to find what an offset leads to, after any whitespace and comments. */
+/** How much is read after any whitespace and comments, to find what an offset leads to. */
 const START_BYTES = 4096;
 /** How much of an object's dictionary is read. An `/Index` array with a range for each of 100,000 objects fits. */
 const DICTIONARY_BYTES = 1024 * 1024;
 
-const SPACE = String.raw`(?:[\0\t\n\f\r ]|%[^\r\n]*[\r\n])`;
-const LEADING = new RegExp(String.raw`^${SPACE}*`);
-const TABLE = new RegExp(String.raw`^${SPACE}*xref\b`);
+const COMMENT = 0x25;
+/** PDFium counts 0x80 and 0xFF as whitespace too. */
+const SPACE = String.raw`(?:[\0\t\n\f\r \x80\xff]|%[^\r\n]*[\r\n])`;
+const TABLE = /^xref\b/;
 /** An object header and the start of its dictionary. */
-const OBJECT = new RegExp(String.raw`^${SPACE}*\d+${SPACE}+\d+${SPACE}+obj${SPACE}*<<`);
+const OBJECT = new RegExp(String.raw`^\d+${SPACE}+\d+${SPACE}+obj${SPACE}*<<`);
 /** Comments, dictionary marks, hexadecimal strings, brackets, and names or other words. */
 const TOKEN = /%[^\r\n]*|<<|>>|<[^<>]*>|[()[\]]|\/?[^\0\t\n\f\r ()<>[\]{}/%]+/g;
 
@@ -119,18 +122,50 @@ const describesXref = (text: string) => {
   return widths;
 };
 
-/** Where the cross-reference section an offset leads to starts, after any whitespace and comments, or undefined when none is found. */
-const sectionStart = (bytes: Uint8Array, offset: number) => {
-  if (splitsWord(bytes, offset)) {
+const endsLine = (byte: number) => {
+  return byte === 10 || byte === 13;
+};
+
+/** Compares numbers, as a lookup in a set takes seconds for a run as long as the largest file. */
+const isWhitespace = (byte: number) => {
+  return byte === 32 || endsLine(byte) || byte === 0 || byte === 9 || byte === 12 || byte === 0x80 || byte === 0xff;
+};
+
+/** Where any whitespace and comments at an offset end, however long they are. */
+const gapEnd = (bytes: Uint8Array, offset: number) => {
+  let at = offset;
+
+  while (at < bytes.length) {
+    if (isWhitespace(bytes[at])) {
+      at++;
+    } else if (bytes[at] === COMMENT) {
+      while (at < bytes.length && !endsLine(bytes[at])) {
+        at++;
+      }
+    } else {
+      break;
+    }
+  }
+
+  return at;
+};
+
+/**
+ * Where the cross-reference section `startxref` leads to starts, after any whitespace and comments, or undefined when none is found.
+ * `countedFrom` is where in the file its offset counts from.
+ */
+const sectionStart = (bytes: Uint8Array, startXref: number, countedFrom = 0) => {
+  if (startXref < MIN_START_XREF || splitsWord(bytes, countedFrom + startXref)) {
     return undefined;
   }
 
-  const text = byteText(bytes.subarray(offset, offset + START_BYTES));
+  const start = gapEnd(bytes, countedFrom + startXref);
+  const text = byteText(bytes.subarray(start, start + START_BYTES));
   const object = OBJECT.exec(text);
-  const dictionary = offset + (object?.[0].length ?? 0);
+  const dictionary = start + (object?.[0].length ?? 0);
   const found = object ? describesXref(byteText(bytes.subarray(dictionary, dictionary + DICTIONARY_BYTES))) : TABLE.test(text);
 
-  return found ? offset + (LEADING.exec(text)?.[0].length ?? 0) : undefined;
+  return found ? start : undefined;
 };
 
 /** The first bytes at an offset, or undefined when the offset is outside the file. */
@@ -150,13 +185,21 @@ const likelyCount = (sections: Record<StartXrefPlace['from'], number | undefined
   return prefersHeader && sections.header !== undefined ? 'header' : 'file';
 };
 
+/**
+ * Where the section the parser read by its offset from the start of the file starts, or the offset as written when it leads to none. The
+ * parser skips no whitespace or comments when bytes come before the header, as PDFium doesn't look there.
+ */
+const fileSection = (bytes: Uint8Array, startXref: number, headerOffset: number) => {
+  return (headerOffset > 0 ? undefined : sectionStart(bytes, startXref)) ?? startXref;
+};
+
 /** Where the offset leads to a section, counted from the header. The parser's place counts even when `sectionStart` doesn't recognise it. */
 const headerSection = (bytes: Uint8Array, startXref: number, headerOffset: number, parsed?: boolean) => {
   if (headerOffset === -1) {
     return undefined;
   }
 
-  return sectionStart(bytes, startXref + headerOffset) ?? (parsed ? startXref + headerOffset : undefined);
+  return sectionStart(bytes, startXref, headerOffset) ?? (parsed ? startXref + headerOffset : undefined);
 };
 
 /**
@@ -172,12 +215,12 @@ export const startXrefPlace = (bytes: Uint8Array, startXref: number, recovered: 
   };
 
   if (found === 0) {
-    return placeAt('file', startXref);
+    return placeAt('file', fileSection(bytes, startXref, found));
   }
 
   const prefersHeader = recovered || fromHeader;
   const sections = {
-    file: prefersHeader ? sectionStart(bytes, startXref) : startXref,
+    file: prefersHeader ? sectionStart(bytes, startXref) : fileSection(bytes, startXref, found),
     header: headerSection(bytes, startXref, found, fromHeader),
   };
   const from = found === -1 ? 'file' : likelyCount(sections, prefersHeader);

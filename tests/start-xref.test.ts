@@ -79,6 +79,23 @@ describe('startXrefPlace', () => {
     });
   });
 
+  it.each([
+    ['a gap', 9, ' \0\x80% note\n\xff', 'xref\n0 1', 'xref'],
+    ['a gap of 5,000 bytes', 9, `% ${'note '.repeat(600)}\n`.padEnd(5000), 'xref\n0 1', 'xref'],
+    ['a gap and no section', 9, '  ', '4 0 obj', '  '],
+    ['a gap, inside the header', 8, '% note\n', 'xref\n0 1', '\n'],
+  ])('selects the section after %s when the file starts with its header', (_case, offset, gap, section, first) => {
+    const bytes = bytesOf(`%PDF-1.7\n${gap}${section}`);
+    const { range } = startXrefPlace(bytes, offset, false);
+
+    expect(Buffer.from(bytes.subarray(range?.start)).toString('latin1').startsWith(first)).toBe(true);
+    expect(range?.start).toBe(first === 'xref' ? 9 + gap.length : offset);
+  });
+
+  it('selects the section after a gap in a file without a header', () => {
+    expect(startXrefPlace(bytesOf('%XXX-1.7\n  xref\n0 1'), 9, false)).toMatchObject({ from: 'file', range: { start: 11 }, section: true });
+  });
+
   it('selects the section and not the whitespace and comments the offset leads to', () => {
     const bytes = bytesOf(`x%PDF-1.7\n\n % ${'note '.repeat(20)}\nxref\n0 1`);
     const start = Buffer.from(bytes).indexOf('xref');
@@ -160,6 +177,16 @@ describe('startXrefPlace', () => {
     const offset = text.startsWith('start') ? 14 : 10;
 
     expect(startXrefPlace(bytes, offset, true)).toMatchObject({ from, section });
+  });
+
+  it.each([
+    ['the header', 8, false],
+    ['the header', 9, true],
+    ['the start of the file', 8, false],
+  ])('finds a section after a gap by %s only when the offset is not inside a header: %i', (from, offset, section) => {
+    const text = from === 'the header' ? `${'x'.repeat(20)}%PDF-1.7\n% note\nxref\n0 1` : `x%PDF-1${' '.repeat(20)}xref\n0 1`;
+
+    expect(startXrefPlace(bytesOf(text), offset, true).section).toBe(section);
   });
 
   it('counts from the first %PDF, with or without its dash, as PDFium does', () => {
