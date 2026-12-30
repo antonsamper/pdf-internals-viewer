@@ -1862,7 +1862,9 @@ const REBUILD_CAUSE: Record<PdfiumRebuild['reason'], string> = {
   'generation-rebuild':
     "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file",
   'generation-root': 'PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses',
+  'no-pages': 'PDFium counts no pages, so it rebuilds the cross-references by scanning the file',
   'older-root': "The cross-references give the catalogue no in-use entry, but PDFium doesn't apply the entry that marks it free",
+  'page-limit': "PDFium's own count of the pages is too high for it to open them, so it rebuilds the cross-references by scanning the file",
   pages: "Without the /XRefStm entries it skips, PDFium can't find any page, so it rebuilds the cross-references by scanning the file",
   root: "Without the /XRefStm entries it skips, PDFium can't find the catalogue, so it rebuilds the cross-references by scanning the file",
   'unlisted-root': 'The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file',
@@ -1918,6 +1920,7 @@ const keptNote = ({ keptCopy }: PdfiumRebuild) => {
 
 const NO_PAGE_NOTE: Record<NonNullable<PdfiumRebuild['noPage']>, string> = {
   empty: ' It then finds no page, and opens the file without pages.',
+  limit: ' Its count is still too high after that, so it opens the file without pages.',
   possible: ' It may then find no page, and open the file without pages or not at all.',
   unopened: " It then finds no page, so it can't open the file.",
 };

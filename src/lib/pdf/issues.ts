@@ -139,8 +139,10 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     explanation:
-      "PDFium reads objects other than the inspector does. It may rebuild the cross-references of this file by scanning it, and take the last copy of each object. In an encrypted file it scans before it decrypts the file, so it skips the copies in object streams. It does so when the entries it reads give it no catalogue or no page. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep an entry for it that the in-use entry doesn't replace and that marks it free or doesn't lead to it, or one from an /XRefStm stream the inspector couldn't parse. PDFium also rebuilds them when it can't load the /XRefStm stream of any section but the oldest, for example one whose /W array has fewer than three widths. It reads the sections oldest first and doesn't let an in-use entry replace one with a higher generation, so for any object it may keep an older entry and read the copy that entry gives, or none when it doesn't lead to the object. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
-    matches: matching(/^(?:Object \d+ \d+: PDFium reads (?:a different object|an object|no object)|PDFium rebuild:)/),
+      "PDFium reads objects other than the inspector does. It may rebuild the cross-references of this file by scanning it, and take the last copy of each object. In an encrypted file it scans before it decrypts the file, so it skips the copies in object streams. It does so when the entries it reads give it no catalogue, or when it counts no pages or too many to open. It skips some /XRefStm entries: those of the file's oldest section, those in a cross-reference stream, and those for a number that the same section's xref table marks free with a non-zero generation. The cross-references may also give the catalogue no in-use entry at all, or PDFium may keep an entry for it that the in-use entry doesn't replace and that marks it free or doesn't lead to it, or one from an /XRefStm stream the inspector couldn't parse. PDFium also rebuilds them when it can't load the /XRefStm stream of any section but the oldest, for example one whose /W array has fewer than three widths. It reads the sections oldest first and doesn't let an in-use entry replace one with a higher generation, so for any object it may keep an older entry and read the copy that entry gives, or none when it doesn't lead to the object. The evidence gives the object PDFium reads. The inspector uses the cross-reference entries, as other readers do, and doesn't index the copy PDFium reads.",
+    matches: matching(
+      /^(?:Object \d+ \d+: PDFium reads (?:a different object|an object|no object)|PDFium rebuild: (?!PDFium still counts too many pages ))/
+    ),
     severity: 'warning',
     title: 'PDFium reads a different object',
   },
@@ -242,9 +244,9 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     title: "/Count doesn't match the pages",
   },
   {
-    explanation: `PDFium opens at most ${(PDFIUM_PAGE_LIMIT - 1).toLocaleString('en-US')} pages. It ignores a root /Count of ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')} or more and counts the pages itself. When its own count reaches that number too, it opens the file without any pages, so the page preview and page text search have nothing to show. Another reader may show the pages.`,
+    explanation: `PDFium opens at most ${(PDFIUM_PAGE_LIMIT - 1).toLocaleString('en-US')} pages. It ignores a root /Count of ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')} or more and counts the pages itself. When its own count reaches that number too, it rebuilds the cross-references by scanning the file and counts again. If the count is still too high, it opens the file without any pages, so the page preview and page text search have nothing to show. Another reader may show the pages.`,
     matches: matching(
-      /^Object \d+ \d+: (?:\/Count is \S+, which PDFium ignores because it is too high\. )?PDFium's own count of the pages /
+      /^(?:Object \d+ \d+: (?:\/Count is \S+, which PDFium ignores because it is too high\. )?PDFium's own count of the pages |PDFium rebuild: PDFium still counts too many pages )/
     ),
     severity: 'warning',
     title: 'Too many pages for PDFium',

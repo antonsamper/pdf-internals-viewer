@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 // @ts-expect-error Node ESM fixture generators have no declaration file.
 import { KEPT_OBJECT_BODIES, hybridLayoutPdf, keptObjectPdf, xrefSectionsPdf } from '../scripts/fixtures/action-fixtures.mjs';
+// @ts-expect-error Node ESM fixture generators have no declaration file.
+import { encryptBody } from '../scripts/fixtures/encrypt-fixture.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
@@ -2002,6 +2004,7 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
 
     it('says how the rebuild reads other objects when PDFium may not open the file', async () => {
       const { objects, table, ...rest } = oldest('42');
+      const stream = '<< /Type /ObjStm /N 1 /First 4 /Length 8 >>\nstream\n4 0 null\nendstream';
       const { document } = await open(
         [
           { ...rest, objects: [...objects, ['packed', 6, [[4, uri]]], ['first', 8, '(first)']], table: { ...table, 6: 'packed' } },
@@ -2011,7 +2014,7 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
             table: { 1: 'catalogue', 8: 'first' },
           },
         ],
-        `6 5 obj\n<< /Type /ObjStm /N 1 /First 4 /Length 8 >>\nstream\n4 0 null\nendstream\nendobj\n${otherCatalogue(USABLE)}${trailer('1 0 R')}`
+        `6 5 obj\n${encrypt ? encryptBody(6, 5, stream) : stream}\nendobj\n${otherCatalogue(USABLE)}${trailer('1 0 R')}`
       );
 
       expect(document.pdfiumRebuild).toMatchObject({ limited: true, unusableCatalogue: 'possible' });

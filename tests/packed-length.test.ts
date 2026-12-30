@@ -31,7 +31,7 @@ type Body = [number, string];
 
 const base: Body[] = [
   [1, '<< /Type /Catalog /Pages 2 0 R >>'],
-  [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+  [2, '<< /Type /Pages /Kids [<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>] /Count 1 >>'],
 ];
 
 const streamOf = (data: Buffer | string, entries = '') => {

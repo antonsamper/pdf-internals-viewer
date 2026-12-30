@@ -129,6 +129,34 @@ const headerAt = (bytes: Uint8Array, offset: number) => {
     : { reached: keyword.end };
 };
 
+/** A number whose whole part PDFium reads as the inspector does. */
+const INDEX_NUMBER = /^[+-]?\d{1,10}(?:\.0*)?$/;
+
+/**
+ * The first `count` pairs of an object stream's index: an object number and an offset. Stops where PDFium may read something else than
+ * the inspector does. `complete` says whether it got to the end instead, and `end` is where the last pair ends.
+ */
+export const indexPairs = (data: Uint8Array, count: number) => {
+  const pairs: { number: number; offset: number }[] = [];
+  let at = 0;
+
+  while (pairs.length < count && tokenStart(data, at) < data.length) {
+    const number = wordAt(data, at);
+    const offset = wordAt(data, number.end);
+    const pair = { number: Number.parseInt(number.text, 10), offset: Number.parseInt(offset.text, 10) };
+
+    // PDFium leaves out a pair whose number is 0, and the places after it move up.
+    if (!INDEX_NUMBER.test(number.text) || !INDEX_NUMBER.test(offset.text) || !pair.number) {
+      return { complete: false, end: at, pairs };
+    }
+
+    pairs.push(pair);
+    at = offset.end;
+  }
+
+  return { complete: true, end: at, pairs };
+};
+
 /** Whether the file starts with its header. When it doesn't, the inspector and PDFium may count offsets from different places. */
 export const startsWithHeader = (bytes: Uint8Array) => {
   return String.fromCharCode(...bytes.subarray(0, 4)) === '%PDF';
