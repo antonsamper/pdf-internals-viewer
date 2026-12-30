@@ -1744,7 +1744,7 @@ function inspectionRecoveryCandidateList(bytes) {
     ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
     ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
   ].sort((a, b) => a.offset - b.offset);
-  inspectionRecoveryCandidates = { candidates, bounds: structure.bounds, suspects: structure.suspects, parsed: new Map() };
+  inspectionRecoveryCandidates = { candidates, bounds: structure.bounds, objects: structure.objects, suspects: structure.suspects, parsed: new Map() };
   return inspectionRecoveryCandidates;
 }
 /** The dictionary of candidate i in the list, parsed once. */
@@ -1817,6 +1817,96 @@ function inspectionRecoverySecurity(parser, xref, keys) {
     return null;
   }
 }
+/** Where a stream candidate's data ends when its direct /Length leads to its endstream, or -1. */
+function inspectionDirectStreamEnd(bytes, { offset, end }) {
+  const length = inspectionDictAt(bytes, offset, end, 3)?.get("Length");
+  if (!(length instanceof PdfNumber)) return -1;
+  let at = end + "stream".length;
+  if (bytes[at] === 13) at++;
+  if (bytes[at] === 10) at++;
+  at += length.value;
+  // Files have a line end here. The limit stops many streams from each reading the same long run of whitespace.
+  for (const limit = at + 100; at < limit && isWhitespace$3(bytes[at]); ) at++;
+  return inspectionWordIs(bytes, at, at + 9, "endstream") ? at : -1;
+}
+/**
+ * Where the data of the file's own streams is, in file order. PDFium's rebuild doesn't look for objects there, as in an uncompressed
+ * attached PDF. That is only sure when a stream has a direct /Length that leads to its endstream. Without one, the stream may be cut off,
+ * as when saving was interrupted, and an object may come after it. The candidates include streams in the data of another when the scan
+ * dropped the outer one, because it keeps only the last object with each number.
+ */
+function inspectionStreamData(bytes, candidates) {
+  const data = [];
+  for (const candidate of candidates) {
+    if (candidate.kind !== "stream" || candidate.offset < data[data.length - 1]?.end) continue;
+    const end = inspectionDirectStreamEnd(bytes, candidate);
+    if (end !== -1) data.push({ start: candidate.end, end });
+  }
+  return data;
+}
+/** Whether an offset is in one of these ranges, which are in file order and don't overlap. */
+function inspectionIsInData(data, offset) {
+  let low = 0;
+  let high = data.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (data[middle].start <= offset) low = middle + 1;
+    else high = middle;
+  }
+  return offset < data[low - 1]?.end;
+}
+/**
+ * Puts the objects packed in object streams in a rebuilt xref that has the scan's entries. When an object also has a copy of its own,
+ * the one PDFium's rebuild takes stays: see inspectionScannedEntries. The scan also finds headers PDFium passes over, as inside strings
+ * and stream data or before the file's %PDF, and a packed copy replaces those. What an object stream inside another stream's data has is
+ * used only for a number the scan finds nowhere else. Numbers that no object stream has keep the engine's entry.
+ */
+function inspectionSetCompressed(bytes, xref, entries, compressed) {
+  if (!compressed.length) return;
+  const { candidates, objects } = inspectionRecoveryCandidateList(bytes);
+  const data = inspectionStreamData(bytes, candidates);
+  const start = inspectionHeaderOffset(bytes);
+  let next = 0;
+  const headers = entries.slice().sort((a, b) => a.offset - b.offset).filter(({ offset }) => {
+    while (objects[next] < offset) next++;
+    return offset >= start && objects[next] === offset && !inspectionIsInData(data, offset);
+  });
+  const found = {
+    count: headers.length,
+    numbers: Int32Array.from(headers, ({ objNum }) => objNum),
+    generations: Uint16Array.from(headers, ({ genNum }) => genNum),
+    offsets: Float64Array.from(headers, ({ offset }) => offset),
+    streams: [],
+  };
+  const kept = new Map();
+  const visible = [];
+  for (const entry of compressed) {
+    const { objNum, streamObjNum, streamOffset, indexInStream } = entry;
+    if (inspectionIsInData(data, streamOffset)) kept.set(objNum, { type: "compressed", streamObjNum, indexInStream });
+    else visible.push(entry);
+  }
+  let after = 0;
+  let stream;
+  for (const { objNum, streamObjNum, streamOffset, indexInStream } of visible.sort((a, b) => a.streamOffset - b.streamOffset)) {
+    if (stream?.offset !== streamOffset) {
+      while (found.offsets[after] <= streamOffset) after++;
+      stream = { after, container: streamObjNum, numbers: [], offset: streamOffset };
+      found.streams.push(stream);
+    }
+    stream.numbers[indexInStream] = objNum;
+    kept.set(objNum, { type: "compressed", streamObjNum, indexInStream });
+  }
+  for (const [objNum, entry] of inspectionScannedEntries(found, new Set(kept.keys()))) kept.set(objNum, entry);
+  // The document parser takes the last entry for a number, so each of these gets only one. The numbers stay in the order they were found.
+  xref.objects.clear();
+  const set = ({ objNum, genNum, offset }) => {
+    const entry = kept.get(objNum);
+    if (entry?.type === "compressed") xref.setCompressed(objNum, entry.streamObjNum, entry.indexInStream);
+    else xref.set(objNum, entry?.generation ?? genNum, entry?.offset ?? offset);
+  };
+  entries.forEach(set);
+  compressed.forEach(set);
+}
 /**
  * The objects packed in the object streams the scan found, as the engine extracts them, except that in an encrypted file
  * the streams are decrypted first, as the document parser decrypts them once the cross-references are rebuilt. The engine
@@ -1868,7 +1958,7 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
           parser.warnings.push("Object " + objNum + " in object stream " + entry.objNum + " is ignored: the encryption dictionary has its number");
           continue;
         }
-        compressed.push({ objNum, genNum: 0, streamObjNum: entry.objNum, indexInStream: i, dict: obj instanceof PdfDict ? obj : null, decrypted });
+        compressed.push({ objNum, genNum: 0, streamObjNum: entry.objNum, streamOffset: entry.offset, indexInStream: i, dict: obj instanceof PdfDict ? obj : null, decrypted });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         parser.warnings.push("Failed to extract object at index " + i + " from stream " + entry.objNum + ": " + message);
@@ -1877,9 +1967,9 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
       inspectionRecoveryUnread = inspectionCountStream(inspectionRecoveryUnread, entry.objNum, entry.genNum);
     }
   }
-  // The document parser keeps the last entry in xref for each object number, whatever its generation. Entries are in the order
-  // the scan first found each number and generation, so that needn't be the last copy in the file. A packed copy has no offset.
-  for (const { objNum, streamObjNum, indexInStream } of compressed) xref.setCompressed(objNum, streamObjNum, indexInStream);
+  inspectionSetCompressed(bytes, xref, entries, compressed);
+  // The document parser keeps the last entry in xref for each object number, whatever its generation. A number that no object stream
+  // has can have several, in the order the scan first found each generation. A packed copy has no offset.
   const kept = new Map();
   for (const [key, { offset }] of xref.entries()) {
     const [objNum, genNum] = key.split(" ").map(Number);
@@ -1992,7 +2082,8 @@ const INSPECTION_DECODE_STEPS = 2000;
  * Throws INSPECTION_SCAN_LIMIT past maxSyntax bytes outside stream data. Reads from the offset in from. bounds has where each object
  * starts, and each header inside a hex string, which can't hold one, so the string was cut off before it. suspects says for each
  * bound whether that object may run past the next one: one with only a header before the next header, one with such a hex string,
- * or one with a string that never closes.
+ * or one with a string that never closes. objects has the headers PDFium's rebuild is sure to find. It can read one as
+ * part of the object before it when that is cut off, or is a stream without an endobj.
  */
 function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, from = 0) {
   const trailers = [];
@@ -2007,6 +2098,8 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
   // Whether the last token was "obj", and whether an object it started is still open.
   let header = false;
   let open = false;
+  // Whether PDFium may read the next header as part of an object that hasn't ended.
+  let missed = false;
   // Starts of the integer tokens just read, of an integer straight after a header, and of the object being read.
   let integers = [];
   let afterHeader = -1;
@@ -2075,7 +2168,8 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
       if (inspectionWordIs(bytes, start, at, "obj")) {
         if (integers[0] >= 0) {
           if (integers[0] === afterHeader) suspects[bounds.length - 1] = true;
-          objects.push(integers[0]);
+          if (integers[0] === afterHeader || depth > 0) missed = true;
+          if (!missed) objects.push(integers[0]);
           bounds.push(integers[0]);
         }
         if (visit && integers[0] >= 0) visit.object(integers[0], inspectionIntegerAt(bytes, integers[0]), inspectionIntegerAt(bytes, integers[1]));
@@ -2087,6 +2181,7 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
       } else if (inspectionWordIs(bytes, start, at, "endobj")) {
         if (depth > 0) irregular = true;
         open = false;
+        missed = false;
         object = -1;
         depth = 0;
       } else if (inspectionWordIs(bytes, start, at, "stream")) {
@@ -2100,6 +2195,7 @@ function inspectionFileStructure(bytes, ranges, visit, maxSyntax = Infinity, fro
         streamBytes += at;
         // The end of a parsed stream object is after its endobj, when it has one.
         open = !inspectionWordIs(bytes, at - 6, at, "endobj");
+        missed = open;
       } else if (depth === 0 && inspectionWordIs(bytes, start, at, "trailer")) {
         trailers.push(start);
         if (body) bodies.add(start);
@@ -2279,7 +2375,7 @@ function inspectionEncryptedRoot(bytes, dicts, entries, compressedEntries, objec
   const xref = new RecoveredXRef();
   for (const entry of entries) xref.set(entry.objNum, entry.genNum, entry.offset);
   const compressed = compressedEntries.filter((entry) => !entry.decrypted);
-  for (const entry of compressed) xref.setCompressed(entry.objNum, entry.streamObjNum, entry.indexInStream);
+  inspectionSetCompressed(bytes, xref, entries, compressed);
   return inspectionRecoveredRootCheck(inspectionRecoveredDicts(bytes, xref, compressed), objectNumber).reason ? "unusable" : "other";
 }
 /**
@@ -2325,7 +2421,17 @@ function inspectionRecoveredRoot(parser, xref, entries, compressedEntries) {
     return PdfRef.of(root.objectNumber, check.generation);
   }
   const warnings = parser.warnings.length;
-  const root = parser.findRoot(entries, compressedEntries);
+  // A packed catalogue that another copy replaced isn't the object its number leads to.
+  const used = compressedEntries.filter(({ objNum, streamObjNum, indexInStream }) => {
+    const entry = xref.getEntry(objNum, 0);
+    return entry?.streamObjNum === streamObjNum && entry.indexInStream === indexInStream;
+  });
+  let root = parser.findRoot(entries, used);
+  // Without this, a file whose only catalogue is a replaced copy wouldn't open. entries has no root, so they aren't read again.
+  if (!root && used.length < compressedEntries.length) {
+    parser.warnings.pop();
+    root = parser.findRoot([], compressedEntries);
+  }
   // inspectionBrokenObjectWarnings has already listed most of the objects the engine finds corrupted.
   const listed = new Set(parser.warnings.slice(0, warnings).filter((warning) => INSPECTION_CORRUPTED.test(warning)));
   for (const warning of parser.warnings.splice(warnings)) {
@@ -3381,6 +3487,8 @@ for (const [shape, replacement] of [
   // Decrypt the object streams of an encrypted file before reading them. The engine read them before it had the
   // encryption details, which recovery finds in the file's trailers, and the password, which only the document parser has.
   ['\t\tconst compressedEntries = this.extractFromObjectStreams(entries);', '\t\tconst compressedEntries = inspectionExtractObjectStreams(this, xref, entries);'],
+  // The adapter has already put them in xref, where the engine let each one replace every other copy of its object.
+  ['\t\t\txref.setCompressed(entry.objNum, entry.streamObjNum, entry.indexInStream);\n', ''],
   ['\t\tconst result = new BruteForceParser(this.scanner).recover();', '\t\tconst result = inspectionRecover(new BruteForceParser(this.scanner), this.options.credentials);'],
   // Copy /Encrypt, /ID and /Info into the rebuilt trailer, so a recovered encrypted file decrypts and keeps its info.
   [

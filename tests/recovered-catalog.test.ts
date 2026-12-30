@@ -485,7 +485,6 @@ describe('catalogue choice in a file recovered by scanning', () => {
   it.each([
     ['a packed copy', `14 0 obj\n${packedObject(14)}`, '14 0'],
     ['a packed copy, after an open hex string', `14 0 obj\n<414\n${packedObject(14)}`, '14 0'],
-    ['a packed copy earlier in the file', `${packedObject(14)}14 0 obj\n`, '14 0'],
     ['a later copy', '14 0 obj\n14 0 obj\n<< /Whole true >>\nendobj\n', '14 0'],
     ['a later copy with a higher generation', '14 0 obj\n14 1 obj\n<< /Whole true >>\nendobj\n', '14 1'],
   ])('does not list a cut-off copy replaced by %s', async (_name, raw, id) => {
@@ -497,6 +496,8 @@ describe('catalogue choice in a file recovered by scanning', () => {
 
   it.each([
     ['a packed copy of another object', `14 0 obj\n${packedObject(16)}`, '14 0'],
+    ['a packed copy before it', `${packedObject(14)}14 0 obj\n`, '14 0'],
+    ['a packed copy with a lower generation after it', `14 1 obj\n${packedObject(14)}`, '14 1'],
     ['a whole copy before it', '14 0 obj\n<< /Whole true >>\nendobj\n14 0 obj\n', '14 0'],
     ['a whole copy before it with another generation', '14 0 obj\n<< /Whole true >>\nendobj\n14 1 obj\n', '14 1'],
     ['a packed copy that replaces only generation 0', `14 0 obj\n<< /A 1 >>\nendobj\n14 1 obj\n${packedObject(14)}`, '14 1'],
@@ -507,10 +508,8 @@ describe('catalogue choice in a file recovered by scanning', () => {
     expect(corruptedWarnings(document)).toEqual([`Object ${id} appears corrupted or truncated`]);
   });
 
-  it.each([
-    ['a packed copy', `14 1 obj\n${packedObject(14)}`],
-    ['a later copy', '14 1 obj\n<414\n14 0 obj\n<< /Whole true >>\nendobj\n'],
-  ])('lists a cut-off copy that PDFium keeps over %s with a lower generation', async (_name, raw) => {
+  it('lists a cut-off copy that PDFium keeps over a later copy with a lower generation', async () => {
+    const raw = '14 1 obj\n<414\n14 0 obj\n<< /Whole true >>\nendobj\n';
     const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
 
     expect(copiesOf14(document)).toEqual([['14 0', true]]);
