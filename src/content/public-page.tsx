@@ -446,11 +446,12 @@ const ResourcesGuide = function ResourcesGuide() {
           Open the sample and choose <strong>Resources</strong> in the Explorer.
         </li>
         <li>
-          Choose <strong>Fonts</strong> to find the Helvetica font at object 5. Inspect its <code>/BaseFont</code> and <code>/Subtype</code>
-          .
+          Choose <strong>Fonts</strong> to find <strong>Helvetica</strong>, object 5. Inspect its <code>/BaseFont</code> and{' '}
+          <code>/Subtype</code>.
         </li>
         <li>
-          Choose <strong>Images</strong> to find object 6: a 1 × 1 image with <code>/ColorSpace /DeviceRGB</code> and 8 bits per component.
+          Choose <strong>Images</strong> to find <strong>1 × 1 image</strong>, object 6, with <code>/ColorSpace /DeviceRGB</code> and 8 bits
+          per component.
         </li>
         <li>Inspect the page’s parent, object 2, to see the resources inherited by the page.</li>
         <li>
@@ -473,8 +474,9 @@ const ResourcesGuide = function ResourcesGuide() {
       <h2>Image dimensions and page appearance differ</h2>
       <p>
         The sample’s 1 × 1 image is scaled by the page instructions. Download image exports the image at its stored pixel dimensions. It
-        does not apply the scaling, rotation, or positioning used on the page. Supported RGB or greyscale samples export as PNG; supported
-        standalone JPEG streams can be saved without re-encoding.
+        does not apply the scaling, rotation, or positioning used on the page. Supported RGB or greyscale samples export as PNG; a JPEG can
+        be saved without re-encoding when <code>/DCTDecode</code> is its only filter, apart from <code>/Crypt</code>. A JPEG that also has
+        any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
       </p>
       <p>
         PNG export does not support masks or custom colour spaces. JPEG extraction omits page masks and colour adjustments. PNG conversion
@@ -806,12 +808,13 @@ const Limitations = function Limitations() {
         any others out. A <code>/Type /Page</code> object that has <code>/Kids</code> isn’t listed as a page, unless it is the root and its{' '}
         <code>/Kids</code> can’t be read. Issues names it, and Actions says its actions aren’t listed. A page written directly in a{' '}
         <code>/Kids</code> array has no object of its own. Pages shows where it is written, but you can’t open it and its actions aren’t
-        listed. Pages lists up to {MAX_DIRECT_PAGES.toLocaleString('en-US')} different ones. Page text search leaves out matches on those
-        pages and says how many, because it can’t tell which of them a match is on. PDFium follows one reference from a <code>/Kids</code>{' '}
-        entry or to a <code>/Kids</code> array. When it takes more, Issues names the entry or node, as PDFium may not load a page from it.
-        PDFium also counts an entry that is missing or isn’t a dictionary as a page. When the entry leads to a stream, PDFium usually loads
-        the page, but the page preview and page text search can’t. It can’t load any other such entry. Pages leaves these entries out,
-        except a <code>/Type /Page</code> stream, and Issues names them.
+        listed. On such a page the preview has no <strong>Inspect page</strong> button and says why. Pages lists up to{' '}
+        {MAX_DIRECT_PAGES.toLocaleString('en-US')} different ones. Page text search leaves out matches on those pages and says how many,
+        because it can’t tell which of them a match is on. PDFium follows one reference from a <code>/Kids</code> entry or to a{' '}
+        <code>/Kids</code> array. When it takes more, Issues names the entry or node, as PDFium may not load a page from it. PDFium also
+        counts an entry that is missing or isn’t a dictionary as a page. When the entry leads to a stream, PDFium usually loads the page,
+        but the page preview and page text search can’t. It can’t load any other such entry. Pages leaves these entries out, except a{' '}
+        <code>/Type /Page</code> stream, and Issues names them.
       </p>
       <p>
         Page preview and page text search use PDFium through EmbedPDF, which needs an object number for every page before it shows or

@@ -1,12 +1,13 @@
 import type { ComponentProps } from 'react';
 
 import { Braces, ChevronRight, FileCode2, FileWarning, Files, FolderOpen, Layers, LayoutDashboard, ListTree, Zap } from 'lucide-react';
-import { useEffectEvent, useLayoutEffect, useRef } from 'react';
+import { useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type { PageTreeState } from '@/components/page-tree';
 import type { SessionBookmark } from '@/components/session-bookmarks';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfIssue } from '@/lib/pdf/issues';
+import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
 import { PaneHeading } from '@/components/inspector/pane';
@@ -15,6 +16,7 @@ import { PageTree } from '@/components/page-tree';
 import { SessionBookmarks } from '@/components/session-bookmarks';
 import { Badge } from '@/components/ui/badge';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
+import { matchingResources } from '@/lib/resource-list';
 import { cn } from '@/lib/utils';
 
 import type { Section, Selection } from './types';
@@ -41,14 +43,17 @@ const COUNTED_SECTIONS = new Set<Section>(['pages', 'resources', 'actions']);
 
 const LIST_HEADINGS: Partial<Record<Section, string>> = { pages: 'PAGE CONNECTIONS', resources: 'RESOURCE OBJECTS' };
 
-/** The objects listed under the section buttons: the pages, the resources or every object. */
-const sectionObjects = (
+/** A resource's own kind tells images from forms, which are both `XObject` as objects. */
+type ExplorerRow = PdfObjectRecord | ResourceEntry;
+
+/** The rows listed under the section buttons: the pages, the resources the filter leaves or every object. */
+const sectionRows = (
   section: Section,
   document: PdfDocumentInfo | null,
   objectMap: Map<string, PdfObjectRecord>,
-  resourceObjects: PdfObjectRecord[],
+  resources: ResourceEntry[],
   objects: PdfObjectRecord[]
-) => {
+): ExplorerRow[] => {
   if (section === 'pages') {
     return (document?.pages ?? [])
       .map((id) => {
@@ -59,19 +64,19 @@ const sectionObjects = (
       });
   }
 
-  return section === 'resources' ? resourceObjects : objects;
+  return section === 'resources' ? resources : objects;
 };
 
 const sectionTotals = (
   document: PdfDocumentInfo | null,
   actionTotal: number | undefined,
-  resourceObjects: PdfObjectRecord[]
+  resources: ResourceEntry[]
 ): Partial<Record<Section, number>> => {
   return {
     actions: actionTotal,
     pages: document?.pages.length,
     // A locked document has no objects to find resources in, so its count isn't known.
-    resources: document && !document.locked ? resourceObjects.length : undefined,
+    resources: document && !document.locked ? resources.length : undefined,
   };
 };
 
@@ -125,11 +130,13 @@ const SectionButton = ({
 };
 
 const ObjectRow = ({
+  kind,
   object,
   selected,
   top,
   onNavigate,
 }: {
+  kind: string;
   object: PdfObjectRecord;
   selected: boolean;
   top: number;
@@ -158,7 +165,7 @@ const ObjectRow = ({
       <Braces size={14} />
       <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
         <code className="min-w-8 text-foreground">{object.id}</code>
-        <span className="overflow-hidden text-caption text-ellipsis whitespace-nowrap">{object.kind}</span>
+        <span className="overflow-hidden text-caption text-ellipsis whitespace-nowrap">{kind}</span>
       </span>
       {object.provenance.type === 'decoded' ? <Layers size={12} aria-label="Inside object stream" /> : <ChevronRight size={12} />}
     </button>
@@ -166,15 +173,15 @@ const ObjectRow = ({
 };
 
 const ObjectList = ({
-  locked,
-  objects,
+  empty,
+  rows,
   scrollTop,
   selectedId,
   onNavigate,
   onScroll,
 }: {
-  locked: boolean | undefined;
-  objects: PdfObjectRecord[];
+  empty: string;
+  rows: ExplorerRow[];
   scrollTop: number;
   selectedId: string | null;
   onNavigate: (id: string) => void;
@@ -208,11 +215,15 @@ const ObjectList = ({
         return onScroll(event.currentTarget.scrollTop);
       }}
     >
-      <div className="relative" style={{ height: objects.length * OBJECT_ROW_HEIGHT }}>
-        {objects.slice(listStart, listStart + 45).map((object, index) => {
+      <div className="relative" style={{ height: rows.length * OBJECT_ROW_HEIGHT }}>
+        {rows.slice(listStart, listStart + 45).map((row, index) => {
+          const object = 'object' in row ? row.object : row;
+
           return (
             <ObjectRow
-              key={object.id}
+              // An image or form with associated files is listed as an attachment too.
+              key={`${row.kind} ${object.id}`}
+              kind={row.kind}
               object={object}
               selected={selectedId === object.id}
               top={(listStart + index) * OBJECT_ROW_HEIGHT}
@@ -221,11 +232,22 @@ const ObjectList = ({
           );
         })}
       </div>
-      {!objects.length && (
-        <p className="px-2 py-4 text-xs text-muted-foreground">{locked ? 'Object inspection is locked.' : 'No objects in this section.'}</p>
-      )}
+      {!rows.length && <p className="px-2 py-4 text-xs text-muted-foreground">{empty}</p>}
     </div>
   );
+};
+
+/** Pages can be written directly in the page tree, so there can be more of them than page objects. */
+const listCount = (section: Section, document: PdfDocumentInfo | null, rows: ExplorerRow[]) => {
+  return section === 'pages' ? (document?.pages.length ?? 0) : rows.length;
+};
+
+const emptyListText = (locked: boolean | undefined, filtered: boolean) => {
+  if (locked) {
+    return 'Object inspection is locked.';
+  }
+
+  return filtered ? 'No resources match this filter.' : 'No objects in this section.';
 };
 
 export const ExplorerPane = ({
@@ -239,7 +261,9 @@ export const ExplorerPane = ({
   objectScroll,
   objects,
   pageTreeState,
-  resourceObjects,
+  resourceCategory,
+  resourceFilter,
+  resources,
   section,
   selection,
   onChooseSection,
@@ -261,7 +285,9 @@ export const ExplorerPane = ({
   objectScroll: number;
   objects: PdfObjectRecord[];
   pageTreeState: PageTreeState;
-  resourceObjects: PdfObjectRecord[];
+  resourceCategory: ResourceCategory;
+  resourceFilter: string;
+  resources: ResourceEntry[];
   section: Section;
   selection: Selection;
   onChooseSection: (section: Section) => void;
@@ -273,8 +299,12 @@ export const ExplorerPane = ({
   onScroll: (top: number) => void;
   onVisitBookmark: (saved: Selection) => void;
 }) => {
-  const listedObjects = sectionObjects(section, document, objectMap, resourceObjects, objects);
-  const totals = sectionTotals(document, actionTotal, resourceObjects);
+  const matching = useMemo(() => {
+    return matchingResources(resources, objectMap, resourceCategory, resourceFilter);
+  }, [resources, objectMap, resourceCategory, resourceFilter]);
+  const rows = sectionRows(section, document, objectMap, matching, objects);
+  const totals = sectionTotals(document, actionTotal, resources);
+  const filtered = section === 'resources' && matching.length < resources.length;
 
   return (
     <aside className="flex h-full min-h-0 flex-col overflow-y-auto bg-sidebar" aria-label="Structure explorer">
@@ -309,7 +339,7 @@ export const ExplorerPane = ({
         )}
       >
         {LIST_HEADINGS[section] ?? 'INDIRECT OBJECTS'}
-        <span>{section === 'pages' ? (document?.pages.length ?? 0) : listedObjects.length}</span>
+        <span>{filtered ? `${rows.length} of ${resources.length}` : listCount(section, document, rows)}</span>
       </div>
       {section === 'pages' && document ? (
         <PageTree
@@ -323,9 +353,10 @@ export const ExplorerPane = ({
         />
       ) : (
         <ObjectList
-          key={section}
-          locked={document?.locked}
-          objects={listedObjects}
+          // A new filter lists other rows, so the list starts again from the stored offset.
+          key={section === 'resources' ? `${section} ${resourceCategory} ${resourceFilter}` : section}
+          empty={emptyListText(document?.locked, filtered)}
+          rows={rows}
           scrollTop={objectScroll}
           selectedId={selection.id}
           onNavigate={onNavigate}

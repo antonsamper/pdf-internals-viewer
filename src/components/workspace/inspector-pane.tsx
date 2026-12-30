@@ -1,4 +1,4 @@
-import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, MouseEvent, ReactNode } from 'react';
 
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
 import { lazy, Suspense } from 'react';
@@ -8,7 +8,7 @@ import type { PdfPreviewProps } from '@/components/pdf-preview';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
-import type { PreviewPage } from '@/lib/pdf/preview-page';
+import type { LoadedPages, PreviewPage, PreviewReturn } from '@/lib/pdf/preview-page';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
@@ -70,6 +70,7 @@ export interface InspectorPaneProps {
   preview: boolean;
   previewPage: PreviewPage;
   previewPassword: string | undefined;
+  previewReturn: PreviewReturn;
   previewSearch: PdfPreviewProps['search'];
   resourceCategory: ResourceCategory;
   resourceEntries: ResourceEntry[];
@@ -99,6 +100,9 @@ export interface InspectorPaneProps {
   onPageChange: (page: number) => void;
   onPin: (pin: PinnedObject | null) => void;
   onPreviewChange: (preview: boolean) => void;
+  /** Closes the preview, and opens what `previewReturn` leads to. */
+  onPreviewLeave: () => void;
+  onPreviewLoad: (loaded: LoadedPages) => void;
   /** Runs once the preview's code has loaded and its scroll area is on the page. */
   onPreviewShow: () => void;
   onResourceLimitChange: (limit: number) => void;
@@ -151,22 +155,40 @@ const PinAction = ({
   );
 };
 
+const RETURN_LABELS = {
+  page: 'Inspect page',
+  selection: 'Inspect',
+  unmatched: 'Close preview',
+};
+
 const PreviewAction = ({
   busy,
   bytes,
+  document,
   preview,
+  previewReturn,
   onPreviewChange,
-}: Pick<InspectorPaneProps, 'busy' | 'bytes' | 'preview' | 'onPreviewChange'>) => {
+  onPreviewLeave,
+}: Pick<InspectorPaneProps, 'busy' | 'bytes' | 'document' | 'preview' | 'previewReturn' | 'onPreviewChange' | 'onPreviewLeave'>) => {
+  const page = previewReturn.kind === 'page' ? ` ${previewReturn.page}` : '';
+
   return (
     <PaneAction
+      // Wide enough for the last page's number, so paging never moves the buttons or wraps the heading.
+      className={cn(preview && 'min-w-[calc(var(--digits)*1ch+7.25rem)]')}
+      style={{ '--digits': String(document?.pages.length ?? 0).length } as CSSProperties}
       variant={preview ? 'secondary' : 'ghost'}
       disabled={!bytes.length || busy}
       onClick={() => {
-        return onPreviewChange(!preview);
+        if (preview) {
+          onPreviewLeave();
+        } else {
+          onPreviewChange(true);
+        }
       }}
     >
       {preview ? <Braces size={14} /> : <Image size={14} />}
-      {preview ? 'Inspect' : 'Preview'}
+      {preview ? `${RETURN_LABELS[previewReturn.kind]}${page}` : 'Preview'}
     </PaneAction>
   );
 };
@@ -175,7 +197,7 @@ const PaneActions = (props: InspectorPaneProps) => {
   const { hasRange, section, selected, onBookmark, onBrowseResources } = props;
 
   return (
-    <div className="flex items-center gap-1 narrow:flex-wrap">
+    <div className={cn('flex items-center gap-1 narrow:flex-wrap', props.preview && 'flex-wrap')}>
       {section === 'resources' && selected && <PaneAction onClick={onBrowseResources}>Browse resources</PaneAction>}
       {(selected || hasRange) && (
         <PaneAction onClick={onBookmark}>
@@ -255,8 +277,10 @@ const PreviewView = ({
   filename,
   previewPage,
   previewPassword,
+  previewReturn,
   previewSearch,
   onPageChange,
+  onPreviewLoad,
   onPreviewShow,
 }: InspectorPaneProps) => {
   return (
@@ -267,9 +291,11 @@ const PreviewView = ({
         listedPages={document?.pages ?? NO_PAGES}
         password={previewPassword}
         page={previewPage}
+        onLoad={onPreviewLoad}
         onPageChange={onPageChange}
         onShow={onPreviewShow}
         search={previewSearch}
+        unmatchedPage={previewReturn.kind === 'unmatched' ? previewReturn.page : undefined}
       />
     </Suspense>
   );
@@ -370,12 +396,18 @@ const overviewShown = ({ busy, preview, section, selected }: InspectorPaneProps)
 };
 
 export const InspectorPane = (props: InspectorPaneProps) => {
-  // Opening an object or section replaces the pressed control, or reuses it for another object. Changing tab keeps both.
-  const pressFocus = usePressFocus(`${props.section} ${props.selected?.id}`, focusInspectorTitle, scrollOpenedView);
+  // Opening an object or section replaces the pressed control, or reuses it for another object. Changing tab keeps both. A repeated
+  // page is one object under several numbers.
+  const pressFocus = usePressFocus(`${props.section} ${props.selected?.id} ${props.selectedPage}`, focusInspectorTitle, scrollOpenedView);
 
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy} {...pressFocus}>
-      <PaneHeading className="justify-between narrow:h-auto narrow:flex-wrap narrow:gap-1.5 narrow:py-1.5">
+      <PaneHeading
+        className={cn(
+          'justify-between narrow:h-auto narrow:flex-wrap narrow:gap-1.5 narrow:py-1.5',
+          props.preview && 'h-auto flex-wrap gap-y-1.5 py-1.5'
+        )}
+      >
         {/* The title takes focus, not the pane: clicking text in a focusable pane would focus it and stop Page Down scrolling the view. */}
         <span className="focus:outline-none" data-inspector-title="" tabIndex={-1}>
           {paneTitle(props)}

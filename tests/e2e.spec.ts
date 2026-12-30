@@ -2549,6 +2549,10 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await expect(details).toContainText('engine failed to boot');
 });
 
+const previewPageField = (page: Page) => {
+  return page.getByRole('textbox', { exact: true, name: 'Preview page number' });
+};
+
 /** Records the files the preview's engine is asked to open and the pages it's asked to draw, and whether its worker is terminated. */
 const watchEngine = (page: Page) => {
   return page.addInitScript(() => {
@@ -2696,7 +2700,7 @@ test('stops a page PDFium takes too long to draw, and keeps previewing the other
   await expect(failure).toContainText('Page took too long to draw');
   expect(await engineCounts(page)).toEqual({ draws: 2, opens: 3, terminated: 0 });
 
-  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await page.getByRole('button', { exact: true, name: 'Inspect page 1' }).click();
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
@@ -2742,6 +2746,35 @@ test('previews the other pages in a new engine when PDFium does not stop drawing
   await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
   await expect(second).toBeVisible();
   expect(await engineCounts(page)).toEqual({ draws: 4, opens: 6, terminated: 2 });
+});
+
+test('leads back to the overview when the preview can no longer show the page the reader went to', async ({ page }) => {
+  const preview = await openSlowPage(
+    page,
+    slowPagePdf(
+      '/Pattern << /P 6 0 R >>',
+      '/Pattern cs /P scn 0 0 300 300 re f',
+      '/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1 1] /XStep 0.02 /YStep 0.02 /Resources << /ExtGState << /G 7 0 R >> >>'
+    )
+  );
+
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ draws: 1, opens: 2, terminated: 0 });
+  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await expect(page.getByRole('button', { exact: true, name: 'Inspect page 2' })).toBeVisible();
+
+  // The first page doesn't stop drawing, and the engine that replaces it can't start.
+  await page.route('**/embedpdf-worker*.js', (route) => {
+    return route.fulfill({ body: 'Not found', status: 404 });
+  });
+
+  await page.clock.fastForward(5000);
+  await expect(preview.getByRole('alert')).toContainText('Page preview unavailable');
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
 });
 
 test('does not count a slow engine download towards the time the preview has to open a file', async ({ page }) => {
@@ -8230,7 +8263,8 @@ test('previews the selected page after a page the page tree lists twice, and Iss
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
   const image = page.getByRole('img', { exact: true, name: 'repeated-pages.pdf, page 4' });
 
-  await expect(page.getByText('4 / 4', { exact: true })).toBeVisible({ timeout: 60000 });
+  await expect(previewPageField(page)).toHaveValue('4', { timeout: 60000 });
+  await expect(page.locator('label').filter({ has: previewPageField(page) })).toHaveText('/ 4');
   await expect(image).toBeVisible();
   // Only page 5 0 is 300 by 500 points.
   await expect
@@ -8303,18 +8337,21 @@ test('says PDFium does not load a page past a root /Count that is too low, howev
     }
   );
   await expect(preview.getByRole('img')).toHaveCount(0);
-  await expect(preview.getByText('2 pages', { exact: true })).toBeVisible();
+  await expect(previewPageField(page)).toHaveValue('');
+  // The total is there without a page number, on screen and for screen readers.
+  await expect(preview.locator('label')).toHaveText('/ 2');
+  await expect(preview.getByText('2 pages', { exact: true })).toBeAttached();
   await expect(next).toBeDisabled();
 
   await previous.click();
   await expectImage(2, 400);
-  await expect(preview.getByText('2 / 2', { exact: true })).toBeVisible();
+  await expect(previewPageField(page)).toHaveValue('2');
   await expect(next).toBeDisabled();
   await previous.click();
   await expectImage(1, 300);
 
   // The same page, from the reference in the page tree's root.
-  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await page.getByRole('button', { exact: true, name: 'Inspect page 1' }).click();
   await rows.nth(0).click();
   const inspector = page.getByRole('region', { name: 'Object inspector' });
 
@@ -8349,15 +8386,328 @@ for (const [name, count] of [
   test(`previews the last page when the root /Count ${name}`, async ({ page }) => {
     test.setTimeout(90000);
     await cacheEngineAssets(page);
-    const { expectImage, preview, rows, warning } = await openCountedPages(page, count);
+    const { expectImage, rows, warning } = await openCountedPages(page, count);
 
     await rows.nth(2).click();
     await previewButton(page).click();
     await expectImage(3, 500);
-    await expect(preview.getByText('3 / 3', { exact: true })).toBeVisible();
+    await expect(previewPageField(page)).toHaveValue('3');
     await expect(warning).toHaveCount(0);
   });
 }
+
+/** Opens a file of `count` small pages and returns the rows of its Pages list. */
+const openManyPages = async (page: Page, count: number) => {
+  await cacheEngineAssets(page);
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(pageSizesPdf(Array(count).fill([300, 300])).bytes),
+    mimeType: 'application/pdf',
+    name: 'many-pages.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+
+  return page.getByRole('navigation', { name: 'Page relationships' }).getByRole('button', { name: /^Page \d/ });
+};
+
+test('opens the previewed page in the inspector, and paging adds nothing to Back and Forward', async ({ page }) => {
+  test.setTimeout(90000);
+  const rows = await openManyPages(page, 6);
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+  const button = (name: string) => {
+    return page.getByRole('button', { exact: true, name });
+  };
+
+  await rows.nth(0).click();
+  await rows.nth(1).click();
+  await button('Back').click();
+  await button('Forward').click();
+  await button('Back').click();
+  await expect(inspector).toContainText('Page 1 of 6.');
+  await button('Preview').click();
+  await expect(previewPageField(page)).toHaveValue('1', { timeout: 60000 });
+  await expect(button('Inspect')).toBeVisible();
+
+  await button('Next preview page').click();
+  await button('Next preview page').click();
+  await expect(button('Inspect page 3')).toBeVisible();
+  await previewPageField(page).fill('5');
+  await previewPageField(page).press('Enter');
+  await expect(button('Inspect page 5')).toBeVisible();
+  // The selection is still page 1, and so is the way forward from it.
+  await expect(rows.nth(0)).toHaveAttribute('aria-current', 'true');
+  await button('Forward').click();
+  await expect(inspector).toContainText('Page 2 of 6.');
+  await button('Back').click();
+  await expect(inspector).toContainText('Page 1 of 6.');
+
+  await button('Preview').click();
+  await previewPageField(page).fill('5');
+  await previewPageField(page).press('Enter');
+  await button('Inspect page 5').press('Enter');
+  await expect(inspector).toContainText('Page 5 of 6.');
+  await expect(rows.nth(4)).toHaveAttribute('aria-current', 'true');
+  await expect(documentInspection(page).locator('[data-inspector-title]')).toBeFocused();
+  await expect(button('Forward')).toBeDisabled();
+
+  // The preview opens on that page again, and its button leads back to it.
+  await button('Preview').click();
+  await expect(previewPageField(page)).toHaveValue('5', { timeout: 60000 });
+  await button('Inspect').click();
+  await expect(inspector).toContainText('Page 5 of 6.');
+  await button('Back').click();
+  await expect(inspector).toContainText('Page 1 of 6.');
+});
+
+test('leads back to an object opened from the previewed page, and to the overview until the reader goes to another page', async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const rows = await openManyPages(page, 3);
+  const button = (name: string) => {
+    return page.getByRole('button', { exact: true, name });
+  };
+
+  await rows.nth(1).click();
+  await page.getByRole('region', { name: 'Object inspector' }).getByRole('button', { exact: true, name: '6 0 R' }).first().click();
+  await button('Preview').click();
+  await expect(previewPageField(page)).toHaveValue('2', { timeout: 60000 });
+  await button('Next preview page').click();
+  await expect(button('Inspect page 3')).toBeVisible();
+  await button('Previous preview page').click();
+  await button('Inspect').click();
+  await expect(page.getByRole('heading', { name: /6 0\s+obj/ })).toBeVisible();
+
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Overview/ })
+    .click();
+  await button('Preview').click();
+  await expect(previewPageField(page)).toHaveValue('2', { timeout: 60000 });
+  await button('Inspect').click();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await button('Preview').click();
+  await button('Previous preview page').click();
+  // The preview and its button are as they were after a visit to another page of the site.
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await page.goBack();
+  await button('Inspect page 1').click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 1 of 3.');
+
+  // Going back to the overview starts again.
+  await button('Back').click();
+  await button('Preview').click();
+  await expect(previewPageField(page)).toHaveValue('1', { timeout: 60000 });
+  await button('Inspect').click();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+});
+
+test('goes to a typed preview page, and puts the number back when it is not one', async ({ page }) => {
+  test.setTimeout(90000);
+  const rows = await openManyPages(page, 1016);
+  const field = previewPageField(page);
+  const shows = async (number: number) => {
+    await expect(field).toHaveValue(String(number));
+    await expect(page.getByRole('img', { exact: true, name: `many-pages.pdf, page ${number}` })).toBeVisible();
+  };
+
+  await rows.nth(0).click();
+  await previewButton(page).click();
+  await expect(field).toHaveValue('1', { timeout: 60000 });
+  await expect(field).toHaveAttribute('inputmode', 'numeric');
+
+  // A click selects the number, so typing replaces it, and Enter selects it again.
+  await field.click();
+  await page.keyboard.type('437');
+  await expect(page.getByRole('img', { exact: true, name: 'many-pages.pdf, page 1' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await shows(437);
+  await expect(field).toBeFocused();
+  await page.keyboard.type('1016');
+  await page.keyboard.press('Enter');
+  await shows(1016);
+  expect(
+    await field.evaluate((element: HTMLInputElement) => {
+      return element.scrollWidth <= element.clientWidth;
+    })
+  ).toBe(true);
+
+  for (const [text, number] of [
+    ['0', 1],
+    [' 012 ', 12],
+    ['5000', 1016],
+  ] as const) {
+    await field.fill(text);
+    await field.press('Enter');
+    await shows(number);
+  }
+
+  for (const text of ['', '4.5', '-3', 'page 7']) {
+    await field.fill(text);
+    await field.press('Enter');
+    await shows(1016);
+  }
+
+  await field.fill('9');
+  await field.press('Escape');
+  await expect(field).toHaveValue('1016');
+  await field.fill('9');
+  await field.press('Tab');
+  await shows(9);
+  // Leaving the field with a click on Next goes to the typed page first.
+  await field.fill('20');
+  await page.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await shows(21);
+});
+
+test('keeps a half-typed preview page out of a press elsewhere and a change of window', async ({ page }) => {
+  test.setTimeout(90000);
+  const rows = await openManyPages(page, 6);
+  const field = previewPageField(page);
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+
+  await rows.nth(0).click();
+  await previewButton(page).click();
+  await expect(field).toHaveValue('1', { timeout: 60000 });
+  await field.fill('5');
+  await field.press('Enter');
+
+  // The browser sends this when the window loses focus. The field is still the active element.
+  await field.fill('4');
+
+  await field.evaluate((element) => {
+    element.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+
+  await expect(field).toHaveValue('4');
+  await expect(page.getByRole('button', { exact: true, name: 'Inspect page 5' })).toBeVisible();
+
+  // The button does what it says when pressed, not what the typed number would make it say.
+  await page.getByRole('button', { exact: true, name: 'Inspect page 5' }).click();
+  await expect(inspector).toContainText('Page 5 of 6.');
+  await previewButton(page).click();
+  await expect(field).toHaveValue('5', { timeout: 60000 });
+  await field.fill('2');
+  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await expect(field).toHaveValue('5');
+  await field.fill('2');
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await expect(inspector).toContainText('Page 5 of 6.');
+});
+
+test('keeps the preview buttons in place and in view while paging in a narrow pane', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ height: 900, width: 1200 });
+  const rows = await openManyPages(page, 1016);
+  const field = previewPageField(page);
+
+  await rows.nth(0).click();
+  const divider = (await page.locator('[data-workspace="desktop"]').getByRole('separator').last().boundingBox())!;
+
+  await page.mouse.move(divider.x + divider.width / 2, 400);
+  await page.mouse.down();
+  await page.mouse.move(100, 400, { steps: 8 });
+  await page.mouse.up();
+  await previewButton(page).click();
+  await expect(field).toHaveValue('1', { timeout: 60000 });
+  const pane = (await page.getByRole('main', { name: 'Document inspection' }).boundingBox())!;
+  const first = (await page.getByRole('button', { exact: true, name: 'Inspect' }).boundingBox())!;
+
+  expect(pane.width).toBeLessThan(310);
+  expect(first.x + first.width).toBeLessThanOrEqual(pane.x + pane.width);
+  await field.fill('1016');
+  await field.press('Enter');
+  expect(await page.getByRole('button', { exact: true, name: 'Inspect page 1016' }).boundingBox()).toEqual(first);
+});
+
+test('says when the previewed page has no object in the inspector, instead of opening another', async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  const { expectImage, preview, rows } = await openCountedPages(page, 3, {
+    kids: '[<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >> 3 0 R 4 0 R]',
+  });
+
+  const reason = 'Page 1 can’t be opened in the inspector, because the inspector has no page object for it.';
+
+  // The preview opens on that page from the overview, before the reader goes to another.
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Overview/ })
+    .click();
+  await previewButton(page).click();
+  await expectImage(1, 200);
+  await expect(preview).toContainText(reason);
+  await page.getByRole('button', { exact: true, name: 'Close preview' }).click();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Pages/ })
+    .click();
+
+  await rows.nth(1).click();
+  await previewButton(page).click();
+  await expectImage(3, 400);
+  await previewPageField(page).fill('1');
+  await previewPageField(page).press('Enter');
+  await expectImage(1, 200);
+  await expect(preview).toContainText(reason);
+  await expect(page.getByRole('button', { name: /^Inspect/ }).filter({ hasText: /^Inspect( page \d+)?$/ })).toHaveCount(0);
+  await page.getByRole('button', { exact: true, name: 'Close preview' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 3 of 3.');
+});
+
+test('finds a page by its number in Objects search', async ({ page }) => {
+  await openManyPages(page, 1016);
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Page 437');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  await expect(results).toContainText('1 match');
+  await expect(results.locator('[data-search-result]')).toHaveText('875 0 objPage 437');
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 437 of 1016.');
+});
+
+test('opens the listing of a repeated page that Objects search was asked for', async ({ page }) => {
+  await openRepeatedPages(page, '[4 0 R 3 0 R 3 0 R 5 0 R]');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('page 3');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 3 of 4.');
+});
+
+test('moves focus to the title when the keyboard opens another listing of the selected page', async ({ page }) => {
+  await cacheEngineAssets(page);
+  const { rows } = await openCountedPages(page, 3, { kids: '[3 0 R 3 0 R 5 0 R]' });
+
+  await rows.nth(0).click();
+  await previewButton(page).click();
+  await expect(previewPageField(page)).toHaveValue('1', { timeout: 60000 });
+  await previewPageField(page).fill('2');
+  await previewPageField(page).press('Enter');
+  await page.getByRole('button', { exact: true, name: 'Inspect page 2' }).press('Enter');
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 2 of 3.');
+  await expect(documentInspection(page).locator('[data-inspector-title]')).toBeFocused();
+});
+
+test('gives the preview page field a 44px tap area at 390px', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await openMinimal(page);
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  const field = previewPageField(page);
+
+  await expect(field).toHaveValue('1', { timeout: 60000 });
+  const label = page.locator('label').filter({ has: field });
+
+  expect((await tapArea(label)).side).toBeGreaterThanOrEqual(TAP_AREA);
+  // The text beside the field focuses it too.
+  const box = (await label.boundingBox())!;
+
+  await label.click({ position: { x: box.width - 4, y: box.height / 2 } });
+  await expect(field).toBeFocused();
+});
 
 test('does not preview another page when PDFium has one under the number of a page it does not load', async ({ page }) => {
   test.setTimeout(90000);
@@ -8428,12 +8778,13 @@ for (const [name, target, options] of [
     await previewButton(page).click();
     await expect(warning).toContainText(message, { timeout: 60000 });
     await expect(preview.getByRole('img')).toHaveCount(0);
-    await expect(preview.getByText('2 pages', { exact: true })).toBeVisible();
+    await expect(previewPageField(page)).toHaveValue('');
     await expect(preview.getByRole('button', { exact: true, name: 'Next preview page' })).toBeDisabled();
     await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
     await expectImage(2, 400);
 
-    await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+    await page.getByRole('button', { exact: true, name: 'Inspect page 2' }).click();
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
     await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
     await sections.getByRole('button', { name: /^Pages/ }).click();
     await rows.nth(0).click();
@@ -8512,7 +8863,7 @@ test("previews a page that only PDFium's copy of the page tree lists", async ({ 
   await openObjectRow(page, '7 0');
   await previewButton(page).click();
   await expect(image).toBeVisible({ timeout: 60000 });
-  await expect(preview.getByText('1 / 1', { exact: true })).toBeVisible();
+  await expect(previewPageField(page)).toHaveValue('1');
   await expect(preview.getByRole('alert')).toHaveCount(0);
 
   await openObjectRow(page, '8 0');
@@ -8552,7 +8903,7 @@ test("says the preview can't show a page object with the number PDFium makes up 
     timeout: 60000,
   });
   await expect(preview.getByRole('img')).toHaveCount(0);
-  await expect(preview.getByText('2 pages', { exact: true })).toBeVisible();
+  await expect(previewPageField(page)).toHaveValue('');
 });
 
 test('lists a page written directly in the page tree, and previews the page after it', async ({ page }) => {
@@ -8583,7 +8934,7 @@ test('lists a page written directly in the page tree, and previews the page afte
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
   const image = page.getByRole('img', { exact: true, name: 'inline-page.pdf, page 4' });
 
-  await expect(page.getByText('4 / 4', { exact: true })).toBeVisible({ timeout: 60000 });
+  await expect(previewPageField(page)).toHaveValue('4', { timeout: 60000 });
   // Only page 5 0 is 300 by 500 points.
   await expect
     .poll(() => {
@@ -8612,7 +8963,7 @@ for (const [name, kids] of [
     await expect(rows.nth(1)).not.toHaveAttribute('aria-current');
     await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
     await page.getByRole('button', { exact: true, name: 'Preview' }).click();
-    await expect(page.getByText('3 / 4', { exact: true })).toBeVisible({ timeout: 60000 });
+    await expect(previewPageField(page)).toHaveValue('3', { timeout: 60000 });
     await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
 
     // The content stream leads back to the listing it was opened from.
@@ -8812,8 +9163,8 @@ test('keeps preview renders within the pixel budget and says when a page is show
   await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
   await expect(image).toHaveAttribute('alt', 'page-sizes.pdf, page 3');
   await expect(tooLarge).toHaveCount(0);
-  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
-  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Inspect page 3' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 3 of 4.');
   expect(errors).toEqual([]);
 });
 
@@ -10340,7 +10691,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
   const button = resources.getByRole('button', { exact: true, name: 'Download image' });
   const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
   const gap = async () => {
-    return (await button.boundingBox())!.y - (await resources.getByText('1 × 2 · /DeviceRGB').boundingBox())!.y;
+    return (await button.boundingBox())!.y - (await resources.getByRole('heading', { exact: true, name: '1 × 2 image' }).boundingBox())!.y;
   };
 
   await button.scrollIntoViewIfNeeded();
@@ -10419,6 +10770,150 @@ const openResources = async (page: Page, bytes: Uint8Array, category: RegExp) =>
 
   return resources;
 };
+
+/** 60 fonts, then an image, a form and an attachment. */
+const manyResourcesPdf = () => {
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(notes.txt) 70 0 R] >> >> >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    ...Array.from({ length: 60 }, (_, index): [number, string] => {
+      return [index + 4, `<< /Type /Font /Subtype /Type1 /BaseFont /Font${index} >>`];
+    }),
+    [64, imageObject('/Width 2 /Height 1', 'abcdef')],
+    [65, '<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 1 >>\nstream\nq\nendstream'],
+    [70, '<< /Type /Filespec /F (notes.txt) /EF << /F 71 0 R >> >>'],
+    [71, '<< /Type /EmbeddedFile /Length 3 >>\nstream\nabc\nendstream'],
+  ]).bytes;
+};
+
+for (const width of [1440, 390]) {
+  test(`lists the resources the filter leaves in the explorer at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+
+    const resources = await openResources(page, manyResourcesPdf(), /^All 63$/);
+    const explorer = page.getByRole('complementary', { exact: true, name: 'Structure explorer' });
+    const list = explorer.locator('[data-object-list]');
+    const rows = list.getByRole('button');
+    const showPane = async (name: string) => {
+      if (width < 901) {
+        await phonePane(page, name).click();
+      }
+    };
+
+    const choose = async (name: RegExp) => {
+      await showPane('Inspector');
+      await resources.getByRole('group', { name: 'Resource categories' }).getByRole('button', { name }).click();
+      await showPane('Explorer');
+    };
+
+    await showPane('Explorer');
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS63');
+
+    await list.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+
+    // Images and forms are both XObjects, so the rows name the resource type.
+    await expect(rows.filter({ hasText: '64 0' })).toHaveText('64 0Image');
+    await expect(rows.filter({ hasText: '65 0' })).toHaveText('65 0Form');
+    await expect(rows.filter({ hasText: '70 0' })).toHaveText('70 0Attachment');
+
+    // The list was scrolled past the end of the one the filter leaves.
+    await choose(/^Images 1$/);
+    await expect(rows).toHaveText(['64 0Image']);
+    await expect(rows).toBeInViewport();
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS1 of 63');
+    await expect(explorer.getByRole('button', { name: /^Resources/ })).toHaveText('Resources63');
+
+    // The opened image stays open when Forward returns to it under a filter that hides it.
+    await rows.click();
+    const heading = documentInspection(page).getByRole('heading', { level: 1, name: /64 0\s+obj/ });
+
+    await expect(heading).toBeVisible();
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await choose(/^Fonts 60$/);
+    await expect(rows.first()).toHaveText('4 0Font');
+    await expect(rows.first()).toBeInViewport();
+    await page.getByRole('button', { exact: true, name: 'Forward' }).click();
+    await expect(heading).toBeVisible();
+    await showPane('Explorer');
+    await expect(rows.first()).toHaveText('4 0Font');
+    await expect(rows.filter({ hasText: '64 0' })).toHaveCount(0);
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS60 of 63');
+
+    // The search text narrows the list too, and keeps focus while the list changes.
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await showPane('Inspector');
+    const search = resources.getByLabel('Filter resources');
+
+    await search.click();
+    await search.pressSequentially('font59');
+    await expect(search).toBeFocused();
+    await showPane('Explorer');
+    await expect(rows).toHaveText(['63 0Font']);
+    await showPane('Inspector');
+    await search.fill('no such font');
+    await showPane('Explorer');
+    await expect(list).toHaveText('No resources match this filter.');
+    await showPane('Inspector');
+    await resources.getByRole('button', { exact: true, name: 'Clear filters' }).click();
+    await showPane('Explorer');
+    await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS63');
+  });
+}
+
+test('heads resource cards with font names and image sizes beside the object number', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+
+  const long = 'LongFontName'.repeat(50);
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    [4, '<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Georgia /Encoding << /Type /Encoding /Differences [32 /space] >> >>'],
+    [5, `<< /Type /Font /Subtype /TrueType /BaseFont /${long} >>`],
+    [6, '<< /Type /Font /Subtype /Type3 >>'],
+    [7, '<< /Type /Font /Subtype /TrueType /BaseFont /A#e2#80#aeB >>'],
+    [8, imageObject('/Width 40 /Height 30 /Filter [/ASCII85Decode /DCTDecode]', 's4IA0~>')],
+  ]);
+  const resources = await openResources(page, bytes, /^All 5$/);
+  const card = (name: string) => {
+    return resources.getByRole('article', { exact: true, name });
+  };
+
+  for (const [name, title] of [
+    ['Font 4 0', 'ABCDEF+Georgia'],
+    ['Font 5 0', `${long.slice(0, 200)}…`],
+    ['Font 6 0', 'Unnamed font'],
+    ['Font 7 0', 'A⟨U+202E⟩B'],
+    ['Image 8 0', '40 × 30 image'],
+  ]) {
+    await expect(card(name).getByRole('heading', { level: 2 })).toHaveText(title);
+    await expect(card(name)).toHaveAccessibleDescription(title);
+    await expect(card(name).getByRole('button', { exact: true, name: `${name.replace(/^\w+ /, '')} obj` })).toBeVisible();
+  }
+
+  // An inline dictionary's text has line breaks, which aren't hidden characters.
+  await expect(card('Font 4 0')).toContainText('/Differences');
+  await expect(card('Font 4 0')).not.toContainText('⟨U+');
+  await expect(card('Image 8 0')).toContainText('the filter combination /ASCII85Decode, /DCTDecode is not supported for this image');
+  expect(
+    await resources.evaluate((element) => {
+      return element.scrollWidth <= element.clientWidth;
+    })
+  ).toBe(true);
+});
+
+test('gives the file size in the same unit in the header, the overview and downloads', async ({ page }) => {
+  const resources = await openResources(page, embeddedFilesPdf().bytes, /^Attachments 1$/);
+  const size = `${(embeddedFilesPdf().bytes.length / 1024).toFixed(1)} KiB`;
+
+  await expect(page.getByRole('banner')).toContainText(size);
+  await expect(resources).toContainText('Download: 293.0 KiB');
+  await chooseSection(page, /^Overview/);
+  await expect(page.locator('[data-document-facts]')).toContainText(size);
+});
 
 for (const { height, kind, width } of [
   { height: 1000, kind: 'attachment', width: 1440 },

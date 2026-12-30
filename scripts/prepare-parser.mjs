@@ -1868,9 +1868,17 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
       inspectionRecoveryUnread = inspectionCountStream(inspectionRecoveryUnread, entry.objNum, entry.genNum);
     }
   }
+  // The document parser keeps the last entry in xref for each object number, whatever its generation. Entries are in the order
+  // the scan first found each number and generation, so that needn't be the last copy in the file. A packed copy has no offset.
+  for (const { objNum, streamObjNum, indexInStream } of compressed) xref.setCompressed(objNum, streamObjNum, indexInStream);
+  const kept = new Map();
+  for (const [key, { offset }] of xref.entries()) {
+    const [objNum, genNum] = key.split(" ").map(Number);
+    kept.set(objNum, { offset, genNum });
+  }
   // These need the packed objects, but come before the warnings about them.
   const packedWarnings = parser.warnings.splice(warnings);
-  inspectionBrokenObjectWarnings(parser, entries, failed, inspectionRecoveryCandidateList(bytes), new Set(compressed.map((entry) => entry.objNum)));
+  inspectionBrokenObjectWarnings(parser, entries, failed, inspectionRecoveryCandidateList(bytes), kept);
   for (const warning of packedWarnings) parser.warnings.push(warning);
   return compressed;
 }
@@ -2155,14 +2163,16 @@ function inspectionBrokenObject(bytes, start, end, reason) {
  * 15, and a hex string runs on to the next ">". So the objects marked in suspects are checked too. Only a header the tokenising
  * pass found (in bounds, in file order) is checked. That pass skips strings, comments and stream data, so text such as
  * "(5 0 obj)" is neither checked nor cuts a readable object short. Each check reads up to the next bound, so a malformed
- * object can't make every check read to the end of the file. A copy packed in an object stream replaces one of generation 0, so
- * an object in suspects whose number is in packed isn't checked.
+ * object can't make every check read to the end of the file. An object in suspects isn't checked when another copy replaces it:
+ * kept has the offset and generation of the copy the document parser uses for each object number. PDFium doesn't replace a copy
+ * with one of a lower generation, so it may still read the one that is cut off.
  */
-function inspectionBrokenObjectWarnings(parser, entries, failed, { bounds, suspects }, packed) {
+function inspectionBrokenObjectWarnings(parser, entries, failed, { bounds, suspects }, kept) {
   let cutOff = 0;
   for (const entry of entries) {
     const reason = failed.get(entry);
-    if (reason === undefined && entry.genNum === 0 && packed.has(entry.objNum)) continue;
+    const copy = kept.get(entry.objNum);
+    if (reason === undefined && copy.offset !== entry.offset && copy.genNum >= entry.genNum) continue;
     let low = 0;
     let high = bounds.length;
     while (low < high) {

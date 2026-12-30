@@ -41,7 +41,8 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         Each attachment is listed once per stream, filename and stored name, except in very large objects, where a stream is listed once.
         The list includes file specifications in the name tree, annotations, <code>/AF</code> arrays and actions, and streams marked{' '}
         <code>/Type /EmbeddedFile</code> that no file specification names. The size shown is the complete decoded file size where available.
-        Resource filters persist when you inspect an object and return, and reset when you open another PDF.
+        The Explorer lists the same resources as the filter. Resource filters persist when you inspect an object and return, and reset when
+        you open another PDF.
       </p>
       <h2>Follow the references</h2>
       <p>
@@ -92,7 +93,10 @@ export const SearchGuide = function SearchGuide() {
       <p>Use Ctrl/Cmd+K to focus search, then choose a mode:</p>
       <dl>
         <dt>Objects</dt>
-        <dd>Find indexed objects by their number or description.</dd>
+        <dd>
+          Find indexed objects by their number or description. Search for <code>Page 12</code> to find a page by its number in Pages. Page
+          labels, such as <code>iv</code>, and short forms, such as <code>p. 12</code>, don’t find pages.
+        </dd>
         <dt>Keys</dt>
         <dd>
           Find dictionary keys such as <code>MediaBox</code> or <code>JavaScript</code>.

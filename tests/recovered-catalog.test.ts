@@ -50,6 +50,23 @@ const corruptedWarnings = (document: PdfDocumentInfo) => {
   });
 };
 
+const packedObject = (id: number) => {
+  const data = `${id} 0 << /Whole true >>`;
+
+  return `8 0 obj\n<< /Type /ObjStm /N 1 /First 5 /Length ${data.length} >>\nstream\n${data}\nendstream\nendobj\n`;
+};
+
+/** The id of each copy of object 14 in the index, and whether it is the whole one. */
+const copiesOf14 = (document: PdfDocumentInfo) => {
+  return document.objects
+    .filter((object) => {
+      return object.id.startsWith('14 ');
+    })
+    .map((object) => {
+      return [object.id, object.source.includes('Whole')];
+    });
+};
+
 const openActions = (actions: Awaited<ReturnType<typeof open>>['actions']) => {
   return actions.actions.map((action) => {
     return `${action.type} ${action.entry} ${action.actionId}`;
@@ -466,39 +483,51 @@ describe('catalogue choice in a file recovered by scanning', () => {
   });
 
   it.each([
-    ['another header', '14 0 obj\n'],
-    ['an open hex string', '14 0 obj\n<414\n'],
-  ])('lists a copy cut off at %s only when no packed copy replaces it', async (_name, raw) => {
-    const packed = (id: number) => {
-      const data = `${id} 0 << /Whole true >>`;
+    ['a packed copy', `14 0 obj\n${packedObject(14)}`, '14 0'],
+    ['a packed copy, after an open hex string', `14 0 obj\n<414\n${packedObject(14)}`, '14 0'],
+    ['a packed copy earlier in the file', `${packedObject(14)}14 0 obj\n`, '14 0'],
+    ['a later copy', '14 0 obj\n14 0 obj\n<< /Whole true >>\nendobj\n', '14 0'],
+    ['a later copy with a higher generation', '14 0 obj\n14 1 obj\n<< /Whole true >>\nendobj\n', '14 1'],
+  ])('does not list a cut-off copy replaced by %s', async (_name, raw, id) => {
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
 
-      return `8 0 obj\n<< /Type /ObjStm /N 1 /First 5 /Length ${data.length} >>\nstream\n${data}\nendstream\nendobj\n`;
-    };
-
-    const warningsWith = async (id: number) => {
-      const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + packed(id) }, SCRIPTED_TRAILER] }).bytes);
-
-      expect(
-        document.objects.some((object) => {
-          return object.id === `${id} 0` && object.source.includes('Whole');
-        })
-      ).toBe(true);
-
-      return corruptedWarnings(document);
-    };
-
-    expect(await warningsWith(14)).toEqual([]);
-    expect(await warningsWith(16)).toEqual(['Object 14 0 appears corrupted or truncated']);
+    expect(copiesOf14(document)).toEqual([[id, true]]);
+    expect(corruptedWarnings(document)).toEqual([]);
   });
 
-  it('counts the objects past the first 100 that run into the next one', async () => {
+  it.each([
+    ['a packed copy of another object', `14 0 obj\n${packedObject(16)}`, '14 0'],
+    ['a whole copy before it', '14 0 obj\n<< /Whole true >>\nendobj\n14 0 obj\n', '14 0'],
+    ['a whole copy before it with another generation', '14 0 obj\n<< /Whole true >>\nendobj\n14 1 obj\n', '14 1'],
+    ['a packed copy that replaces only generation 0', `14 0 obj\n<< /A 1 >>\nendobj\n14 1 obj\n${packedObject(14)}`, '14 1'],
+  ])('lists a cut-off copy that the index keeps, with %s', async (_name, raw, id) => {
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
+
+    expect(copiesOf14(document)).toEqual([[id, false]]);
+    expect(corruptedWarnings(document)).toEqual([`Object ${id} appears corrupted or truncated`]);
+  });
+
+  it.each([
+    ['a packed copy', `14 1 obj\n${packedObject(14)}`],
+    ['a later copy', '14 1 obj\n<414\n14 0 obj\n<< /Whole true >>\nendobj\n'],
+  ])('lists a cut-off copy that PDFium keeps over %s with a lower generation', async (_name, raw) => {
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: raw + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
+
+    expect(copiesOf14(document)).toEqual([['14 0', true]]);
+    expect(corruptedWarnings(document)).toEqual(['Object 14 1 appears corrupted or truncated']);
+  });
+
+  it.each([
+    ['', '', '3 more objects run'],
+    [', without the replaced ones', '100 1 obj\n<< /A 1 >>\nendobj\n101 1 obj\n<< /A 1 >>\nendobj\n', '1 more object runs'],
+  ])('counts the objects past the first 100 that run into the next one%s', async (_name, whole, count) => {
     const cutOff = Array.from({ length: 103 }, (_, index) => {
       return `${100 + index} 0 obj\n`;
     }).join('');
-    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: cutOff + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
+    const { document } = await inspect(recoveredCatalogPdf({ trailers: [{ raw: cutOff + whole + NEXT_OBJECT }, SCRIPTED_TRAILER] }).bytes);
 
     expect(corruptedWarnings(document)).toHaveLength(100);
-    expect(document.warnings).toContain('Corrupted or truncated objects not listed: 3 more objects run into the next one.');
+    expect(document.warnings).toContain(`Corrupted or truncated objects not listed: ${count} into the next one.`);
   });
 
   it.each([
