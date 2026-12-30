@@ -5,14 +5,14 @@ import { localEngine } from '@embedpdf/engine';
 import { ChevronLeft, ChevronRight, FileWarning, Info, LoaderCircle, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import type { Preview, PreviewPages } from '@/lib/pdf/preview-engine';
 import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { PreviewRenderPlan } from '@/lib/pdf/preview-render';
 
 import { PaneScrollArea } from '@/components/inspector/pane';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
-import { MAX_RENDER_PIXELS } from '@/lib/pdf/limits';
-import { openPreview } from '@/lib/pdf/preview-open';
+import { PREVIEW_DRAW_TIMEOUT_MS, startPreview } from '@/lib/pdf/preview-engine';
 import { loadedPages, pageNotLoadedMessage, previewPosition, shownPage } from '@/lib/pdf/preview-page';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
 import { unloadablePage, unloadablePreviewMessage } from '@/lib/pdf/unloadable-page';
@@ -49,12 +49,12 @@ const openFailure = (error: unknown) => {
 /** The opened document, if it belongs to these bytes. A new file shows as opening until its own document arrives. */
 const currentDocument = (openedPreview: OpenedPreview | null, bytes: Uint8Array) => {
   if (openedPreview?.bytes !== bytes) {
-    return { document: null, engineFailed: false, error: null, nextObjectNumber: null, opening: true, pages: EMPTY_PAGES, technical: null };
+    return { engineFailed: false, error: null, nextObjectNumber: null, opening: true, pages: EMPTY_PAGES, preview: null, technical: null };
   }
 
-  const { document, engineFailed, error, nextObjectNumber, pages, technical } = openedPreview;
+  const { engineFailed, error, nextObjectNumber, pages, preview, technical } = openedPreview;
 
-  return { document, engineFailed, error, nextObjectNumber, opening: false, pages, technical };
+  return { engineFailed, error, nextObjectNumber, opening: false, pages, preview, technical };
 };
 
 /** The rendered image, if it is for the current document, page and zoom. */
@@ -64,7 +64,7 @@ const currentRender = (renderedPreview: RenderedPreview | null, request: object)
   return {
     error: rendered?.error ?? null,
     imageUrl: rendered?.url ?? null,
-    overBudget: rendered?.overBudget ?? false,
+    refusal: rendered?.problem ?? null,
     rendered,
     transform: rendered?.transform,
   };
@@ -207,6 +207,14 @@ const PageTooLarge = ({ pageNumber, size }: { pageNumber: number; size: { width:
   );
 };
 
+const PageTooSlow = ({ pageNumber }: { pageNumber: number }) => {
+  return (
+    <PageWarning title="Page took too long to draw">
+      PDFium didn’t finish drawing page {pageNumber} within {PREVIEW_DRAW_TIMEOUT_MS / 1000} seconds, so the preview stopped it.
+    </PageWarning>
+  );
+};
+
 const ReducedResolution = () => {
   return (
     <p role="status" className="mx-auto mb-3 flex max-w-xl items-start gap-2 text-xs leading-relaxed text-muted-foreground">
@@ -306,8 +314,8 @@ const PreviewBody = ({
   opening,
   pageNumber,
   pageSize,
+  problem,
   technical,
-  tooLarge,
 }: {
   engineFailed: boolean;
   error: string | null;
@@ -317,8 +325,9 @@ const PreviewBody = ({
   opening: boolean;
   pageNumber: number;
   pageSize: { width: number; height: number } | undefined;
+  /** Why the selected page shows no image, when other pages still preview. */
+  problem: PageProblem;
   technical: string | null;
-  tooLarge: boolean;
 }) => {
   if (error) {
     return engineFailed ? <EngineStartError error={error} /> : <PreviewError error={error} technical={technical} />;
@@ -328,8 +337,12 @@ const PreviewBody = ({
     return <PageWarning title="Page not loaded by PDFium">{notLoaded}</PageWarning>;
   }
 
-  if (tooLarge) {
+  if (problem === 'too-large') {
     return <PageTooLarge pageNumber={pageNumber} size={pageSize} />;
+  }
+
+  if (problem === 'too-slow') {
+    return <PageTooSlow pageNumber={pageNumber} />;
   }
 
   if (image) {
@@ -358,19 +371,14 @@ const PreviewFooter = ({ hasPage, matchCount, search }: { hasPage: boolean; matc
 };
 
 /** Renders the listed page within the pixel budget, and keeps the image for the render identity it was made for. */
-const usePageImage = (
-  document: PreviewDocument | null,
-  listedPage: PreviewPages[number] | undefined,
-  zoom: number,
-  renderIdentity: object
-) => {
+const usePageImage = (preview: Preview | null, listedPage: PreviewPages[number] | undefined, zoom: number, renderIdentity: object) => {
   const [renderedPreview, setRenderedPreview] = useState<RenderedPreview | null>(null);
   const plan = useMemo(() => {
     return listedPage ? renderPlan(listedPage, zoom) : null;
   }, [listedPage, zoom]);
 
   useEffect(() => {
-    if (!document || !listedPage || !plan || plan.kind === 'too-large') {
+    if (!preview || !listedPage || !plan || plan.kind === 'too-large') {
       return;
     }
 
@@ -382,16 +390,17 @@ const usePageImage = (
     let imageRequest: {
       abort(): void;
     } | null = null;
-    const request = document.page(listedPage.ref).render.image({
-      // The plan keeps the image within the budget; the engine checks it again before it allocates the bitmap.
-      maxOutputPixels: MAX_RENDER_PIXELS,
-      rotation: listedPage.rotation,
-      viewport: { kind: 'width', width: plan.width },
-    });
+    const drawing = preview.draw(listedPage, plan.width);
 
-    void request
+    void drawing.image
       .then(async (renderedImage) => {
         if (!active) {
+          return;
+        }
+
+        if (!renderedImage) {
+          setRenderedPreview({ error: null, problem: 'too-slow', request: renderIdentity, url: null });
+
           return;
         }
 
@@ -409,7 +418,7 @@ const usePageImage = (
         image = nextImage;
         setRenderedPreview({
           error: null,
-          overBudget: false,
+          problem: null,
           request: renderIdentity,
           transform: renderedImage.transform,
           url: nextImage.url,
@@ -419,27 +428,32 @@ const usePageImage = (
         if (active) {
           const refused = isBudgetRefusal(reason);
 
-          setRenderedPreview({ error: refused ? null : errorMessage(reason), overBudget: refused, request: renderIdentity, url: null });
+          setRenderedPreview({
+            error: refused ? null : errorMessage(reason),
+            problem: refused ? 'too-large' : null,
+            request: renderIdentity,
+            url: null,
+          });
         }
       });
 
     return () => {
       active = false;
-      request.abort();
+      drawing.cancel();
       imageRequest?.abort();
       image?.revoke();
     };
-  }, [document, listedPage, plan, renderIdentity]);
+  }, [listedPage, plan, preview, renderIdentity]);
 
-  const { error, imageUrl, overBudget, rendered, transform } = currentRender(renderedPreview, renderIdentity);
-  const tooLarge = plan?.kind === 'too-large' || overBudget;
+  const { error, imageUrl, refusal, rendered, transform } = currentRender(renderedPreview, renderIdentity);
+  const problem = plan?.kind === 'too-large' ? plan.kind : refusal;
 
   return {
     error,
     imageUrl,
+    problem,
     reduced: plan?.kind === 'reduced',
-    rendering: document !== null && listedPage !== undefined && rendered === null && !tooLarge,
-    tooLarge,
+    rendering: preview !== null && listedPage !== undefined && rendered === null && !problem,
     transform,
   };
 };
@@ -457,7 +471,7 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
   const [localPage, setLocalPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const firstHighlight = useRef<SVGPolygonElement | null>(null);
-  const { document, engineFailed, error: openError, nextObjectNumber, opening, pages, technical } = currentDocument(openedPreview, bytes);
+  const { engineFailed, error: openError, nextObjectNumber, opening, pages, preview, technical } = currentDocument(openedPreview, bytes);
   const requested = page ?? localPage;
   const { position, requestedPage } = useMemo(() => {
     const loaded = loadedPages(pages, nextObjectNumber);
@@ -469,17 +483,10 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
   const notLoaded =
     currentPage === undefined && typeof requestedPage !== 'number' ? pageNotLoadedMessage(requestedPage, pages.length) : null;
   const renderIdentity = useMemo(() => {
-    return { document, page: currentPage, zoom };
-  }, [document, currentPage, zoom]);
+    return { page: currentPage, preview, zoom };
+  }, [preview, currentPage, zoom]);
   const loadedPage = currentPage === undefined ? undefined : pages[currentPage - 1];
-  const {
-    error: renderError,
-    imageUrl,
-    reduced,
-    rendering,
-    tooLarge,
-    transform,
-  } = usePageImage(document, loadedPage, zoom, renderIdentity);
+  const { error: renderError, imageUrl, problem, reduced, rendering, transform } = usePageImage(preview, loadedPage, zoom, renderIdentity);
   const error = openError ?? renderError;
   const searchMatches = useMemo(() => {
     return (
@@ -532,22 +539,26 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
   }, [highlights]);
 
   useEffect(() => {
-    // Creating here is safe under Strict Mode's setup/cleanup/setup cycle.
-    const engine = localEngine();
     let active = true;
-    let openedDocument: PreviewDocument | null = null;
 
-    void openPreview(engine, bytes, password)
-      .then(async (openedDoc) => {
-        openedDocument = openedDoc;
-        if (!active) {
-          return;
-        }
+    const fail = (reason: unknown) => {
+      if (active) {
+        setOpenedPreview({
+          bytes,
+          engineFailed: isEngineStartFailure(reason),
+          ...openFailure(reason),
+          nextObjectNumber: null,
+          pages: EMPTY_PAGES,
+          preview: null,
+        });
+      }
+    };
 
-        // PDFium numbers a page without an object of its own from here on.
-        const nextNumber = openedDoc.objectNumbers.take();
-        const listed = await openedDoc.pages.list();
+    // Creating the engine here is safe under Strict Mode's setup/cleanup/setup cycle.
+    const started = startPreview(localEngine, bytes, password, fail);
 
+    void started.opened
+      .then(({ nextObjectNumber: nextNumber, pages: listed }) => {
         if (!active) {
           return;
         }
@@ -556,40 +567,19 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
         setZoom(1);
         setOpenedPreview({
           bytes,
-          document: openedDoc,
           engineFailed: false,
-          error: listed.pages.length === 0 ? 'This PDF has no renderable pages.' : null,
+          error: listed.length === 0 ? 'This PDF has no renderable pages.' : null,
           nextObjectNumber: nextNumber,
-          pages: listed.pages,
+          pages: listed,
+          preview: started,
           technical: null,
         });
       })
-      .catch((reason: unknown) => {
-        if (active) {
-          setOpenedPreview({
-            bytes,
-            document: null,
-            engineFailed: isEngineStartFailure(reason),
-            ...openFailure(reason),
-            nextObjectNumber: null,
-            pages: EMPTY_PAGES,
-          });
-        }
-      });
+      .catch(fail);
 
     return () => {
       active = false;
-      // Explicit close releases document resources; destroy also terminates the
-      // dedicated worker, including a renderer stuck on a malformed document.
-      if (openedDocument) {
-        void openedDocument.close().catch(() => {
-          return undefined;
-        });
-      }
-
-      void engine.destroy().catch(() => {
-        return undefined;
-      });
+      started.close();
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- engine is recreated only when the document bytes or password change.
   }, [bytes, password]);
@@ -606,8 +596,8 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
           opening={opening}
           pageNumber={currentPage ?? 1}
           pageSize={loadedPage?.size}
+          problem={problem}
           technical={technical}
-          tooLarge={tooLarge}
           image={
             imageUrl && (
               <PreviewImage
@@ -629,24 +619,25 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
   );
 };
 
-type PreviewDocument = Awaited<ReturnType<ReturnType<typeof localEngine>['open']>>;
-type PreviewPages = Awaited<ReturnType<PreviewDocument['pages']['list']>>['pages'];
 type OpenedPreview = {
   bytes: Uint8Array;
-  document: PreviewDocument | null;
   engineFailed: boolean;
   /** The lowest object number PDFium can make up for a page. Null when the document didn't open. */
   nextObjectNumber: number | null;
   pages: PreviewPages;
+  /** Null when the document didn't open. */
+  preview: Preview | null;
   error: string | null;
   /** The engine's own message, when `error` puts it in plain terms. */
   technical: string | null;
 };
+/** `too-large` pages can't fit the pixel budget, and `too-slow` ones take PDFium too long to draw. */
+type PageProblem = 'too-large' | 'too-slow' | null;
 type RenderedPreview = {
   request: object;
   url: string | null;
   error: string | null;
-  overBudget: boolean;
+  problem: PageProblem;
   transform?: PageRenderTransform;
 };
 const EMPTY_PAGES: PreviewPages = [];

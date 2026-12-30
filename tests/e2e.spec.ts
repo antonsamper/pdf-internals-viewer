@@ -2366,18 +2366,22 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await expect(details).toContainText('engine failed to boot');
 });
 
-/** Records the files the preview's engine is asked to open, and whether its worker is terminated afterwards. */
+/** Records the files the preview's engine is asked to open and the pages it's asked to draw, and whether its worker is terminated. */
 const watchEngine = (page: Page) => {
   return page.addInitScript(() => {
     const engines = new Set<Worker>();
-    const watched = Object.assign(window, { engine: { opens: 0, terminated: 0 } });
+    const watched = Object.assign(window, { engine: { draws: 0, opens: 0, terminated: 0 } });
     const { postMessage, terminate } = Worker.prototype;
 
     Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
-      if ((args[0] as { kind?: unknown } | undefined)?.kind === 'open.fatMem') {
+      const kind = (args[0] as { kind?: unknown } | undefined)?.kind;
+
+      if (kind === 'open.fatMem') {
         engines.add(this);
         watched.engine.opens++;
       }
+
+      watched.engine.draws += kind === 'pages.render' ? 1 : 0;
 
       Reflect.apply(postMessage, this, args);
     };
@@ -2391,7 +2395,7 @@ const watchEngine = (page: Page) => {
 
 const engineCounts = (page: Page) => {
   return page.evaluate(() => {
-    return (window as typeof window & { engine: { opens: number; terminated: number } }).engine;
+    return (window as typeof window & { engine: { draws: number; opens: number; terminated: number } }).engine;
   });
 };
 
@@ -2414,7 +2418,7 @@ test('stops the preview when PDFium does not finish opening a file, and previews
     .poll(() => {
       return engineCounts(page);
     })
-    .toEqual({ opens: 2, terminated: 0 });
+    .toEqual({ draws: 0, opens: 2, terminated: 0 });
   await page.clock.fastForward(45_000);
   await expect(preview.getByRole('status')).toHaveText('Opening local preview…');
   await page.clock.fastForward(15_000);
@@ -2427,7 +2431,7 @@ test('stops the preview when PDFium does not finish opening a file, and previews
     .poll(() => {
       return engineCounts(page);
     })
-    .toEqual({ opens: 2, terminated: 1 });
+    .toEqual({ draws: 0, opens: 2, terminated: 1 });
   // Stopping the engine rejects the open too, and that mustn't read as an engine that couldn't start.
   await expect(failure).toContainText('within 60 seconds');
   await expect(preview.getByRole('button', { exact: true, name: 'Reload page' })).toHaveCount(0);
@@ -2443,6 +2447,118 @@ test('stops the preview when PDFium does not finish opening a file, and previews
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
   await expect(page.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
+});
+
+/** A page that keeps PDFium drawing for minutes, and a blank one after it. */
+const slowPagePdf = (resources: string, content: string, form: string) => {
+  const stream = (dictionary: string, data: string) => {
+    return `<< ${dictionary} /Length ${data.length} >>\nstream\n${data}\nendstream`;
+  };
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 300 300] >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /Resources << ${resources} >> /Contents 5 0 R >>`],
+    [4, '<< /Type /Page /Parent 2 0 R >>'],
+    [5, stream('', content)],
+    [6, stream(form, '/G gs 1 0 0 rg 0 0 300 300 re f 0 1 0 rg 9 9 200 200 re f')],
+    [7, '<< /ca 0.5 /BM /Luminosity >>'],
+  ]).bytes;
+};
+
+const openSlowPage = async (page: Page, bytes: Uint8Array) => {
+  await cacheEngineAssets(page);
+  await watchEngine(page);
+  await page.clock.install();
+  await page.reload();
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'slow.pdf' });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+
+  return page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+};
+
+test('stops a page PDFium takes too long to draw, and keeps previewing the other pages and the next file', async ({ page }) => {
+  // PDFium can stop between the 20,000 transparency groups.
+  const preview = await openSlowPage(
+    page,
+    slowPagePdf(
+      '/ExtGState << /G 7 0 R >> /XObject << /X 6 0 R >>',
+      '/G gs /X Do\n'.repeat(20_000),
+      '/Type /XObject /Subtype /Form /BBox [0 0 300 300] /Resources << /ExtGState << /G 7 0 R >> >> /Group << /S /Transparency /I true >>'
+    )
+  );
+
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ draws: 1, opens: 2, terminated: 0 });
+  // Skips time as a suspended tab does. That counts as 5 seconds at most.
+  await page.clock.fastForward(600_000);
+  await page.clock.runFor(50_000);
+  await expect(preview.getByRole('status')).toHaveText('Rendering page…');
+  await page.clock.runFor(5000);
+  const failure = preview.getByRole('alert');
+
+  await expect(failure).toContainText('Page took too long to draw');
+  await expect(failure).toContainText('PDFium didn’t finish drawing page 1 within 60 seconds, so the preview stopped it.');
+  await expect(preview.locator('[aria-busy="true"]')).toHaveCount(0);
+
+  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await expect(preview.getByRole('img', { exact: true, name: 'slow.pdf, page 2' })).toBeVisible();
+  // The engine that drew the first page also drew this one. It opened a blank PDF in between, to show that it had stopped.
+  expect(await engineCounts(page)).toEqual({ draws: 2, opens: 3, terminated: 0 });
+  await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
+  await expect(failure).toContainText('Page took too long to draw');
+  expect(await engineCounts(page)).toEqual({ draws: 2, opens: 3, terminated: 0 });
+
+  await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+  await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+  await expect(page.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
+});
+
+test('previews the other pages in a new engine when PDFium does not stop drawing one', async ({ page }) => {
+  // One rectangle, filled with a pattern of 225 million tiles. PDFium doesn't stop partway through it.
+  const preview = await openSlowPage(
+    page,
+    slowPagePdf(
+      '/Pattern << /P 6 0 R >>',
+      '/Pattern cs /P scn 0 0 300 300 re f',
+      '/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1 1] /XStep 0.02 /YStep 0.02 /Resources << /ExtGState << /G 7 0 R >> >>'
+    )
+  );
+  const second = preview.getByRole('img', { exact: true, name: 'slow.pdf, page 2' });
+
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ draws: 1, opens: 2, terminated: 0 });
+  // Leaving the page before its time is up blames neither page.
+  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await expect(preview.getByRole('status')).toHaveText('Rendering page…');
+  await page.clock.fastForward(5000);
+  await expect(second).toBeVisible();
+  expect(await engineCounts(page)).toEqual({ draws: 2, opens: 4, terminated: 1 });
+  await page.clock.runFor(60_000);
+  await expect(second).toBeVisible();
+  await expect(preview.getByRole('alert')).toHaveCount(0);
+
+  await preview.getByRole('button', { exact: true, name: 'Previous preview page' }).click();
+  await expect
+    .poll(() => {
+      return engineCounts(page);
+    })
+    .toEqual({ draws: 3, opens: 4, terminated: 1 });
+  await page.clock.runFor(60_000);
+  await expect(preview.getByRole('alert')).toContainText('Page took too long to draw');
+  await page.clock.fastForward(5000);
+  await preview.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await expect(second).toBeVisible();
+  expect(await engineCounts(page)).toEqual({ draws: 4, opens: 6, terminated: 2 });
 });
 
 test('does not count a slow engine download towards the time the preview has to open a file', async ({ page }) => {
