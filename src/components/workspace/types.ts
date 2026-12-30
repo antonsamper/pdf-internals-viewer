@@ -24,6 +24,7 @@ export const newViewports = () => {
     inspector: {} as ScrollPosition,
     inspectorLists: newListExpansion(),
     issueCoverageOpen: false,
+    issueDetailsOpen: new Set() as ReadonlySet<string>,
     issueLimit: 50,
     resourceLimit: 50,
     resourceLists: newListExpansion(),

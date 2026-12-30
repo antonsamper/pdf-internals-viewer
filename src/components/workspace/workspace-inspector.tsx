@@ -237,6 +237,17 @@ export const WorkspaceInspector = ({
       onIssueCoverageOpenChange={(issueCoverageOpen) => {
         return exploration.updateViewports({ issueCoverageOpen });
       }}
+      onIssueDetailsOpenChange={(id, open) => {
+        const issueDetailsOpen = new Set(exploration.viewports.issueDetailsOpen);
+
+        if (open) {
+          issueDetailsOpen.add(id);
+        } else {
+          issueDetailsOpen.delete(id);
+        }
+
+        return exploration.updateViewports({ issueDetailsOpen });
+      }}
       onIssueLimitChange={(issueLimit) => {
         return exploration.updateViewports({ issueLimit });
       }}

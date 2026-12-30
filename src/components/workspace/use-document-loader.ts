@@ -5,7 +5,7 @@ import type { ExtractStream, PdfDocumentInfo } from '@/lib/pdf/types';
 import type { SitePath } from '@/lib/site-content';
 
 import { PdfWorkerClient } from '@/lib/pdf/client';
-import { diagnosticIssue, documentIssues } from '@/lib/pdf/issues';
+import { documentIssues, streamIssue } from '@/lib/pdf/issues';
 import { MAX_INPUT_BYTES } from '@/lib/pdf/limits';
 import { preparePassword } from '@/lib/pdf/prepared-password';
 import { ALL_SAMPLES } from '@/lib/site-content';
@@ -141,13 +141,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
       purpose === 'check' && !result.incomplete ? undefined : (result.error ?? (result.incomplete ? result.warning : undefined));
 
     if (problem && activeClient === client.current) {
-      const issue = diagnosticIssue(problem, id);
-
-      if (result.error && issue.severity === 'warning') {
-        issue.title = 'Stream could not be read';
-        issue.explanation =
-          'The viewer could not read this stream. Inspect its dictionary and original bytes; a decoding failure alone does not establish a PDF defect.';
-      }
+      const issue = streamIssue(problem, id, Boolean(result.error));
 
       setObservedIssues((current) => {
         return current.some((item) => {

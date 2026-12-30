@@ -1,11 +1,13 @@
+import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, ComponentType } from 'react';
 
-import { FileWarning, CircleAlert, TriangleAlert, Info, ScanLine } from 'lucide-react';
+import { FileWarning, CircleAlert, Eye, Split, TriangleAlert, Info, ScanLine } from 'lucide-react';
 
-import type { PdfIssue, IssueSeverity } from '@/lib/pdf/issues';
+import type { PdfIssue, IssueEffect, IssueSeverity } from '@/lib/pdf/issues';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
-import { ListCoverage, RecoveredNote } from '@/components/inspector/list-coverage';
+import { Disclosure } from '@/components/inspector/disclosure';
+import { ListCoverage, PdfiumNote, RecoveredNote } from '@/components/inspector/list-coverage';
 import { IssueNote } from '@/components/inspector/notes';
 import { PaneBody, PaneIntro, PaneSubtitle } from '@/components/inspector/pane';
 import { SeverityPill } from '@/components/inspector/severity-pill';
@@ -56,11 +58,56 @@ const NoIssues = ({ className, ...props }: ComponentProps<'p'>) => {
   return <PaneSubtitle className={cn('mb-2', className)} {...props} />;
 };
 
+const EffectBadge = ({ effect }: { effect: IssueEffect }) => {
+  const { icon: Icon, label } = EFFECTS[effect];
+
+  return (
+    <Badge variant="outline">
+      <Icon size={13} aria-hidden="true" />
+      {label}
+    </Badge>
+  );
+};
+
+/** The parser's own words, set back from the summary above them. */
+const Evidence = ({ className, ...props }: ComponentProps<'pre'>) => {
+  return (
+    <pre
+      className={cn(
+        'my-2.5 p-2.5',
+        'text-detail leading-[1.7] [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground',
+        'rounded-[5px] bg-muted',
+        className
+      )}
+      {...props}
+    />
+  );
+};
+
+const CoverageNotes = ({ locked, pdfiumShown }: { locked: boolean; pdfiumShown: boolean }) => {
+  return (
+    <>
+      {!locked && <IssueNote>Collected parser diagnostics, object source checks and reference resolution.</IssueNote>}
+      <IssueNote>
+        Stream failures are added as streams are inspected. Streams are not all decoded automatically; page rendering, visual correctness,
+        signatures and PDF standard conformance are not validated here.
+      </IssueNote>
+      <IssueNote>
+        “May affect what you see” means that text, pages or the file itself may be missing or wrong. “Readers may differ” means that another
+        reader may show something else. An issue without either label can still matter: the check can’t tell what it changes.
+      </IssueNote>
+      {!pdfiumShown && <PdfiumNote />}
+    </>
+  );
+};
+
 export const IssuesPanel = ({
   coverageOpen,
+  detailsOpen,
   issues,
   limit,
   onCoverageOpenChange,
+  onDetailsOpenChange,
   onLimitChange,
   scrollPositionRef,
   locked,
@@ -69,9 +116,12 @@ export const IssuesPanel = ({
   onStructure,
 }: {
   coverageOpen: boolean;
+  /** The ids of the issues whose full account is open. */
+  detailsOpen: ReadonlySet<string>;
   scrollPositionRef: ScrollPosition;
   limit: number;
   onCoverageOpenChange: (open: boolean) => void;
+  onDetailsOpenChange: (id: string, open: boolean) => void;
   onLimitChange: (limit: number) => void;
   issues: PdfIssue[];
   locked: boolean;
@@ -84,6 +134,9 @@ export const IssuesPanel = ({
     return issueOrder.indexOf(a.severity) - issueOrder.indexOf(b.severity);
   });
   const focus = useRevealedItemFocus<HTMLLIElement>(limit, sorted.length);
+  const pdfiumShown = issues.some(({ explanation, pdfium }) => {
+    return pdfium || explanation?.includes('PDFium');
+  });
 
   return (
     <PaneBody {...scroll} role="region" aria-label="PDF issues">
@@ -101,12 +154,9 @@ export const IssuesPanel = ({
         <IssueNote>A clean result only means no issues were detected by these checks.</IssueNote>
       </div>
       <ListCoverage open={coverageOpen} onOpenChange={onCoverageOpenChange}>
-        {!locked && <IssueNote>Collected parser diagnostics, object source checks and reference resolution.</IssueNote>}
-        <IssueNote>
-          Stream failures are added as streams are inspected. Streams are not all decoded automatically; page rendering, visual correctness,
-          signatures and PDF standard conformance are not validated here.
-        </IssueNote>
+        <CoverageNotes locked={locked} pdfiumShown={pdfiumShown} />
       </ListCoverage>
+      {pdfiumShown && <PdfiumNote />}
       {recovered && <RecoveredNote />}
       <ol>
         {sorted.slice(0, limit).map((issue, index) => {
@@ -128,18 +178,22 @@ export const IssuesPanel = ({
                   <Icon size={13} aria-hidden="true" />
                   {severityNames[issue.severity]}
                 </SeverityPill>
-                <h2 className="font-[550]">{issue.title}</h2>
+                {issue.effect && <EffectBadge effect={issue.effect} />}
+                <h2 className="w-full font-[550]">{issue.title}</h2>
               </div>
-              <IssueNote>{issue.explanation}</IssueNote>
-              <pre
-                className={cn(
-                  'my-2.5 p-2.5',
-                  'text-detail leading-[1.7] [overflow-wrap:anywhere] whitespace-pre-wrap',
-                  'rounded-[5px] bg-muted'
-                )}
-              >
-                {issue.evidence}
-              </pre>
+              <p className="my-1.5">{issue.summary}</p>
+              <Evidence>{issue.evidence}</Evidence>
+              {issue.explanation && (
+                <Disclosure
+                  label={issue.pdfium ? 'How PDFium decides' : 'Technical details'}
+                  open={detailsOpen.has(issue.id)}
+                  onOpenChange={(open) => {
+                    return onDetailsOpenChange(issue.id, open);
+                  }}
+                >
+                  <IssueNote>{issue.explanation}</IssueNote>
+                </Disclosure>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -173,6 +227,10 @@ export const IssuesPanel = ({
 
 /** Errors and warnings get a coloured rule down the left edge. */
 const MARKED: Record<IssueSeverity, boolean> = { error: true, info: false, limitation: false, warning: true };
+const EFFECTS: Record<IssueEffect, { icon: LucideIcon; label: string }> = {
+  readers: { icon: Split, label: 'Readers may differ' },
+  visible: { icon: Eye, label: 'May affect what you see' },
+};
 const severityIcons = {
   error: CircleAlert,
   info: Info,

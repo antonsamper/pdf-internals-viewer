@@ -135,10 +135,6 @@ describe('PDF diagnostics', () => {
   }, 30_000);
 });
 
-const LIMITED = 'This part could not be checked by the viewer. This does not establish a defect in the PDF.';
-const INVALID_TARGET = 'The object index points to an invalid location or a different object. Referenced content may be unavailable.';
-const UNAVAILABLE = 'The parser could not read this object. Content or relationships depending on it may be missing.';
-
 const documentWith = function documentWith(warnings: string[], objects: Record<string, string[]> = {}): PdfDocumentInfo {
   return {
     objects: Object.entries(objects).map(([id, objectWarnings]) => {
@@ -178,46 +174,39 @@ const issue = function issue(severity: IssueSeverity): PdfIssue {
 };
 
 describe('diagnostic classification', () => {
-  it.each([
+  // The last item is the full account, for the kinds that have one.
+  it.each<[string, IssueSeverity, string, unknown?]>([
     [
       'Encrypted document unlocked locally. Properties and decoded streams are decrypted; source, raw streams, and file offsets refer to the original encrypted bytes.',
       'info',
       'Document unlocked locally',
-      'Properties are decrypted; source bytes and offsets still refer to the original encrypted file.',
     ],
-    ['Decoded inspection does not support /DCTDecode. Raw stream bytes remain available.', 'limitation', 'Inspection limited', LIMITED],
-    ['The encryption information is invalid or unsupported. Try an unencrypted copy.', 'limitation', 'Inspection limited', LIMITED],
-    ['Decoded stream exceeds the 32 MiB inspection limit.', 'limitation', 'Inspection limited', LIMITED],
+    ['Decoded inspection does not support /DCTDecode. Raw stream bytes remain available.', 'limitation', 'Inspection limited'],
+    ['The encryption information is invalid or unsupported. Try an unencrypted copy.', 'limitation', 'Inspection limited'],
+    ['Decoded stream exceeds the 32 MiB inspection limit.', 'limitation', 'Inspection limited'],
     [
       'Encrypted document: a password is required for structure inspection. Original file bytes remain available.',
       'limitation',
       'Inspection limited',
-      LIMITED,
     ],
-    ['PDF parser worker failed.', 'limitation', 'Inspection limited', LIMITED],
-    [
-      'PDF operation exceeded 15 seconds. Original bytes are still available; try a smaller file.',
-      'limitation',
-      'Inspection limited',
-      LIMITED,
-    ],
+    ['PDF parser worker failed.', 'limitation', 'Inspection limited'],
+    ['PDF operation exceeded 15 seconds. Original bytes are still available; try a smaller file.', 'limitation', 'Inspection limited'],
     // No message of the viewer's own uses this form, but parser and engine errors reach the list unchanged.
-    ['Password required.', 'limitation', 'Inspection limited', LIMITED],
+    ['Password required.', 'limitation', 'Inspection limited'],
     // The viewer's and the parser's own limit messages, which may quote a name after their fixed wording.
-    ['Decoded inspection does not support /Limit. Raw stream bytes remain available.', 'limitation', 'Inspection limited', LIMITED],
-    ['Object 9 0: Unsupported inspection stream filter: /LZWDecode', 'limitation', 'Inspection limited', LIMITED],
-    ['Object 9 0: Decoded stream exceeds the 32 MiB inspection limit', 'limitation', 'Inspection limited', LIMITED],
-    ['Object 9 0: Document reached the 128 MiB total decoded-data limit', 'limitation', 'Inspection limited', LIMITED],
-    [omittedWarning(1, 'this object'), 'limitation', 'Inspection limited', LIMITED],
-    [omittedWarning(11, 'this object'), 'limitation', 'Inspection limited', LIMITED],
+    ['Decoded inspection does not support /Limit. Raw stream bytes remain available.', 'limitation', 'Inspection limited'],
+    ['Object 9 0: Unsupported inspection stream filter: /LZWDecode', 'limitation', 'Inspection limited'],
+    ['Object 9 0: Decoded stream exceeds the 32 MiB inspection limit', 'limitation', 'Inspection limited'],
+    ['Object 9 0: Document reached the 128 MiB total decoded-data limit', 'limitation', 'Inspection limited'],
+    [omittedWarning(1, 'this object'), 'limitation', 'Inspection limited'],
+    [omittedWarning(11, 'this object'), 'limitation', 'Inspection limited'],
     [
       'Properties are too large to transfer from the parser. This passes an inspection limit; Source still shows the object.',
       'limitation',
       'Inspection limited',
-      LIMITED,
     ],
-    ['Encryption error: Unsupported security handler: Limit', 'limitation', 'Inspection limited', LIMITED],
-    ['Encryption error: Unsupported encryption version: 7', 'limitation', 'Inspection limited', LIMITED],
+    ['Encryption error: Unsupported security handler: Limit', 'limitation', 'Inspection limited'],
+    ['Encryption error: Unsupported encryption version: 7', 'limitation', 'Inspection limited'],
     [
       "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 3 bytes were left out and not decrypted. The decrypted stream is empty.",
       'warning',
@@ -228,7 +217,6 @@ describe('diagnostic classification', () => {
       "The stream's Flate data ends before its end marker, so it was probably cut off and some of its decoded data may be missing.",
       'warning',
       'Stream decoded only in part',
-      "The stream's encrypted or compressed data is cut off or damaged. The inspector shows what it could decode, so the end may be missing and some of the rest may be wrong.",
     ],
     [
       "PDFium can't read this object stream because of its /Crypt filter, so it reads none of the objects packed in it and may use other copies of them.",
@@ -270,22 +258,15 @@ describe('diagnostic classification', () => {
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
       'warning',
       'Damaged cross-references recovered',
-      'The parser rebuilt the object index. Locations and relationships may be incomplete.',
     ],
-    ['Object 4 0 is unavailable: invalid cross-reference offset 0.', 'error', 'Invalid cross-reference target', INVALID_TARGET],
-    ['Object 4 0: Cross-reference target has a different object identity.', 'error', 'Invalid cross-reference target', INVALID_TARGET],
+    ['Object 4 0 is unavailable: invalid cross-reference offset 0.', 'error', 'Invalid cross-reference target'],
+    ['Object 4 0: Cross-reference target has a different object identity.', 'error', 'Invalid cross-reference target'],
     [
       'Dangling or unresolved references not listed: 12. Warnings list the first 1,000 of each object and 10,000 in all.',
       'warning',
       'More unresolved object references',
-      'This object has more references without an available target than the warnings list one by one. The evidence gives how many more.',
     ],
-    [
-      'Dangling or unresolved reference: 9 0 R',
-      'warning',
-      'Unresolved object reference',
-      'A reference has no available target in the inspected object set. Recovery or an earlier parsing failure may also cause this.',
-    ],
+    ['Dangling or unresolved reference: 9 0 R', 'warning', 'Unresolved object reference'],
     [
       "Object 3002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root, so it doesn't load page 1.",
       'warning',
@@ -310,51 +291,31 @@ describe('diagnostic classification', () => {
       'PDFium may find no usable catalogue',
       expect.stringContaining("the inspector can't tell for certain"),
     ],
-    [
-      'Page tree: /Kids is not an array.',
-      'warning',
-      'Page tree could not be read',
-      'The page list may be incomplete. Inspect the page-tree objects to investigate.',
-    ],
+    ['Page tree: /Kids is not an array.', 'warning', 'Page tree could not be read'],
     // Parser errors that mention a worker or module keep the class their form gives them.
-    [
-      'Page tree: Expected modules in /Kids.',
-      'warning',
-      'Page tree could not be read',
-      'The page list may be incomplete. Inspect the page-tree objects to investigate.',
-    ],
-    [
-      'Object 4 0: Cross-reference target has a different object identity in WORKERS.',
-      'error',
-      'Invalid cross-reference target',
-      INVALID_TARGET,
-    ],
-    ['Object 7 0: Module container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
+    ['Page tree: Expected modules in /Kids.', 'warning', 'Page tree could not be read'],
+    ['Object 4 0: Cross-reference target has a different object identity in WORKERS.', 'error', 'Invalid cross-reference target'],
+    ['Object 7 0: Module container is unavailable.', 'warning', 'Object unavailable'],
     // Parser errors that quote a name containing a limit word keep the class their form gives them.
-    [
-      'Page tree: /Limit is not an array.',
-      'warning',
-      'Page tree could not be read',
-      'The page list may be incomplete. Inspect the page-tree objects to investigate.',
-    ],
-    ['Object 7 0: Budget container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
-    ['Object 7 0 could not be resolved.', 'warning', 'Object unavailable', UNAVAILABLE],
-    ['Object 7 0: Compressed object container is unavailable.', 'warning', 'Object unavailable', UNAVAILABLE],
-    [
-      'Something unexpected',
-      'warning',
-      'Parser warning',
-      'The parser reported a concern. Inspect the evidence before drawing conclusions about the file.',
-    ],
+    ['Page tree: /Limit is not an array.', 'warning', 'Page tree could not be read'],
+    ['Object 7 0: Budget container is unavailable.', 'warning', 'Object unavailable'],
+    ['Object 7 0 could not be resolved.', 'warning', 'Object unavailable'],
+    ['Object 7 0: Compressed object container is unavailable.', 'warning', 'Object unavailable'],
+    ['Something unexpected', 'warning', 'Parser warning'],
   ])('shows %j as %s "%s"', (evidence, severity, title, explanation) => {
-    expect(diagnosticIssue(evidence, '3 0')).toEqual({
+    const { effect, ...issue } = diagnosticIssue(evidence, '3 0');
+
+    expect(issue).toEqual({
       evidence,
       explanation,
       id: expect.any(String),
       objectId: '3 0',
+      pdfium: expect.any(Boolean),
       severity,
+      summary: expect.any(String),
       title,
     });
+    expect([undefined, 'visible', 'readers']).toContain(effect);
   });
 
   it.each([

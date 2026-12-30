@@ -319,10 +319,12 @@ endobj`}</code>
         investigate. <a href="/reader-differences">Why PDF readers can disagree</a> explains each case and how to find the other copy.
       </p>
       <p>
-        <strong>Issues</strong> lists the errors and warnings found while reading the file, with links to the objects they affect. Entries
-        called <strong>Inspection limited</strong> mean that part of the file wasn’t checked. Problems in a stream appear once you open or
-        search it. If the file’s structure was recovered, the lists may be incomplete. If the document is locked, unlock it in the overview
-        first, because its actions and embedded files aren’t checked until then.
+        <strong>Issues</strong> lists the errors and warnings found while reading the file, with links to the objects they affect. Each one
+        starts with what you may notice. <strong>May affect what you see</strong> marks entries where text, pages or the file itself may be
+        missing or wrong, and <strong>Readers may differ</strong> marks those where another reader may show something else. An entry without
+        either label can still matter. Entries called <strong>Inspection limited</strong> mean that part of the file wasn’t checked.
+        Problems in a stream appear once you open or search it. If the file’s structure was recovered, the lists may be incomplete. If the
+        document is locked, unlock it in the overview first, because its actions and embedded files aren’t checked until then.
       </p>
       <p>
         Bookmark the objects you check, or note their references, such as <code>8 0 R</code>, so that you can find them again.

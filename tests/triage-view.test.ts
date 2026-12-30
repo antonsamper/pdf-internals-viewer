@@ -146,6 +146,13 @@ describe('mayMissObjects', () => {
     ['a warning about an object that is in the index', "Object 2 0: the page tree root has no /Kids, so there's no page list.", false],
     ['a note that the file was unlocked', 'Encrypted document unlocked locally. Properties are decrypted.', false],
     ['a page tree that could not be read', 'Page tree: Too deep', true],
+    ['a cut-off object that is in the index', 'Object 2 0 appears corrupted or truncated', false],
+    ['a cut-off object that is not in the index', 'Object 90 0 appears corrupted or truncated', true],
+    [
+      'more cut-off objects than the warnings name',
+      'Corrupted or truncated objects not listed: 3 more objects run into the next one.',
+      true,
+    ],
     ['a cut-off cross-reference stream', 'Cut-off row in the cross-reference stream at byte offset 20: short', true],
     ['an inspection limit', 'The trailer is past the inspection limit.', true],
     ['a warning the inspector does not know', 'Error parsing xref at 20', true],
