@@ -1,5 +1,5 @@
 import { Image as ImageIcon, Paperclip, Type, Shapes, Layers } from 'lucide-react';
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
@@ -13,15 +13,54 @@ import { PaneScrollArea } from '@/components/inspector/pane';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { visibleStoredName } from '@/lib/pdf/downloads';
 import { property } from '@/lib/pdf/navigation';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
+import { imageSize, isImageMask, matchingResources, resourceTitle } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
+
+/** Only a name or string can hide characters. The text of an array or dictionary has line breaks of its own, which collapse to spaces. */
 const detail = function detail(object: PdfObjectRecord, key: string) {
   const value = property(object.value, key);
 
+  if (value?.type === 'name' || value?.type === 'string') {
+    return visibleStoredName(value.text);
+  }
+
   return value?.text ?? 'Not specified';
+};
+
+/** `bdi` keeps right-to-left letters in a font name from reordering the punctuation around them. */
+const ResourceTitle = ({ id, title }: { id: string; title: string }) => {
+  return (
+    <h2 id={id} className="min-w-0 text-small leading-[calc(1.25/0.875)] font-[550] [overflow-wrap:anywhere]">
+      <bdi className="whitespace-pre-wrap">{title}</bdi>
+    </h2>
+  );
+};
+
+const FontDetail = ({ label, value }: { label: string; value: string }) => {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="font-mono text-small leading-[inherit] break-all">{value}</dd>
+    </>
+  );
+};
+
+/** The title already gives a valid size, so the stored values show only when they don't make one. */
+const ImageDetails = ({ object, objectMap }: { object: PdfObjectRecord; objectMap: Map<string, PdfObjectRecord> }) => {
+  const parts = imageSize(object, objectMap).problem ? [`Width: ${detail(object, 'Width')}`, `Height: ${detail(object, 'Height')}`] : [];
+
+  if (isImageMask(object, objectMap)) {
+    parts.push('Painted in the page’s current colour');
+  } else {
+    parts.push(detail(object, 'ColorSpace'), `${detail(object, 'BitsPerComponent')} bits/component`);
+  }
+
+  return <p className="mt-2 text-xs [overflow-wrap:anywhere]">{parts.join(' · ')}</p>;
 };
 
 /**
@@ -103,18 +142,10 @@ export const ResourceBrowser = function ResourceBrowser({
   const access = useMemo(() => {
     return resourcePageAccess(document, objectMap);
   }, [document, objectMap]);
-  const matching = resources.filter(({ object, kind, downloads }) => {
-    return (
-      (category === 'All' || kind === category) &&
-      `${object.id} ${object.label} ${detail(object, 'BaseFont')} ${kind} ${downloads
-        .map((asset) => {
-          return `${asset.filename} ${asset.storedName ?? ''}`;
-        })
-        .join(' ')}`
-        .toLowerCase()
-        .includes(filter.toLowerCase())
-    );
-  });
+  const matching = useMemo(() => {
+    return matchingResources(resources, objectMap, category, filter);
+  }, [resources, objectMap, category, filter]);
+  const titleId = useId();
   const focus = useRevealedItemFocus<HTMLElement>(limit, matching.length);
 
   return (
@@ -188,21 +219,25 @@ export const ResourceBrowser = function ResourceBrowser({
       </p>
       <AttachmentNotes category={category} gaps={attachmentGaps} truncated={downloadsTruncated} onNavigate={onNavigate} />
       <div className="divide-y">
-        {matching.slice(0, limit).map(({ object, kind, downloads }, index) => {
+        {matching.slice(0, limit).map((entry, index) => {
+          const { object, kind, downloads } = entry;
           const pages = access.pages.get(object.id) ?? [];
+          const heading = `${titleId}-${index}`;
 
           return (
             <article
-              key={object.id}
+              // An image or form with associated files is listed as an attachment too.
+              key={`${kind} ${object.id}`}
               {...focus.itemProps(index)}
               aria-label={`${kind} ${object.id}`}
+              aria-describedby={heading}
               className={cn(
                 'min-w-0 py-4',
                 'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
               )}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-small leading-[calc(1.25/0.875)] font-[550]">{kind}</h2>
+                <ResourceTitle id={heading} title={resourceTitle(entry, objectMap)} />
                 <ReferenceButton
                   onClick={() => {
                     return onNavigate(object.id);
@@ -211,7 +246,7 @@ export const ResourceBrowser = function ResourceBrowser({
                   {object.id} obj
                 </ReferenceButton>
               </div>
-              <p className="mt-1 text-xs break-words text-muted-foreground">{object.label}</p>
+              <p className="mt-1 text-xs break-words text-muted-foreground">{visibleStoredName(object.label)}</p>
               {downloads.length > 0 && (
                 <EmbeddedDownloads
                   className="mx-0 my-3"
@@ -225,20 +260,14 @@ export const ResourceBrowser = function ResourceBrowser({
                 <>
                   {!downloads.length && <p className="my-3 text-xs text-muted-foreground">No embedded font file available to download.</p>}
                   <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-                    <dt className="text-muted-foreground">Base font</dt>
-                    <dd className="font-mono text-small leading-[inherit] break-all">{detail(object, 'BaseFont')}</dd>
-                    <dt className="text-muted-foreground">Subtype</dt>
-                    <dd className="font-mono text-small leading-[inherit] break-all">{detail(object, 'Subtype')}</dd>
-                    <dt className="text-muted-foreground">Encoding</dt>
-                    <dd className="font-mono text-small leading-[inherit] break-all">{detail(object, 'Encoding')}</dd>
+                    <FontDetail label="Base font" value={detail(object, 'BaseFont')} />
+                    <FontDetail label="Subtype" value={detail(object, 'Subtype')} />
+                    <FontDetail label="Encoding" value={detail(object, 'Encoding')} />
                   </dl>
                 </>
               ) : kind === 'Image' ? (
                 <>
-                  <p className="mt-2 text-xs">
-                    {detail(object, 'Width')} × {detail(object, 'Height')} · {detail(object, 'ColorSpace')} ·{' '}
-                    {detail(object, 'BitsPerComponent')} bits/component
-                  </p>
+                  <ImageDetails object={object} objectMap={objectMap} />
                   <ImageDownload showPreview key={`download-${object.id}`} object={object} extractImage={extractImage} />
                 </>
               ) : kind === 'Form' ? (

@@ -85,6 +85,26 @@ it('saves a JPEG that also has a /Crypt filter', async () => {
   expect(inspector.readStream(object.id, 'decoded', 'image')).toMatchObject({ bytes: new Uint8Array(jpeg), encoding: 'jpeg' });
 });
 
+it.each([
+  [
+    '/ASCII85Decode /DCTDecode',
+    'the filter combination /ASCII85Decode, /DCTDecode is not supported for this image, although /DCTDecode on its own is.',
+  ],
+  ['/A85 /DCT', 'the filter combination /A85, /DCT is not supported for this image, although /DCT on its own is.'],
+  ['/ASCII85Decode /JPXDecode', '/JPXDecode is not supported for this image.'],
+])('says why an image with the filters %s has no export', async (filters, reason) => {
+  const fixture = imageExportPdf({ data: Buffer.from('~>'), filter: 'PLACEHOLDER', height: 1, width: 1 });
+  const bytes = Buffer.from(Buffer.from(fixture.bytes).toString('latin1').replace('/PLACEHOLDER', `[${filters}]`), 'latin1');
+  const document = await new PdfInspector().open(new Uint8Array(bytes));
+  const object = document.objects.find((candidate) => {
+    return candidate.id === '6 0';
+  })!;
+
+  expect(() => {
+    return imageDownloadPlan(object);
+  }).toThrow(`Image export unavailable: ${reason} Inspect its stream instead.`);
+});
+
 it('rejects unsupported formats, masks, and excessive PNG dimensions', async () => {
   for (const options of [{ data: Buffer.from([0]), filter: 'JPXDecode' }, { extra: '/SMask 7 0 R' }, { height: 1, width: 5000 }]) {
     const doc = await new PdfInspector().open(imageExportPdf(options).bytes);

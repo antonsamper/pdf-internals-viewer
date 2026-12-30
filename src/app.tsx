@@ -3,7 +3,6 @@ import { useMemo, useRef, useState } from 'react';
 
 import type { Pin } from '@/components/object-comparison';
 import type { Selection } from '@/components/workspace/types';
-import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { SitePath } from '@/lib/site-content';
 
 import { HomePage } from '@/components/home/home-page';
@@ -26,6 +25,7 @@ import { useFileDrop } from '@/components/workspace/use-file-drop';
 import { useMobilePane } from '@/components/workspace/use-mobile-pane';
 import { useOpeningFocus } from '@/components/workspace/use-opening-focus';
 import { usePreviewState } from '@/components/workspace/use-preview-state';
+import { useResourceFilter } from '@/components/workspace/use-resource-filter';
 import { useResourceIndex } from '@/components/workspace/use-resource-index';
 import { useSourceReveal } from '@/components/workspace/use-source-reveal';
 import { useInitialSample, useWorkspaceShortcuts } from '@/components/workspace/use-workspace-shortcuts';
@@ -76,8 +76,9 @@ const PdfWorkspace = ({
   const [pageTreeState, setPageTreeState] = useState(emptyPageTree);
   const [objectScroll, setObjectScroll] = useState(0);
   const [pin, setPin] = useState<Pin | null>(null);
-  const [resourceCategory, setResourceCategory] = useState<ResourceCategory>('All');
-  const [resourceFilter, setResourceFilter] = useState('');
+  const resourceFilter = useResourceFilter(() => {
+    setObjectScroll(0);
+  });
   const { mobilePane, narrow, setMobilePane } = useMobilePane();
   const reveal = useSourceReveal();
   const bookmarks = useBookmarks();
@@ -148,8 +149,7 @@ const PdfWorkspace = ({
     setObjectScroll(0);
     setPageTreeState(emptyPageTree());
     setPin(null);
-    setResourceCategory('All');
-    setResourceFilter('');
+    resourceFilter.reset();
   };
 
   const endSession = () => {
@@ -197,7 +197,9 @@ const PdfWorkspace = ({
         objectScroll={objectScroll}
         objects={objects}
         pageTreeState={pageTreeState}
-        resourceObjects={resources.resourceObjects}
+        resourceCategory={resourceFilter.category}
+        resourceFilter={resourceFilter.text}
+        resources={resources.resourceEntries}
         section={section}
         selection={selection}
         onChooseSection={(next) => {
@@ -250,13 +252,13 @@ const PdfWorkspace = ({
           objects={objects}
           pin={pin}
           preview={preview}
-          resourceCategory={resourceCategory}
-          resourceFilter={resourceFilter}
+          resourceCategory={resourceFilter.category}
+          resourceFilter={resourceFilter.text}
           resources={resources}
           search={search}
           textSource={textSource}
-          onCategoryChange={setResourceCategory}
-          onFilterChange={setResourceFilter}
+          onCategoryChange={resourceFilter.changeCategory}
+          onFilterChange={resourceFilter.changeText}
           onFollowLink={followLink}
           onMobilePane={setMobilePane}
           onNotice={setNotice}

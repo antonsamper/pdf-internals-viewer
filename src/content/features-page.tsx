@@ -89,7 +89,8 @@ const StructureSection = function StructureSection() {
         <dd>
           Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources, Issues and
           Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
-          inspector.
+          inspector. The Resources list follows the type and search text chosen in the resource browser, and says how many of the resources
+          it shows.
         </dd>
         <dt>Page tree</dt>
         <dd>
@@ -298,10 +299,12 @@ const ResourcesSection = function ResourcesSection() {
       <dl>
         <dt>Resource browser</dt>
         <dd>
-          Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Fonts show their
-          base font, subtype and encoding; images show their size and colour space, and a thumbnail when the format allows. When part of an
-          object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when the download
-          list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and a Show more button.
+          Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Each font is
+          headed with its name and each image with its size in pixels, next to the object number. Fonts also show their subtype and
+          encoding; images show their colour space, and a thumbnail when the format allows. Image masks and soft masks are labelled. When
+          part of an object is past an inspection limit, it says attachments may be missing and links to that object. It also says so when
+          the download list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and a Show more
+          button.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>

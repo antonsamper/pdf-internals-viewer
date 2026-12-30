@@ -22,7 +22,7 @@ export const Examples = function Examples() {
         <StandaloneLink href="/examples/large-pdf">Why is this one-page PDF so large?</StandaloneLink>
       </h2>
       <p>
-        A one-page invoice takes over 4 MB because of a small image. Check how many pixels it stores and how much space it occupies on the
+        A one-page invoice takes over 4 MiB because of a small image. Check how many pixels it stores and how much space it occupies on the
         page.
       </p>
       <h2>
@@ -58,7 +58,7 @@ export const LargePdfExample = function LargePdfExample() {
   return (
     <>
       <Lead>
-        This one-page invoice contains a little text and a small coloured square, yet the file is over 4 MB. Almost all of those bytes
+        This one-page invoice contains a little text and a small coloured square, yet the file is over 4 MiB. Almost all of those bytes
         belong to the square's uncompressed image.
       </Lead>
       <ExampleActions sample="oversized-image" />
@@ -102,9 +102,9 @@ export const LargePdfExample = function LargePdfExample() {
         </dd>
       </dl>
       <p>
-        That adds up to <code>1200 × 1200 × 3 = 4,320,000</code> bytes, about 4.32 MB (4.12 MiB). The PDF structure and text add a small
-        amount on top. Use the stored stream size to account for bytes in the PDF. Exporting the image as a PNG encodes it differently, so
-        the download size can differ.
+        That adds up to <code>1200 × 1200 × 3 = 4,320,000</code> bytes, about 4.1 MiB. The PDF structure and text add a small amount on top.
+        Use the stored stream size to account for bytes in the PDF. Exporting the image as a PNG encodes it differently, so the download
+        size can differ.
       </p>
       <h2>3. Check how the image is drawn</h2>
       <p>
