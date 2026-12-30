@@ -230,7 +230,9 @@ const SearchSection = function SearchSection() {
       </p>
       <dl>
         <dt>Objects</dt>
-        <dd>Object numbers, labels and types.</dd>
+        <dd>
+          Object numbers, labels and types. <code>Page 12</code> finds page 12 by its number in Pages.
+        </dd>
         <dt>Keys</dt>
         <dd>
           Dictionary key names, such as <code>MediaBox</code> or <code>JavaScript</code>.
@@ -270,10 +272,13 @@ const PreviewSection = function PreviewSection() {
       <dl>
         <dt>Page preview</dt>
         <dd>
-          Render any page locally with PDFium, page by page, at 50% to 200% zoom. The preview opens at the page you last selected. A very
-          long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If you select a page that
-          PDFium doesn’t load, the preview says so. It also stops with a message if PDFium takes too long to open the file or draw a page.
-          After a slow page, you can still preview the others. See the <a href="/limitations">preview limits</a>.
+          Render any page locally with PDFium, at 50% to 200% zoom. The preview opens at the page you last selected. Step through the pages,
+          or type a page number to go straight there. Your selection, Back and Forward stay as they were until you choose{' '}
+          <strong>Inspect page</strong>, which opens the page you are looking at in the inspector. A page written directly in the page tree
+          has no object to open, and the preview says so. A very long or very large page renders at a lower resolution, or shows a message
+          if it’s too large to preview. If you select a page that PDFium doesn’t load, the preview says so. It also stops with a message if
+          PDFium takes too long to open the file or draw a page. After a slow page, you can still preview the others. See the{' '}
+          <a href="/limitations">preview limits</a>.
         </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>

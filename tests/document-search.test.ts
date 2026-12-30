@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SearchOutcome, SearchRequest } from '../src/lib/pdf/document-search';
 import type { PageTextHit } from '../src/lib/pdf/page-text-search';
-import type { PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/types';
+import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared plain JS fixture generator
 import { ENCRYPT_TRAILER, ENCRYPT_TRAILER_RC4, encryptBody } from '../scripts/fixtures/encrypt-fixture.mjs';
@@ -169,6 +169,54 @@ describe('object search', () => {
     const outcome = await runDocumentSearch(request('objects', { objects, term: 'annotation' }));
 
     expect(outcome).toEqual({ found: [], message: '' });
+  });
+});
+
+describe('object search for a page by its number', () => {
+  const objects = [
+    record('3 0', dictionary({ Type: name('Page') }), { kind: 'Page', label: 'Page' }),
+    record('4 0', dictionary({ Type: name('Page') }), { kind: 'Page', label: 'Page' }),
+    record('5 0', dictionary({}), { label: 'Contents of page 2' }),
+  ];
+  const objectMap = new Map(
+    objects.map((object) => {
+      return [object.id, object];
+    })
+  );
+  const document = { pages: ['4 0', '3 0', '2 0 /Kids[2]', '4 0', '99 0'] } as PdfDocumentInfo;
+  const search = (term: string, scope = 'objects') => {
+    return runDocumentSearch(request(scope, { document, objectMap, objects, term }));
+  };
+
+  it.each([
+    ['Page 1', { detail: 'Page 1', id: '4 0', label: '4 0 obj', page: 1 }],
+    ['page 04', { detail: 'Page 4', id: '4 0', label: '4 0 obj', page: 4 }],
+    ['PAGE  4', { detail: 'Page 4', id: '4 0', label: '4 0 obj', page: 4 }],
+  ])('finds the page Pages lists under the number in %s', async (term, result) => {
+    expect(await search(term)).toEqual({ found: [result], message: '' });
+  });
+
+  it('puts the page before the objects that match the words', async () => {
+    expect((await search('page 2'))?.found).toEqual([
+      { detail: 'Page 2', id: '3 0', label: '3 0 obj', page: 2 },
+      { detail: 'Contents of page 2', id: '5 0', label: '5 0 obj' },
+    ]);
+  });
+
+  it.each(['page 0', 'page 3', 'page 5', 'page 6', `page ${'9'.repeat(400)}`, 'page -1', 'page 1.5', 'page iv', 'p. 1', 'page1'])(
+    'finds no page for %s',
+    async (term) => {
+      expect(await search(term)).toEqual({ found: [], message: '' });
+    }
+  );
+
+  it('leaves other object searches and key search alone', async () => {
+    expect((await search('page'))?.found).toEqual([
+      { detail: 'Page', id: '3 0', label: '3 0 obj' },
+      { detail: 'Page', id: '4 0', label: '4 0 obj' },
+      { detail: 'Contents of page 2', id: '5 0', label: '5 0 obj' },
+    ]);
+    expect((await search('page 1', 'keys'))?.found).toEqual([]);
   });
 });
 

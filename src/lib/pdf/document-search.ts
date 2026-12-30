@@ -18,6 +18,8 @@ export type SearchResult = {
   detail: string;
   snippet?: SearchSnippet;
   id?: string;
+  /** The number to open a page under, for one the page tree lists more than once. */
+  page?: number;
   range?: { start: number; end: number };
   pageText?: PageTextLocation;
 };
@@ -393,7 +395,16 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
   return isCurrent() ? outcome(check) : null;
 };
 
-const searchObjects = ({ objects, scope, term }: SearchRequest): SearchOutcome => {
+/** The page a term such as `Page 12` names, by its number in Pages. A page written directly in the page tree has no object to open. */
+const namedPage = (term: string, { document, objectMap }: SearchRequest): SearchResult | undefined => {
+  const number = Number(/^page\s+(\d+)$/i.exec(term)?.[1]);
+  const id = document?.pages[number - 1];
+
+  return id !== undefined && objectMap.has(id) ? { detail: `Page ${number}`, id, label: `${id} obj`, page: number } : undefined;
+};
+
+const searchObjects = (request: SearchRequest): SearchOutcome => {
+  const { objects, scope, term } = request;
   const needle = term.toLowerCase();
   const hasKey = (value: PdfValue): boolean => {
     if (value.type === 'dictionary' || value.type === 'stream') {
@@ -430,12 +441,13 @@ const searchObjects = ({ objects, scope, term }: SearchRequest): SearchOutcome =
     return name.matches || `${id} ${id} r ${name.start}`.includes(needle);
   };
 
-  const found: SearchResult[] = [];
+  const page = scope === 'objects' ? namedPage(term, request) : undefined;
+  const found: SearchResult[] = page ? [page] : [];
 
   for (const object of objects) {
     const matches = scope === 'keys' ? objectHasKey(object.value) : objectNamed(object);
 
-    if (!matches) {
+    if (!matches || object.id === page?.id) {
       continue;
     }
 

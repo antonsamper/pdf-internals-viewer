@@ -88,7 +88,7 @@ export const SearchScopeSelect = function SearchScopeSelect({
 };
 
 const scopes = [
-  { hint: 'Object IDs, labels and types', label: 'Objects', value: 'objects' },
+  { hint: 'IDs, labels, types and page numbers', label: 'Objects', value: 'objects' },
   { hint: 'Dictionary key names', label: 'Keys', value: 'keys' },
   { hint: 'Words as shown on pages', label: 'Page text', value: 'pageText' },
   { hint: 'Raw file bytes as Latin-1 text', label: 'File text', value: 'text' },

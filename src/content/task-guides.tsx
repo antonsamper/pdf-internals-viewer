@@ -92,7 +92,10 @@ export const SearchGuide = function SearchGuide() {
       <p>Use Ctrl/Cmd+K to focus search, then choose a mode:</p>
       <dl>
         <dt>Objects</dt>
-        <dd>Find indexed objects by their number or description.</dd>
+        <dd>
+          Find indexed objects by their number or description. Search for <code>Page 12</code> to find a page by its number in Pages. Page
+          labels, such as <code>iv</code>, and short forms, such as <code>p. 12</code>, don’t find pages.
+        </dd>
         <dt>Keys</dt>
         <dd>
           Find dictionary keys such as <code>MediaBox</code> or <code>JavaScript</code>.
