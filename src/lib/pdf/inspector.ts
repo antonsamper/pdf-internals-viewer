@@ -65,7 +65,7 @@ import {
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
 import { parsedTreeMembers } from './page-tree-members.ts';
-import { headerCountUse, headerCountWarnings, keepsSections, pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
+import { followsCount, headerCountUse, headerCountWarnings, keepsSections, pdfiumReading, pdfiumRebuildReport } from './pdfium-rebuild.ts';
 import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
 import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
@@ -669,11 +669,24 @@ const needsPlainTree = ({
   );
 };
 
+/** What PDFium makes of the objects in the page tree. */
+interface TreeReading {
+  /** Whether PDFium ends up with the inspector's page tree, also when it rebuilds the cross-references because of its page count. */
+  keepsTree: () => boolean;
+  /** The warnings that may say that PDFium reads other objects than the inspector. */
+  warnings: string[];
+}
+
 /** Whether PDFium is known to read the objects the walk did. It's only worked out when a warning depends on it. */
-const readsSameTree = (walk: ReturnType<typeof inspectionPageWalk>, bytes: Uint8Array, parsed: ParsedDocument, warnings: string[]) => {
+const readsSameTree = (
+  walk: ReturnType<typeof inspectionPageWalk>,
+  bytes: Uint8Array,
+  parsed: ParsedDocument,
+  { keepsTree, warnings }: TreeReading
+) => {
   const isUsed = walk.rootPage !== null || walk.indirectEntries.count > 0 || needsPlainTree(walk);
 
-  return Boolean(isUsed) && readsSameCopies(parsed, warnings) && keepsSections(bytes, parsed);
+  return Boolean(isUsed) && readsSameCopies(parsed, warnings) && keepsSections(bytes, parsed) && keepsTree();
 };
 
 /**
@@ -697,8 +710,7 @@ const treeCertainty = (
 const pageTree = (
   bytes: Uint8Array,
   parsed: ParsedDocument,
-  locked: boolean,
-  warnings: string[]
+  { locked, reading, warnings }: { locked: boolean; reading: TreeReading; warnings: string[] }
 ): Pick<OpenedDocument, 'pageNodes' | 'pages' | 'repeatedKids' | 'uncountedPage'> => {
   if (locked) {
     return { pages: [] };
@@ -712,7 +724,7 @@ const pageTree = (
     const pages = refs.map((ref, index) => {
       return walk.directPages.get(index) ?? refId(ref);
     });
-    const certain = readsSameTree(walk, bytes, parsed, warnings);
+    const certain = readsSameTree(walk, bytes, parsed, reading);
     const { isCountCertain, isPlain, stopsBeforeDepth } = treeCertainty(walk, sources, certain);
     const pdfium = stopsBeforeDepth ? undefined : pdfiumDepthWarning(pages, walk.pdfiumPages);
     const repeated = repeatedPages(pages);
@@ -1006,7 +1018,18 @@ const pdfiumReports = ({
 }) => {
   const pdfium = locked || parsed.recoveredViaBruteForce ? undefined : pdfiumReading(bytes, parsed, [...records.values()]);
 
-  return { conflicts: xrefConflictReport(conflictList, pdfium?.entryUse), rebuild: pdfiumRebuildReport(pdfium?.check) };
+  const conflicts = xrefConflictReport(conflictList, pdfium?.entryUse);
+  const rebuild = pdfiumRebuildReport(pdfium?.check);
+
+  return {
+    conflicts,
+    keepsTree: () => {
+      return pdfium?.keepsTree() ?? false;
+    },
+    rebuild,
+    // A rebuild that follows the page count comes after PDFium has read the page tree, and `keepsTree` says what it changes there.
+    treeWarnings: [...conflicts.warnings, ...(followsCount(rebuild.summary?.reason) ? [] : rebuild.warnings)],
+  };
 };
 
 /** Read-only adapter around a pinned established parser; no PDF writing occurs. */
@@ -1063,9 +1086,11 @@ export class PdfInspector {
     linkRecords(records);
     // A recovered file's index already comes from a scan, and a locked one has no objects to compare. Running after indexing
     // means the objects the check reads are already parsed.
-    const { conflicts, rebuild } = pdfiumReports({ bytes, conflictList, locked, parsed, records });
+    const { conflicts, keepsTree, rebuild, treeWarnings } = pdfiumReports({ bytes, conflictList, locked, parsed, records });
+    const headerWarnings = headerUse ? headerCountWarnings(bytes, parsed, [...records.values()], headerUse) : [];
+    const reading: TreeReading = { keepsTree, warnings: [...warnings, ...treeWarnings, ...headerWarnings] };
 
-    warnings.push(...rebuild.warnings, ...(headerUse ? headerCountWarnings(bytes, parsed, [...records.values()], headerUse) : []));
+    warnings.push(...rebuild.warnings, ...headerWarnings);
     // The conflicts are about the file as a whole, so they come before the warnings about its objects.
     warnings.splice(conflictsAt, 0, ...conflicts.warnings);
 
@@ -1074,7 +1099,7 @@ export class PdfInspector {
       encryptionError: lockedReason,
       filename,
       locked,
-      ...pageTree(bytes, parsed, locked, warnings),
+      ...pageTree(bytes, parsed, { locked, reading, warnings }),
       ...cutTreeMembers(index),
       parsed,
       pdfiumRebuild: rebuild.summary,

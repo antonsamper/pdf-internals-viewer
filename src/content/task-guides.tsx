@@ -302,6 +302,11 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         Actions notes that PDFium may run actions it doesn’t list.
       </p>
       <p>
+        PDFium rebuilds the cross-references of any file when it counts no pages, or 1,048,575 or more. The file then opens with whatever
+        PDFium finds after the rebuild, which can include pages and actions the inspector doesn’t show. When the inspector can tell what
+        PDFium counts, Issues lists each object PDFium reads differently, and Actions notes that PDFium may run actions it doesn’t list.
+      </p>
+      <p>
         In an encrypted file whose cross-references were rebuilt, the catalogue or its page tree can be in an encrypted object stream. The
         inspector decrypts the stream and Actions reads that catalogue, but PDFium rebuilds before it decrypts the file, so it can’t read
         the stream. A note says whether PDFium reads another copy or doesn’t open the file.

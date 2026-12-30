@@ -121,6 +121,8 @@ export interface PdfiumRebuild {
    * `first-entry`: there are such entries, but the first in-use entry of the oldest xref table doesn't lead to its object, so
    * PDFium drops them all and rebuilds the cross-references.
    * `xrefstm-rebuild`: PDFium fails to load the `/XRefStm` stream of a section other than the oldest, so it rebuilds them.
+   * `no-pages`: PDFium reads the page tree through the entries it has and counts no pages, so it rebuilds them. `page-limit`: its
+   * count reaches the number it can't open, so it does the same.
    */
   reason:
     | 'root'
@@ -136,7 +138,9 @@ export interface PdfiumRebuild {
     | 'generation-pages'
     | 'unusable-root'
     | 'first-entry'
-    | 'xrefstm-rebuild';
+    | 'xrefstm-rebuild'
+    | 'no-pages'
+    | 'page-limit';
   /** The copy of the trailer's catalogue PDFium reads, when it isn't the one the cross-reference entries give. */
   catalogue?: string;
   /**
@@ -157,9 +161,10 @@ export interface PdfiumRebuild {
   unusableAfterRebuild?: 'copy' | 'kept' | 'trailer';
   /**
    * Set when PDFium finds a catalogue after a rebuild but no page: `unopened` when it can't open the file because of it, `empty` when it
-   * opens the file without pages, and `possible` when the inspector can't tell for certain that it finds none.
+   * opens the file without pages, `limit` when it does so because it counts too many again, and `possible` when the inspector can't tell
+   * for certain that it finds none.
    */
-  noPage?: 'empty' | 'possible' | 'unopened';
+  noPage?: 'empty' | 'limit' | 'possible' | 'unopened';
   /** The number of an object PDFium may have kept another copy of from before a rebuild, when that may change the catalogue it reads. */
   keptCopy?: number;
   /** Ids of the other objects the inspector uses where PDFium reads another, up to the warning limit. */
