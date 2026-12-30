@@ -117,12 +117,14 @@ export const WorkspaceInspector = ({
       document={document}
       downloadIndex={downloadIndex}
       downloadsTruncated={downloadsTruncated}
+      emptyChecksOpen={viewports.emptyChecksOpen}
       filename={filename}
       inspectionError={loader.inspectionError}
       issues={loader.issues}
       narrow={narrow}
       objectMap={objectMap}
       objects={objects}
+      resourceEntries={resourceEntries}
       resourceObjects={resourceObjects}
       scrollPositionRef={viewports.inspector}
       section={section}
@@ -130,6 +132,9 @@ export const WorkspaceInspector = ({
       unlocking={loader.unlocking}
       onCategoryChange={onCategoryChange}
       onChooseSection={exploration.chooseSection}
+      onEmptyChecksOpenChange={(emptyChecksOpen) => {
+        return exploration.updateViewports({ emptyChecksOpen });
+      }}
       onFilterChange={onFilterChange}
       onFollowReference={exploration.followReference}
       onNavigate={navigate}

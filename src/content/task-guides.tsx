@@ -203,14 +203,22 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         Look for scripts, automatic actions, launch actions, and embedded files, then follow their references to understand what the PDF
         contains.
       </Lead>
-      <h2>Start with the triage counts</h2>
+      <h2>Start with the overview</h2>
       <p>
-        The <strong>Triage</strong> section of the document overview counts what this guide looks for: actions that run when the document
-        opens, <code>/AA</code> entries, scripts, launch and form data actions, web links, links to other files, embedded files, an XFA
-        form, object streams and data after the last <code>%%EOF</code>. Select a count to open Actions, the attachments in Resources, the
-        object, or the bytes in the hex view. The action counts come from the Actions list, so they miss what it misses, as the next
-        sections explain. A count that reads <strong>At least</strong> comes from a source that was only partly read. A zero doesn’t prove a
-        PDF is safe.
+        <strong>Findings</strong>, at the top of the document overview, counts the file’s issues, scripts and attachments and says how many
+        actions run when the document opens. Select a count to open its list.
+      </p>
+      <p>
+        The <strong>Triage</strong> section further down counts everything this guide looks for: actions that run when the document opens,{' '}
+        <code>/AA</code> entries, scripts, launch and form data actions, web links, links to other files, embedded files, an XFA form,
+        object streams and data after the last <code>%%EOF</code>. Select a count to open Actions, the attachments in Resources, the object,
+        or the bytes in the hex view. The action counts come from the Actions list, so they miss what it misses, as the next sections
+        explain. A zero doesn’t prove a PDF is safe.
+      </p>
+      <p>
+        Triage lists what it found. The checks that ran in full and found nothing are under <strong>Show checks that found nothing</strong>.
+        A count that reads <strong>At least 4</strong> may be too low, because a source was only partly read, the file’s structure was
+        recovered or an object couldn’t be read. At zero it reads <strong>None found, check incomplete</strong> and stays in the list.
       </p>
       <p>
         Bytes after the last <code>%%EOF</code> aren’t part of the PDF’s structure, and most readers ignore them. They can be padding, or

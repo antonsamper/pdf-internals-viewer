@@ -20,6 +20,7 @@ export const newViewports = () => {
     actionLimit: ACTION_PAGE_SIZE,
     bytes: {} as ScrollPosition,
     downloadNotices: newDownloadNotices(),
+    emptyChecksOpen: false,
     inspector: {} as ScrollPosition,
     inspectorLists: newListExpansion(),
     issueCoverageOpen: false,

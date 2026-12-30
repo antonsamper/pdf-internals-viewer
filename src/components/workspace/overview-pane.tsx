@@ -6,7 +6,7 @@ import { useMemo } from 'react';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { PdfIssue } from '@/lib/pdf/issues';
-import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
+import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { StartXrefPlace } from '@/lib/pdf/start-xref';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
@@ -30,9 +30,12 @@ import { recoveredTrailerNote } from '@/lib/pdf/recovered-catalog';
 import { startXrefPlace } from '@/lib/pdf/start-xref';
 import { triageSummary } from '@/lib/pdf/triage';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
+import { asMinimums, mayMissObjects } from '@/lib/triage-view';
 import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
+
+import { OverviewFindings } from './overview-findings';
 
 export interface OverviewPaneProps {
   actionReport: PdfActionReport;
@@ -42,6 +45,8 @@ export interface OverviewPaneProps {
   bytes: Uint8Array;
   document: PdfDocumentInfo | null;
   downloadIndex: Map<string, EmbeddedDownload[]>;
+  /** Whether the checks that found nothing are showing. */
+  emptyChecksOpen: boolean;
   filename: string;
   inspectionError: string | null;
   issues: PdfIssue[];
@@ -49,12 +54,14 @@ export interface OverviewPaneProps {
   narrow: boolean;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
+  resourceEntries: ResourceEntry[];
   resourceObjects: PdfObjectRecord[];
   scrollPositionRef: ScrollPosition;
   section: Section;
   unlockError: string | null;
   unlocking: boolean;
   onCategoryChange: (category: ResourceCategory) => void;
+  onEmptyChecksOpenChange: (open: boolean) => void;
   onFilterChange: (filter: string) => void;
   onChooseSection: (section: Section) => void;
   onFollowReference: (id: string, path?: string[]) => void;
@@ -149,7 +156,7 @@ const EncryptionNotice = (props: DocumentProps) => {
 
   if (document.locked) {
     return (
-      <Warning render={<div />}>
+      <Warning className="mb-6.5" render={<div />}>
         <LockKeyhole size={16} />
         <div className="min-w-0 flex-1 space-y-3">
           <p>
@@ -169,7 +176,7 @@ const EncryptionNotice = (props: DocumentProps) => {
 
   if (document.encrypted) {
     return (
-      <p role="status" className="text-xs text-muted-foreground">
+      <p role="status" className="mb-6.5 text-xs text-muted-foreground">
         Encrypted PDF unlocked locally. Properties and decoded streams are decrypted. Source and raw streams show the original encrypted
         bytes.
       </p>
@@ -329,7 +336,7 @@ const StructureSection = ({ bytes, document, onFollowReference, onSelectRange }:
   );
 };
 
-const ExploreSection = ({ document, narrow, objects, resourceObjects, onNavigate, onOpenFile, onPreview }: DocumentProps) => {
+const ExploreSection = ({ document, narrow, onNavigate, onOpenFile, onPreview }: DocumentProps) => {
   return (
     <>
       <SectionHeading>Start exploring</SectionHeading>
@@ -368,6 +375,13 @@ const ExploreSection = ({ document, narrow, objects, resourceObjects, onNavigate
       <OverviewText className="mt-4">
         Follow a reference such as <code>4 0 R</code> to inspect another object. Its source bytes highlight in the hex view.
       </OverviewText>
+    </>
+  );
+};
+
+const ResourceCounts = ({ objects, resourceObjects }: DocumentProps) => {
+  return (
+    <>
       <SectionHeading>Resources</SectionHeading>
       <OverviewText>
         {
@@ -394,21 +408,11 @@ const ExploreSection = ({ document, narrow, objects, resourceObjects, onNavigate
   );
 };
 
-const TriageOverview = ({
-  actionReport,
-  attachmentGaps,
-  document,
-  downloadIndex,
-  downloadsTruncated,
-  objectMap,
-  onCategoryChange,
-  onChooseSection,
-  onFilterChange,
-  onNavigate,
-  onSelectRange,
-}: DocumentProps) => {
+/** The findings come first, then what to do next, then the file's details and the longer lists. */
+const DocumentOverview = (props: DocumentProps) => {
+  const { actionReport, attachmentGaps, document, downloadIndex, downloadsTruncated, objectMap, resourceEntries } = props;
   const rows = useMemo(() => {
-    return triageSummary({
+    const counted = triageSummary({
       actions: actionReport,
       attachmentGaps,
       document,
@@ -416,19 +420,50 @@ const TriageOverview = ({
       downloadsTruncated,
       objects: objectMap,
     });
+
+    return !document.locked && mayMissObjects(document, objectMap) ? asMinimums(counted) : counted;
   }, [actionReport, attachmentGaps, document, downloadIndex, downloadsTruncated, objectMap]);
+  const showActions = () => {
+    return props.onChooseSection('actions');
+  };
+
+  const showAttachments = () => {
+    // A filter typed earlier could hide every attachment the count links to.
+    props.onFilterChange('');
+    props.onCategoryChange('Attachment');
+    props.onChooseSection('resources');
+  };
 
   return (
-    <TriageSummary
-      rows={rows}
-      onCategoryChange={onCategoryChange}
-      onChooseSection={onChooseSection}
-      onFilterChange={onFilterChange}
-      onNavigate={(id) => {
-        return onNavigate(id);
-      }}
-      onSelectRange={onSelectRange}
-    />
+    <>
+      <OverviewFindings
+        actionTotal={actionReport.total}
+        issues={props.issues}
+        locked={document.locked}
+        resourceEntries={resourceEntries}
+        rows={rows}
+        onShowActions={showActions}
+        onShowAttachments={showAttachments}
+        onShowIssues={() => {
+          return props.onChooseSection('issues');
+        }}
+      />
+      <ExploreSection {...props} />
+      <SectionHeading>File details</SectionHeading>
+      <DocumentFacts {...props} />
+      <TriageSummary
+        emptyOpen={props.emptyChecksOpen}
+        rows={rows}
+        onEmptyOpenChange={props.onEmptyChecksOpenChange}
+        onNavigate={(id) => {
+          return props.onNavigate(id);
+        }}
+        onSelectRange={props.onSelectRange}
+        onShowActions={showActions}
+        onShowAttachments={showAttachments}
+      />
+      <ResourceCounts {...props} />
+    </>
   );
 };
 
@@ -466,17 +501,16 @@ export const OverviewPane = (props: OverviewPaneProps) => {
       </PaneIntro>
       {document ? (
         <>
-          <DocumentFacts {...props} document={document} />
           <EncryptionNotice {...props} document={document} />
           {section === 'structure' ? (
-            <StructureSection {...props} document={document} />
-          ) : (
             <>
-              <ExploreSection {...props} document={document} />
-              <TriageOverview {...props} document={document} />
+              <DocumentFacts {...props} document={document} />
+              <StructureSection {...props} document={document} />
+              <IssuesOverview {...props} document={document} />
             </>
+          ) : (
+            <DocumentOverview {...props} document={document} />
           )}
-          <IssuesOverview {...props} document={document} />
         </>
       ) : (
         <InspectionUnavailable reason={inspectionError ?? undefined} onOpenFile={onOpenFile} onShowBytes={onShowBytes} />

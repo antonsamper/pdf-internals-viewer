@@ -35,6 +35,7 @@ import {
   nestedContentsPdf,
   pageGenerationPdf,
   repeatedPagesPdf,
+  sameOffsetPdf,
   pageSizesPdf,
   pageTextSearchPdf,
   predictedStreamsPdf,
@@ -93,6 +94,11 @@ const openMinimal = async (page: Page) => {
   await page.getByRole('button', { name: /^A simple page/ }).click();
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+};
+
+/** The link on one of the overview's findings. */
+const overviewFinding = (page: Page, finding: 'issues' | 'scripts' | 'attachments') => {
+  return page.locator(`[data-finding="${finding}"]`).getByRole('button');
 };
 
 /** Pixels along each edge of the element that aren't `--ring`, read from a screenshot because styles can't show what is painted over an outline. */
@@ -832,7 +838,7 @@ test('counts features to check in the overview and links each count to what it c
   // The fixture's unresolvable annotation leaves part of a page unread, so the action counts are minimums.
   await expect(row('scripts')).toHaveText('At least 4');
   await expect(row('launch')).toHaveText('At least 1');
-  await expect(row('other-files')).toHaveText('At least 0');
+  await expect(row('other-files')).toHaveText('None found, check incomplete');
   await expect(row('attachments')).toHaveText('0');
   await expect(row('after-eof')).toHaveText('8 B');
   await expect(page.getByText('a zero doesn’t prove a PDF is safe')).toBeVisible();
@@ -874,6 +880,315 @@ test('counts features to check in the overview and links each count to what it c
   ).toHaveText('—');
   await sections.getByRole('button', { name: /^Overview/ }).click();
   await expect(row('locked')).toHaveText('Locked');
+});
+
+const openBytes = async (page: Page, name: string, bytes: Uint8Array) => {
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name });
+  await expect(page.locator('[data-filename]')).toContainText(name);
+  await expect(page.getByRole('contentinfo')).toContainText(/objects indexed|Recovered structure|Locked document/);
+};
+
+const OPENING_SCRIPTS =
+  '/Names << /JavaScript << /Names [(init) << /S /JavaScript /JS (a;) >>] >> >> /OpenAction << /S /JavaScript /JS (b;) >>';
+
+const onePagePdf = (catalogue = '', more: [number, string][] = []): Uint8Array => {
+  return classicPdf([
+    [1, `<< /Type /Catalog /Pages 2 0 R ${catalogue} >>`],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    ...more,
+  ]).bytes;
+};
+
+const triageRow = (page: Page, key: string) => {
+  return page.locator(`[data-triage="${key}"]`);
+};
+
+const emptyChecks = (page: Page) => {
+  return page.locator('[data-triage-summary] details');
+};
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+]) {
+  test(`shows the findings without scrolling at ${width} × ${height}, and each leads to its list and back`, async ({ page }) => {
+    await page.setViewportSize({ height, width });
+    await page.goto('/');
+    await openBytes(page, 'opening-scripts.pdf', onePagePdf(OPENING_SCRIPTS));
+
+    for (const [finding, name, region] of [
+      ['issues', 'Issues: 0, show in Issues', 'PDF issues'],
+      ['scripts', 'Scripts: 2, show in Actions', 'PDF actions'],
+      ['attachments', 'Attachments: 0, show in Resources', 'Visual resource browser'],
+    ] as const) {
+      const link = overviewFinding(page, finding);
+
+      await expect(link).toBeInViewport({ ratio: 1 });
+      await expect(link).toHaveAccessibleName(name);
+      await link.click();
+      await expect(page.getByRole('region', { name: region })).toBeVisible();
+      await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    }
+
+    await expect(page.locator('[data-finding="scripts"]')).toContainText('2 actions · 2 run when the document opens');
+    await expect(page.getByText('A check that finds nothing doesn’t prove a PDF is safe.')).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test('gives the same counts in the findings, the explorer and each panel', async ({ page }) => {
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('broken-xref.pdf'));
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await expect(overviewFinding(page, 'issues')).toHaveText('2');
+  await expect(page.locator('[data-finding="issues"]')).toContainText('1 error · 1 warning');
+  await expect(sections.getByRole('button', { name: /^Issues/ })).toHaveText('Issues2');
+
+  // Scripts are some of the actions, so the detail gives the explorer's number.
+  await openBytes(page, 'actions.pdf', actionsPdf().bytes);
+  await expect(overviewFinding(page, 'scripts')).toHaveText('At least 4');
+  await expect(page.locator('[data-finding="scripts"]')).toContainText('15 actions · 2 run when the document opens');
+  await expect(sections.getByRole('button', { name: /^Actions/ })).toHaveText('Actions15');
+
+  // Two file specifications name one stream. Resources lists both, and Triage counts the stream.
+  await openBytes(
+    page,
+    'two-names.pdf',
+    onePagePdf('/Names << /EmbeddedFiles << /Names [(a.txt) 5 0 R (b.txt) 6 0 R] >> >>', [
+      [4, '<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream'],
+      [5, '<< /Type /Filespec /F (a.txt) /EF << /F 4 0 R >> >>'],
+      [6, '<< /Type /Filespec /F (b.txt) /EF << /F 4 0 R >> >>'],
+    ])
+  );
+  await expect(overviewFinding(page, 'attachments')).toHaveText('2');
+  await expect(triageRow(page, 'attachments').locator('dd')).toHaveText('1');
+  await expect(page.locator('[data-finding="attachments"]')).toContainText('1 stored file, listed under 2 names');
+  await overviewFinding(page, 'attachments').click();
+  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(2);
+
+  // A filter left on would hide attachments in Resources and in the explorer's list.
+  await page.getByLabel('Filter resources').fill('b.txt');
+  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(1);
+  await sections.getByRole('button', { name: /^Overview/ }).click();
+  await overviewFinding(page, 'attachments').click();
+  await expect(page.getByLabel('Filter resources')).toHaveValue('');
+  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(2);
+  await expect(page.getByRole('complementary', { name: 'Structure explorer' }).locator('code')).toHaveText(['5 0', '6 0']);
+});
+
+const embeddedFile = '<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream';
+
+for (const { attached, detail, files, layout, listed } of [
+  {
+    attached: {
+      catalogue: `/Names << /EmbeddedFiles << /Names [${[4, 5, 6, 7, 8]
+        .map((id) => {
+          return `(f${id}) << /Type /Filespec /F (file${id}.exe) /EF << /F ${id} 0 R >> >>`;
+        })
+        .join(' ')}] >> >>`,
+      objects: [4, 5, 6, 7, 8].map((id): [number, string] => {
+        return [id, embeddedFile];
+      }),
+    },
+    detail: 'Files stored inside the PDF',
+    files: '5',
+    layout: 'five files described in the catalogue itself',
+    listed: 5,
+  },
+  {
+    attached: {
+      catalogue: '/Names << /EmbeddedFiles << /Names [(a) 5 0 R] >> >>',
+      objects: [
+        [4, embeddedFile],
+        [5, '<< /Type /Filespec /F (a.txt) /UF (a.txt) /EF << /F 4 0 R /UF 6 0 R >> >>'],
+        [6, embeddedFile],
+      ] as [number, string][],
+    },
+    detail: 'Files stored inside the PDF',
+    files: '2',
+    layout: 'two files under one file specification',
+    listed: 2,
+  },
+  {
+    attached: {
+      catalogue: `/Names << /EmbeddedFiles << /Names [${['a', 'b', 'c']
+        .map((name) => {
+          return `(${name}) << /Type /Filespec /F (${name}.txt) /EF << /F ${name === 'c' ? 5 : 4} 0 R >> >>`;
+        })
+        .join(' ')}] >> >>`,
+      objects: [
+        [4, embeddedFile],
+        [5, embeddedFile],
+      ] as [number, string][],
+    },
+    detail: '2 stored files, listed under 3 names',
+    files: '2',
+    layout: 'two files under three names in one object',
+    listed: 3,
+  },
+  {
+    attached: {
+      catalogue: '/Names << /EmbeddedFiles << /Names [(a) 5 0 R (b) 7 0 R] >> >>',
+      objects: [
+        [4, embeddedFile],
+        [5, '<< /Type /Filespec /F (a.txt) /EF << /F 4 0 R /UF 6 0 R >> >>'],
+        [6, embeddedFile],
+        [7, '<< /Type /Filespec /F (b.txt) /EF << /F 4 0 R >> >>'],
+      ] as [number, string][],
+    },
+    detail: '2 stored files, listed 3 times',
+    files: '2',
+    layout: 'two files that share a name, one of them under another name too',
+    listed: 3,
+  },
+]) {
+  test(`counts every attachment that Resources lists: ${layout}`, async ({ page }) => {
+    await page.goto('/');
+    await openBytes(page, 'attached.pdf', onePagePdf(attached.catalogue, attached.objects));
+    await expect(overviewFinding(page, 'attachments')).toHaveText(String(listed));
+    await expect(page.locator('[data-finding="attachments"] dt')).toHaveText(`Attachments${detail}`);
+    await expect(triageRow(page, 'attachments').locator('dd')).toHaveText(files);
+    await overviewFinding(page, 'attachments').click();
+    await expect(page.getByRole('button', { name: /^Download attachment/ })).toHaveCount(listed);
+  });
+}
+
+test('puts only the checks that found nothing in a disclosure, which works from the keyboard and stays open after Back', async ({
+  page,
+}) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+  await openBytes(page, 'opening-scripts.pdf', onePagePdf(OPENING_SCRIPTS));
+  const summary = emptyChecks(page).locator('summary');
+
+  await expect(summary).toHaveText('Show checks that found nothing (9)');
+  await expect(triageRow(page, 'opening')).toBeVisible();
+  await expect(triageRow(page, 'scripts')).toBeVisible();
+  await expect(triageRow(page, 'launch')).toBeHidden();
+  await expect(emptyChecks(page).locator('[data-triage]')).toHaveCount(9);
+  expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await expect(triageRow(page, 'launch')).toBeVisible();
+  await expect(summary).toBeFocused();
+
+  const link = triageRow(page, 'scripts').getByRole('button');
+
+  await link.scrollIntoViewIfNeeded();
+  const before = (await link.boundingBox())!;
+
+  await link.click();
+  await expect(page.getByRole('region', { name: 'PDF actions' })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(triageRow(page, 'launch')).toBeVisible();
+  await expect
+    .poll(async () => {
+      return Math.abs((await link.boundingBox())!.y - before.y);
+    })
+    .toBeLessThan(2);
+});
+
+test('never lists a check that was cut short or could not run with the ones that found nothing', async ({ page }) => {
+  await page.goto('/');
+
+  // Recovery finds objects by scanning, so only the bytes after the end are known to be none.
+  const recovered = Buffer.from(onePagePdf())
+    .toString('latin1')
+    .replace(/startxref\s+\d+/, 'startxref\n7');
+
+  await openBytes(page, 'recovered.pdf', Buffer.from(recovered, 'latin1'));
+  await expect(page.getByRole('contentinfo')).toContainText('Recovered structure');
+  await expect(overviewFinding(page, 'scripts')).toHaveText('None found, check incomplete');
+  await expect(overviewFinding(page, 'attachments')).toHaveText('None found, check incomplete');
+  await expect(triageRow(page, 'object-streams')).toBeVisible();
+  await expect(emptyChecks(page).locator('[data-triage]')).toHaveCount(1);
+
+  // One object can't be read, so what it held isn't counted.
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('broken-xref.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('broken-xref.pdf');
+  await expect(overviewFinding(page, 'attachments')).toHaveText('None found, check incomplete');
+  await expect(triageRow(page, 'attachments')).toBeVisible();
+
+  // The attachment scan reached a limit.
+  await openBytes(page, 'attachment-limit.pdf', attachmentScanPdf('depth', { levels: 28 }).bytes);
+  await expect(triageRow(page, 'attachments').locator('dd')).toHaveText('None found, check incomplete');
+  await expect(page.locator('[data-finding="attachments"]')).toContainText('part of the file may not have been read');
+
+  // Without a marker, nothing says where the data after the end would start.
+  const unmarked = Buffer.from(onePagePdf()).toString('latin1').replace('%%EOF', '');
+
+  await openBytes(page, 'no-marker.pdf', Buffer.from(unmarked, 'latin1'));
+  await expect(triageRow(page, 'after-eof')).toBeVisible();
+  await expect(triageRow(page, 'after-eof').locator('dd')).toHaveText('No %%EOF marker');
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from('not a pdf'),
+    mimeType: 'application/pdf',
+    name: 'unreadable.pdf',
+  });
+  await expect(page.locator('[data-filename]')).toContainText('unreadable.pdf');
+  await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
+  await expect(page.locator('[data-finding], [data-triage-summary]')).toHaveCount(0);
+});
+
+test('says a check is incomplete, in words that fit a phone, when an entry leads to another object', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+  await openBytes(
+    page,
+    'wrong-target.pdf',
+    sameOffsetPdf({
+      catalogue: '/OpenAction 5 0 R',
+      objects: [
+        [4, '<< /A 1 >>'],
+        [6, '<< /S /JavaScript /JS (a;) >>'],
+      ],
+      sameOffset: [[5, 4]],
+    }).bytes
+  );
+
+  for (const [finding, name] of [
+    ['scripts', 'Scripts: None found, check incomplete, show in Actions'],
+    ['attachments', 'Attachments: None found, check incomplete, show in Resources'],
+  ] as const) {
+    await expect(overviewFinding(page, finding)).toHaveAccessibleName(name);
+    await expect(page.locator(`[data-finding="${finding}"]`)).toBeInViewport({ ratio: 1 });
+  }
+
+  await expect(triageRow(page, 'scripts')).toBeVisible();
+  await expect(emptyChecks(page).locator('[data-triage="scripts"]')).toHaveCount(0);
+  expect(
+    await page.locator('[data-triage-summary]').evaluate((element) => {
+      const area = element.closest('[data-pane-scroll-area]')!;
+
+      return area.scrollWidth - area.clientWidth;
+    })
+  ).toBe(0);
+});
+
+test('puts the password form of a locked file above findings that were not checked, on a phone', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+  await openBytes(page, 'locked.pdf', encryptedPdf().bytes);
+  await expect(page.getByRole('button', { exact: true, name: 'Unlock PDF' })).toBeInViewport({ ratio: 1 });
+
+  for (const finding of ['issues', 'scripts', 'attachments']) {
+    const row = page.locator(`[data-finding="${finding}"]`);
+
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await expect(row.locator('dd')).toHaveText('Locked');
+    await expect(row).toContainText('not checked', { ignoreCase: true });
+  }
+
+  await expect(overviewFinding(page, 'scripts')).toHaveCount(0);
+  await expect(page.locator('[data-triage="locked"]')).toBeVisible();
+  await expect(emptyChecks(page).locator('[data-triage]')).toHaveCount(1);
+  await overviewFinding(page, 'issues').click();
+  await expect(page.getByRole('region', { name: 'PDF issues' }).getByRole('status')).toHaveText(
+    'Structure checks unavailable while the document is locked.'
+  );
 });
 
 test('lists document actions without running them, with notes and an empty state', async ({ page }) => {
@@ -1172,7 +1487,7 @@ test('lists the open action from the xref table entry of a hybrid file and notes
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
   await expect(issues.getByRole('heading', { name: 'Conflicting cross-reference entries' })).toBeVisible();
@@ -1222,7 +1537,7 @@ test('says PDFium uses the /XRefStm entry of a hybrid file when it has a higher 
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-generation-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
   const heading = issues.getByRole('heading', { name: 'Conflicting cross-reference entries' });
 
@@ -1307,7 +1622,7 @@ test('says which catalogue a recovered file with no trailer is read from, in Act
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('recovered-no-trailer-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
   const heading = issues.getByRole('heading', { name: 'Catalogue not from the last trailer' });
@@ -1340,7 +1655,7 @@ test('notes the catalogue PDFium reads after rebuilding the cross-references of 
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-rebuild-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
   await expect(issues.getByRole('heading', { name: 'PDFium reads a different object' })).toBeVisible();
@@ -1369,7 +1684,7 @@ test('notes the catalogue PDFium reads by rebuilding when the xref table marks t
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-catalogue-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
   const heading = issues.getByRole('heading', { name: 'Catalogue without a cross-reference entry' });
 
@@ -1407,7 +1722,7 @@ test('notes the catalogue PDFium reads when an older section frees the catalogue
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('freed-generation-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
   const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
 
@@ -1449,7 +1764,7 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
   const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
 
@@ -1514,7 +1829,7 @@ for (const { cause, name, sections: layout } of [
     await mkdir(resolve('.context'), { recursive: true });
     await page.screenshot({ animations: 'disabled', path: screenshotPath(`${file}-actions.png`) });
     await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-    await page.getByRole('button', { name: 'View issues and coverage' }).click();
+    await overviewFinding(page, 'issues').click();
     const issues = page.getByRole('region', { name: 'PDF issues' });
     const heading = issues.getByRole('heading', { name: "PDFium can't use the catalogue it keeps" });
 
@@ -1557,7 +1872,7 @@ test('notes the action PDFium reads when an older section gives it in use with a
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-object-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
   const heading = issues.getByRole('heading', { name: 'PDFium reads a different object' });
 
@@ -1593,7 +1908,7 @@ test('notes the catalogue PDFium reads when an /XRefStm stream the inspector can
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('unparsed-xrefstm-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
   const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
 
@@ -1631,7 +1946,7 @@ test("notes the catalogue PDFium reads when it can't load an /XRefStm stream", a
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('unloadable-xrefstm-actions.png') });
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
   const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
 
@@ -4798,7 +5113,7 @@ const inspectorOpeners: {
   },
   {
     control: (page) => {
-      return documentInspection(page).getByRole('button', { exact: true, name: 'View issues and coverage' });
+      return overviewFinding(page, 'issues');
     },
     heading: 'Issues',
     kind: 'a link to a section',
@@ -5313,7 +5628,7 @@ const viewOpeners: {
 }[] = [
   {
     control: (page) => {
-      return documentInspection(page).getByRole('button', { exact: true, name: 'View issues and coverage' });
+      return overviewFinding(page, 'issues');
     },
     heading: 'Issues',
     kind: 'a link to a section',
@@ -12987,7 +13302,7 @@ test('collects PDF issues with evidence links and resets on document replacement
     mimeType: 'application/pdf',
     name: 'dangling.pdf',
   });
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const panel = page.getByRole('region', { name: 'PDF issues' });
 
   await expect(panel.getByRole('heading', { name: 'Unresolved object reference' })).toBeVisible();
@@ -13003,7 +13318,7 @@ test('collects PDF issues with evidence links and resets on document replacement
     path: screenshotPath('issues.png'),
   });
   await upload(page, 'minimal.pdf');
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   await expect(panel).toContainText('No issues detected by these checks.');
   await expect(panel.getByRole('listitem')).toHaveCount(0);
   await page.setViewportSize({ height: 844, width: 390 });
@@ -13051,7 +13366,7 @@ test('preserves later issues and scroll position when returning from evidence', 
     mimeType: 'application/pdf',
     name: 'many-issues.pdf',
   });
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const panel = page.getByRole('region', { name: 'PDF issues' });
 
   await expect(panel.getByRole('listitem')).toHaveCount(50);
@@ -13088,7 +13403,7 @@ test('opens the broken cross-reference example and follows both findings to evid
   expect(await response.body()).toEqual(await readFile(samplePath('broken-xref.pdf')));
   await page.getByRole('link', { exact: true, name: 'Open this example' }).click();
   await expect(page.locator('[data-filename]')).toContainText('broken-xref.pdf');
-  await page.getByRole('button', { name: 'View issues and coverage' }).click();
+  await overviewFinding(page, 'issues').click();
   const panel = page.getByRole('region', { name: 'PDF issues' });
 
   await expect(panel.getByRole('status')).toContainText('1 error');

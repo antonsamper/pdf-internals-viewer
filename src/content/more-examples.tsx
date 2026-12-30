@@ -384,8 +384,8 @@ export const BrokenXrefExample = function BrokenXrefExample() {
       <ExampleActions sample="broken-xref" />
       <h2>1. Open Issues</h2>
       <p>
-        Open the example, then choose <strong>Issues</strong> in the explorer or
-        <strong> View issues and coverage</strong> in Overview. The summary shows
+        Open the example, then choose <strong>Issues</strong> in the explorer or select the <strong>Issues</strong> count under Findings in
+        Overview. The summary shows
         <strong> 1 error</strong> and <strong>1 warning</strong>.
       </p>
       <p>

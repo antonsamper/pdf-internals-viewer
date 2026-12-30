@@ -1,61 +1,18 @@
-import type { ReactNode } from 'react';
-
-import { ArrowUpRight } from 'lucide-react';
-
-import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { TriageRow, TriageTarget } from '@/lib/pdf/triage';
 import type { ByteRange } from '@/lib/pdf/types';
 
+import { CountLink, CountRow } from '@/components/inspector/count-row';
+import { Disclosure } from '@/components/inspector/disclosure';
 import { Note } from '@/components/inspector/notes';
 import { SectionHeading } from '@/components/inspector/pane';
-import { ReferenceButton } from '@/components/inspector/reference-button';
-import { fileSize } from '@/lib/file-size';
-import { cn } from '@/lib/utils';
+import { countText, splitTriage } from '@/lib/triage-view';
 
 export interface TriageHandlers {
-  onCategoryChange: (category: ResourceCategory) => void;
-  onChooseSection: (section: 'actions' | 'resources') => void;
-  onFilterChange: (filter: string) => void;
   onNavigate: (id: string) => void;
   onSelectRange: (range: ByteRange) => void;
+  onShowActions: () => void;
+  onShowAttachments: () => void;
 }
-
-const countText = (row: TriageRow) => {
-  if (row.value !== undefined) {
-    return row.value;
-  }
-
-  if (row.count === undefined) {
-    return '—';
-  }
-
-  const count = row.bytes ? fileSize(row.count) : String(row.count);
-
-  if (!row.minimum) {
-    return count;
-  }
-
-  return `At least ${count}`;
-};
-
-const TargetLink = ({
-  children,
-  className,
-  label,
-  onClick,
-}: {
-  children: ReactNode;
-  className?: string;
-  label: string;
-  onClick: () => void;
-}) => {
-  return (
-    <ReferenceButton className={cn('narrow:min-h-11', className)} aria-label={label} onClick={onClick}>
-      {children}
-      <ArrowUpRight size={13} aria-hidden="true" />
-    </ReferenceButton>
-  );
-};
 
 const RowValue = ({ handlers, row }: { handlers: TriageHandlers; row: TriageRow }) => {
   const text = countText(row);
@@ -72,18 +29,19 @@ const RowValue = ({ handlers, row }: { handlers: TriageHandlers; row: TriageRow 
       <span className="flex flex-wrap justify-end gap-x-2.5">
         {target.ids.map((id) => {
           return (
-            <TargetLink
+            <CountLink
               key={id}
-              label={`Open ${id} obj`}
+              className="font-mono"
+              aria-label={`Open ${id} obj`}
               onClick={() => {
                 return handlers.onNavigate(id);
               }}
             >
               {id} obj
-            </TargetLink>
+            </CountLink>
           );
         })}
-        {more > 0 && <span className="text-muted-foreground">and {more} more</span>}
+        {more > 0 && <span className="text-muted-foreground">and {more.toLocaleString('en-US')} more</span>}
       </span>
     );
   }
@@ -92,76 +50,80 @@ const RowValue = ({ handlers, row }: { handlers: TriageHandlers; row: TriageRow 
     if (target.type === 'range') {
       handlers.onSelectRange(target.range);
     } else if (target.type === 'attachments') {
-      // A filter typed earlier could hide every attachment the count links to.
-      handlers.onFilterChange('');
-      handlers.onCategoryChange('Attachment');
-      handlers.onChooseSection('resources');
+      handlers.onShowAttachments();
     } else {
-      handlers.onChooseSection('actions');
+      handlers.onShowActions();
     }
   };
 
   const where = target.type === 'range' ? 'in the hex view' : target.type === 'attachments' ? 'in Resources' : 'in Actions';
 
   return (
-    <TargetLink className="font-sans" label={`${row.label}: ${text}, show ${where}`} onClick={open}>
+    <CountLink aria-label={`${row.label}: ${text}, show ${where}`} onClick={open}>
       {text}
-    </TargetLink>
+    </CountLink>
   );
 };
 
 /** A row's description, with its PDF keys and markers set as code. */
 const Detail = ({ text }: { text: string }) => {
+  return text.split(/(\/[A-Za-z]+|%%EOF)/).map((part, index) => {
+    return index % 2 ? (
+      <code key={index} className="text-caption">
+        {part}
+      </code>
+    ) : (
+      part
+    );
+  });
+};
+
+const TriageList = ({ handlers, rows }: { handlers: TriageHandlers; rows: TriageRow[] }) => {
   return (
-    <span className="block text-caption text-muted-foreground">
-      {text.split(/(\/[A-Za-z]+|%%EOF)/).map((part, index) => {
-        return index % 2 ? (
-          <code key={index} className="text-caption">
-            {part}
-          </code>
-        ) : (
-          part
+    <dl>
+      {rows.map((row) => {
+        return (
+          <CountRow key={row.key} data-triage={row.key} detail={<Detail text={row.detail} />} label={row.label}>
+            <RowValue handlers={handlers} row={row} />
+          </CountRow>
         );
       })}
-    </span>
+    </dl>
   );
 };
 
-const TriageFact = ({ handlers, row }: { handlers: TriageHandlers; row: TriageRow }) => {
-  return (
-    <div className="flex justify-between gap-3 border-b py-2.75 text-detail" data-triage={row.key}>
-      <dt>
-        <span className="text-muted-foreground">{row.label}</span>
-        <Detail text={row.detail} />
-      </dt>
-      <dd className="text-right tabular-nums">
-        <RowValue handlers={handlers} row={row} />
-      </dd>
-    </div>
-  );
-};
-
-/** pdfid-style counts with links to what they count. Facts only: the summary never rates a file. */
-export const TriageSummary = ({ rows, ...handlers }: TriageHandlers & { rows: TriageRow[] }) => {
+/**
+ * pdfid-style counts with links to what they count. Facts only: the summary never rates a file. Checks that ran in full and found
+ * nothing are in a disclosure, and one that was cut short or couldn't run never is.
+ */
+export const TriageSummary = ({
+  emptyOpen,
+  rows,
+  onEmptyOpenChange,
+  ...handlers
+}: TriageHandlers & { emptyOpen: boolean; rows: TriageRow[]; onEmptyOpenChange: (open: boolean) => void }) => {
+  const { empty, shown } = splitTriage(rows);
   const partial = rows.some((row) => {
     return row.minimum;
   });
 
   return (
-    <section aria-labelledby="triage-heading">
+    <section aria-labelledby="triage-heading" data-triage-summary>
       <SectionHeading id="triage-heading">Triage</SectionHeading>
       <Note>
         Features to check in a file you don’t trust. The counts describe the file’s structure. A zero doesn’t prove a PDF is safe.
       </Note>
-      <dl data-triage-summary>
-        {rows.map((row) => {
-          return <TriageFact key={row.key} handlers={handlers} row={row} />;
-        })}
-      </dl>
+      {shown.length > 0 ? <TriageList handlers={handlers} rows={shown} /> : <Note>None of these checks found anything.</Note>}
       {partial && (
         <Note className="mt-3">
-          Part of a source wasn’t read, so a count may be higher. Actions, Resources and the Issues panel say what was left out.
+          Part of the file may not have been read, so a count may be higher. Issues lists what couldn’t be read, and Actions and Resources
+          say when they read a source only in part.
         </Note>
+      )}
+      {empty.length > 0 && (
+        <Disclosure label={`Show checks that found nothing (${empty.length})`} open={emptyOpen} onOpenChange={onEmptyOpenChange}>
+          <TriageList handlers={handlers} rows={empty} />
+        </Disclosure>
       )}
       <Note className="mt-3">
         Action counts cover what the Actions panel reads. To find a script nothing points to, search Keys for{' '}
