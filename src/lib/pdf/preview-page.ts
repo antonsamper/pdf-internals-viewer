@@ -1,6 +1,7 @@
 import type { ExplorationStep, PageListing } from './exploration-trail';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
 
+import { isDirectPage } from './direct-page';
 import { dereference, pageNumberOf, segmentValue } from './exploration-trail';
 import { treeMembers } from './page-tree-members';
 
@@ -250,6 +251,136 @@ export const previewPosition = (page: KnownPage, listed: string[], loaded: Loade
   return { current, next: number, previous: Math.min(number - 1, loaded.length) };
 };
 
+/** The page a typed number leads to. One outside the document leads to its first or last page, and anything else to none. */
+export const typedPage = (text: string, count: number) => {
+  const digits = text.trim();
+
+  return /^\d+$/.test(digits) ? Math.max(1, Math.min(Number(digits), count)) : undefined;
+};
+
+/**
+ * Where Pages lists the object PDFium has as its page number `current`. Listings are matched in order. When PDFium has more of them,
+ * as it can in a loop, the last one in Pages stands for the rest.
+ */
+const listingOf = (current: number, loaded: LoadedPages, listed: string[]): PageListing | undefined => {
+  const objectNumber = loaded[current - 1];
+  const isListing = (index: number) => {
+    // The place of a page written directly in a /Kids array starts with the number of the object it's in.
+    return Number.parseInt(listed[index], 10) === objectNumber && !isDirectPage(listed[index]);
+  };
+
+  if (current <= listed.length && isListing(current - 1)) {
+    return { id: listed[current - 1], number: current };
+  }
+
+  let earlier = loaded.slice(0, current - 1).filter((number) => {
+    return number === objectNumber;
+  }).length;
+  let listing: PageListing | undefined;
+
+  for (let index = 0; index < listed.length && earlier >= 0; index++) {
+    if (isListing(index)) {
+      listing = { id: listed[index], number: index + 1 };
+      earlier--;
+    }
+  }
+
+  return listing;
+};
+
+/** The object of PDFium's page number `current`, or undefined when the inspector has none that reads as a page. */
+const pageObject = (current: number, loaded: LoadedPages, document: PdfDocumentInfo | null): PageListing | UnlistedPage | undefined => {
+  const objectNumber = loaded[current - 1];
+
+  // PDFium made up its number, or the inspector couldn't read the file.
+  if (objectNumber === undefined || !document) {
+    return undefined;
+  }
+
+  const object = document.objects.findLast((candidate) => {
+    return candidate.objectNumber === objectNumber;
+  });
+
+  if (!object) {
+    return undefined;
+  }
+
+  return (
+    listingOf(current, loaded, document.pages) ??
+    (isUnlistedPage(object, document) || isPossiblePage(object) ? { id: object.id } : undefined)
+  );
+};
+
+/** PDFium's number for the page the preview shows, or undefined while it shows none. */
+const shownNumber = (page: PreviewPage, listed: string[], loaded: LoadedPages) => {
+  return loaded.length ? previewPosition(shownPage(page, loaded), listed, loaded).current : undefined;
+};
+
+/** The page an object is, for one the inspector knows as a page or PDFium loads as one. */
+const loadedOrKnownPage = (
+  selection: Parameters<typeof selectedPreviewPage>[0],
+  { document, loaded, objects }: PreviewReturnInput
+): PageListing | UnlistedPage | undefined => {
+  const known = selectedPreviewPage(selection, document, objects);
+  const object = selection.id ? objects.get(selection.id) : undefined;
+
+  return known ?? (object && isPossiblePage(object) && loaded.includes(object.objectNumber) ? { id: object.id } : undefined);
+};
+
+/** The selected page, or the nearest page the selected object was reached from. */
+const ownPage = (input: PreviewReturnInput) => {
+  const { trail = [] } = input.selection;
+  let page = loadedOrKnownPage(input.selection, input);
+
+  for (let index = trail.length - 1; index >= 0 && !page; index--) {
+    page = loadedOrKnownPage({ id: trail[index].id, trail }, input);
+  }
+
+  return page;
+};
+
+/** Whether two pages are one page, under the same number when both have one. */
+const isSamePage = (a: { id: string | null; number?: number }, b: { id: string; number?: number }) => {
+  return a.id === b.id && (a.number === undefined || b.number === undefined || a.number === b.number);
+};
+
+/**
+ * What the preview's button opens: the selection again, the page the preview shows, or neither when that page has no object in the
+ * inspector. `page` is PDFium's number, as the preview shows it, and `listing` the inspector's own.
+ */
+export type PreviewReturn =
+  | { kind: 'page'; listing: PageListing | UnlistedPage; page: number }
+  | { kind: 'selection' }
+  | { kind: 'unmatched'; page: number };
+
+const NOT_LISTED: string[] = [];
+const TO_SELECTION: PreviewReturn = { kind: 'selection' };
+
+/**
+ * Works out where the preview's button leads. It leads back to the selection while the preview shows the selected page, or the page
+ * the selected object was reached from. A selection without a page, such as the overview, counts until `paged`, when the reader has
+ * gone to another page, unless the page shown has no object. `loaded` is empty until PDFium has listed its pages.
+ */
+export const previewReturn = (input: PreviewReturnInput): PreviewReturn => {
+  const { document, loaded, page, paged, selection } = input;
+  const listed = document?.pages ?? NOT_LISTED;
+  const current = shownNumber(page, listed, loaded);
+  const own = ownPage(input);
+
+  if (current === undefined || (own && loadedNumber(own, listed, loaded) === current)) {
+    return TO_SELECTION;
+  }
+
+  const listing = pageObject(current, loaded, document);
+
+  if (!listing) {
+    return { kind: 'unmatched', page: current };
+  }
+
+  // PDFium can give the open page more numbers than Pages does.
+  return isSamePage(own ?? (paged ? selection : listing), listing) ? TO_SELECTION : { kind: 'page', listing, page: current };
+};
+
 export const pageNotLoadedMessage = (page: PageListing | UnlistedPage, count: number) => {
   const loads = `PDFium loads ${count.toLocaleString('en-US')} ${count === 1 ? 'page' : 'pages'} from this PDF.`;
 
@@ -265,7 +396,16 @@ interface PageTree {
   objects: { get: (ref: string) => PdfObjectRecord | undefined };
 }
 
-type LoadedPages = readonly (number | undefined)[];
+export type LoadedPages = readonly (number | undefined)[];
+
+interface PreviewReturnInput {
+  document: PdfDocumentInfo | null;
+  loaded: LoadedPages;
+  objects: Map<string, PdfObjectRecord>;
+  page: PreviewPage;
+  paged: boolean;
+  selection: Parameters<typeof selectedPreviewPage>[0];
+}
 
 interface PreviewPosition {
   current: number | undefined;

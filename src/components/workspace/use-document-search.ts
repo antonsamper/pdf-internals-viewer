@@ -178,7 +178,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
 
       setPreviewPage(location.pageNumber);
     } else if (result.id) {
-      deps.navigate(result.id, resultScope === 'decoded' ? 'decoded' : 'properties');
+      deps.navigate(result.id, resultScope === 'decoded' ? 'decoded' : 'properties', undefined, result.page);
     } else if (result.range) {
       deps.selectRange(result.range);
     }

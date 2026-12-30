@@ -5,7 +5,6 @@ import { useEffect, useRef } from 'react';
 import type { Pin } from '@/components/object-comparison';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { TextSource } from '@/lib/pdf/page-text';
-import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { PdfObjectRecord } from '@/lib/pdf/types';
 
@@ -15,6 +14,7 @@ import type { useBookmarks } from './use-bookmarks';
 import type { useDocumentLoader } from './use-document-loader';
 import type { useDocumentSearch } from './use-document-search';
 import type { useExploration } from './use-exploration';
+import type { usePreviewState } from './use-preview-state';
 import type { useResourceIndex } from './use-resource-index';
 
 import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
@@ -22,6 +22,7 @@ import { InspectorPane } from './inspector-pane';
 import { OverviewPane } from './overview-pane';
 import { SelectedObjectPane } from './selected-object-pane';
 import { usePressFocus } from './use-press-focus';
+import { usePreviewReturn } from './use-preview-return';
 
 export const WorkspaceInspector = ({
   actionReport,
@@ -34,7 +35,6 @@ export const WorkspaceInspector = ({
   objects,
   pin,
   preview,
-  previewPage,
   resourceCategory,
   resourceFilter,
   resources,
@@ -46,9 +46,7 @@ export const WorkspaceInspector = ({
   onMobilePane,
   onNotice,
   onOpenFile,
-  onPageChange,
   onPin,
-  onPreviewChange,
 }: {
   actionReport: PdfActionReport;
   bookmarks: ReturnType<typeof useBookmarks>;
@@ -59,8 +57,7 @@ export const WorkspaceInspector = ({
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
   pin: Pin | null;
-  preview: boolean;
-  previewPage: PreviewPage;
+  preview: ReturnType<typeof usePreviewState>;
   resourceCategory: ResourceCategory;
   resourceFilter: string;
   resources: ReturnType<typeof useResourceIndex>;
@@ -72,27 +69,45 @@ export const WorkspaceInspector = ({
   onMobilePane: (pane: string) => void;
   onNotice: (notice: string | null) => void;
   onOpenFile: () => void;
-  onPageChange: (page: number) => void;
   onPin: (pin: Pin | null) => void;
-  onPreviewChange: (preview: boolean) => void;
 }) => {
   const { busy, bytes, document, filename } = loader;
   const { navigate, section, selected, selection, viewports } = exploration;
   const { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries, resourceObjects } = resources;
+  const { forgetLoaded, leadsTo, setLoaded } = usePreviewReturn({ document, objectMap, preview, selection });
   // The preview's code can still be loading when the click that opened it settles, so its scroll area takes focus once it shows.
   const scrollLoadedPreview = useRef(false);
   // The preview replaces the overview, and leaving a failed preview removes its button. The header's Preview button stays, so it keeps focus.
-  const previewFocus = usePressFocus(String(preview), focusInspectorTitle, () => {
+  const previewFocus = usePressFocus(String(preview.open), focusInspectorTitle, () => {
     scrollOpenedView();
-    scrollLoadedPreview.current = preview;
+    scrollLoadedPreview.current = preview.open;
   });
 
   useEffect(() => {
     // The preview can close before it loads. Opening it again with the header's button, which stays, moves no focus.
-    if (!preview) {
+    if (!preview.open) {
       scrollLoadedPreview.current = false;
     }
-  }, [preview]);
+  }, [preview.open]);
+
+  const leavePreview = () => {
+    if (leadsTo.kind !== 'page') {
+      preview.setOpen(false);
+
+      return;
+    }
+
+    const { listing, page } = leadsTo;
+
+    if ('number' in listing) {
+      navigate(listing.id, 'properties', 'pages', listing.number);
+    } else {
+      navigate(listing.id);
+    }
+
+    // The inspector can number the page differently, so this keeps the preview on the number it showed.
+    preview.setPage(page);
+  };
 
   const overview = (
     <OverviewPane
@@ -121,7 +136,7 @@ export const WorkspaceInspector = ({
       onOpenFile={onOpenFile}
       onPreview={(event) => {
         previewFocus.onClick(event);
-        onPreviewChange(true);
+        preview.setOpen(true);
       }}
       onSelectRange={exploration.selectRange}
       onShowBytes={() => {
@@ -181,9 +196,10 @@ export const WorkspaceInspector = ({
       objectMap={objectMap}
       overview={overview}
       pin={pin}
-      preview={preview}
-      previewPage={previewPage}
+      preview={preview.open}
+      previewPage={preview.page}
       previewPassword={loader.previewPassword}
+      previewReturn={leadsTo}
       previewSearch={search.previewSearch}
       resourceCategory={resourceCategory}
       resourceEntries={resourceEntries}
@@ -224,13 +240,17 @@ export const WorkspaceInspector = ({
       }}
       onOverview={(event) => {
         previewFocus.onClick(event);
-        onPreviewChange(false);
+        preview.setOpen(false);
         navigate(null, 'properties', 'overview');
       }}
-      onPageChange={onPageChange}
+      onPageChange={preview.goTo}
       onPin={onPin}
-      onPreviewChange={onPreviewChange}
+      onPreviewChange={preview.setOpen}
+      onPreviewLeave={leavePreview}
+      onPreviewLoad={setLoaded}
       onPreviewShow={() => {
+        // Another file's pages, or this one's from before it reopened.
+        forgetLoaded();
         if (scrollLoadedPreview.current) {
           scrollOpenedView();
         }

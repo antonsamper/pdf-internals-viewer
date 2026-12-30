@@ -3,7 +3,6 @@ import { useMemo, useRef, useState } from 'react';
 
 import type { Pin } from '@/components/object-comparison';
 import type { Selection } from '@/components/workspace/types';
-import type { PreviewPage } from '@/lib/pdf/preview-page';
 import type { ResourceCategory } from '@/lib/pdf/resource-catalog';
 import type { SitePath } from '@/lib/site-content';
 
@@ -26,6 +25,7 @@ import { useExploration } from '@/components/workspace/use-exploration';
 import { useFileDrop } from '@/components/workspace/use-file-drop';
 import { useMobilePane } from '@/components/workspace/use-mobile-pane';
 import { useOpeningFocus } from '@/components/workspace/use-opening-focus';
+import { usePreviewState } from '@/components/workspace/use-preview-state';
 import { useResourceIndex } from '@/components/workspace/use-resource-index';
 import { useSourceReveal } from '@/components/workspace/use-source-reveal';
 import { useInitialSample, useWorkspaceShortcuts } from '@/components/workspace/use-workspace-shortcuts';
@@ -72,8 +72,7 @@ const PdfWorkspace = ({
   const { path, about, goHome, followLink } = useSiteRoute(initialPath);
   const input = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [preview, setPreview] = useState(false);
-  const [previewPage, setPreviewPage] = useState<PreviewPage>(1);
+  const preview = usePreviewState();
   const [pageTreeState, setPageTreeState] = useState(emptyPageTree);
   const [objectScroll, setObjectScroll] = useState(0);
   const [pin, setPin] = useState<Pin | null>(null);
@@ -112,7 +111,7 @@ const PdfWorkspace = ({
   const actionReport = useMemo(() => {
     return document?.indexes?.actions ?? NO_ACTIONS;
   }, [document]);
-  const onArrive = useArrival({ document, objectMap, reveal, setNotice, setObjectScroll, setPreview, setPreviewPage });
+  const onArrive = useArrival({ document, objectMap, preview, reveal, setNotice, setObjectScroll });
   const exploration = useExploration({
     document,
     objectMap,
@@ -134,8 +133,8 @@ const PdfWorkspace = ({
     reveal,
     selectRange: exploration.selectRange,
     setMobilePane,
-    setPreview,
-    setPreviewPage,
+    setPreview: preview.setOpen,
+    setPreviewPage: preview.setPage,
     visit: exploration.visit,
   });
   const closeAll = () => {
@@ -145,9 +144,8 @@ const PdfWorkspace = ({
     exploration.reset();
     bookmarks.reset();
     setNotice(null);
-    setPreview(false);
+    preview.reset();
     setObjectScroll(0);
-    setPreviewPage(1);
     setPageTreeState(emptyPageTree());
     setPin(null);
     setResourceCategory('All');
@@ -182,7 +180,7 @@ const PdfWorkspace = ({
   const showOverview = {
     label: 'Show overview',
     onClick: () => {
-      setPreview(false);
+      preview.setOpen(false);
       navigate(null, 'properties', 'overview');
     },
   };
@@ -252,7 +250,6 @@ const PdfWorkspace = ({
           objects={objects}
           pin={pin}
           preview={preview}
-          previewPage={previewPage}
           resourceCategory={resourceCategory}
           resourceFilter={resourceFilter}
           resources={resources}
@@ -264,9 +261,7 @@ const PdfWorkspace = ({
           onMobilePane={setMobilePane}
           onNotice={setNotice}
           onOpenFile={openFile}
-          onPageChange={setPreviewPage}
           onPin={setPin}
-          onPreviewChange={setPreview}
         />
       </DownloadNoticesContext>
     </PanelBoundary>

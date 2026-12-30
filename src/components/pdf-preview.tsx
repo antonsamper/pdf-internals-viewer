@@ -6,10 +6,11 @@ import { ChevronLeft, ChevronRight, FileWarning, Info, LoaderCircle, ZoomIn, Zoo
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { Preview, PreviewPages } from '@/lib/pdf/preview-engine';
-import type { PreviewPage } from '@/lib/pdf/preview-page';
+import type { LoadedPages, PreviewPage } from '@/lib/pdf/preview-page';
 import type { PreviewRenderPlan } from '@/lib/pdf/preview-render';
 
 import { PaneScrollArea } from '@/components/inspector/pane';
+import { PreviewPageField } from '@/components/preview-page-field';
 import { Button } from '@/components/ui/button';
 import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
 import { PREVIEW_DRAW_TIMEOUT_MS, startPreview } from '@/lib/pdf/preview-engine';
@@ -70,15 +71,6 @@ const currentRender = (renderedPreview: RenderedPreview | null, request: object)
   };
 };
 
-/** A page PDFium doesn't load has no place among the pages it does. */
-const pagePlace = (current: number | undefined, count: number) => {
-  if (!count) {
-    return 'No page';
-  }
-
-  return current === undefined ? `${count} ${count === 1 ? 'page' : 'pages'}` : `${current} / ${count}`;
-};
-
 const PreviewToolbar = ({
   opening,
   pageCount,
@@ -108,9 +100,7 @@ const PreviewToolbar = ({
         >
           <ChevronLeft className="size-4" />
         </Button>
-        <span className="min-w-20 text-center text-xs tabular-nums" aria-live="polite">
-          {pagePlace(position.current, pageCount)}
-        </span>
+        <PreviewPageField count={pageCount} current={position.current} onNavigate={onNavigate} />
         <Button
           aria-label="Next preview page"
           variant="ghost"
@@ -357,13 +347,26 @@ const PreviewBody = ({
   );
 };
 
-const PreviewFooter = ({ hasPage, matchCount, search }: { hasPage: boolean; matchCount: number; search: PdfPreviewProps['search'] }) => {
+const PreviewFooter = ({
+  hasPage,
+  matchCount,
+  search,
+  unmatchedPage,
+}: {
+  hasPage: boolean;
+  matchCount: number;
+  search: PdfPreviewProps['search'];
+  unmatchedPage: number | undefined;
+}) => {
   return (
     <div className="border-t px-3 py-2 text-detail text-muted-foreground">
       {search && hasPage && (
         <p role="status" className="break-words">
           {matchCount} text {matchCount === 1 ? 'match' : 'matches'} on this page for “{search.query}”
         </p>
+      )}
+      {unmatchedPage !== undefined && (
+        <p>Page {unmatchedPage} can’t be opened in the inspector, because the inspector has no page object for it.</p>
       )}
       <p>Rendered locally with EmbedPDF · preview positions are not file offsets</p>
     </div>
@@ -459,7 +462,18 @@ const usePageImage = (preview: Preview | null, listedPage: PreviewPages[number] 
 };
 
 /** Read-only local rendering. Never save/rewrite these bytes for the inspector. */
-export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPageChange, onShow, search }: PdfPreviewProps) => {
+export const PdfPreview = ({
+  bytes,
+  fileName,
+  listedPages,
+  password,
+  page,
+  onLoad,
+  onPageChange,
+  onShow,
+  search,
+  unmatchedPage,
+}: PdfPreviewProps) => {
   const navigate = (nextPage: number) => {
     const next = Math.max(1, Math.min(nextPage, pages.length));
 
@@ -517,6 +531,10 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
     onShow?.();
   });
 
+  const reportPages = useEffectEvent((loaded: LoadedPages) => {
+    onLoad?.(loaded);
+  });
+
   useLayoutEffect(() => {
     show();
   }, []);
@@ -543,6 +561,7 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
 
     const fail = (reason: unknown) => {
       if (active) {
+        reportPages([]);
         setOpenedPreview({
           bytes,
           engineFailed: isEngineStartFailure(reason),
@@ -565,6 +584,7 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
 
         setLocalPage(1);
         setZoom(1);
+        reportPages(loadedPages(listed, nextNumber));
         setOpenedPreview({
           bytes,
           engineFailed: false,
@@ -614,7 +634,7 @@ export const PdfPreview = ({ bytes, fileName, listedPages, password, page, onPag
         />
       </PaneScrollArea>
 
-      <PreviewFooter hasPage={loadedPage !== undefined} matchCount={searchMatches.length} search={search} />
+      <PreviewFooter hasPage={loadedPage !== undefined} matchCount={searchMatches.length} search={search} unmatchedPage={unmatchedPage} />
     </section>
   );
 };
@@ -650,6 +670,8 @@ export interface PdfPreviewProps {
   password?: string;
   /** The page to show, independently controlled from object selection. */
   page?: PreviewPage;
+  /** Receives the pages PDFium loads, once it has listed them, or none when the document can't be shown. */
+  onLoad?: (loaded: LoadedPages) => void;
   onPageChange?: (pageNumber: number) => void;
   /** Runs when the preview first appears, before its page has rendered. */
   onShow?: () => void;
@@ -658,4 +680,6 @@ export interface PdfPreviewProps {
     query: string;
     matches: SearchMatch[];
   };
+  /** The number of the page shown, when the inspector has no object to open for it. */
+  unmatchedPage?: number;
 }

@@ -17,8 +17,10 @@ import {
   pageNotLoadedMessage,
   previewPageAfter,
   previewPosition,
+  previewReturn,
   selectedPreviewPage,
   shownPage,
+  typedPage,
 } from '../src/lib/pdf/preview-page';
 
 const INLINE = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>';
@@ -587,5 +589,156 @@ describe('a page object Pages does not list', () => {
     expect(pageNotLoadedMessage({ id: '5 0' }, 2)).toBe(
       'Pages doesn’t list 5 0 obj and PDFium doesn’t load it as a page, so the preview can’t show it. PDFium loads 2 pages from this PDF. This can happen when no /Kids entry in the page tree leads to the page, when the page comes after the number of pages in the page tree’s /Count, or when it has /Kids of its own.'
     );
+  });
+});
+
+describe('a typed page number', () => {
+  it.each<[string, number | undefined]>([
+    ['7', 7],
+    [' 07 ', 7],
+    ['0', 1],
+    ['62', 61],
+    ['9'.repeat(400), 61],
+    ['', undefined],
+    [' ', undefined],
+    ['-1', undefined],
+    ['4.5', undefined],
+    ['1e1', undefined],
+    ['page 7', undefined],
+  ])('%j leads to page %s of 61', (text, page) => {
+    expect(typedPage(text, 61)).toBe(page);
+  });
+});
+
+describe("where the preview's button leads", () => {
+  /** Reads a file with both parsers, and returns where the button leads on PDFium's page `page`. */
+  const leadsFrom = async (bytes: Uint8Array) => {
+    const document = await new PdfInspector().open(bytes);
+    const loaded = await loadedIn(bytes);
+    const objects = new Map(
+      document.objects.map((object) => {
+        return [object.id, object];
+      })
+    );
+
+    return {
+      document,
+      leads: (page: PreviewPage, selection: Parameters<typeof selectedPreviewPage>[0] = { id: null }, paged = true) => {
+        return previewReturn({ document, loaded, objects, page, paged, selection });
+      },
+      loaded,
+      objects,
+    };
+  };
+
+  const back = { kind: 'selection' };
+  const opens = (page: number, id: string, number?: number) => {
+    return { kind: 'page', listing: number === undefined ? { id } : { id, number }, page };
+  };
+
+  it('is the selected page while the preview shows it, and the shown page after that', async () => {
+    const { leads } = await leadsFrom(repeatedPagesPdf({ count: 3, kids: THREE }).bytes);
+
+    expect(leads(2, { id: '4 0' })).toEqual(back);
+    expect(leads({ id: '4 0', number: 2 }, { id: '4 0' })).toEqual(back);
+    expect(leads(3, { id: '4 0' })).toEqual(opens(3, '5 0', 3));
+  });
+
+  it('is an object reached from a page while the preview shows that page', async () => {
+    const { leads } = await leadsFrom(repeatedPagesPdf({ count: 3, kids: THREE }).bytes);
+    const selection = {
+      id: '14 0',
+      trail: [
+        { id: '4 0', label: 'Page 2', page: 2 },
+        { id: '14 0', label: '14 0 obj' },
+      ],
+    };
+
+    expect(leads(2, selection)).toEqual(back);
+    // The preview can still be on another page from before the object was opened.
+    expect(leads(1, selection, false)).toEqual(opens(1, '3 0', 1));
+  });
+
+  it('is a selection without a page until the reader goes to another page', async () => {
+    const { leads } = await leadsFrom(repeatedPagesPdf({ count: 3, kids: THREE }).bytes);
+
+    expect(leads(2, { id: null }, false)).toEqual(back);
+    expect(leads(2, { id: '12 0' }, false)).toEqual(back);
+    expect(leads(2, { id: null })).toEqual(opens(2, '4 0', 2));
+    expect(leads(2, { id: '12 0' })).toEqual(opens(2, '4 0', 2));
+  });
+
+  it('is the listing of a repeated page that the preview shows', async () => {
+    const { leads } = await leadsFrom(repeatedPagesPdf({ count: 3, kids: '[3 0 R 3 0 R 5 0 R]' }).bytes);
+    const first = { id: '3 0', trail: [{ id: '3 0', label: 'Page 1', page: 1 }] };
+
+    expect(leads(1, first)).toEqual(back);
+    expect(leads(2, first)).toEqual(opens(2, '3 0', 2));
+  });
+
+  it('is the page PDFium shows, not the one Pages has under its number, in a loop', async () => {
+    const nodes = [[6, '<< /Type /Pages /Parent 2 0 R /Kids [4 0 R 2 0 R] /Count 2 >>']];
+    const { document, leads, loaded } = await leadsFrom(repeatedPagesPdf({ count: 3, kids: '[3 0 R 6 0 R 5 0 R]', nodes }).bytes);
+
+    expect(document.pages).toEqual(['3 0', '4 0', '5 0']);
+    expect(loaded).toEqual([3, 4, 3]);
+    expect(leads(3)).toEqual(opens(3, '3 0', 1));
+    // That page is open already.
+    expect(leads(3, { id: '3 0' })).toEqual(back);
+  });
+
+  it('is the selection while the preview shows no page', async () => {
+    const { document, leads, objects } = await leadsFrom(repeatedPagesPdf({ count: 2, kids: THREE }).bytes);
+
+    expect(leads({ id: '5 0', number: 3 }, { id: '5 0' })).toEqual(back);
+    expect(leads(2, { id: '5 0' })).toEqual(opens(2, '4 0', 2));
+    expect(previewReturn({ document, loaded: [], objects, page: 2, paged: true, selection: { id: null } })).toEqual(back);
+  });
+
+  it('is neither on a page written directly in the page tree, and the right page after it', async () => {
+    const { leads } = await leadsFrom(repeatedPagesPdf({ count: 3, kids: `[${INLINE} 3 0 R 5 0 R]` }).bytes);
+
+    expect(leads(1)).toEqual({ kind: 'unmatched', page: 1 });
+    expect(leads(1, { id: '5 0' })).toEqual({ kind: 'unmatched', page: 1 });
+    // The first view says so too, before the reader goes to another page.
+    expect(leads(1, { id: null }, false)).toEqual({ kind: 'unmatched', page: 1 });
+    expect(leads(1, { id: '12 0' }, false)).toEqual({ kind: 'unmatched', page: 1 });
+    expect(leads(3)).toEqual(opens(3, '5 0', 3));
+  });
+
+  it("is an object only PDFium's copy of the page tree lists, if the inspector's copy can be a page", async () => {
+    const page = await leadsFrom(twoTreesPdf('<< /MediaBox [0 0 300 300] >>'));
+    const font = await leadsFrom(twoTreesPdf('<< /MediaBox [0 0 300 300] >>', { newer: '<< /Type /Font /Subtype /Type1 >>' }));
+
+    expect(page.loaded).toEqual([7]);
+    expect(page.leads(1)).toEqual(opens(1, '7 0'));
+    expect(page.leads(1, { id: '7 0' })).toEqual(back);
+    expect(font.loaded).toEqual([7]);
+    expect(font.leads(1)).toEqual({ kind: 'unmatched', page: 1 });
+  });
+
+  it('is an object reached from a page Pages does not list, while the preview shows that page', async () => {
+    const step = (id: string, page?: number) => {
+      return { id, label: id, page };
+    };
+
+    const possible = await leadsFrom(twoTreesPdf('<< /MediaBox [0 0 300 300] >>'));
+    const [listed] = possible.document.pages;
+
+    // From a listed page, to the page only PDFium lists, and on to a font.
+    expect(possible.leads(1, { id: '7 0', trail: [step(listed, 1), step('7 0')] })).toEqual(back);
+    expect(possible.leads(1, { id: '1 0', trail: [step(listed, 1), step('7 0'), step('1 0')] })).toEqual(back);
+    expect(possible.leads(1, { id: '1 0', trail: [step('7 0'), step(listed, 1), step('1 0')] })).toEqual(opens(1, '7 0'));
+
+    const unlisted = await leadsFrom(twoTreesPdf('<< /Type /Page /MediaBox [0 0 300 300] >>'));
+
+    expect(unlisted.leads(1, { id: '1 0', trail: [step(listed, 1), step('7 0'), step('1 0')] })).toEqual(back);
+  });
+
+  it('is neither when the inspector could not read the file', () => {
+    expect(previewReturn({ document: null, loaded: [3], objects: new Map(), page: 1, paged: true, selection: { id: null } })).toEqual({
+      kind: 'unmatched',
+      page: 1,
+    });
   });
 });

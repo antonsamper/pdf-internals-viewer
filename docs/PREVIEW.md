@@ -1,6 +1,6 @@
 # Page preview
 
-`src/components/pdf-preview.tsx` renders a small, read-only page preview with EmbedPDF Engine 3.6.0, using the app's own controls: previous and next page, and zoom from 50% to 200%. The preview is an image, so it does not support text selection, annotation editing or picking rendered content to find its PDF object.
+`src/components/pdf-preview.tsx` renders a small, read-only page preview with EmbedPDF Engine 3.6.0, using the app's own controls: previous and next page, a page number field, and zoom from 50% to 200%. The preview is an image, so it does not support text selection, annotation editing or picking rendered content to find its PDF object.
 
 ## Privacy
 
@@ -53,10 +53,18 @@ Selecting anything else, such as a font or a content stream, leaves the preview 
 
 When the engine doesn't list the selected page, the preview says PDFium doesn't load it and gives the number of pages it does load. This happens when the root `/Count` is above 0 but lower than the number of pages, when the root gives no such `/Count` and a nested `/Pages` node's is too low, when a loop in the page tree uses up the count, or when PDFium reads another copy of the page tree. A page object that neither Pages nor the engine lists comes after the last page PDFium loads. Its message has the same heading but gives its object number and other reasons: no `/Kids` entry leads to the page, it comes after the number of pages in `/Count`, or it has `/Kids` of its own. The previous and next buttons lead to the pages PDFium loads. Page text search results and those buttons use the engine's own page numbers, and so does the toolbar.
 
+## What the Inspect button opens
+
+The preview keeps its own page, so going to another one changes neither the selected object nor Back and Forward. `previewReturn` in `src/lib/pdf/preview-page.ts` decides where the button leads:
+
+- Back to the selection, as "Inspect", while the preview shows the selected page or the page the selected object was reached from. A selection without a page, such as the overview or a font opened from All objects, counts until the reader goes to another page, unless the page shown has no page object. The button also leads back while the preview shows no page.
+- To the page shown, as "Inspect page 4". The number is the engine's, like the one in the toolbar. The page opens by its object number, because Pages can have another page under that number, as it can when the page tree has a loop. A repeated page opens under the listing the preview shows.
+- Back to the selection, as "Close preview", when the inspector has no page object for the page. PDFium makes up a number for a page written directly in a `/Kids` array, and the inspector's copy of an object may not be a page when PDFium's is. A line below the page says it can't be opened, from the first page the preview shows.
+
 ## Search highlights
 
 Page text search highlights come from the engine's text geometry, drawn as an SVG overlay that follows zoom, rotation and pane size. They work even when the inspector cannot map a match to source bytes, and they never change the PDF. Replacing the document or closing the preview cancels outstanding work and destroys the engine worker.
 
 ## Tests
 
-The browser tests in `tests/e2e.spec.ts` check that the preview renders without external requests or runtime errors, that search highlights follow rotation, zoom and page navigation, that a strip page renders at a lower resolution with a note and an oversized page says it's too large while other pages still preview, that an encrypted file previews after it is unlocked, that a missing preview chunk or engine worker offers a reload, that the preview stops with a message when PDFium doesn't finish opening a file and doesn't count a slow engine download towards that limit, that a page PDFium takes too long to draw gets a message while other pages still preview, whether or not PDFium stops when asked, that a page PDFium gives no object number gets a plain message in both the preview and page text search, that a selected page that PDFium doesn't load gets a message and never another page's image, whether or not Pages lists it, and that a page only PDFium's copy of the page tree lists is shown.
+The browser tests in `tests/e2e.spec.ts` check that the preview renders without external requests or runtime errors, that search highlights follow rotation, zoom and page navigation, that a strip page renders at a lower resolution with a note and an oversized page says it's too large while other pages still preview, that an encrypted file previews after it is unlocked, that a missing preview chunk or engine worker offers a reload, that the preview stops with a message when PDFium doesn't finish opening a file and doesn't count a slow engine download towards that limit, that a page PDFium takes too long to draw gets a message while other pages still preview, whether or not PDFium stops when asked, that a page PDFium gives no object number gets a plain message in both the preview and page text search, that a selected page that PDFium doesn't load gets a message and never another page's image, whether or not Pages lists it, that a page only PDFium's copy of the page tree lists is shown, and that a typed page number and the Inspect button lead to the right page.
