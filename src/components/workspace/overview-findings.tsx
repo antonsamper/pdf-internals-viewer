@@ -1,3 +1,4 @@
+import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { TriageRow } from '@/lib/pdf/triage';
@@ -53,11 +54,16 @@ const actionDetail = (total: number, opening: number, partial: boolean) => {
 };
 
 /** Resources lists a file once for each name, and Triage counts it once, so this says how the two numbers fit together. */
-const attachmentDetail = (files: number, names: number, partial: boolean) => {
-  return [
-    names > files ? `${plural(files, 'stored file')}, listed under ${plural(names, 'name')}` : 'Files stored inside the PDF',
-    partial && NOT_READ,
-  ]
+const attachmentDetail = (files: number, listed: EmbeddedDownload[], partial: boolean) => {
+  const names = new Set(
+    listed.map(({ filename, storedName }) => {
+      return `${filename}:${storedName ?? ''}`;
+    })
+  ).size;
+  // Two files can share a name, and then there are fewer names than rows.
+  const places = names === listed.length ? `under ${plural(names, 'name')}` : plural(listed.length, 'time');
+
+  return [listed.length > files ? `${plural(files, 'stored file')}, listed ${places}` : 'Files stored inside the PDF', partial && NOT_READ]
     .filter(Boolean)
     .join(' · ');
 };
@@ -116,13 +122,10 @@ export const OverviewFindings = ({
   const issueCount = issues.filter((issue) => {
     return issue.severity !== 'info';
   }).length;
-  // Triage counts embedded streams. Resources lists a stream once for each file specification that names it, and this links there.
-  const attachments = resourceEntries.filter((entry) => {
-    return entry.kind === 'Attachment';
+  // One object can describe several files, so this counts the downloads Resources lists, not the objects that hold them.
+  const attachments = resourceEntries.flatMap((entry) => {
+    return entry.kind === 'Attachment' ? entry.downloads : [];
   });
-  const attachmentNames = attachments.reduce((total, entry) => {
-    return total + entry.downloads.length;
-  }, 0);
 
   return (
     <section aria-labelledby="findings-heading">
@@ -150,7 +153,7 @@ export const OverviewFindings = ({
             />
             <Finding
               count={countText({ ...embedded, count: attachments.length })}
-              detail={attachmentDetail(embedded.count ?? 0, attachmentNames, Boolean(embedded.minimum))}
+              detail={attachmentDetail(embedded.count ?? 0, attachments, Boolean(embedded.minimum))}
               label="Attachments"
               where="Resources"
               onShow={onShowAttachments}

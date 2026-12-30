@@ -970,6 +970,83 @@ test('gives the same counts in the findings, the explorer and each panel', async
   await expect(page.getByRole('complementary', { name: 'Structure explorer' }).locator('code')).toHaveText(['5 0', '6 0']);
 });
 
+const embeddedFile = '<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream';
+
+for (const { attached, detail, files, layout, listed } of [
+  {
+    attached: {
+      catalogue: `/Names << /EmbeddedFiles << /Names [${[4, 5, 6, 7, 8]
+        .map((id) => {
+          return `(f${id}) << /Type /Filespec /F (file${id}.exe) /EF << /F ${id} 0 R >> >>`;
+        })
+        .join(' ')}] >> >>`,
+      objects: [4, 5, 6, 7, 8].map((id): [number, string] => {
+        return [id, embeddedFile];
+      }),
+    },
+    detail: 'Files stored inside the PDF',
+    files: '5',
+    layout: 'five files described in the catalogue itself',
+    listed: 5,
+  },
+  {
+    attached: {
+      catalogue: '/Names << /EmbeddedFiles << /Names [(a) 5 0 R] >> >>',
+      objects: [
+        [4, embeddedFile],
+        [5, '<< /Type /Filespec /F (a.txt) /UF (a.txt) /EF << /F 4 0 R /UF 6 0 R >> >>'],
+        [6, embeddedFile],
+      ] as [number, string][],
+    },
+    detail: 'Files stored inside the PDF',
+    files: '2',
+    layout: 'two files under one file specification',
+    listed: 2,
+  },
+  {
+    attached: {
+      catalogue: `/Names << /EmbeddedFiles << /Names [${['a', 'b', 'c']
+        .map((name) => {
+          return `(${name}) << /Type /Filespec /F (${name}.txt) /EF << /F ${name === 'c' ? 5 : 4} 0 R >> >>`;
+        })
+        .join(' ')}] >> >>`,
+      objects: [
+        [4, embeddedFile],
+        [5, embeddedFile],
+      ] as [number, string][],
+    },
+    detail: '2 stored files, listed under 3 names',
+    files: '2',
+    layout: 'two files under three names in one object',
+    listed: 3,
+  },
+  {
+    attached: {
+      catalogue: '/Names << /EmbeddedFiles << /Names [(a) 5 0 R (b) 7 0 R] >> >>',
+      objects: [
+        [4, embeddedFile],
+        [5, '<< /Type /Filespec /F (a.txt) /EF << /F 4 0 R /UF 6 0 R >> >>'],
+        [6, embeddedFile],
+        [7, '<< /Type /Filespec /F (b.txt) /EF << /F 4 0 R >> >>'],
+      ] as [number, string][],
+    },
+    detail: '2 stored files, listed 3 times',
+    files: '2',
+    layout: 'two files that share a name, one of them under another name too',
+    listed: 3,
+  },
+]) {
+  test(`counts every attachment that Resources lists: ${layout}`, async ({ page }) => {
+    await page.goto('/');
+    await openBytes(page, 'attached.pdf', onePagePdf(attached.catalogue, attached.objects));
+    await expect(overviewFinding(page, 'attachments')).toHaveText(String(listed));
+    await expect(page.locator('[data-finding="attachments"] dt')).toHaveText(`Attachments${detail}`);
+    await expect(triageRow(page, 'attachments').locator('dd')).toHaveText(files);
+    await overviewFinding(page, 'attachments').click();
+    await expect(page.getByRole('button', { name: /^Download attachment/ })).toHaveCount(listed);
+  });
+}
+
 test('puts only the checks that found nothing in a disclosure, which works from the keyboard and stays open after Back', async ({
   page,
 }) => {
