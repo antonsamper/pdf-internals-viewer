@@ -1278,6 +1278,7 @@ function inspectionMergedTrailers(newestTrailer) {
 function inspectionOnlyNullEncrypt(bytes) {
   const name = Array.from("Encrypt", (character) => character.charCodeAt(0));
   const hex = (at) => Number.parseInt(String.fromCharCode(bytes[at], bytes[at + 1]), 16);
+  const isEnd = (at) => at >= bytes.length || inspectionIsDelimiter(bytes[at]);
   for (let start = 0; start < bytes.length; start++) {
     // Most slashes start another name.
     if (bytes[start] !== 47 || (bytes[start + 1] !== name[0] && bytes[start + 1] !== 35)) continue;
@@ -1289,10 +1290,10 @@ function inspectionOnlyNullEncrypt(bytes) {
       at += isEscaped ? 3 : 1;
       read++;
     }
-    // A longer name, such as /EncryptMetadata.
-    if (read < name.length || at < bytes.length && !inspectionIsDelimiter(bytes[at])) continue;
+    // A longer name, such as /EncryptMetadata. PDFium takes bytes 128 and 255 as whitespace.
+    if (read < name.length || !(isEnd(at) || bytes[at] === 128 || bytes[at] === 255)) continue;
     while (isWhitespace$3(bytes[at])) at++;
-    if (!inspectionWordIs(bytes, at, at + 4, "null")) return false;
+    if (!inspectionWordIs(bytes, at, at + 4, "null") || !isEnd(at + 4)) return false;
   }
   return true;
 }

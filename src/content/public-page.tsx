@@ -726,12 +726,12 @@ const Limitations = function Limitations() {
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
         inspection and preview. When the last update leaves <code>/Encrypt</code> out of its trailer, as pypdf does, the inspector uses the
-        one from an older trailer, as PDFium does. Both then decrypt what the update saved unencrypted too, so its text may look garbled or
-        empty, and Issues says so. A null <code>/Encrypt</code> counts as not encrypted only when every <code>/Encrypt</code> in the file is
-        null, including any in page text or an attached file. If it replaces older settings, or the settings can’t be found or read, the
-        inspector keeps the file locked, though PDFium may open it as not encrypted. If only a part of the file that can’t be read has them,
-        the inspector doesn’t know that the file is encrypted, and its text looks garbled. Original source and raw stream bytes remain
-        encrypted; readable properties and decoded streams are separate decrypted representations. Unsupported encryption remains
+        one from an older trailer, as PDFium normally does. Both then decrypt what the update saved unencrypted too, so its text may look
+        garbled or empty, and Issues says so. A null <code>/Encrypt</code> counts as not encrypted only when every <code>/Encrypt</code> in
+        the file is null, including any in page text or an attached file. If it replaces older settings, or the settings can’t be found or
+        read, the inspector keeps the file locked, though PDFium may open it as not encrypted. If only a part of the file that can’t be read
+        has them, the inspector doesn’t know that the file is encrypted, and its text looks garbled. Original source and raw stream bytes
+        remain encrypted; readable properties and decoded streams are separate decrypted representations. Unsupported encryption remains
         unavailable. For AES-256 files, a password that doesn’t work as typed is tried again after SASLprep, the normalisation PDF 2.0 asks
         for, so a non-breaking space or a decomposed accent still matches. For RC4 and AES-128 files, a password with accented letters is
         tried both as UTF-8 and as Latin-1, since writers encode it either way. If neither works, any accent stored separately from its

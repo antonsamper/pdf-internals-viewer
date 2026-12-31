@@ -272,6 +272,13 @@ describe('the /Encrypt that decides', () => {
     ['a null one over older settings', [OLD, nullIn(UPDATE)], ['locked']],
     ['a null one over older settings, before another update', [OLD, nullIn(UPDATE), UPDATE], ['locked']],
     ['a null one over settings with an escaped key', [{ ...OLD, trailer: OLD.trailer?.replace('/E', '/#45') }, nullIn(UPDATE)], ['locked']],
+    // PDFium takes these two bytes as whitespace.
+    ...['\x80', '\xFF'].map((byte): [string, Section[], string[]] => {
+      const old = { ...OLD, trailer: OLD.trailer?.replace('/Encrypt', `/Encrypt${byte}`) };
+
+      return [`a null one over settings after byte ${byte.charCodeAt(0)}`, [old, nullIn(UPDATE)], ['locked']];
+    }),
+    ['a null one over a longer word', [{ ...OLD, trailer: '/Encrypt nullx 20 0 R' }, nullIn(UPDATE)], ['locked']],
     ['settings that open nothing, over older ones', [OLD, { ...UPDATE, trailer: BROKEN_SETTINGS }], ['locked']],
     ['a dictionary the update replaced', [reference, { objects: { 20: '<< /Filter /Standard >>' } }], ['locked']],
   ])('is %s', async (_, sections, expected) => {
