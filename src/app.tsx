@@ -225,8 +225,9 @@ const PdfWorkspace = ({
         onPageTreeChange={setPageTreeState}
         onRemoveBookmark={bookmarks.remove}
         onScroll={setObjectScroll}
-        onVisitBookmark={(saved: Selection) => {
+        onVisitBookmark={(saved: Selection, page) => {
           exploration.visit(saved);
+          setRevealedPage(page ? { page } : null);
           setMobilePane(saved.range ? 'bytes' : 'inspector');
         }}
       />

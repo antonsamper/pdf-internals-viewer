@@ -95,16 +95,16 @@ const StructureSection = function StructureSection() {
           Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
           inspector. Pages also has a field that opens a page by its number. All objects counts the objects and can list only those of one
           type, such as fonts. The Resources list follows the type and search text chosen in the resource browser, and says how many of the
-          resources it shows. Every section except Pages shows a list of objects. In it, the arrow keys, Home, End, Page Up and Page Down
-          move between objects, and Tab leaves the list.
+          resources it shows. In each list, the arrow keys, Home, End, Page Up and Page Down move between rows, and Tab leaves the list.
         </dd>
         <dt>Page tree</dt>
         <dd>
-          Expand a page to see its content streams, resources and annotations. Resources inherited from a parent page node are labelled as
-          inherited, and shared references are marked. A page the page tree lists more than once appears under each of its page numbers. A
-          page written directly in the page tree, without an object of its own, shows where it is written. Issues says when a{' '}
-          <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out or can’t load because of it. It also names each{' '}
-          <code>/Kids</code> entry that leads to no page, or to a page written as a stream.
+          Scroll through every page of the PDF. A page opened another way, such as by its number, from the preview or from a link, is marked
+          in the list and scrolls into view. Expand a page to see its content streams, resources and annotations. Resources inherited from a
+          parent page node are labelled as inherited, and shared references are marked. A page the page tree lists more than once appears
+          under each of its page numbers. A page written directly in the page tree, without an object of its own, shows where it is written.
+          Issues says when a <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out or can’t load because of it. It
+          also names each <code>/Kids</code> entry that leads to no page, or to a page written as a stream.
         </dd>
         <dt>File structure</dt>
         <dd>

@@ -167,6 +167,13 @@ const Guide = function Guide() {
         </dt>
         <dd>Open the object in the Inspector.</dd>
         <dt>
+          The same keys, with a row in the Explorer's <strong>Pages</strong> list focused
+        </dt>
+        <dd>
+          Move between pages and what they contain, and open one. <kbd>→</kbd> expands a row and <kbd>←</kbd> collapses it. <kbd>Tab</kbd>{' '}
+          goes from a row's expand button to its label, then leaves the list.
+        </dd>
+        <dt>
           Arrow keys, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Home</kbd> and <kbd>End</kbd>, with the page preview focused
         </dt>
         <dd>

@@ -19,7 +19,8 @@ export const useSteadyScroll = (narrow: boolean) => {
 
   useLayoutEffect(() => {
     const areas = Array.from(ref.current!.querySelectorAll('[data-pane="explorer"] *, [data-pane="inspector"] *')).filter((element) => {
-      return positions.current.has(element);
+      // The page list keeps its top row in place instead, because its rows are taller at 900px and below.
+      return positions.current.has(element) && !element.matches('[data-keeps-place]');
     });
     const restore = () => {
       for (const area of areas) {
