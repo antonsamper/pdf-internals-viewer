@@ -121,6 +121,11 @@ const follow = (inWorkspace = window.location.pathname === '/') => {
 
 /** Finds the step to show at an entry the browser has reached. */
 const stepAt = (reached: StepEntry | undefined) => {
+  // A move that has arrived needs no second try.
+  if (heading === null) {
+    clearTimeout(retry);
+  }
+
   // From before the first step. New steps can start on the home page, and the entries after it aren't theirs.
   if (!reached) {
     kept = window.location.pathname === '/' ? 0 : kept;
@@ -152,11 +157,40 @@ const stepAt = (reached: StepEntry | undefined) => {
   return reached.entry - first;
 };
 
+const goToPageBefore = () => {
+  window.history.go(first - 1 - current.entry);
+};
+
+/** Leaves the steps by going back. A second try only makes a page that is slow to answer start again. */
+const leave = () => {
+  heading = null;
+  clearTimeout(retry);
+  retry = setTimeout(goToPageBefore, 1000);
+  goToPageBefore();
+};
+
+/** Goes on past an entry left from before a reload. A page the reader opened may come after them. */
+const skipForward = () => {
+  // Trying again would cancel a page that is slow to answer. With no page there, the next step or Back leaves this entry.
+  clearTimeout(retry);
+
+  try {
+    if (address !== window.location.href) {
+      window.history.replaceState(window.history.state, '', address);
+    }
+  } catch {
+    // WebKit throws once it has had too many changes.
+  }
+
+  window.history.go(1);
+};
+
 const land = () => {
   const entry = readEntry();
   const reached = entry ?? { away: 0, entry: 0 };
   const isForward = reached.entry > current.entry;
-  const shown = Math.max(0, Math.min(last, stepAt(entry)));
+  const wanted = stepAt(entry);
+  const shown = Math.max(0, Math.min(last, wanted));
 
   current = reached;
   newest = Math.max(newest, reached.entry + reached.away);
@@ -167,20 +201,11 @@ const land = () => {
     showStep?.(shown);
   }
 
-  // Forward from the last step reaches entries left from before a reload. A page the reader opened may come after them.
-  if (isForward && heading === null && !reached.away && reached.entry > first + last) {
-    // Trying again would cancel a page that is slow to answer. With no page there, the next step or Back leaves this entry.
-    clearTimeout(retry);
-
-    try {
-      if (address !== window.location.href) {
-        window.history.replaceState(window.history.state, '', address);
-      }
-    } catch {
-      // WebKit throws once it has had too many changes.
-    }
-
-    window.history.go(1);
+  if (wanted < 0) {
+    // Back from the first step, before the browser had reached that step's entry.
+    leave();
+  } else if (isForward && heading === null && !reached.away && reached.entry > first + last) {
+    skipForward();
   } else {
     follow();
   }

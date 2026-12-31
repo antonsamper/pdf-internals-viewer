@@ -4,8 +4,10 @@ type Entry = { state: unknown; url: URL };
 
 /** A tab's history that lands each move in a later task, as browsers do. */
 const fakeBrowser = () => {
-  let entries: Entry[] = [{ state: null, url: new URL('https://example.test/') }];
-  let index = 0;
+  let entries: Entry[] = ['/earlier', '/before', '/'].map((path) => {
+    return { state: null, url: new URL(path, 'https://example.test') };
+  });
+  let index = 2;
   const listeners = new Map<string, (event: { persisted: boolean }) => void>();
 
   const faults = { lostMoves: 0, throttled: false };
@@ -311,6 +313,26 @@ test('goes forward past the entries from before a reload to the page after them'
   browser.go(-1);
   vi.advanceTimersByTime(5000);
   expect(browser.now()).toEqual({ state: { away: 0, entry: 0 }, url: '/' });
+});
+
+test('leaves on the second Back when the browser had yet to reach the first step', async () => {
+  const { browser, shown, steps } = await open();
+
+  steps.setStep(0, true);
+  vi.advanceTimersByTime(5000);
+  browser.go(1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+
+  // WebKit drops the app's move when the reader presses Back at the same moment.
+  browser.faults.lostMoves = 1;
+  steps.setStep(1, true);
+  browser.go(-1);
+  vi.advanceTimersByTime(100);
+  expect(shown).toEqual([0]);
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: null, url: '/before' });
 });
 
 test('counts lost moves again after one that arrived', async () => {
