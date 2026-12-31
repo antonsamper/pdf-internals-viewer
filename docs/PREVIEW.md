@@ -17,7 +17,25 @@ At zoom Z the preview asks for a render 1000 × Z pixels wide and fits it to the
 - Each render also passes `maxOutputPixels`, so if the plan and the engine ever disagree about a page's size, the engine refuses a render over the area budget before it allocates the bitmap. That check covers the area only, not the side limit.
 - The limits weren't checked on mobile browsers, whose canvases can be smaller.
 
-Image export doesn't use PDFium. It decodes images with the inspector's own code under its own 4-megapixel limit (see `src/lib/pdf/resource-tools.ts`).
+## Image previews
+
+The image cards in Resources don't use PDFium. `imagePlan` in `src/lib/pdf/resource-tools.ts` decides from an image's dictionary whether it can be shown, and gives the reason in plain words when it can't.
+
+The browser decodes JPEGs, up to 64 megapixels (`MAX_JPEG_PIXELS`), and scales them to the card. A worker (`src/workers/image.worker.ts`) does this one image at a time, because WebKit decodes on the thread that asks: a 64-megapixel progressive JPEG would freeze the page for over 5 seconds. Firefox decodes on the page's thread even when a worker asks, so a very large image can still hold it up there. A card scrolled past before its turn is skipped until it is in view again.
+
+`previewJpeg` in `src/lib/pdf/jpeg.ts` reads the header before anything is decoded:
+
+- It refuses a JPEG whose size or channels differ from the dictionary, one without an end marker, and one with less data than its size needs. WebKit draws a cut-off JPEG partly grey and gives no error.
+- It leaves out the rotation and the colour profile inside the JPEG. PDF readers ignore both, but Chromium and WebKit apply the rotation whatever `createImageBitmap` is asked, and WebKit the profile too.
+- It keeps one of the segments that say how the colours are stored. When a three-channel JPEG has both a JFIF and an Adobe segment, PDFium goes by JFIF and WebKit by Adobe.
+
+A download is always the original JPEG. Damage in the middle of the data isn't always found: the browser may refuse the image, or show part of it grey or in the wrong colours.
+
+Browsers take the ink values of a CMYK JPEG as inverted. PDFium does so only when `/Decode` says it, so a CMYK JPEG without that has no preview. Any other `/Decode` that changes colours, and `/ColorTransform 0`, rule out a preview too.
+
+The inspector converts other images to PNG itself, up to 4 megapixels and 4096 pixels per side. They must have 8 bits per channel, one or three channels and no mask.
+
+A colour profile isn't applied: one channel is shown as grey and three as RGB, and the card says that colours may differ. An image whose profile is for other colours, such as Lab, is refused.
 
 ## Separate from inspection
 

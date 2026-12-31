@@ -103,6 +103,13 @@ export const ReaderDifferencesPage = function ReaderDifferencesPage() {
         Issues lists the parse error, but PDFium still reads the stream. If the stream frees the catalogue or points it at another copy,
         Issues names the copy under <strong>Chrome reads the main record differently</strong> and Actions notes it.
       </p>
+      <h2>An entry leads to another object</h2>
+      <p>
+        PDFium goes by the number and generation in an object’s header. When an entry leads to an object with another number, PDFium loads
+        nothing from it, and the inspector shows the object it finds there. In an RC4 or AES-128 file that object may be garbled or missing
+        here. When only the generation differs, both read the object. In RC4 and AES-128 files PDFium decrypts it with the header’s
+        generation, and the inspector tries the entry’s too. Issues says so under <strong>Index entry doesn’t match the file</strong>.
+      </p>
       <h2>PDFium can’t use the catalogue</h2>
       <p>These warnings in Issues mean PDFium may not open the file, or may open it without pages.</p>
       <dl>

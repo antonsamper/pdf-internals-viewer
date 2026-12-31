@@ -5,6 +5,7 @@ import {
   PdfRef,
   inspectionCryptUnread,
   inspectionErrorInDoubt,
+  inspectionKeyGeneration,
   inspectionObjectLocation,
   inspectionObjectStart,
   inspectionReadIndirect,
@@ -109,6 +110,36 @@ const resolveObject = (index: ObjectIndex, number: number, entry: InUseEntry) =>
   return index.parsed.getObject(PdfRef.of(number, entryGeneration(entry)));
 };
 
+/** Says that the object at an entry's offset has another number or generation in its header. */
+const identityWarning = (header: { genNum: number; objNum: number }, number: number, generation: number, object?: PdfObject) => {
+  const { genNum, objNum } = header;
+  const warning = 'Cross-reference target has a different object identity';
+
+  if (objNum !== number) {
+    return `${warning}: the entry leads to object ${objNum} ${genNum}, so PDFium can't load this one from it.`;
+  }
+
+  const differs = `${warning}: the entry gives generation ${generation}, and the object's header gives ${genNum}.`;
+  const key = object && inspectionKeyGeneration(object);
+
+  if (!key) {
+    return differs;
+  }
+
+  if (key.inDoubt) {
+    return `${differs} It was decrypted with generation ${key.generation}, as in PDFium, but nothing shows that this is the right one.`;
+  }
+
+  return key.generation === genNum
+    ? `${differs} It was decrypted with generation ${genNum}.`
+    : `${differs} It was decrypted with generation ${key.generation}, but PDFium uses ${genNum}, which doesn't decrypt it.`;
+};
+
+/** The document parser's read of the object at an entry's offset. It gets past faults that a strict read stops at. */
+const parserRead = ({ parsed }: ObjectIndex, number: number, entry: UncompressedEntry) => {
+  return parsed.getObjectRead(PdfRef.of(number, entry.generation))?.result;
+};
+
 const loadObject = (index: ObjectIndex, [number, entry]: IndexedEntry) => {
   const id = entryId(number, entry);
 
@@ -119,7 +150,13 @@ const loadObject = (index: ObjectIndex, [number, entry]: IndexedEntry) => {
     if (offsetWarning) {
       index.warnings.push(offsetWarning);
     } else if (!object) {
+      const header = entry.type === 'uncompressed' && parserRead(index, number, entry);
+
       index.warnings.push(`Object ${id} could not be resolved.`);
+
+      if (header && header.objNum !== number) {
+        index.warnings.push(`Object ${id}: ${identityWarning(header, number, entry.generation)}`);
+      }
     } else {
       index.objects.set(id, object);
       if (isStream(object)) {
@@ -173,12 +210,20 @@ const indirectLocation = (index: ObjectIndex, number: number, entry: Uncompresse
 };
 
 // Also records the stream's original bytes, which raw reads and stream ranges use.
-const fileSource = (index: ObjectIndex, number: number, entry: UncompressedEntry, id: string): SourceLocation | undefined => {
+const fileSource = (index: ObjectIndex, [number, entry]: [number, UncompressedEntry], id: string, warnings: string[]) => {
   const { bytes } = index;
+  const header = parserRead(index, number, entry) ?? indirectLocation(index, number, entry);
+  const isOwn = header.objNum === number && header.genNum === entry.generation;
+
+  // Added first, as the strict read can fail on a fault elsewhere in the object.
+  if (!isOwn) {
+    warnings.push(identityWarning(header, number, entry.generation, index.objects.get(id)));
+  }
+
   const result = indirectLocation(index, number, entry);
 
-  if (result.objNum !== number || result.genNum !== entry.generation) {
-    throw new Error('Cross-reference target has a different object identity.');
+  if (!isOwn) {
+    return undefined;
   }
 
   if (result.rawData) {
@@ -194,7 +239,7 @@ const fileSource = (index: ObjectIndex, number: number, entry: UncompressedEntry
   return {
     provenance: { range: { end, start: entry.offset }, type: 'file' },
     source: sourcePreview(bytes, entry.offset, end),
-  };
+  } satisfies SourceLocation;
 };
 
 const packedText = ({ packedText: texts }: ObjectIndex, bytes: Uint8Array) => {
@@ -255,7 +300,9 @@ const compressedSource = (index: ObjectIndex, number: number, entry: CompressedE
 
 const locateSource = (index: ObjectIndex, [number, entry]: IndexedEntry, id: string, warnings: string[]) => {
   try {
-    return entry.type === 'uncompressed' ? fileSource(index, number, entry, id) : compressedSource(index, number, entry, warnings);
+    return entry.type === 'uncompressed'
+      ? fileSource(index, [number, entry], id, warnings)
+      : compressedSource(index, number, entry, warnings);
   } catch (error) {
     warnings.push(errorMessage(error));
 
@@ -436,7 +483,7 @@ const keywordWarning = (index: ObjectIndex, object: PdfObject, [number, entry]: 
     return undefined;
   }
 
-  const read = index.parsed.getObjectRead(PdfRef.of(number, entry.generation))?.result;
+  const read = parserRead(index, number, entry);
 
   return read?.objNum === number && read.end === undefined && read.stop !== undefined && read.dictEnd !== undefined
     ? damagedKeywordWarning(index.bytes, { dictionaryEnd: read.dictEnd, token: read.stop }, lengthOf(index, object))

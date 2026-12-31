@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 
 import { Download, LoaderCircle, ImageOff } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
+import type { ExtractStream, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { KeptNote } from '@/lib/use-download-notices';
 
 import { DownloadMessage, NoteSpace } from '@/components/download-error';
@@ -27,12 +27,31 @@ const PreviewStatus = ({ children, title }: { children: ReactNode; title?: strin
   );
 };
 
-/** The export plan for an image, or why it cannot be exported. */
-const downloadPlan = (object: PdfObjectRecord) => {
+const SAVE_ONLY = 'No preview, but you can save this image';
+const UNAVAILABLE = "This image can't be previewed or saved";
+
+const previewOf = async (...image: Parameters<typeof imageThumbnail>): Promise<{ previewError?: string; thumbnail?: Blob }> => {
   try {
-    return { plan: imageDownloadPlan(object), unavailable: undefined };
+    return { thumbnail: await imageThumbnail(...image) };
   } catch (reason) {
-    return { plan: undefined, unavailable: message(reason) };
+    return { previewError: `${SAVE_ONLY}: ${message(reason)}` };
+  }
+};
+
+const exportFailure = (reason: unknown) => {
+  const retryable = reason instanceof ImageCanvasError;
+
+  return { exportError: message(reason), previewError: `${retryable ? 'No preview' : UNAVAILABLE}: ${message(reason)}`, retryable };
+};
+
+/** The export plan for an image, or why it can't be exported, and why it's clear from the start that it has no preview. */
+const downloadPlan = (object: PdfObjectRecord, objects: Map<string, PdfObjectRecord>) => {
+  try {
+    const plan = imageDownloadPlan(object, objects);
+
+    return { note: plan.pixels?.note, plan, problem: plan.problem && `${SAVE_ONLY}: ${plan.problem}`, unavailable: undefined };
+  } catch (reason) {
+    return { plan: undefined, problem: `${UNAVAILABLE}: ${message(reason)}`, unavailable: message(reason) };
   }
 };
 
@@ -45,14 +64,14 @@ const ImagePreview = ({
   error,
   image,
   objectId,
-  unavailable,
+  problem,
 }: {
   error: string | undefined;
   image: string | undefined;
   objectId: string;
-  unavailable: string | undefined;
+  problem: string | undefined;
 }) => {
-  const reason = unavailable ?? error;
+  const reason = error ?? problem;
 
   if (image) {
     return (
@@ -69,7 +88,7 @@ const ImagePreview = ({
       className={cn(
         'my-3 flex items-center gap-2.5 p-3.5',
         // The message is centred, so its top moves when an error takes more lines. Scroll anchoring would scroll the pane to follow it.
-        !unavailable && 'h-40 [overflow-anchor:none]',
+        !problem && 'h-40 [overflow-anchor:none]',
         'bg-sidebar text-detail text-muted-foreground',
         'rounded-md border border-dashed'
       )}
@@ -78,7 +97,7 @@ const ImagePreview = ({
       {reason ? (
         <>
           <ImageOff aria-hidden="true" className="size-4.5 shrink-0" />
-          <PreviewStatus title={reason}>Preview unavailable: {reason}</PreviewStatus>
+          <PreviewStatus title={reason}>{reason}</PreviewStatus>
         </>
       ) : (
         <>
@@ -161,15 +180,28 @@ const DownloadButton = ({ disabled, pending, onClick }: { disabled: boolean; pen
   );
 };
 
-/** What the export keeps and drops for the image's format, or why there is no export. */
-const exportNote = (plan: ReturnType<typeof imageDownloadPlan> | undefined, unavailable: string | undefined) => {
-  if (unavailable) {
-    return `Image export unavailable: ${unavailable}`;
-  }
+/** How the image differs from the page. It's known before the image is read, and only hidden on an error, so nothing below it moves. */
+const ImageNote = ({ hidden, note }: { hidden: boolean; note: string | undefined }) => {
+  return note ? <p className={cn('my-2.5 text-xs leading-[1.6]', hidden && 'invisible')}>{note}</p> : null;
+};
 
-  return plan?.format === 'jpeg'
-    ? 'JPEG · embedded file, without page masks, colour adjustments, or transforms.'
-    : 'PNG · full image dimensions, without page transforms. Up to 4 megapixels / 4096 pixels per side.';
+/** What the download is, or why there is none when no preview has said so. It's hidden, not removed, so nothing below it moves. */
+const FormatNote = ({
+  format,
+  hidden,
+  problem,
+  showPreview,
+}: {
+  format?: 'jpeg' | 'png';
+  hidden: boolean;
+  problem: string | undefined;
+  showPreview: boolean;
+}) => {
+  const saved =
+    format === 'jpeg' ? 'JPEG · saved as it is in the PDF, so it may look different from the page.' : 'PNG · saved at full size.';
+  const text = format ? saved : !showPreview && problem;
+
+  return text ? <p className={cn('mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground', hidden && 'invisible')}>{text}</p> : null;
 };
 
 /** A failed export's error, unless the preview or the format note already shows it. */
@@ -190,11 +222,15 @@ const downloadErrorText = (
 
 export const ImageDownload = ({
   object,
+  objects,
   extractImage,
+  extractStream,
   showPreview = false,
 }: {
   object: PdfObjectRecord;
+  objects: Map<string, PdfObjectRecord>;
   extractImage: (id: string) => Promise<StreamResult>;
+  extractStream: ExtractStream;
   showPreview?: boolean;
 }) => {
   const download = async () => {
@@ -217,7 +253,7 @@ export const ImageDownload = ({
           return;
         }
 
-        const file = await buildImageFile(object, extractImage);
+        const file = await buildImageFile(object, objects, extractImage, extractStream);
 
         if (request.current === token) {
           saveFile(file.blob, file.filename);
@@ -238,10 +274,12 @@ export const ImageDownload = ({
     }
   };
 
-  const { ref, visible } = useVisible();
+  const { ref, visible } = useVisible(true);
   const [pending, setPending] = useState(false);
   const notices = useDownloadNotices(object.id);
   const [state, setState] = useState<{
+    /** The object the rest is for. */
+    object?: PdfObjectRecord;
     size?: number;
     note?: string;
     image?: string;
@@ -251,12 +289,15 @@ export const ImageDownload = ({
     retryable?: boolean;
   }>({});
   const request = useRef(0);
+  // The object being read. That goes on when the card is scrolled away, so a slow image isn't decoded again.
+  const started = useRef<PdfObjectRecord>(undefined);
 
   useEffect(
     () => {
       const counter = request;
 
       return () => {
+        started.current = undefined;
         counter.current++;
       };
     },
@@ -264,57 +305,49 @@ export const ImageDownload = ({
     [object]
   );
 
-  const { plan, unavailable } = downloadPlan(object);
+  const { note, plan, problem, unavailable } = useMemo(() => {
+    return downloadPlan(object, objects);
+  }, [object, objects]);
+  const loaded = state.object === object;
+  const unsaveable = Boolean(state.exportError && !state.retryable);
 
   useEffect(() => {
-    if (!visible) {
+    if (!visible || loaded || !plan) {
       return;
     }
 
-    let active = true;
+    let waiting = true;
 
     void queueImageWork(async () => {
-      if (!active) {
+      if (!waiting || started.current === object) {
         return;
       }
 
-      try {
-        const file = await buildImageFile(object, extractImage);
+      started.current = object;
 
-        if (!active) {
+      try {
+        const file = await buildImageFile(object, objects, extractImage, extractStream);
+
+        if (started.current !== object) {
           return;
         }
 
-        let thumbnail: Blob | undefined;
-        let previewError: string | undefined;
+        const { previewError, thumbnail } = showPreview && plan.pixels ? await previewOf(plan.pixels, file.blob, extractStream) : {};
 
-        if (showPreview) {
-          try {
-            thumbnail = await imageThumbnail(object, file.blob);
-          } catch (reason) {
-            previewError = message(reason);
-          }
-        }
-
-        if (active) {
-          setState({ image: thumbnail && URL.createObjectURL(thumbnail), note: file.note, previewError, size: file.blob.size });
+        if (started.current === object) {
+          setState({ image: thumbnail && URL.createObjectURL(thumbnail), note: file.note, object, previewError, size: file.blob.size });
         }
       } catch (reason) {
-        if (active) {
-          setState({
-            exportError: message(reason),
-            previewError: message(reason),
-            retryable: reason instanceof ImageCanvasError,
-          });
+        if (started.current === object) {
+          setState({ ...exportFailure(reason), object });
         }
       }
     });
 
     return () => {
-      active = false;
+      waiting = false;
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- effect reloads the thumbnail when any of these inputs change.
-  }, [object, extractImage, showPreview, visible]);
+  }, [object, objects, plan, extractImage, extractStream, loaded, showPreview, visible]);
 
   // The browser reports an image's address to performance observers, including the analytics beacon. A data: address
   // would carry the start of the image's bytes, so the thumbnail gets a random blob: address, freed once it's replaced.
@@ -332,12 +365,13 @@ export const ImageDownload = ({
     notices.errors.get(IMAGE_ROW),
     state.exportError,
     unavailable,
-    showPreview ? state.previewError : undefined
+    showPreview ? state.exportError : undefined
   );
 
   return (
     <div ref={ref}>
-      {showPreview && <ImagePreview error={state.previewError} image={state.image} objectId={object.id} unavailable={unavailable} />}
+      {showPreview && <ImagePreview error={state.previewError} image={state.image} objectId={object.id} problem={problem} />}
+      <ImageNote hidden={Boolean(state.previewError)} note={note} />
       <DownloadSize
         error={downloadError}
         errorExpanded={notices.expanded.has(IMAGE_ROW)}
@@ -356,20 +390,17 @@ export const ImageDownload = ({
       <DownloadButton
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
         // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.
-        disabled={pending || !plan || Boolean(state.exportError && !state.retryable)}
+        disabled={pending || !plan || unsaveable}
         pending={pending}
         onClick={() => {
           return void download();
         }}
       />
-      <p className="mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground">{exportNote(plan, unavailable)}</p>
+      <FormatNote format={plan?.format} hidden={unsaveable} problem={problem} showPreview={showPreview} />
     </div>
   );
 };
 
 const message = (reason: unknown) => {
-  return (reason instanceof Error ? reason.message : 'The browser could not process this image.').replace(
-    /^(Thumbnail|Image export) unavailable:\s*/,
-    ''
-  );
+  return reason instanceof Error ? reason.message : 'The browser could not process this image.';
 };

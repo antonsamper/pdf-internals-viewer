@@ -354,7 +354,8 @@ const imageOf = async (data: number[]) => {
   const plan = imageDownloadPlan(
     document.objects.find(({ id }) => {
       return id === '6 0';
-    })!
+    })!,
+    new Map()
   );
 
   if (plan.format !== 'png') {
@@ -388,7 +389,7 @@ describe('downloads and image exports without a cut-off last row', () => {
 
     expect(() => {
       return exportPixels(pixels, result);
-    }).toThrow(`Thumbnail unavailable: decoded sample length does not match the image dimensions. ${shortRow(3, 4)}`);
+    }).toThrow(`its data doesn't match its size. ${shortRow(3, 4)}`);
   });
 
   it('keeps the error of an image that is short of whole rows as it is', async () => {
@@ -397,7 +398,7 @@ describe('downloads and image exports without a cut-off last row', () => {
     expect(result.warning).toBeUndefined();
     expect(() => {
       return exportPixels(pixels, result);
-    }).toThrow(/^Thumbnail unavailable: decoded sample length does not match the image dimensions\.$/);
+    }).toThrow(/^its data doesn't match its size\.$/);
   });
 
   it('puts the size and what is missing first in the size line', () => {

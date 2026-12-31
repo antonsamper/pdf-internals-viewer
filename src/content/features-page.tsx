@@ -124,7 +124,7 @@ const StructureSection = function StructureSection() {
           object.
         </dd>
         <dt>Back and Forward</dt>
-        <dd>Retrace objects, inspector tabs, sections and selected byte ranges. Each step restores its scroll position.</dd>
+        <dd>Retrace objects, inspector tabs, sections and byte ranges, here or in the browser, each with its scroll position.</dd>
         <dt>Layout</dt>
         <dd>
           Three resizable panes on desktop: Explorer, Inspector and Original bytes. On a small screen, tabs switch between them. Light and
@@ -324,7 +324,7 @@ const ResourcesSection = function ResourcesSection() {
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
         <dt>Download image</dt>
-        <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
+        <dd>Save a JPEG as stored, or an 8-bit RGB or greyscale image, with or without a colour profile, as PNG.</dd>
         <dt>Download attachment</dt>
         <dd>
           Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so

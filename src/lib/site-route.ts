@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { SitePath } from './site-content';
 
+import { onStepEntry, openPage } from './browser-steps';
 import { SITE_PAGES, SITE_URL, sitePage, structuredData } from './site-content';
 const set = (selector: string, attributes: Record<string, string>) => {
   const element =
@@ -78,7 +79,7 @@ const inPlaceTarget = (event: MouseEvent<HTMLElement>) => {
 };
 
 /** Points `?sample=` at the open sample, or removes it, without adding a history entry. */
-export const replaceSampleParam = (id?: string) => {
+const nameSampleOnEntry = (id?: string) => {
   const url = new URL(window.location.href);
 
   // A sample can finish loading after the reader has moved to a public page; only the workspace URL names it.
@@ -91,6 +92,12 @@ export const replaceSampleParam = (id?: string) => {
   if (url.href !== window.location.href) {
     window.history.replaceState(window.history.state, '', url);
   }
+};
+
+export const replaceSampleParam = (id?: string) => {
+  onStepEntry(() => {
+    nameSampleOnEntry(id);
+  });
 };
 
 /**
@@ -124,7 +131,7 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
       return;
     }
 
-    window.history.pushState(null, '', '/');
+    openPage('/');
     setPath('/');
   };
 
@@ -138,7 +145,7 @@ export const useSiteRoute = (initialPath: SitePath = '/') => {
     event.preventDefault();
     if (target.url.pathname !== window.location.pathname) {
       rememberHomeScroll();
-      window.history.pushState(null, '', target.url);
+      openPage(target.url);
     }
 
     setPath(target.next.path);

@@ -1497,18 +1497,17 @@ describe('page tree', () => {
   )(
     'lists an encrypted page with header generation $header, entry generation $entry and key generation $key, named as 3 $reference R',
     async ({ entry, header, key, reference }) => {
-      // The wrong key fails to decrypt the string. PDFium lists both pages in every one of these files.
+      // The wrong key fails to decrypt the string, so the inspector takes the other. PDFium lists both pages in every one of these files.
       const body = encryptBody(3, key, '<< /Type /Page /Parent 2 0 R /Note (page) >>');
       const document = await new PdfInspector().open(pageGenerationPdf({ body, entry, header, reference, trailer: ENCRYPT_TRAILER }).bytes);
 
       expect(document.pages).toEqual([`3 ${entry}`, '4 0']);
       expect(document.warnings).toContain(`Generation mismatch for object 3: expected ${entry}, got ${header}`);
-      // An object encrypted with its header's generation isn't indexed, so its page is listed but can't be opened.
       expect(
-        document.objects.some(({ id }) => {
+        document.objects.find(({ id }) => {
           return id === `3 ${entry}`;
-        })
-      ).toBe(key === entry);
+        })?.value.text
+      ).toContain(`/Note <${Buffer.from('page').toString('hex')}>`);
     }
   );
 

@@ -105,33 +105,127 @@ describe('object comparison', () => {
   });
 });
 
+const list = (...items: PdfValue[]): PdfValue => {
+  return { items, text: '[ ]', type: 'array' };
+};
+
+const profiled = (channels: number) => {
+  return { objects: new Map([['9 0', object('9 0', { N: number(channels) })]]), space: list(name('ICCBased'), ref('9 0')) };
+};
+
+const none = new Map<string, PdfObjectRecord>();
+
 describe('bounded image previews', () => {
   it('produces accurate RGB and gray samples', () => {
-    expect([...imageRgba(imagePlan(image()), new Uint8Array([255, 0, 1, 2, 3, 4]))]).toEqual([255, 0, 1, 255, 2, 3, 4, 255]);
-    expect([...imageRgba(imagePlan(image({ ColorSpace: name('DeviceGray') })), new Uint8Array([10, 20]))]).toEqual([
+    expect([...imageRgba(imagePlan(image(), none), new Uint8Array([255, 0, 1, 2, 3, 4]))]).toEqual([255, 0, 1, 255, 2, 3, 4, 255]);
+    expect([...imageRgba(imagePlan(image({ ColorSpace: name('DeviceGray') }), none), new Uint8Array([10, 20]))]).toEqual([
       10, 10, 10, 255, 20, 20, 20, 255,
     ]);
   });
 
-  it('rejects masks, alternate decode, unsupported colors, oversized images and incomplete data before rendering', () => {
-    for (const changes of [
-      { Mask: ref('5 0') },
-      { Decode: dictionary({}) },
-      {
-        ImageMask: { text: 'false', type: 'boolean', value: false } as PdfValue,
-      },
-      { ColorSpace: name('DeviceCMYK') },
-      { Width: number(20_000) },
-      { Height: number(3000), Width: number(3000) },
-    ]) {
+  it.each([1, 3])('converts an image with a colour profile of %i channels, and says its colours may differ', (channels) => {
+    const { objects, space } = profiled(channels);
+
+    expect(imagePlan(image({ ColorSpace: space }), objects)).toEqual({
+      channels,
+      height: 1,
+      note: 'Colours may differ from the page.',
+      profile: '9 0',
+      width: 2,
+    });
+  });
+
+  it('follows references to the size, colours and mask of an image', () => {
+    const { objects, space } = profiled(3);
+
+    objects.set('5 0', { ...object('5 0', {}), value: number(7) });
+    objects.set('6 0', { ...object('6 0', {}), value: space });
+    objects.set('8 0', { ...object('8 0', {}), value: { text: 'null', type: 'null' } as PdfValue });
+    expect(imagePlan(image({ ColorSpace: ref('6 0'), SMask: ref('8 0'), Width: ref('5 0') }), objects)).toMatchObject({
+      channels: 3,
+      width: 7,
+    });
+  });
+
+  it('accepts a /Decode and an /ImageMask that change nothing', () => {
+    const usual = list(...[0, 1, 0, 1, 0, 1].map(number));
+
+    expect(imagePlan(image({ Decode: usual, ImageMask: { text: 'false', type: 'boolean', value: false } }), none).note).toBe('');
+  });
+
+  it.each<[string, Record<string, PdfValue>, RegExp]>([
+    ['a mask', { Mask: list(number(0), number(0)) }, /transparent/],
+    ['a stencil', { ImageMask: { text: 'true', type: 'boolean', value: true } }, /only a shape/],
+    ['swapped colours', { Decode: list(...[1, 0, 1, 0, 1, 0].map(number)) }, /changes its colours/],
+    ['a /Decode for another number of channels', { Decode: list(...[1, 0, 1, 0, 1, 0, 1, 0].map(number)) }, /changes its colours/],
+    ['ink colours', { ColorSpace: name('DeviceCMYK') }, /can't convert/],
+    ['a palette', { ColorSpace: list(name('Indexed'), name('DeviceRGB')) }, /can't convert/],
+    ['a name every object has', { ColorSpace: name('constructor') }, /can't convert/],
+    ['1-bit colour', { BitsPerComponent: number(1), ColorSpace: name('DeviceGray') }, /can't convert/],
+    ['no width', { Width: number(0) }, /size isn't given/],
+    ['a long side', { Width: number(20_000) }, /too large/],
+    ['too many pixels', { Height: number(3000), Width: number(3000) }, /too large/],
+  ])('says in plain words why an image with %s is not converted', (_, changes, reason) => {
+    expect(() => {
+      return imagePlan(image(changes), none);
+    }).toThrow(reason);
+  });
+
+  it('rejects samples that do not fill the image', () => {
+    expect(() => {
+      return imageRgba(imagePlan(image(), none), new Uint8Array(2));
+    }).toThrow(/doesn't match its size/);
+  });
+
+  it('plans a large JPEG with a mask, and says what the preview leaves out', () => {
+    const { objects, space } = profiled(3);
+
+    objects.set('5 0', object('5 0', {}));
+    expect(imagePlan(image({ ColorSpace: space, Height: number(3508), SMask: ref('5 0'), Width: number(2480) }), objects, true).note).toBe(
+      'Transparency is left out. Colours may differ from the page.'
+    );
+    expect(() => {
+      return imagePlan(image({ Height: number(8001), Width: number(8000) }), none, true);
+    }).toThrow(/too large/);
+  });
+
+  it('plans a JPEG with ink colours only when the PDF says they are inverted', () => {
+    const inverted = list(...[1, 0, 1, 0, 1, 0, 1, 0].map(number));
+
+    expect(imagePlan(image({ ColorSpace: name('DeviceCMYK'), Decode: inverted }), none, true)).toMatchObject({
+      channels: 4,
+      note: 'Colours may differ from the page.',
+    });
+    expect(() => {
+      return imagePlan(image({ ColorSpace: name('DeviceCMYK') }), none, true);
+    }).toThrow(/meant for printing/);
+  });
+
+  it.each(['Mask', 'SMask'])('counts a /%s that was not found as transparency', (key) => {
+    expect(imagePlan(image({ [key]: ref('99 0') }), none, true).note).toBe('Transparency is left out.');
+    expect(() => {
+      return imagePlan(image({ [key]: ref('99 0') }), none);
+    }).toThrow(/transparent/);
+    expect(imagePlan(image({ [key]: { text: 'null', type: 'null' } as PdfValue }), none).note).toBe('');
+  });
+
+  it('refuses an image whose /Decode was not found', () => {
+    expect(() => {
+      return imagePlan(image({ Decode: ref('99 0') }), none);
+    }).toThrow(/changes its colours/);
+  });
+
+  it('does not plan a JPEG whose colours the PDF says are not converted', () => {
+    const raw = dictionary({ ColorTransform: number(0) });
+    const objects = new Map([['9 0', { ...object('9 0', {}), value: raw }]]);
+
+    for (const parms of [raw, ref('9 0'), list(raw), list(ref('9 0')), list({ text: 'null', type: 'null' } as PdfValue, raw)]) {
       expect(() => {
-        return imagePlan(image(changes));
-      }).toThrow();
+        return imagePlan(image({ DecodeParms: parms }), objects, true);
+      }).toThrow(/changes its colours/);
     }
 
-    expect(() => {
-      return imageRgba(imagePlan(image()), new Uint8Array(2));
-    }).toThrow(/length/);
+    expect(imagePlan(image({ DecodeParms: dictionary({ ColorTransform: number(1) }) }), objects, true).note).toBe('');
   });
 });
 

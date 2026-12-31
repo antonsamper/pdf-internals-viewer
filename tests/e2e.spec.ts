@@ -10997,16 +10997,643 @@ test('navigates About with browser history and retains the local document', asyn
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page.goBack();
   await expect(page.getByRole('heading', { name: 'A closer look at PDF.' })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await page.goForward();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
   await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/about$/);
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+});
+
+/** The object or section the Inspector shows. */
+const openedTitle = (page: Page) => {
+  return documentInspection(page).getByRole('heading', { level: 1 });
+};
+
+const travelButton = (page: Page, name: 'Back' | 'Forward') => {
+  return documentToolbar(page).getByRole('button', { exact: true, name });
+};
+
+/** Overview, page 3 0, its parent 2 0, then page 3 0 again. */
+const takeThreeSteps = async (page: Page) => {
+  await openFirstPage(page).click();
+  await expect(openedTitle(page)).toContainText('3 0 obj');
+  await openReference(page, '2 0').click();
+  await expect(openedTitle(page)).toContainText('2 0 obj');
+  await openReference(page, '3 0').click();
+  await expect(openedTitle(page)).toContainText('3 0 obj');
+};
+
+const historyLength = (page: Page) => {
+  return page.evaluate(() => {
+    return window.history.length;
+  });
+};
+
+/** The number the browser's entry has, once it matches the step that the app's Back can count down from. */
+const browserStep = (page: Page) => {
+  return page.evaluate(() => {
+    return (window.history.state?.entry ?? 0) as number;
+  });
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`the browser's Back and Forward at ${width}px`, () => {
+    test.use({ viewport: { height: 844, width } });
+
+    test.beforeEach(async ({ page }) => {
+      await page.goto('/guide');
+      await page.goto('/?sample=minimal');
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    });
+
+    test('make the same moves as the buttons in the app, then leave the page', async ({ page }) => {
+      const address = page.url();
+
+      await takeThreeSteps(page);
+
+      for (const title of ['2 0 obj', '3 0 obj', 'Document overview']) {
+        await page.goBack();
+        await expect(openedTitle(page)).toContainText(title);
+        expect(page.url()).toBe(address);
+      }
+
+      await expect(travelButton(page, 'Back')).toBeDisabled();
+
+      for (const title of ['3 0 obj', '2 0 obj', '3 0 obj']) {
+        await page.goForward();
+        await expect(openedTitle(page)).toContainText(title);
+      }
+
+      await expect(travelButton(page, 'Forward')).toBeDisabled();
+
+      for (const title of ['2 0 obj', '3 0 obj', 'Document overview']) {
+        await page.goBack();
+        await expect(openedTitle(page)).toContainText(title);
+      }
+
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goForward();
+      await expect(page).toHaveURL(address);
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect(openedTitle(page)).toContainText('Document overview');
+    });
+
+    test('stay in step with the buttons in the app, also after going back and somewhere new', async ({ page }) => {
+      await takeThreeSteps(page);
+      await travelButton(page, 'Back').click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(2);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await travelButton(page, 'Forward').click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(2);
+      await page.goForward();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(travelButton(page, 'Forward')).toBeDisabled();
+
+      // Two steps back, then somewhere new in place of the last two.
+      await travelButton(page, 'Back').click();
+      await travelButton(page, 'Back').click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await documentInspection(page).getByRole('tab', { exact: true, name: 'Source' }).click();
+      await expect(travelButton(page, 'Forward')).toBeDisabled();
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(2);
+      await page.goBack();
+      await expect(documentInspection(page).getByRole('tab', { exact: true, name: 'Properties' })).toHaveAttribute('aria-selected', 'true');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await page.goForward();
+      await page.goForward();
+      await expect(documentInspection(page).getByRole('tab', { exact: true, name: 'Source' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    test('end on the same step as the app when both are pressed quickly', async ({ page }) => {
+      await takeThreeSteps(page);
+      const press = (moves: string[]) => {
+        return page.evaluate((names) => {
+          for (const name of names) {
+            if (name === 'back' || name === 'forward') {
+              window.history[name]();
+            } else {
+              document.querySelector<HTMLElement>(`[data-document-toolbar] [aria-label="${name}"]`)!.click();
+            }
+          }
+        }, moves);
+      };
+
+      for (const moves of [
+        ['back', 'Back'],
+        ['forward', 'Forward', 'forward'],
+        ['Back', 'back'],
+        ['Forward', 'back', 'Forward', 'Forward'],
+        ['back', 'back', 'Forward'],
+        ['Forward', 'Back', 'Back'],
+      ]) {
+        await press(moves);
+
+        // Both buttons and the title say which step the app shows, and the entry says which one the browser is on.
+        await expect(async () => {
+          const step = await browserStep(page);
+
+          await expect(openedTitle(page)).toContainText(['Document overview', '3 0 obj', '2 0 obj', '3 0 obj'][step]!, { timeout: 100 });
+          await expect(travelButton(page, 'Back')).toBeEnabled({ enabled: step > 0, timeout: 100 });
+          await expect(travelButton(page, 'Forward')).toBeEnabled({ enabled: step < 3, timeout: 100 });
+        }, moves.join()).toPass();
+      }
+    });
+
+    test('never lead to a step of the PDF that was open before', async ({ page }) => {
+      await takeThreeSteps(page);
+      await upload(page, 'resources.pdf');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await expect(page).toHaveURL(/\/$/);
+
+      // The entries after the first are still there until the next step, and lead nowhere.
+      await page.goForward();
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(3);
+      await expect(page).toHaveURL(/\/$/);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+      await expect(travelButton(page, 'Back')).toBeDisabled();
+
+      await openFirstPage(page).click();
+      await expect(openedTitle(page)).toContainText('obj');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+    });
+
+    test('leave at once after the PDF is closed or the page is reloaded', async ({ page }) => {
+      await takeThreeSteps(page);
+      await page.reload();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await takeThreeSteps(page);
+      await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+      await expectEmptyHome(page);
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await expect(page).toHaveURL(/\/$/);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+    });
+
+    test('go forward to the page opened after the steps, also once the page is reloaded', async ({ page }) => {
+      await takeThreeSteps(page);
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await page.reload();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+
+      await page.goForward();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+    });
+
+    test('go forward past old steps to a page that is slow to answer', async ({ page }) => {
+      await page.route('**/slow', async (route) => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1500);
+        });
+
+        await route.fulfill({ body: '<h1>Slow page</h1>', contentType: 'text/html' });
+      });
+
+      await takeThreeSteps(page);
+      await page.goto('/slow');
+      // Loads the page again, as Playwright turns the back/forward cache off.
+      await page.goBack();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+
+      await page.goForward();
+      await expect(page.getByRole('heading', { name: 'Slow page' })).toBeVisible();
+      await expect(page).toHaveURL(/\/slow$/);
+    });
+
+    test('leave the public pages and the address working after a burst of steps', async ({ page }) => {
+      await openFirstPage(page).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+
+      // As when a key is held down. WebKit allows 100 changes to its history in 10 seconds.
+      await page.evaluate(async () => {
+        for (let step = 0; step < 120; step++) {
+          document.querySelector<HTMLElement>('main [role="tab"][aria-selected="false"]')!.click();
+          await new Promise(requestAnimationFrame);
+        }
+      });
+
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+      await expectEmptyHome(page);
+      await expect(page).toHaveURL(/\/$/);
+    });
+
+    test('leave the title of an object in view while another is pinned', async ({ page }) => {
+      const top = () => {
+        return page.evaluate(() => {
+          return [...document.querySelectorAll('[data-pane="inspector"] *')].reduce((total, element) => {
+            return total + element.scrollTop;
+          }, 0);
+        });
+      };
+
+      await openFirstPage(page).click();
+      await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await openReference(page, '2 0').click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(openedTitle(page)).toBeInViewport({ ratio: 1 });
+      expect(await top()).toBe(0);
+    });
+
+    test('keep the steps on the way to a public page and back', async ({ page }) => {
+      await takeThreeSteps(page);
+      const guide = page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' });
+
+      await guide.click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await page.goForward();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+
+      // The browser drops the step after this one, and the app still has it.
+      await guide.click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await travelButton(page, 'Forward').click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(3);
+
+      for (const title of ['2 0 obj', '3 0 obj', 'Document overview']) {
+        await page.goBack();
+        await expect(openedTitle(page)).toContainText(title);
+      }
+    });
+
+    test('keep only counts in the browser, and nothing of a rejected file', async ({ page }) => {
+      await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+      await expect(page).toHaveURL(/\/$/);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await takeThreeSteps(page);
+      const kept = () => {
+        return page.evaluate(() => {
+          return { address: window.location.href, length: window.history.length, state: window.history.state, title: document.title };
+        });
+      };
+
+      const before = await kept();
+
+      expect(before.state).toEqual({ away: 0, entry: 3 });
+      expect(new URL(before.address).pathname + new URL(before.address).search + new URL(before.address).hash).toBe('/');
+      await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+      await expect(documentToolbar(page)).toContainText('doesn’t look like a PDF');
+      expect(await kept()).toEqual(before);
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      expect(await kept()).toEqual({ ...before, length: before.length + 1 });
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+    });
+
+    test('restore the tab and scroll position of each step', async ({ page }) => {
+      const inspector = documentInspection(page);
+      const tab = (name: string) => {
+        return inspector.getByRole('tab', { exact: true, name });
+      };
+
+      const positions = () => {
+        return page.evaluate(() => {
+          return [...document.querySelectorAll('[role="tabpanel"]:not([inert]), [data-hex-viewport]')].map((area) => {
+            return Math.round(area.scrollTop);
+          });
+        });
+      };
+
+      const stream = 'q Q\n'.repeat(2000);
+
+      await openBytes(
+        page,
+        'scroll.pdf',
+        classicPdf([
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+          [3, '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>'],
+          [4, `<< /Length ${stream.length} >>\nstream\n${stream}endstream`],
+        ]).bytes
+      );
+      await openFirstPage(page).click();
+      await openReference(page, '4 0').click();
+      await tab('Source').click();
+      await expect(inspector.getByRole('tabpanel', { exact: true, name: 'Source' })).toContainText('endstream');
+
+      // The positions are saved by the scroll events, which come with the next frame.
+      await page.evaluate(() => {
+        const areas = document.querySelectorAll('[role="tabpanel"]:not([inert]), [data-hex-viewport]');
+
+        for (const area of areas) {
+          area.scrollTop = 1200;
+        }
+
+        return new Promise((done) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(done);
+          });
+        });
+      });
+
+      const before = await positions();
+
+      expect(before).toContain(1200);
+      await tab('Raw stream').click();
+      await expect(tab('Raw stream')).toHaveAttribute('aria-selected', 'true');
+      await page.goBack();
+      await expect(tab('Source')).toHaveAttribute('aria-selected', 'true');
+      await expect.poll(positions).toEqual(before);
+    });
+
+    test('leave something to scroll when the control that was pressed goes', async ({ page }) => {
+      const focusIsLost = () => {
+        return page.evaluate(() => {
+          return !document.activeElement || document.activeElement === document.body;
+        });
+      };
+
+      await openFirstPage(page).click();
+      const reference = openReference(page, '2 0');
+
+      await reference.click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await openReference(page, '3 0').focus();
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect.poll(focusIsLost).toBe(false);
+      await reference.focus();
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect.poll(focusIsLost).toBe(false);
+    });
+
+    test('work around a password prompt', async ({ page }) => {
+      await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+      const password = page.getByLabel('PDF password', { exact: true });
+
+      await expect(password).toBeVisible();
+      await chooseSection(page, /^Issues/);
+      await expect(password).toHaveCount(0);
+      await page.goBack();
+      await expect(password).toBeVisible();
+      await password.fill('sec');
+      await page.goForward();
+      await expect(password).toHaveCount(0);
+      await page.goBack();
+      await password.fill('secret');
+      await password.press('Enter');
+      await expect(password).toHaveCount(0);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+    });
+
+    test('work with a menu open and while another file is checked or opened', async ({ page }) => {
+      await takeThreeSteps(page);
+      await page.getByRole('combobox', { exact: true, name: 'Search scope' }).click();
+      await expect(page.getByRole('listbox')).toBeVisible();
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await travelButton(page, 'Back').click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(1);
+
+      await holdParser(page);
+      await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+      await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await page.goForward();
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(3);
+      await expect(documentToolbar(page)).toContainText('Opening PDF…');
+      await releaseParser(page);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await openFirstPage(page).click();
+      await expect(openedTitle(page)).toContainText('obj');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+    });
+  });
+}
+
+test('the app’s Forward stays in the app after another page took the place of its later steps', async ({
+  baseURL,
+  browserName,
+  playwright,
+}) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium can turn its back/forward cache on here.');
+  // Playwright turns the cache off, and its usual headless build doesn't have one.
+  const browser = await playwright.chromium.launch({ channel: 'chromium', ignoreDefaultArgs: ['--disable-back-forward-cache'] });
+  // `page.goBack()` waits for a load, which a page from the cache doesn't have.
+  const goBack = (page: Page) => {
+    return page.evaluate(() => {
+      window.history.back();
+    });
+  };
+
+  try {
+    const page = await browser.newPage({ baseURL });
+
+    await page.goto('/?sample=minimal');
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    await takeThreeSteps(page);
+    await goBack(page);
+    await expect(openedTitle(page)).toContainText('2 0 obj');
+
+    await page.evaluate(() => {
+      window.addEventListener('pageshow', (event) => {
+        document.documentElement.dataset.kept = String(event.persisted);
+      });
+
+      window.location.assign('/features');
+    });
+
+    await page.waitForURL('**/features');
+    await goBack(page);
+    await expect(page.locator('html')).toHaveAttribute('data-kept', 'true');
+    await expect(openedTitle(page)).toContainText('2 0 obj');
+    await travelButton(page, 'Forward').click();
+    await expect(openedTitle(page)).toContainText('3 0 obj');
+    await expect
+      .poll(() => {
+        return browserStep(page);
+      })
+      .toBe(3);
+    await goBack(page);
+    await expect(openedTitle(page)).toContainText('2 0 obj');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('the browser’s Back leads to the right step after it has dropped its oldest entries', async ({ browserName, page }) => {
+  test.skip(browserName === 'webkit', 'WebKit keeps 100 entries.');
+  await page.goto('/?sample=minimal');
+  const byte = (offset: number) => {
+    return page.getByRole('button', { name: new RegExp(`^Offset ${offset}, byte`) });
+  };
+
+  const status = page.locator('[data-hex-status]');
+  // Each step selects one of the bytes of the header, which belong to no object.
+  const offsetOf = (step: number) => {
+    return step % 8;
+  };
+
+  const expectStep = (step: number) => {
+    return expect(status).toContainText(`selected · 0x${offsetOf(step)}–`);
+  };
+
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+
+  for (let step = 1; step <= 60; step++) {
+    await byte(offsetOf(step)).click();
+  }
+
+  await expect
+    .poll(() => {
+      return browserStep(page);
+    })
+    .toBe(60);
+  let step = 60;
+  // The entries from before the first step are the first to go.
+  const oldest = step + 1 - (await historyLength(page));
+
+  expect(oldest).toBeGreaterThan(1);
+
+  while (step > oldest) {
+    await page.goBack();
+    step--;
+    await expect
+      .poll(() => {
+        return browserStep(page);
+      })
+      .toBe(step);
+    await expectStep(step);
+  }
+
+  // The browser has nothing older, so only the app's own Back goes on.
+  await page.evaluate(() => {
+    window.history.back();
+  });
+
+  for (; step > 1; step--) {
+    await expectStep(step);
+    await travelButton(page, 'Back').click();
+  }
+
+  await expectStep(1);
+  await page.goForward();
+  await expectStep(oldest + 1);
+  await page.goBack();
+  await expectStep(oldest);
+
+  for (step = oldest; step > 5; step--) {
+    await travelButton(page, 'Back').click();
+  }
+
+  // Somewhere new from a step the browser has no entry for.
+  await chooseSection(page, /^Issues/);
+  await expect(travelButton(page, 'Forward')).toBeDisabled();
+  await page.goBack();
+  await expectStep(5);
+  await travelButton(page, 'Back').click();
+  await expectStep(4);
 });
 
 test('opens task guides and returns to the selected PDF object', async ({ page }) => {
@@ -11503,8 +12130,10 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
     .getByRole('button', { name: /^Resources/ })
     .click();
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
-  await expect(resources).toContainText('Image export unavailable: custom decoding or image masks');
-  await expect(resources).toContainText('Preview unavailable: custom decoding or image masks');
+  await expect(resources.getByText('parts of it are transparent')).toHaveCount(1);
+  await expect(resources).toContainText(
+    "This image can't be previewed or saved: parts of it are transparent, which this app can't convert."
+  );
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toHaveCount(0);
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(imageExportPdf({ data: Buffer.alloc(5), height: 2, width: 2 }).bytes),
@@ -11516,7 +12145,7 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
     .getByRole('navigation', { name: 'Document sections' })
     .getByRole('button', { name: /^Resources/ })
     .click();
-  await expect(resources).toContainText('decoded sample length does not match the image dimensions');
+  await expect(resources).toContainText("its data doesn't match its size.");
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
 
@@ -11795,7 +12424,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
   await expect(note.or(page.getByText(/^Download: \d+ B, without/)).first()).toBeVisible();
   await failNextExport(page);
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
-  await expect(resources.getByText('Preview unavailable: The browser could not encode a PNG.')).toBeVisible();
+  await expect(resources.getByText('No preview: The browser could not encode a PNG.')).toBeVisible();
   await expect(resources.getByText(/^Download size unavailable/)).toBeVisible();
   expect(await gap()).toBe(before);
 });
@@ -11803,7 +12432,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
 test('says why an image without its cut-off last row cannot be exported', async ({ page }) => {
   const resources = await openCutRowDownloads(page, cutRowDownloadsPdf(1));
 
-  await expect(resources).toContainText(`decoded sample length does not match the image dimensions. ${CUT_ROW}`);
+  await expect(resources).toContainText(`its data doesn't match its size. ${CUT_ROW}`);
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
 
@@ -13677,7 +14306,7 @@ test('heads resource cards with font names and image sizes beside the object num
   // An inline dictionary's text has line breaks, which aren't hidden characters.
   await expect(card('4 0')).toContainText('/Differences');
   await expect(card('4 0')).not.toContainText('⟨U+');
-  await expect(card('8 0')).toContainText('the filter combination /ASCII85Decode, /DCTDecode is not supported for this image');
+  await expect(card('8 0')).toContainText("This image can't be previewed or saved: it's stored in a format this app can't convert.");
   expect(
     await resources.evaluate((element) => {
       return element.scrollWidth <= element.clientWidth;
@@ -13787,7 +14416,7 @@ const imageObject = (dictionary: string, data: string) => {
   );
 };
 
-/** Three images: a PNG export, a JPEG whose mask rules out a preview but not a download, and another PNG export. */
+/** Three images: a PNG export, a cut-off JPEG, which has no preview but can be saved, and another PNG export. */
 const imagePreviewsPdf = () => {
   const samples = Buffer.alloc(40 * 30 * 3, 128).toString('latin1');
   const jpeg = Buffer.from([255, 216, 255, 217]).toString('latin1');
@@ -13832,7 +14461,7 @@ for (const { fails, width } of [
     await releaseStreams(page);
 
     if (fails) {
-      await expect(image.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+      await expect(image.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
     } else {
       await expect(image.getByRole('img', { exact: true, name: 'Image object 6 0' })).toBeVisible();
     }
@@ -13868,7 +14497,7 @@ for (const width of [1440, 390, 320]) {
     const button = resources.getByRole('article', { name: /\b5 0 obj$/ }).getByRole('button', { exact: true, name: 'Download image' });
 
     await expect(resources.getByRole('img')).toHaveCount(2);
-    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+    await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
 
     // The previews are done, so only the export below meets a canvas that can't encode.
     await failNextExport(page);
@@ -13887,6 +14516,183 @@ for (const width of [1440, 390, 320]) {
     expect(download.suggestedFilename()).toBe('image-5-0.jpg');
   });
 }
+
+/** A JPEG photo drawn in the page: red on the left, blue on the right. */
+const photo = async (page: Page, width: number, height: number) => {
+  const base64 = await page.evaluate(
+    ([w, h]) => {
+      const canvas = document.createElement('canvas');
+
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext('2d')!;
+
+      context.fillStyle = '#d02020';
+      context.fillRect(0, 0, w / 2, h);
+      context.fillStyle = '#2040d0';
+      context.fillRect(w / 2, 0, w / 2, h);
+
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    },
+    [width, height]
+  );
+
+  return Buffer.from(base64, 'base64');
+};
+
+/** The same JPEG, marked as a photo taken with the camera on its side. */
+const turned = (jpeg: Buffer) => {
+  const exif = Buffer.from('Exif\0\0MM\0*\0\0\0\b\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0', 'latin1');
+
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif, jpeg.subarray(2)]);
+};
+
+test('previews a large photo with a colour profile and a mask, as the page shows it', async ({ page }) => {
+  const height = 3508;
+  const width = 2480;
+  const fixture = imageExportPdf({
+    data: turned(await photo(page, width, height)),
+    extra: '/SMask 8 0 R',
+    filter: 'DCTDecode',
+    height,
+    more: [
+      [7, `<< /N 3 /Length 20 >>\nstream\n${' '.repeat(16)}RGB \nendstream`],
+      [
+        8,
+        '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\nx\nendstream',
+      ],
+    ],
+    width,
+  });
+  const resources = await openResources(
+    page,
+    Buffer.from(Buffer.from(fixture.bytes).toString('latin1').replace('/ColorSpace /DeviceRGB', '/ColorSpace[/ICCBased 7 0 R]'), 'latin1'),
+    /^Images 2$/
+  );
+  const card = resources.getByRole('article', { name: /\b6 0 obj$/ });
+  const image = card.getByRole('img');
+
+  await expect(image).toHaveAttribute('src', /^blob:/);
+  await expect(card.getByText('Transparency is left out. Colours may differ from the page.')).toBeVisible();
+
+  const shown = await image.evaluate(async (element: HTMLImageElement) => {
+    await element.decode();
+    const canvas = document.createElement('canvas');
+
+    canvas.width = element.naturalWidth;
+    canvas.height = element.naturalHeight;
+    const context = canvas.getContext('2d')!;
+
+    context.drawImage(element, 0, 0);
+
+    return {
+      left: [...context.getImageData(20, 80, 1, 1).data],
+      right: [...context.getImageData(90, 80, 1, 1).data],
+      size: [canvas.width, canvas.height],
+    };
+  });
+
+  // Upright, because PDF readers ignore the camera's rotation.
+  expect(shown.size).toEqual([113, 160]);
+  expect(shown.left[0]).toBeGreaterThan(180);
+  expect(shown.left[2]).toBeLessThan(60);
+  expect(shown.right[0]).toBeLessThan(60);
+  expect(shown.right[2]).toBeGreaterThan(180);
+});
+
+test('says an image cannot be saved when it has no preview and its data cannot be read', async ({ page }) => {
+  const resources = await openResources(
+    page,
+    imageExportPdf({ data: Buffer.from('nothing'), extra: '/Decode [1 0 1 0 1 0]', filter: 'DCTDecode', height: 1, width: 1 }).bytes,
+    /^Images 1$/
+  );
+
+  await expect(resources.getByText("This image can't be previewed or saved: its data isn't a JPEG file.")).toBeVisible();
+  await expect(resources.getByText('you can save this image')).toHaveCount(0);
+  await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
+});
+
+test('gives one plain reason for a cut-off JPEG and still saves it', async ({ page }) => {
+  const whole = await photo(page, 200, 100);
+  const jpeg = whole.subarray(0, whole.length - 20);
+  const resources = await openResources(
+    page,
+    imageExportPdf({ data: jpeg, filter: 'DCTDecode', height: 100, width: 200 }).bytes,
+    /^Images 1$/
+  );
+
+  await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
+  await expect(resources.getByText('its data is cut off or damaged')).toHaveCount(1);
+  await expect(resources.getByRole('img')).toHaveCount(0);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    resources.getByRole('button', { exact: true, name: 'Download image' }).click(),
+  ]);
+
+  expect(download.suggestedFilename()).toBe('image-6-0.jpg');
+});
+
+test('skips the images of cards that are scrolled past, and reads none twice', async ({ page }) => {
+  const count = 40;
+  const bytes = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    ...Array.from({ length: count }, (_, index) => {
+      return [index + 4, imageObject('/Width 1 /Height 1', 'abc')] as [number, Buffer];
+    }),
+  ]).bytes;
+
+  await page.evaluate(() => {
+    const target = window as typeof window & { imageReads: string[] };
+    const postMessage = Worker.prototype.postMessage;
+
+    target.imageReads = [];
+    Worker.prototype.postMessage = function (message) {
+      if (message?.purpose === 'image') {
+        target.imageReads.push(message.objectId);
+      }
+
+      postMessage.call(this, message, []);
+    };
+  });
+
+  // Holds the first image, so the queue is still waiting when the cards go past.
+  await holdStreams(page, 'image');
+  const resources = await openResources(page, bytes, /^Images 40$/);
+
+  await expect(resources.getByText('Loading image preview…').first()).toBeVisible();
+
+  for (let index = 0; index < count; index += 2) {
+    await resources.getByRole('article').nth(index).scrollIntoViewIfNeeded();
+  }
+
+  const last = resources.getByRole('article').last();
+
+  await last.scrollIntoViewIfNeeded();
+  await releaseStreams(page);
+  await expect(last.getByRole('img')).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      return (window as typeof window & { imageReads: string[] }).imageReads.length;
+    })
+  ).toBeLessThan(15);
+
+  // A card that was skipped loads when it is back in view.
+  const skipped = resources.getByRole('article').nth(20);
+
+  await skipped.scrollIntoViewIfNeeded();
+  await expect(skipped.getByRole('img')).toBeVisible();
+
+  // The first image was already being read when its card went out of view, so it isn't read again.
+  await resources.getByRole('article').first().scrollIntoViewIfNeeded();
+  await expect(resources.getByRole('article').first().getByRole('img')).toBeVisible();
+  const ids = await page.evaluate(() => {
+    return (window as typeof window & { imageReads: string[] }).imageReads;
+  });
+
+  expect(new Set(ids).size).toBe(ids.length);
+});
 
 /** Resizes across 900px and waits for the panes of the new layout. */
 const crossTo = async (page: Page, width: number) => {
@@ -13910,7 +14716,7 @@ for (const { category, item, kind, object } of [
       // Every background export is done, so only the click below meets the canvas that can't encode.
       if (kind === 'image') {
         await expect(resources.getByRole('img')).toHaveCount(2);
-        await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+        await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
       }
 
       if (view !== 'Resources') {
@@ -14071,7 +14877,7 @@ const startHeldDownload = async (page: Page, { category, kind }: (typeof running
   // Every background export is done, so only the click below is held.
   if (kind === 'image') {
     await expect(resources.getByRole('img')).toHaveCount(2);
-    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+    await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
   }
 
   await holdStreams(page, kind === 'image' ? 'image' : 'download');
@@ -15252,7 +16058,12 @@ test('reports an image that cannot be decoded and disables its download', async 
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
-  await expect(resources).toContainText('Preview unavailable: invalid block type');
+  await expect(resources).toContainText("This image can't be previewed or saved: its data couldn't be read. invalid block type");
+  const saved = resources.getByText('PNG · saved at full size.');
+
+  await expect(saved).toBeHidden();
+  // The line keeps its space, so nothing below it moves.
+  expect(await saved.boundingBox()).not.toBeNull();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   // The inspector prepares the export as soon as it opens, so the error shows before any click.
   await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
@@ -15293,9 +16104,10 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
-  await expect(resources).toContainText('Preview unavailable: The browser could not encode a PNG.');
+  await expect(resources).toContainText('No preview: The browser could not encode a PNG.');
   await expect(resources.locator('[data-image-file-size]')).toContainText('Download size unavailable');
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
+  await expect(resources.getByText('PNG · saved at full size.')).toBeVisible();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
 

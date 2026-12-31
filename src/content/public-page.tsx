@@ -9,6 +9,7 @@ import { SiteHeader } from '@/components/site-header';
 import { SiteLinks } from '@/components/site-links';
 import {
   ENGINE_LOAD_TIMEOUT_MS,
+  MAX_JPEG_PIXELS,
   MAX_INPUT_BYTES,
   MAX_DISPLAY_BYTES,
   MAX_OBJECTS,
@@ -121,7 +122,8 @@ const Guide = function Guide() {
         <strong>File structure</strong> opens the trailer and cross-reference entry point. <strong>Actions</strong> lists the actions in the
         catalogue, its document-level scripts, pages, annotations, form fields and outline, with the destinations of links and outline
         items, and <strong>Issues</strong> collects parser diagnostics. Visiting a guide or example keeps your open PDF and selection in
-        memory; choose <strong>Back to the workspace</strong> to continue.
+        memory; choose <strong>Back to the workspace</strong> to continue. The browser's Back and Forward buttons retrace the same steps,
+        and going back from the first one leaves the PDF.
       </p>
       <p>
         Expand <strong>Pages</strong> to browse each page's content streams, resources, and annotations. In the Inspector, follow{' '}
@@ -513,9 +515,10 @@ const ResourcesGuide = function ResourcesGuide() {
         any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
       </p>
       <p>
-        PNG export does not support masks or custom colour spaces. JPEG extraction omits page masks and colour adjustments. PNG conversion
-        is limited to 4 megapixels and 4096 pixels per side; image payloads are limited to 32 MiB. An image export is not necessarily an
-        exact reproduction of its appearance on the page.
+        Colour profiles aren’t applied, so the card says when colours may differ from the page. A JPEG is previewed and saved without its
+        transparency. Other images with transparency, 1-bit colour or a palette can’t be previewed or saved. A CMYK JPEG, made for printing,
+        can be saved, but has a preview only when the PDF marks its colours as inverted. JPEG previews are limited to{' '}
+        {MAX_JPEG_PIXELS / 1_000_000} megapixels, PNG conversion to 4 megapixels and 4096 pixels per side, and image data to 32 MiB.
       </p>
       <h2>Attachments are separate resources</h2>
       <p>
@@ -748,11 +751,12 @@ const Limitations = function Limitations() {
         keeps its whole blocks and warns about it, and a compressed stream that was cut short decodes as far as its data goes. The Decoded
         view says so, and an attachment, font or image like that can’t be downloaded. An AES-encrypted stream or string of 16 bytes or fewer
         is shown as empty, with a warning unless it has no data. A stream like that can’t be downloaded either, because nothing shows
-        whether it was cut short. In RC4 and AES-128 files, an object whose cross-reference entry gives another generation than its header
-        can still be missing. A <code>/Contents</code> string written in a signature dictionary isn’t encrypted, so it’s shown as stored. So
-        is a stream with an <code>/Identity</code> crypt filter. PDFium decrypts that stream anyway, so the preview and page text search
-        can’t read it, and Issues warns when objects are packed in one. A stream that names a crypt filter other than <code>/Identity</code>{' '}
-        and the file’s own stream filter can’t be decoded, and neither can one whose crypt filter the inspector can’t work out for certain.
+        whether it was cut short. In RC4 and AES-128 files, an object’s cross-reference entry can give another generation than its header.
+        The inspector uses the one that decrypts the object. If it can’t tell, it uses the header’s, as PDFium does, and warns that the text
+        may be garbled. A <code>/Contents</code> string written in a signature dictionary isn’t encrypted, so it’s shown as stored. So is a
+        stream with an <code>/Identity</code> crypt filter. PDFium decrypts that stream anyway, so the preview and page text search can’t
+        read it, and Issues warns when objects are packed in one. A stream that names a crypt filter other than <code>/Identity</code> and
+        the file’s own stream filter can’t be decoded, and neither can one whose crypt filter the inspector can’t work out for certain.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
@@ -965,7 +969,7 @@ const Limitations = function Limitations() {
         Dictionary comparison checks keys and values. It does not compare stream bytes or the exact syntax used to write an object.
         Attachment and font downloads require supported decoding and complete data, up to 32 MiB per file. An embedded font may contain only
         the characters used by the PDF. <a href="/guides/find-pdf-fonts-images">Image exports</a> are limited by image size, encoding,
-        masks, and colour space. They do not apply the scaling, rotation, or positioning used on the page.
+        transparency, and colours. They do not apply the scaling, rotation, or positioning used on the page.
       </p>
       <h2>Unavailable operations</h2>
       <p>Editing, repair, saving modified PDFs, signature validation, historical object revisions, and OCR are not available.</p>
