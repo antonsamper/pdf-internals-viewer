@@ -124,7 +124,7 @@ const StructureSection = function StructureSection() {
           object.
         </dd>
         <dt>Back and Forward</dt>
-        <dd>Retrace objects, inspector tabs, sections and selected byte ranges. Each step restores its scroll position.</dd>
+        <dd>Retrace objects, inspector tabs, sections and byte ranges, here or in the browser, each with its scroll position.</dd>
         <dt>Layout</dt>
         <dd>
           Three resizable panes on desktop: Explorer, Inspector and Original bytes. On a small screen, tabs switch between them. Light and

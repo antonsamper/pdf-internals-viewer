@@ -1,0 +1,261 @@
+/** A step's browser history entry: its number, and how many public pages were opened since. The page before step 1 can have neither. */
+type StepEntry = { away: number; entry: number };
+
+let current: StepEntry = { away: 0, entry: 0 };
+let step = 0;
+let last = 0;
+/** The number of step 0's entry. It is above 0 if the browser had dropped that entry when these steps started. */
+let first = 0;
+/** The last entry whose step the workspace still has. The next new entry replaces any after it. */
+let kept = 0;
+/** The number of the browser's newest entry, counting public pages as well. */
+let newest = 0;
+/** How many entries can be added now. WebKit allows 100 changes to its history in 10 seconds, and the rest are for the site's links and address. */
+let room = 80;
+/** The entry a move is on its way to. WebKit makes one move out of two asked for together, so there is only ever one. */
+let heading: number | null = null;
+let isRetry = false;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let onArrival: (() => void) | undefined;
+/** The workspace's address. Entries left from before can have another. */
+let address: string | undefined;
+let showStep: ((step: number) => void) | undefined;
+
+const readEntry = (): StepEntry | undefined => {
+  const { away, entry } = window.history.state ?? {};
+
+  return typeof entry === 'number' ? { away, entry } : undefined;
+};
+
+/** Browsers drop a tab's oldest entries once it has too many, 50 in Chromium and Firefox, and ignore a move to one of those. */
+const oldestEntry = () => {
+  return Math.max(0, newest + 1 - window.history.length);
+};
+
+const push = (entry: StepEntry, url?: string | URL) => {
+  window.history.pushState(entry, '', url);
+  current = readEntry() ?? current;
+  newest = current.entry + current.away;
+  room--;
+
+  setTimeout(() => {
+    room++;
+  }, 10_000);
+};
+
+/** Chromium can drop a move when the reader presses Back at the same moment. Trying again changes nothing if it arrived. */
+const tryLater = () => {
+  clearTimeout(retry);
+
+  retry = setTimeout(() => {
+    // Lost twice, the entry may not exist, so the steps go on from this one.
+    if (heading !== null && isRetry) {
+      kept = Math.min(kept, current.entry);
+      newest = current.entry + window.history.length - 1;
+    }
+
+    isRetry = heading !== null;
+    heading = null;
+    follow();
+  }, 1000);
+};
+
+const addEntries = () => {
+  tryLater();
+  // Past the last one kept, this entry's step is gone and the browser has dropped the ones before it, so it takes that one's place.
+  first += current.entry - kept;
+  kept = current.entry;
+
+  if (!readEntry()) {
+    window.history.replaceState({ ...window.history.state, ...current }, '');
+  }
+
+  const end = Math.min(first + step, kept + room);
+
+  // Chromium ignores new entries past its own limit.
+  for (let next = kept + 1; next <= end && current.entry === kept; next++) {
+    push({ away: 0, entry: next });
+    kept = current.entry;
+  }
+};
+
+/** A move the reader made that `land` hasn't heard of yet, because another listener for it ran first. */
+const hasMoved = () => {
+  const { away, entry } = readEntry() ?? current;
+
+  return entry + away !== current.entry + current.away;
+};
+
+/** Makes the changes that wait until the browser is on the right entry. */
+const arrive = (inWorkspace: boolean) => {
+  try {
+    onArrival?.();
+    onArrival = undefined;
+    address = inWorkspace ? window.location.href : address;
+
+    if (inWorkspace && Math.max(first + step, current.entry) > kept) {
+      addEntries();
+    }
+  } catch {
+    // WebKit throws once it has had too many changes.
+    tryLater();
+  }
+};
+
+/** Brings the browser to the entry of the step the workspace shows, adding it if there is none. */
+const follow = (inWorkspace = window.location.pathname === '/') => {
+  if (heading !== null || hasMoved()) {
+    return;
+  }
+
+  const target = Math.max(Math.min(first + step, kept), oldestEntry());
+
+  if (inWorkspace && (target !== current.entry || current.away)) {
+    heading = target;
+    tryLater();
+    window.history.go(target - current.entry - current.away);
+  } else {
+    arrive(inWorkspace);
+  }
+};
+
+/** Finds the step to show at an entry the browser has reached. */
+const stepAt = (reached: StepEntry | undefined) => {
+  // A move that has arrived needs no second try.
+  if (heading === null) {
+    clearTimeout(retry);
+  }
+
+  // From before the first step. New steps can start on the home page, and the entries after it aren't theirs.
+  if (!reached) {
+    kept = window.location.pathname === '/' ? 0 : kept;
+    first = Math.min(first, kept);
+    newest = kept;
+    heading = null;
+
+    return 0;
+  }
+
+  if (heading !== null) {
+    // If this isn't where the move was going, the reader pressed Back or Forward too, and the move still lands as far from here.
+    const arrived = heading === reached.entry && !reached.away;
+    const moved = reached.entry - current.entry;
+
+    heading = arrived ? null : heading + moved;
+    isRetry = isRetry && !arrived;
+
+    return arrived ? step : step + moved;
+  }
+
+  // The entries before the first step show it too, so this one takes its place and the next Back goes on from here.
+  if (reached.entry < first) {
+    first = reached.entry;
+    kept = first;
+    newest = Math.min(newest, first + window.history.length - 1);
+  }
+
+  return reached.entry - first;
+};
+
+const goToPageBefore = () => {
+  window.history.go(first - 1 - current.entry);
+};
+
+/** Leaves the steps by going back. A second try only makes a page that is slow to answer start again. */
+const leave = () => {
+  heading = null;
+  clearTimeout(retry);
+  retry = setTimeout(goToPageBefore, 1000);
+  goToPageBefore();
+};
+
+/** Goes on past an entry left from before a reload. A page the reader opened may come after them. */
+const skipForward = () => {
+  // Trying again would cancel a page that is slow to answer. With no page there, the next step or Back leaves this entry.
+  clearTimeout(retry);
+
+  try {
+    if (address !== window.location.href) {
+      window.history.replaceState(window.history.state, '', address);
+    }
+  } catch {
+    // WebKit throws once it has had too many changes.
+  }
+
+  window.history.go(1);
+};
+
+const land = () => {
+  const entry = readEntry();
+  const reached = entry ?? { away: 0, entry: 0 };
+  const isForward = reached.entry > current.entry;
+  const wanted = stepAt(entry);
+  const shown = Math.max(0, Math.min(last, wanted));
+
+  current = reached;
+  newest = Math.max(newest, reached.entry + reached.away);
+  kept = Math.max(kept, Math.min(reached.entry, first + shown));
+
+  if (shown !== step) {
+    step = shown;
+    showStep?.(shown);
+  }
+
+  if (wanted < 0) {
+    // Back from the first step, before the browser had reached that step's entry.
+    leave();
+  } else if (isForward && heading === null && !reached.away && reached.entry > first + last) {
+    skipForward();
+  } else {
+    follow();
+  }
+};
+
+/** The browser can keep the workspace in memory while the reader visits another page, but may drop the entries after this one. */
+const restore = ({ persisted }: PageTransitionEvent) => {
+  if (persisted) {
+    heading = null;
+    land();
+    kept = Math.min(kept, current.entry);
+  }
+};
+
+/** `onShow` shows the step the reader reached with the browser's Back or Forward. */
+export const connectBrowserSteps = (onShow: (step: number) => void) => {
+  showStep = onShow;
+  window.addEventListener('popstate', land);
+  window.addEventListener('pageshow', restore);
+  // A reload keeps the entries but not the PDF, so this goes back to the first. Loading on a later entry isn't a move forward.
+  current = readEntry() ?? current;
+  land();
+};
+
+/** Takes the browser to the step the workspace now shows. A new one replaces any later steps, and a new step 0 starts again. */
+export const setStep = (shown: number, isNew = false) => {
+  step = shown;
+  last = isNew ? shown : last;
+  kept = isNew ? Math.min(kept, first + Math.max(0, shown - 1)) : kept;
+  follow();
+};
+
+/** Opens a public page or the workspace, which is its last entry if it has steps. */
+export const openPage = (url: string | URL) => {
+  const entry = readEntry();
+  const home = new URL(url, window.location.href).pathname === '/';
+
+  if (entry && home && oldestEntry() <= entry.entry) {
+    follow(true);
+  } else if (entry && !home) {
+    kept = Math.min(kept, entry.entry);
+    push({ ...entry, away: entry.away + 1 }, url);
+  } else {
+    window.history.pushState(null, '', url);
+    land();
+  }
+};
+
+/** Runs `change` on the entry of the step that shows, once the browser is there. On a public page it runs at once. */
+export const onStepEntry = (change: () => void) => {
+  onArrival = change;
+  follow();
+};

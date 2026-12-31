@@ -10996,16 +10996,643 @@ test('navigates About with browser history and retains the local document', asyn
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page.goBack();
   await expect(page.getByRole('heading', { name: 'A closer look at PDF.' })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await page.goForward();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
   await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/about$/);
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
   await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+});
+
+/** The object or section the Inspector shows. */
+const openedTitle = (page: Page) => {
+  return documentInspection(page).getByRole('heading', { level: 1 });
+};
+
+const travelButton = (page: Page, name: 'Back' | 'Forward') => {
+  return documentToolbar(page).getByRole('button', { exact: true, name });
+};
+
+/** Overview, page 3 0, its parent 2 0, then page 3 0 again. */
+const takeThreeSteps = async (page: Page) => {
+  await openFirstPage(page).click();
+  await expect(openedTitle(page)).toContainText('3 0 obj');
+  await openReference(page, '2 0').click();
+  await expect(openedTitle(page)).toContainText('2 0 obj');
+  await openReference(page, '3 0').click();
+  await expect(openedTitle(page)).toContainText('3 0 obj');
+};
+
+const historyLength = (page: Page) => {
+  return page.evaluate(() => {
+    return window.history.length;
+  });
+};
+
+/** The number the browser's entry has, once it matches the step that the app's Back can count down from. */
+const browserStep = (page: Page) => {
+  return page.evaluate(() => {
+    return (window.history.state?.entry ?? 0) as number;
+  });
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`the browser's Back and Forward at ${width}px`, () => {
+    test.use({ viewport: { height: 844, width } });
+
+    test.beforeEach(async ({ page }) => {
+      await page.goto('/guide');
+      await page.goto('/?sample=minimal');
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    });
+
+    test('make the same moves as the buttons in the app, then leave the page', async ({ page }) => {
+      const address = page.url();
+
+      await takeThreeSteps(page);
+
+      for (const title of ['2 0 obj', '3 0 obj', 'Document overview']) {
+        await page.goBack();
+        await expect(openedTitle(page)).toContainText(title);
+        expect(page.url()).toBe(address);
+      }
+
+      await expect(travelButton(page, 'Back')).toBeDisabled();
+
+      for (const title of ['3 0 obj', '2 0 obj', '3 0 obj']) {
+        await page.goForward();
+        await expect(openedTitle(page)).toContainText(title);
+      }
+
+      await expect(travelButton(page, 'Forward')).toBeDisabled();
+
+      for (const title of ['2 0 obj', '3 0 obj', 'Document overview']) {
+        await page.goBack();
+        await expect(openedTitle(page)).toContainText(title);
+      }
+
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goForward();
+      await expect(page).toHaveURL(address);
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect(openedTitle(page)).toContainText('Document overview');
+    });
+
+    test('stay in step with the buttons in the app, also after going back and somewhere new', async ({ page }) => {
+      await takeThreeSteps(page);
+      await travelButton(page, 'Back').click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(2);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await travelButton(page, 'Forward').click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(2);
+      await page.goForward();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(travelButton(page, 'Forward')).toBeDisabled();
+
+      // Two steps back, then somewhere new in place of the last two.
+      await travelButton(page, 'Back').click();
+      await travelButton(page, 'Back').click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await documentInspection(page).getByRole('tab', { exact: true, name: 'Source' }).click();
+      await expect(travelButton(page, 'Forward')).toBeDisabled();
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(2);
+      await page.goBack();
+      await expect(documentInspection(page).getByRole('tab', { exact: true, name: 'Properties' })).toHaveAttribute('aria-selected', 'true');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await page.goForward();
+      await page.goForward();
+      await expect(documentInspection(page).getByRole('tab', { exact: true, name: 'Source' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    test('end on the same step as the app when both are pressed quickly', async ({ page }) => {
+      await takeThreeSteps(page);
+      const press = (moves: string[]) => {
+        return page.evaluate((names) => {
+          for (const name of names) {
+            if (name === 'back' || name === 'forward') {
+              window.history[name]();
+            } else {
+              document.querySelector<HTMLElement>(`[data-document-toolbar] [aria-label="${name}"]`)!.click();
+            }
+          }
+        }, moves);
+      };
+
+      for (const moves of [
+        ['back', 'Back'],
+        ['forward', 'Forward', 'forward'],
+        ['Back', 'back'],
+        ['Forward', 'back', 'Forward', 'Forward'],
+        ['back', 'back', 'Forward'],
+        ['Forward', 'Back', 'Back'],
+      ]) {
+        await press(moves);
+
+        // Both buttons and the title say which step the app shows, and the entry says which one the browser is on.
+        await expect(async () => {
+          const step = await browserStep(page);
+
+          await expect(openedTitle(page)).toContainText(['Document overview', '3 0 obj', '2 0 obj', '3 0 obj'][step]!, { timeout: 100 });
+          await expect(travelButton(page, 'Back')).toBeEnabled({ enabled: step > 0, timeout: 100 });
+          await expect(travelButton(page, 'Forward')).toBeEnabled({ enabled: step < 3, timeout: 100 });
+        }, moves.join()).toPass();
+      }
+    });
+
+    test('never lead to a step of the PDF that was open before', async ({ page }) => {
+      await takeThreeSteps(page);
+      await upload(page, 'resources.pdf');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await expect(page).toHaveURL(/\/$/);
+
+      // The entries after the first are still there until the next step, and lead nowhere.
+      await page.goForward();
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(3);
+      await expect(page).toHaveURL(/\/$/);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+      await expect(travelButton(page, 'Back')).toBeDisabled();
+
+      await openFirstPage(page).click();
+      await expect(openedTitle(page)).toContainText('obj');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+    });
+
+    test('leave at once after the PDF is closed or the page is reloaded', async ({ page }) => {
+      await takeThreeSteps(page);
+      await page.reload();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await takeThreeSteps(page);
+      await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+      await expectEmptyHome(page);
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await expect(page).toHaveURL(/\/$/);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+    });
+
+    test('go forward to the page opened after the steps, also once the page is reloaded', async ({ page }) => {
+      await takeThreeSteps(page);
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await page.reload();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+
+      await page.goForward();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+    });
+
+    test('go forward past old steps to a page that is slow to answer', async ({ page }) => {
+      await page.route('**/slow', async (route) => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1500);
+        });
+
+        await route.fulfill({ body: '<h1>Slow page</h1>', contentType: 'text/html' });
+      });
+
+      await takeThreeSteps(page);
+      await page.goto('/slow');
+      // Loads the page again, as Playwright turns the back/forward cache off.
+      await page.goBack();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+
+      await page.goForward();
+      await expect(page.getByRole('heading', { name: 'Slow page' })).toBeVisible();
+      await expect(page).toHaveURL(/\/slow$/);
+    });
+
+    test('leave the public pages and the address working after a burst of steps', async ({ page }) => {
+      await openFirstPage(page).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+
+      // As when a key is held down. WebKit allows 100 changes to its history in 10 seconds.
+      await page.evaluate(async () => {
+        for (let step = 0; step < 120; step++) {
+          document.querySelector<HTMLElement>('main [role="tab"][aria-selected="false"]')!.click();
+          await new Promise(requestAnimationFrame);
+        }
+      });
+
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+      await expectEmptyHome(page);
+      await expect(page).toHaveURL(/\/$/);
+    });
+
+    test('leave the title of an object in view while another is pinned', async ({ page }) => {
+      const top = () => {
+        return page.evaluate(() => {
+          return [...document.querySelectorAll('[data-pane="inspector"] *')].reduce((total, element) => {
+            return total + element.scrollTop;
+          }, 0);
+        });
+      };
+
+      await openFirstPage(page).click();
+      await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await openReference(page, '2 0').click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(openedTitle(page)).toBeInViewport({ ratio: 1 });
+      expect(await top()).toBe(0);
+    });
+
+    test('keep the steps on the way to a public page and back', async ({ page }) => {
+      await takeThreeSteps(page);
+      const guide = page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' });
+
+      await guide.click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await page.goForward();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+
+      // The browser drops the step after this one, and the app still has it.
+      await guide.click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await travelButton(page, 'Forward').click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(3);
+
+      for (const title of ['2 0 obj', '3 0 obj', 'Document overview']) {
+        await page.goBack();
+        await expect(openedTitle(page)).toContainText(title);
+      }
+    });
+
+    test('keep only counts in the browser, and nothing of a rejected file', async ({ page }) => {
+      await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
+      await expect(page).toHaveURL(/\/$/);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await takeThreeSteps(page);
+      const kept = () => {
+        return page.evaluate(() => {
+          return { address: window.location.href, length: window.history.length, state: window.history.state, title: document.title };
+        });
+      };
+
+      const before = await kept();
+
+      expect(before.state).toEqual({ away: 0, entry: 3 });
+      expect(new URL(before.address).pathname + new URL(before.address).search + new URL(before.address).hash).toBe('/');
+      await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+      await expect(documentToolbar(page)).toContainText('doesn’t look like a PDF');
+      expect(await kept()).toEqual(before);
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      expect(await kept()).toEqual({ ...before, length: before.length + 1 });
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+    });
+
+    test('restore the tab and scroll position of each step', async ({ page }) => {
+      const inspector = documentInspection(page);
+      const tab = (name: string) => {
+        return inspector.getByRole('tab', { exact: true, name });
+      };
+
+      const positions = () => {
+        return page.evaluate(() => {
+          return [...document.querySelectorAll('[role="tabpanel"]:not([inert]), [data-hex-viewport]')].map((area) => {
+            return Math.round(area.scrollTop);
+          });
+        });
+      };
+
+      const stream = 'q Q\n'.repeat(2000);
+
+      await openBytes(
+        page,
+        'scroll.pdf',
+        classicPdf([
+          [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+          [3, '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>'],
+          [4, `<< /Length ${stream.length} >>\nstream\n${stream}endstream`],
+        ]).bytes
+      );
+      await openFirstPage(page).click();
+      await openReference(page, '4 0').click();
+      await tab('Source').click();
+      await expect(inspector.getByRole('tabpanel', { exact: true, name: 'Source' })).toContainText('endstream');
+
+      // The positions are saved by the scroll events, which come with the next frame.
+      await page.evaluate(() => {
+        const areas = document.querySelectorAll('[role="tabpanel"]:not([inert]), [data-hex-viewport]');
+
+        for (const area of areas) {
+          area.scrollTop = 1200;
+        }
+
+        return new Promise((done) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(done);
+          });
+        });
+      });
+
+      const before = await positions();
+
+      expect(before).toContain(1200);
+      await tab('Raw stream').click();
+      await expect(tab('Raw stream')).toHaveAttribute('aria-selected', 'true');
+      await page.goBack();
+      await expect(tab('Source')).toHaveAttribute('aria-selected', 'true');
+      await expect.poll(positions).toEqual(before);
+    });
+
+    test('leave something to scroll when the control that was pressed goes', async ({ page }) => {
+      const focusIsLost = () => {
+        return page.evaluate(() => {
+          return !document.activeElement || document.activeElement === document.body;
+        });
+      };
+
+      await openFirstPage(page).click();
+      const reference = openReference(page, '2 0');
+
+      await reference.click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await openReference(page, '3 0').focus();
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect.poll(focusIsLost).toBe(false);
+      await reference.focus();
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await expect.poll(focusIsLost).toBe(false);
+    });
+
+    test('work around a password prompt', async ({ page }) => {
+      await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+      const password = page.getByLabel('PDF password', { exact: true });
+
+      await expect(password).toBeVisible();
+      await chooseSection(page, /^Issues/);
+      await expect(password).toHaveCount(0);
+      await page.goBack();
+      await expect(password).toBeVisible();
+      await password.fill('sec');
+      await page.goForward();
+      await expect(password).toHaveCount(0);
+      await page.goBack();
+      await password.fill('secret');
+      await password.press('Enter');
+      await expect(password).toHaveCount(0);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await page.goBack();
+      await expect(page).toHaveURL(/\/guide$/);
+    });
+
+    test('work with a menu open and while another file is checked or opened', async ({ page }) => {
+      await takeThreeSteps(page);
+      await page.getByRole('combobox', { exact: true, name: 'Search scope' }).click();
+      await expect(page.getByRole('listbox')).toBeVisible();
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await travelButton(page, 'Back').click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(1);
+
+      await holdParser(page);
+      await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+      await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+      await page.goForward();
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(3);
+      await expect(documentToolbar(page)).toContainText('Opening PDF…');
+      await releaseParser(page);
+      await expect(openedTitle(page)).toContainText('Document overview');
+      await openFirstPage(page).click();
+      await expect(openedTitle(page)).toContainText('obj');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+    });
+  });
+}
+
+test('the app’s Forward stays in the app after another page took the place of its later steps', async ({
+  baseURL,
+  browserName,
+  playwright,
+}) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium can turn its back/forward cache on here.');
+  // Playwright turns the cache off, and its usual headless build doesn't have one.
+  const browser = await playwright.chromium.launch({ channel: 'chromium', ignoreDefaultArgs: ['--disable-back-forward-cache'] });
+  // `page.goBack()` waits for a load, which a page from the cache doesn't have.
+  const goBack = (page: Page) => {
+    return page.evaluate(() => {
+      window.history.back();
+    });
+  };
+
+  try {
+    const page = await browser.newPage({ baseURL });
+
+    await page.goto('/?sample=minimal');
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    await takeThreeSteps(page);
+    await goBack(page);
+    await expect(openedTitle(page)).toContainText('2 0 obj');
+
+    await page.evaluate(() => {
+      window.addEventListener('pageshow', (event) => {
+        document.documentElement.dataset.kept = String(event.persisted);
+      });
+
+      window.location.assign('/features');
+    });
+
+    await page.waitForURL('**/features');
+    await goBack(page);
+    await expect(page.locator('html')).toHaveAttribute('data-kept', 'true');
+    await expect(openedTitle(page)).toContainText('2 0 obj');
+    await travelButton(page, 'Forward').click();
+    await expect(openedTitle(page)).toContainText('3 0 obj');
+    await expect
+      .poll(() => {
+        return browserStep(page);
+      })
+      .toBe(3);
+    await goBack(page);
+    await expect(openedTitle(page)).toContainText('2 0 obj');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('the browser’s Back leads to the right step after it has dropped its oldest entries', async ({ browserName, page }) => {
+  test.skip(browserName === 'webkit', 'WebKit keeps 100 entries.');
+  await page.goto('/?sample=minimal');
+  const byte = (offset: number) => {
+    return page.getByRole('button', { name: new RegExp(`^Offset ${offset}, byte`) });
+  };
+
+  const status = page.locator('[data-hex-status]');
+  // Each step selects one of the bytes of the header, which belong to no object.
+  const offsetOf = (step: number) => {
+    return step % 8;
+  };
+
+  const expectStep = (step: number) => {
+    return expect(status).toContainText(`selected · 0x${offsetOf(step)}–`);
+  };
+
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+
+  for (let step = 1; step <= 60; step++) {
+    await byte(offsetOf(step)).click();
+  }
+
+  await expect
+    .poll(() => {
+      return browserStep(page);
+    })
+    .toBe(60);
+  let step = 60;
+  // The entries from before the first step are the first to go.
+  const oldest = step + 1 - (await historyLength(page));
+
+  expect(oldest).toBeGreaterThan(1);
+
+  while (step > oldest) {
+    await page.goBack();
+    step--;
+    await expect
+      .poll(() => {
+        return browserStep(page);
+      })
+      .toBe(step);
+    await expectStep(step);
+  }
+
+  // The browser has nothing older, so only the app's own Back goes on.
+  await page.evaluate(() => {
+    window.history.back();
+  });
+
+  for (; step > 1; step--) {
+    await expectStep(step);
+    await travelButton(page, 'Back').click();
+  }
+
+  await expectStep(1);
+  await page.goForward();
+  await expectStep(oldest + 1);
+  await page.goBack();
+  await expectStep(oldest);
+
+  for (step = oldest; step > 5; step--) {
+    await travelButton(page, 'Back').click();
+  }
+
+  // Somewhere new from a step the browser has no entry for.
+  await chooseSection(page, /^Issues/);
+  await expect(travelButton(page, 'Forward')).toBeDisabled();
+  await page.goBack();
+  await expectStep(5);
+  await travelButton(page, 'Back').click();
+  await expectStep(4);
 });
 
 test('opens task guides and returns to the selected PDF object', async ({ page }) => {
