@@ -690,8 +690,26 @@ describe('issue openings', () => {
     [
       "Index entry doesn't match the file",
       'visible',
-      "The file's index leads to an object with another number or version.",
-      'Cross-reference target has a different object identity.',
+      'Other readers may show this object differently or leave it out',
+      "Cross-reference target has a different object identity: the entry gives generation 0, and the object's header gives 1.",
+    ],
+    [
+      "Index entry doesn't match the file",
+      'visible',
+      "What you see here may be wrong or missing, because the file's index leads to a different object.",
+      "Cross-reference target has a different object identity: the entry leads to object 3 0, so PDFium can't load this one from it.",
+    ],
+    [
+      "Index entry doesn't match the file",
+      'visible',
+      'Text or images in this object may be garbled.',
+      "Cross-reference target has a different object identity: the entry gives generation 0, and the object's header gives 1. It was decrypted with generation 1, as in PDFium, but nothing shows that this is the right one.",
+    ],
+    [
+      "Index entry doesn't match the file",
+      'readers',
+      'Chrome may show garbled text or nothing for this object, but the inspector can read it.',
+      "Cross-reference target has a different object identity: the entry gives generation 0, and the object's header gives 1. It was decrypted with generation 0, but PDFium uses 1, which doesn't decrypt it.",
     ],
     [
       'Inspector found no page at a page list entry',
@@ -968,12 +986,12 @@ describe('openings checked against what the inspector and PDFium show for a file
     }
   };
 
-  it('says the inspector shows the object an entry leads to when its number is another', async () => {
+  it("says Chrome can't load an object when its entry leads to one with another number", async () => {
     const { bytes, offsets } = twoPages();
     const wrong = bytesOf(latin1(bytes).replace(offsetRow(offsets.get(6)!), offsetRow(offsets.get(4)!)));
     const { document, issue } = await inspect(wrong, 'different object identity');
 
-    expect(issue).toMatchObject({ objectId: '6 0', summary: expect.stringContaining('The inspector shows that one here') });
+    expect(issue).toMatchObject({ objectId: '6 0', summary: expect.stringContaining("Chrome can't load this one from there") });
     expect(
       document.objects.some(({ id }) => {
         return id === '6 0';
@@ -986,7 +1004,7 @@ describe('openings checked against what the inspector and PDFium show for a file
 
     expect(issue).toMatchObject({
       objectId: '6 0',
-      summary: expect.stringContaining('another number or version'),
+      summary: expect.stringContaining('gives another version for it'),
       title: "Index entry doesn't match the file",
     });
     expect(
