@@ -274,7 +274,7 @@ const dictionaryOf = (object: PdfObject) => {
   return object.type === 'dict' || object.type === 'stream' ? object : undefined;
 };
 
-const objectLabel = (object: PdfObject) => {
+export const objectLabel = (object: PdfObject) => {
   const dictionary = dictionaryOf(object);
   const kind = dictionary?.getName('Type')?.value ?? (object.type === 'stream' ? 'Stream' : object.type);
   const subtype = dictionary?.getName('Subtype')?.value;
@@ -550,7 +550,7 @@ interface ReferenceGroup {
 }
 
 /** Groups the records by references list, and gives the groups that refer to each indexed object. */
-const referenceGroups = (list: PdfObjectRecord[], records: Map<string, PdfObjectRecord>) => {
+const referenceGroups = (list: PdfObjectRecord[], records: Map<string, PdfObjectRecord>, noted: Set<number>) => {
   const groups = new Map<string[], ReferenceGroup>();
   const sources = new Map<string, ReferenceGroup[]>();
 
@@ -568,7 +568,7 @@ const referenceGroups = (list: PdfObjectRecord[], records: Map<string, PdfObject
 
     for (const id of references) {
       if (!records.has(id)) {
-        group.dangling.push(id);
+        group.dangling.push(...(noted.has(Number.parseInt(id, 10)) ? [] : [id]));
       } else if (!sources.get(id)?.push(group)) {
         sources.set(id, [group]);
       }
@@ -626,9 +626,9 @@ const isSameList = (a: ReferenceGroup[], b: ReferenceGroup[]) => {
 };
 
 /** Fills in back-references, dangling-reference warnings and container ranges. */
-export const linkRecords = (records: Map<string, PdfObjectRecord>) => {
+export const linkRecords = (records: Map<string, PdfObjectRecord>, noted: Set<number>) => {
   const list = [...records.values()];
-  const { groups, sources } = referenceGroups(list, records);
+  const { groups, sources } = referenceGroups(list, records, noted);
   const listed = { count: 0 };
   const budget = { remaining: MAX_SHARED_BACK_REFERENCES };
   // Objects that the same groups refer to share one list. An object that refers to thousands of others gives them all the same one.

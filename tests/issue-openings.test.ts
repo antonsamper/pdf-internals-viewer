@@ -331,6 +331,18 @@ describe('issue openings', () => {
       'Object 5 0 is unavailable: invalid cross-reference offset 0.',
     ],
     [
+      'Unused index entries',
+      undefined,
+      "The file's index lists objects that aren't in the file. Nothing in the file refers to them,",
+      'Unused index entries, by object number: 13, 16. They point to byte 0, and nothing refers to them.',
+    ],
+    [
+      'Accessibility tags refer to an absent object',
+      undefined,
+      "The accessibility tags, which describe the file to screen readers, point to something that isn't in it.",
+      "Object 10 0: the accessibility tags refer to objects that aren't in the file, by number: 11, 12. Their index entries point to byte 0.",
+    ],
+    [
       "Refers to more objects the inspector can't read",
       'visible',
       "This object refers to more objects the inspector can't find or read than the list names one by one",
