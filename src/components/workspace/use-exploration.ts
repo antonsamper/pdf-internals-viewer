@@ -99,6 +99,7 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
         arrays: new Map(lists.arrays),
         downloads: new Map(lists.downloads),
         objectViewScroll: { ...lists.objectViewScroll },
+        pages: new Map(lists.pages),
         warnings: lists.warnings,
         warningsScroll: { ...lists.warningsScroll },
       };

@@ -136,3 +136,66 @@ it.each([
     },
   ]);
 });
+
+const composite = (list: string) => {
+  return `<< /Type /Font /Subtype /Type0 /BaseFont /A /DescendantFonts ${list} >>`;
+};
+
+const inner = '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /A >>';
+
+it.each<[string, string, Record<number, string>, [string, string | undefined][]]>([
+  ['one card for a composite font', '5 0 R', { 5: composite('[6 0 R]'), 6: inner }, [['5 0', '6 0']]],
+  ['one card when the list is an object', '5 0 R', { 5: composite('7 0 R'), 6: inner, 7: '[6 0 R]' }, [['5 0', '6 0']]],
+  [
+    'a card for each composite font that shares an inner one',
+    '5 0 R /F2 7 0 R',
+    { 5: composite('[6 0 R]'), 6: inner, 7: composite('[6 0 R]') },
+    [
+      ['5 0', '6 0'],
+      ['7 0', '6 0'],
+    ],
+  ],
+  [
+    'a card for an inner font that a page also lists',
+    '5 0 R /F2 6 0 R',
+    { 5: composite('[6 0 R]'), 6: inner },
+    [
+      ['5 0', '6 0'],
+      ['6 0', undefined],
+    ],
+  ],
+  ['a card for an inner font alone', '6 0 R', { 6: inner }, [['6 0', undefined]]],
+  ['a card for a composite font that lists itself', '5 0 R', { 5: composite('[5 0 R]') }, [['5 0', undefined]]],
+  [
+    'cards for composite fonts that list each other',
+    '5 0 R',
+    { 5: composite('[6 0 R]'), 6: composite('[5 0 R]') },
+    [
+      ['5 0', undefined],
+      ['6 0', undefined],
+    ],
+  ],
+])('gives %s', async (_, fonts, objects, cards) => {
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Resources << /Font << /F1 ${fonts} >> >> >>`],
+    ...Object.entries(objects).map(([id, source]) => {
+      return [Number(id), source];
+    }),
+  ]);
+  const doc = await new PdfInspector().open(bytes);
+  const entries = resourceCatalog(
+    new Map(
+      doc.objects.map((object) => {
+        return [object.id, object];
+      })
+    )
+  );
+
+  expect(
+    entries.map((entry) => {
+      return [entry.object.id, entry.inner];
+    })
+  ).toEqual(cards);
+});

@@ -6,7 +6,7 @@ import type { PdfObjectRecord } from '../src/lib/pdf/types';
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
-import { matchingResources, resourceTitle } from '../src/lib/resource-list';
+import { fontEmbedding, matchingResources, resourceTitle } from '../src/lib/resource-list';
 
 /** The resources of a PDF with `resources` as objects 4, 5 and so on. */
 const catalogOf = async (resources: string[], more: [number, string][] = []) => {
@@ -82,6 +82,54 @@ describe('resource titles', () => {
   });
 });
 
+describe('font embedding', () => {
+  const file: [number, string] = [30, '<< /Length 1 >>\nstream\nx\nendstream'];
+  const embedded = 'Embedded';
+  const subset = 'Embedded, subset';
+  const none = 'Not embedded: readers use a substitute';
+  const unknown = 'Not known if embedded: the font’s details can’t be read';
+
+  it.each([
+    ['a standard font', '/Type1 /BaseFont /Helvetica', none],
+    ['a font with an unusable descriptor', '/TrueType /FontDescriptor 12', unknown],
+    ['a font whose descriptor is missing from the file', '/TrueType /FontDescriptor 99 0 R', unknown],
+    ['a font whose descriptor is damaged', '/TrueType /FontDescriptor 33 0 R', unknown],
+    ['a font whose descriptor names no file', '/TrueType /FontDescriptor << /FontName /A >>', none],
+    ['a font whose descriptor is null', '/TrueType /FontDescriptor null', none],
+    ['a TrueType font', '/TrueType /BaseFont /A /FontDescriptor << /FontFile2 30 0 R >>', embedded],
+    ['a Type 1 font', '/Type1 /BaseFont /ABCDEF+A /FontDescriptor << /FontFile 30 0 R >>', subset],
+    ['a Type 1C or OpenType font', '/Type1 /FontDescriptor << /FontName /ABCDEF+A /FontFile3 30 0 R >>', subset],
+    [
+      'a font with the subset tag only in its descriptor',
+      '/TrueType /BaseFont /A /FontDescriptor << /FontName /ABCDEF+A /FontFile2 30 0 R >>',
+      subset,
+    ],
+    ['a font whose file is missing', '/TrueType /FontDescriptor << /FontFile2 99 0 R >>', unknown],
+    ['a font whose file is not a stream', '/TrueType /FontDescriptor << /FontFile2 (x) >>', unknown],
+    ['a Type 3 font', '/Type3 /FontDescriptor << /FontName /A >>', 'Drawn by the PDF’s own instructions'],
+    ['a composite font with a file', '/Type0 /BaseFont /A /DescendantFonts [31 0 R]', subset],
+    ['a composite font without one', '/Type0 /BaseFont /ABCDEF+A /DescendantFonts [32 0 R]', none],
+    ['a composite font that holds its inner font', '/Type0 /DescendantFonts [<< /FontDescriptor << /FontFile2 30 0 R >> >>]', embedded],
+    ['a composite font whose inner font is missing', '/Type0 /DescendantFonts [99 0 R]', unknown],
+    ['a composite font whose inner font is null', '/Type0 /DescendantFonts [null]', unknown],
+    ['a composite font with two inner fonts', '/Type0 /DescendantFonts [32 0 R 31 0 R]', unknown],
+    ['a composite font without an inner font', '/Type0', unknown],
+    ['a font without a subtype', '99 0 R', unknown],
+  ])('describes %s', async (_, entries, text) => {
+    const { map } = await catalogOf(
+      [`<< /Type /Font /Subtype ${entries} >>`],
+      [
+        file,
+        [31, '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+A /FontDescriptor << /FontFile2 30 0 R >> >>'],
+        [33, '@@@ )( >>'],
+        [32, '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /A /FontDescriptor << /FontName /A >> >>'],
+      ]
+    );
+
+    expect(fontEmbedding(map.get('4 0')!, map)).toBe(text);
+  });
+});
+
 describe('matching resources', () => {
   const resources = [
     '<< /Type /Font /BaseFont /ABCDEF+Times#20New >>',
@@ -106,5 +154,15 @@ describe('matching resources', () => {
         return object.id;
       })
     ).toEqual(ids);
+  });
+
+  it('finds a composite font by the number and type of its inner font', async () => {
+    const { entries, map } = await catalogOf([
+      '<< /Type /Font /Subtype /Type0 /BaseFont /A /DescendantFonts [5 0 R] >>',
+      '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /A >>',
+    ]);
+
+    expect(matchingResources(entries, map, 'Font', '5 0')).toEqual([entries[0]]);
+    expect(matchingResources(entries, map, 'Font', 'CIDFontType2')).toEqual([entries[0]]);
   });
 });

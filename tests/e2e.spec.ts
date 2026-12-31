@@ -2926,7 +2926,7 @@ test('lists the resources of 6,000 pages that inherit them through one 6,000-nod
 
   // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
   await expect(browser.getByRole('status').first()).toHaveText('1 resource', { timeout: 3000 });
-  await expect(browser.getByRole('article', { name: /\b6003 0 obj$/ })).toContainText('and 5,970 more pages');
+  await expect(browser.getByRole('article', { name: /\b6003 0 obj$/ })).toContainText('Available to: Pages 1 to 6000');
 });
 
 test('lists the instructions of a content stream that 6,000 pages under one long /Parent chain draw', async ({ page }) => {
@@ -11336,21 +11336,21 @@ test('finds attachments and fonts through resource categories with direct downlo
   await expect(resources.getByRole('button', { name: /^Attachments 1$/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(resources.getByLabel('Filter resources')).toHaveValue('report.txt');
   await resources.getByRole('button', { exact: true, name: 'Clear search' }).click();
-  await resources.getByRole('button', { name: /^Fonts 2$/ }).click();
-  await expect(resources.getByRole('article')).toHaveCount(2);
-  await expect(resources.getByRole('button', { exact: true, name: 'Download font' })).toHaveCount(2);
+  await resources.getByRole('button', { name: /^Fonts 1$/ }).click();
+  await expect(resources.getByRole('article')).toHaveCount(1);
+  await expect(resources.getByRole('button', { exact: true, name: 'Download font' })).toHaveCount(1);
   await resources.getByLabel('Filter resources').fill('ABCDEF');
-  await expect(resources.getByRole('article')).toHaveCount(2);
+  await expect(resources.getByRole('article')).toHaveCount(1);
   const [font] = await Promise.all([
     page.waitForEvent('download'),
-    resources.getByRole('button', { exact: true, name: 'Download font' }).first().click(),
+    resources.getByRole('button', { exact: true, name: 'Download font' }).click(),
   ]);
 
   expect(font.suggestedFilename()).toBe('ABCDEF+Example.ttf');
   await resources.getByRole('button', { name: /^Images 0$/ }).click();
   await expect(resources).toContainText('No resources match this filter.');
   await resources.getByRole('button', { exact: true, name: 'Clear filters' }).click();
-  await expect(resources.getByRole('article')).toHaveCount(3);
+  await expect(resources.getByRole('article')).toHaveCount(2);
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
   await openMinimal(page);
   await page
@@ -11359,7 +11359,7 @@ test('finds attachments and fonts through resource categories with direct downlo
     .click();
   await expect(resources.getByLabel('Filter resources')).toHaveValue('');
   await expect(resources.getByRole('button', { name: /^All 1$/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(resources).toContainText('No embedded font file available to download.');
+  await expect(resources).toContainText('Not embedded: readers use a substitute');
 });
 
 test('downloads full-size PNG images from Resources and the object inspector', async ({ page }) => {
@@ -13534,6 +13534,93 @@ for (const width of [1440, 390]) {
     await resources.getByRole('button', { exact: true, name: 'Clear filters' }).click();
     await showPane('Explorer');
     await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS63');
+  });
+}
+
+/** 1,016 pages with labels, so page 1 is "i". All have a composite font, and every other one has Helvetica too. */
+const manyPagesPdf = () => {
+  const ids = Array.from({ length: 1016 }, (_, index) => {
+    return index + 10;
+  });
+
+  const kids = ids.map((id) => {
+    return `${id} 0 R`;
+  });
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 4 << /S /D /St 1 >>] >> >>'],
+    [2, `<< /Type /Pages /Count 1016 /Kids [${kids.join(' ')}] >>`],
+    [3, '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Georgia /Encoding /Identity-H /DescendantFonts [4 0 R] >>'],
+    [4, '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Georgia /FontDescriptor 5 0 R >>'],
+    [5, '<< /Type /FontDescriptor /FontName /ABCDEF+Georgia /FontFile2 6 0 R >>'],
+    [6, '<< /Length 3 >>\nstream\nabc\nendstream'],
+    [7, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    ...ids.map((id, index) => {
+      const fonts = index % 2 ? '/F1 3 0 R' : '/F1 3 0 R /F2 7 0 R';
+
+      return [id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << ${fonts} >> >> >>`];
+    }),
+  ]).bytes;
+};
+
+for (const width of [1440, 390]) {
+  test(`gives each font one card that leads to all its pages at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+
+    const resources = await openResources(page, manyPagesPdf(), /^Fonts 2$/);
+    const georgia = resources.getByRole('article', { name: 'ABCDEF+Georgia 3 0 obj' });
+    const helvetica = resources.getByRole('article', { name: 'Helvetica 7 0 obj' });
+    const inner = georgia.getByRole('button', { exact: true, name: '4 0 obj' });
+    const back = page.getByRole('button', { exact: true, name: 'Back' });
+    const heading = (id: string) => {
+      return documentInspection(page).getByRole('heading', { level: 1, name: new RegExp(`${id}\\s+obj`) });
+    };
+
+    /** The visit keeps a position from its scroll event, a frame after the scroll, and a click in the same frame would come first. */
+    const scrollTo = async (control: Locator) => {
+      await centre(control);
+      await expect(control).toBeInViewport();
+    };
+
+    await expect(resources.getByRole('article')).toHaveCount(2);
+    await expect(georgia).toContainText('Embedded, subset');
+    await expect(georgia).toContainText('Available to: Pages 1 to 1016');
+    await expect(helvetica).toContainText('Not embedded: readers use a substitute');
+    await expect(helvetica).toContainText('Available to: Pages 1, 3, 5, 7, 9 and 503 more');
+
+    const links = helvetica.getByRole('button', { name: /^Page \d+$/ });
+    const more = helvetica.getByRole('button', { name: 'Show more pages (503 remaining)' });
+
+    await expect(links).toHaveText(['Page 1', 'Page 3', 'Page 5', 'Page 7', 'Page 9']);
+
+    if (width === 390) {
+      for (const control of [...(await links.all()), more, inner]) {
+        await centre(control);
+        expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+      }
+    }
+
+    // The button goes, so the first page it showed takes focus.
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(links).toHaveCount(508);
+    await expect(links.nth(5)).toBeFocused();
+
+    await scrollTo(links.last());
+    // Page 1015 is labelled 1011. The links count places in the file.
+    await links.last().click();
+    await expect(heading('1024 0')).toBeVisible();
+    await back.click();
+    await expect(links).toHaveCount(508);
+    await expect(links.last()).toBeInViewport();
+
+    await scrollTo(inner);
+    await inner.click();
+    await expect(heading('4 0')).toBeVisible();
+    await back.click();
+    await expect(inner).toBeInViewport();
+    await chooseSection(page, /^Overview/);
+    await expect(page.getByText('2 fonts · 0 images · 1 stream', { exact: true })).toBeVisible();
   });
 }
 
@@ -18310,7 +18397,7 @@ test('writes counts over 999 with a comma, and object numbers and page labels wi
 
   await expect(facts).toContainText('Pages1,200');
   await expect(facts).toContainText('Indirect objects2,404');
-  await expect(page.getByText('1,201 font objects · 0 image objects · 1 stream', { exact: true })).toBeVisible();
+  await expect(page.getByText('1,201 fonts · 0 images · 1 stream', { exact: true })).toBeVisible();
   await expect(explorer.getByText('2,404', { exact: true }).first()).toBeVisible();
   await expect(explorer.getByRole('button', { name: /^Issues/ })).toHaveText(/1,200$/);
 

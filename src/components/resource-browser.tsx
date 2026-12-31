@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { Image as ImageIcon, Paperclip, Type, Shapes, Layers } from 'lucide-react';
 import { useId, useMemo } from 'react';
 
@@ -11,13 +13,14 @@ import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
 import { PaneScrollArea } from '@/components/inspector/pane';
 import { ReferenceButton } from '@/components/inspector/reference-button';
+import { ResourcePages } from '@/components/resource-pages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { property } from '@/lib/pdf/navigation';
 import { plural } from '@/lib/pdf/plural';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
-import { imageSize, isImageMask, matchingResources, resourceTitle } from '@/lib/resource-list';
+import { fontEmbedding, imageSize, isImageMask, matchingResources, resourceTitle } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
@@ -42,11 +45,11 @@ const ResourceTitle = ({ id, title }: { id: string; title: string }) => {
   );
 };
 
-const FontDetail = ({ label, value }: { label: string; value: string }) => {
+const FontDetail = ({ children, label }: { children: ReactNode; label: string }) => {
   return (
     <>
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-mono text-small leading-[inherit] break-all">{value}</dd>
+      <dd className="font-mono text-small leading-[inherit] break-all">{children}</dd>
     </>
   );
 };
@@ -94,10 +97,6 @@ const AttachmentNotes = ({
   );
 };
 
-const MorePages = ({ count }: { count: number }) => {
-  return <span className="text-muted-foreground">and {plural(count, 'more page')}</span>;
-};
-
 export const ResourceBrowser = function ResourceBrowser({
   scrollPositionRef,
   limit,
@@ -119,7 +118,7 @@ export const ResourceBrowser = function ResourceBrowser({
   scrollPositionRef: ScrollPosition;
   limit: number;
   onLimitChange: (limit: number) => void;
-  /** How far each resource's download list is expanded in this visit. */
+  /** How far each resource's downloads and page links are expanded in this visit. */
   listExpansion?: ListExpansion;
   document: PdfDocumentInfo;
   objectMap: Map<string, PdfObjectRecord>;
@@ -217,8 +216,7 @@ export const ResourceBrowser = function ResourceBrowser({
       <AttachmentNotes category={category} gaps={attachmentGaps} truncated={downloadsTruncated} onNavigate={onNavigate} />
       <div className="divide-y">
         {matching.slice(0, limit).map((entry, index) => {
-          const { object, kind, downloads } = entry;
-          const pages = access.pages.get(object.id) ?? [];
+          const { object, inner, kind, downloads } = entry;
           const heading = `${titleId}-${index}`;
 
           return (
@@ -244,6 +242,7 @@ export const ResourceBrowser = function ResourceBrowser({
                   {object.id} obj
                 </ReferenceButton>
               </div>
+              {kind === 'Font' && <p className="mt-1 text-small">{fontEmbedding(object, objectMap)}</p>}
               <p id={`${heading}-label`} className="mt-1 text-xs break-words text-muted-foreground">
                 {visibleStoredName(object.label)}
               </p>
@@ -257,14 +256,23 @@ export const ResourceBrowser = function ResourceBrowser({
                 />
               )}
               {kind === 'Font' ? (
-                <>
-                  {!downloads.length && <p className="my-3 text-xs text-muted-foreground">No embedded font file available to download.</p>}
-                  <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-                    <FontDetail label="Base font" value={detail(object, 'BaseFont')} />
-                    <FontDetail label="Subtype" value={detail(object, 'Subtype')} />
-                    <FontDetail label="Encoding" value={detail(object, 'Encoding')} />
-                  </dl>
-                </>
+                <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                  <FontDetail label="Base font">{detail(object, 'BaseFont')}</FontDetail>
+                  <FontDetail label="Subtype">{detail(object, 'Subtype')}</FontDetail>
+                  <FontDetail label="Encoding">{detail(object, 'Encoding')}</FontDetail>
+                  {inner && (
+                    <FontDetail label="Inner font">
+                      <ReferenceButton
+                        className="narrow:tap-area"
+                        onClick={() => {
+                          onNavigate(inner);
+                        }}
+                      >
+                        {inner} obj
+                      </ReferenceButton>
+                    </FontDetail>
+                  )}
+                </dl>
               ) : kind === 'Image' ? (
                 <>
                   <ImageDetails object={object} objectMap={objectMap} />
@@ -277,28 +285,14 @@ export const ResourceBrowser = function ResourceBrowser({
                 </p>
               ) : null}
               {kind !== 'Attachment' && (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-muted-foreground">Available to:</span>
-                  {pages.length ? (
-                    <>
-                      {pages.slice(0, 30).map((page) => {
-                        return (
-                          <ReferenceButton
-                            key={page}
-                            onClick={() => {
-                              return onNavigate(document.pages[page - 1], page);
-                            }}
-                          >
-                            Page {page}
-                          </ReferenceButton>
-                        );
-                      })}
-                      {pages.length > 30 && <MorePages count={pages.length - 30} />}
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">No page found in the indexed resource paths.</span>
-                  )}
-                </div>
+                <ResourcePages
+                  expansion={listExpansion}
+                  id={object.id}
+                  pages={access.pages.get(object.id) ?? []}
+                  onOpenPage={(page) => {
+                    onNavigate(document.pages[page - 1], page);
+                  }}
+                />
               )}
               <p className="mt-2 text-xs text-muted-foreground">
                 Open the object to see its dictionary, source location, and original bytes.

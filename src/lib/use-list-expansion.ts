@@ -11,6 +11,8 @@ export type ListExpansion = {
   arrays: Map<string, { head: number; tail: number }>;
   /** Shown rows of each object's download list, by object id. */
   downloads: Map<string, number>;
+  /** Shown page links of each resource, by object id. */
+  pages: Map<string, number>;
   warnings?: number;
   /** An expanded warning list scrolls on its own, above the tabs. */
   warningsScroll: ScrollPosition;
@@ -19,7 +21,7 @@ export type ListExpansion = {
 };
 
 export const newListExpansion = (): ListExpansion => {
-  return { arrays: new Map(), downloads: new Map(), objectViewScroll: {}, warningsScroll: {} };
+  return { arrays: new Map(), downloads: new Map(), objectViewScroll: {}, pages: new Map(), warningsScroll: {} };
 };
 
 /** The visit's list expansion, or a component-local one when there is no visit, and a way to change it and rerender. */

@@ -30,11 +30,6 @@ export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Ma
         })
       : resourceCatalog(objectMap, downloadIndex);
   }, [document, objectMap, downloadIndex]);
-  const resourceObjects = useMemo(() => {
-    return resourceEntries.map((entry) => {
-      return entry.object;
-    });
-  }, [resourceEntries]);
 
-  return { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries, resourceObjects };
+  return { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries };
 };

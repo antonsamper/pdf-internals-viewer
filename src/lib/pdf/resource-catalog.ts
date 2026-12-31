@@ -1,28 +1,64 @@
 import type { EmbeddedDownload } from './downloads';
-import type { PdfObjectRecord } from './types';
+import type { PdfObjectRecord, PdfValue } from './types';
 
 import { embeddedDownloads } from './downloads';
+import { hasSubtype, property } from './navigation';
 import { resourceKind } from './resource-tools';
-/** A single attachment row per embedded stream and filename, preferring its file specification. */
+
+/** The font inside a composite (Type 0) font, which `/DescendantFonts` lists alone. It can be written in place. */
+export const descendantFont = (font: PdfValue, objects: Map<string, PdfObjectRecord>) => {
+  const entry = property(font, 'DescendantFonts');
+  const list = entry?.type === 'reference' ? objects.get(entry.ref)?.value : entry;
+  const first = list?.type === 'array' && list.items.length === 1 ? list.items[0] : undefined;
+
+  return first?.type === 'reference' ? objects.get(first.ref) : first && { value: first };
+};
+
+/** The object of that font, when it has one that would get a card. */
+const innerFont = (object: PdfObjectRecord, objects: Map<string, PdfObjectRecord>) => {
+  const font = hasSubtype(object, 'Type0') ? descendantFont(object.value, objects) : undefined;
+
+  return font && 'id' in font && resourceKind(font) === 'Font' && !hasSubtype(font, 'Type0') ? font.id : undefined;
+};
+
+/** One entry for each font, image and form, and a single attachment row per embedded stream and filename, preferring its file specification. */
 export const resourceCatalog = function resourceCatalog(
   objects: Map<string, PdfObjectRecord>,
   downloads = embeddedDownloads(objects)
 ): ResourceEntry[] {
-  const entries: ResourceEntry[] = [];
+  const found: ResourceEntry[] = [];
 
   for (const object of objects.values()) {
     const kind = resourceKind(object);
 
     if (kind) {
-      entries.push({
+      found.push({
         downloads: (downloads.get(object.id) ?? []).filter((asset) => {
           return asset.kind === 'font';
         }),
+        inner: innerFont(object, objects),
         kind,
         object,
       });
     }
   }
+
+  const inner = new Set(
+    found.map((entry) => {
+      return entry.inner;
+    })
+  );
+  // Only composite fonts and their lists usually refer to an inner font. One that a page lists too is also a font of its own.
+  const entries = found.filter(({ object }) => {
+    return (
+      !inner.has(object.id) ||
+      object.referencedBy.some((id) => {
+        const user = objects.get(id);
+
+        return user && !hasSubtype(user, 'Type0') && user.value.type !== 'array';
+      })
+    );
+  });
 
   const seen = new Set<string>();
   const attachments = [...downloads.entries()].filter(([, assets]) => {
@@ -74,4 +110,6 @@ export interface ResourceEntry {
   object: PdfObjectRecord;
   kind: Exclude<ResourceCategory, 'All'>;
   downloads: EmbeddedDownload[];
+  /** The object with the rest of a composite font. */
+  inner?: string;
 }
