@@ -90,6 +90,16 @@ assert reader.trailer.raw_get("/Root").idnum == 8
 assert len(reader.pages) == 1
 assert reader.get_object(10)["/Message"] == "Compressed secret"
 
+# An incremental save. pypdf leaves /Encrypt out of the new trailer and writes the changed page unencrypted.
+reader = PdfReader(root / "tests/fixtures/encryption/AES-128-password.pdf", password="secret")
+writer = PdfWriter(reader, incremental=True)
+writer.pages[0].rotate(90)
+target = root / "tests/fixtures/encryption/AES-128-password-updated.pdf"
+writer.write(target)
+saved = target.read_bytes()
+original = (root / "tests/fixtures/encryption/AES-128-password.pdf").read_bytes()
+assert saved.startswith(original) and b"/Encrypt" not in saved[len(original):]
+
 # AES-256 passwords that SASLprep changes. pypdf prepares the typed password, so each file is keyed on the prepared
 # bytes: a non-breaking space becomes a space and a soft hyphen is removed. The unprepared file is keyed on the
 # password's plain UTF-8 bytes, as a writer that skips SASLprep would key it.

@@ -2736,7 +2736,7 @@ const keptReference = (file: RebuildFile, catalogue: number, kept: RebuildEntry,
  */
 const syntaxLimits = ({ bytes, parsed, streamAt }: RebuildFile): CheckLimit[] => {
   // PDFium reads the password and the encryption settings first, and may stop there.
-  if (parsed.trailer.has('Encrypt')) {
+  if (parsed.isEncrypted) {
     return ['encrypted'];
   }
 
@@ -3431,7 +3431,8 @@ const keptCount = oncePerFile((file, root): CountedPages => {
  * as a read through the parser can add warnings to the file's list, for example when a reference has the wrong generation.
  */
 const encryptionSettings = oncePerFile(({ bytes, parsed }) => {
-  const encrypt = parsed.trailer.get('Encrypt');
+  const { value } = parsed.encryptEntry;
+  const encrypt = value?.type === 'null' ? undefined : value;
   const { entries } = inspectionReaderEntries();
   const { read } = numberedObjectReader(bytes, parsed, MAX_KEPT_OBJECT_BYTES);
 
@@ -3533,6 +3534,18 @@ const isDecrypted = oncePerFile((file, root) => {
   }
 
   const { encryptDict, handlers } = file.parsed.securityHandler as FileDecrypter;
+  const [, identifier] = file.parsed.encryptEntry.stored;
+
+  // PDFium can take other settings or another file identifier when it rebuilds.
+  if (file.parsed.encryptEntry.hasLaterStream) {
+    return false;
+  }
+
+  // After a rebuild, PDFium doesn't follow a reference to the file identifier, which these keys need.
+  if (identifier !== undefined && encryptDict.revision < 5) {
+    return false;
+  }
+
   const cipher = encryptDict.version < 4 ? 'RC4' : CIPHERS[method ?? ''];
 
   // The inspector doesn't follow a reference to a cipher's name.
@@ -3559,9 +3572,14 @@ const encryptionNumbers = (file: RebuildFile, root: EngineRef) => {
     }
   }
 
-  return [...references].map((id) => {
+  const numbers = [...references].map((id) => {
     return Number.parseInt(id, 10);
   });
+
+  // The file identifier can be an object too.
+  const [, identifier] = file.parsed.encryptEntry.stored;
+
+  return identifier === undefined ? numbers : [...numbers, identifier];
 };
 
 /** Whether PDFium's rebuild certainly finds nothing for the numbers, so it goes on without objects for them. */
@@ -4052,6 +4070,11 @@ const refersToAny = (parsed: ParsedDocument, objectNumbers: number[]) => {
   const references = new Set<string>();
 
   collectReferences(parsed.trailer, references);
+
+  // The settings can come from an older trailer.
+  for (const objectNumber of parsed.encryptEntry.stored) {
+    references.add(String(objectNumber));
+  }
 
   for (const [objectNumber, entry] of inUse(parsed)) {
     // A packed object needs its object stream too.

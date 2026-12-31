@@ -309,8 +309,19 @@ const encryptionError = (parsed: ParsedDocument, locked: boolean) => {
   return locked && !parsed.securityHandler ? 'The encryption information is invalid or unsupported. Try an unencrypted copy.' : undefined;
 };
 
+const ENCRYPT_PLACES = { section: 'cross-reference section', stream: '/XRefStm stream', trailer: 'trailer' };
+
+/** Says when the newest trailer doesn't give the encryption settings that decrypt the file. */
+const encryptEntryWarnings = ({ encryptEntry: { source }, securityHandler }: ParsedDocument) => {
+  return securityHandler && source
+    ? [
+        `Encryption settings: the newest trailer has no /Encrypt, so the inspector uses the one from the ${ENCRYPT_PLACES[source.place]} at offset ${source.offset}. It decrypts the whole file with that one, so anything that an update saved unencrypted may be unreadable.`,
+      ]
+    : [];
+};
+
 const documentWarnings = (parsed: ParsedDocument, locked: boolean, lockedReason: string | undefined) => {
-  const warnings = parsed.warnings.slice();
+  const warnings = [...parsed.warnings, ...encryptEntryWarnings(parsed)];
 
   if (locked) {
     warnings.push(
@@ -702,13 +713,14 @@ const walkLimitWarnings = ({ directStopped, repeatsStopped, stopped }: ReturnTyp
 
 /**
  * Whether PDFium reads the same copies of the page tree's objects, as far as the inspector can tell. Before the walk, a warning names
- * PDFium only where it may read others. It may also rebuild cross-references that are damaged or don't count from the header.
+ * PDFium only where it may read others. It may also rebuild cross-references that are damaged or don't count from the header. Where the
+ * encryption settings come from doesn't change the copies.
  */
 const readsSameCopies = (parsed: ParsedDocument, warnings: string[]) => {
   return (
     !parsed.recoveredViaBruteForce &&
     ![...warnings, ...parsed.warnings].some((warning) => {
-      return /PDFium|PDF header|xref/i.test(warning);
+      return !warning.startsWith('Encryption settings:') && /PDFium|PDF header|xref/i.test(warning);
     })
   );
 };
@@ -1140,7 +1152,6 @@ export class PdfInspector {
     const index: ObjectIndex = {
       bytes,
       contents: new Map(),
-      encryptRef: parsed.trailer.getRef('Encrypt'),
       objects: new Map(),
       packedText: new Map(),
       parsed,

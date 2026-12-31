@@ -725,22 +725,27 @@ const Limitations = function Limitations() {
       </p>
       <p>
         Files with an empty opening password unlock automatically. Otherwise, enter an opening or owner password for supported local
-        inspection and preview. Original source and raw stream bytes remain encrypted; readable properties and decoded streams are separate
-        decrypted representations. Unsupported encryption remains unavailable. For AES-256 files, a password that doesn’t work as typed is
-        tried again after SASLprep, the normalisation PDF 2.0 asks for, so a non-breaking space or a decomposed accent still matches. For
-        RC4 and AES-128 files, a password with accented letters is tried both as UTF-8 and as Latin-1, since writers encode it either way.
-        If neither works, any accent stored separately from its letter is joined to it and the password is tried again. When an
-        AES-encrypted stream or string doesn’t end on a 16-byte block, the inspector decrypts the whole blocks, leaves out the bytes after
-        them and warns on that stream, or on the object that holds the string, that its encrypted data is truncated. Data that was cut short
-        usually doesn’t end in valid padding. The inspector still keeps its whole blocks and warns about it, and a compressed stream that
-        was cut short decodes as far as its data goes. The Decoded view says so, and an attachment, font or image like that can’t be
-        downloaded. An AES-encrypted stream or string of 16 bytes or fewer is shown as empty, with a warning unless it has no data. A stream
-        like that can’t be downloaded either, because nothing shows whether it was cut short. In RC4 and AES-128 files, an object whose
-        cross-reference entry gives another generation than its header can still be missing. A <code>/Contents</code> string written in a
-        signature dictionary isn’t encrypted, so it’s shown as stored. So is a stream with an <code>/Identity</code> crypt filter. PDFium
-        decrypts that stream anyway, so the preview and page text search can’t read it, and Issues warns when objects are packed in one. A
-        stream that names a crypt filter other than <code>/Identity</code> and the file’s own stream filter can’t be decoded, and neither
-        can one whose crypt filter the inspector can’t work out for certain.
+        inspection and preview. When the last update leaves <code>/Encrypt</code> out of its trailer, as pypdf does, the inspector uses the
+        one from an older trailer, as PDFium normally does. Both then decrypt what the update saved unencrypted too, so its text may look
+        garbled or empty, and Issues says so. A null <code>/Encrypt</code> counts as not encrypted only when every <code>/Encrypt</code> in
+        the file is null, including any in page text or an attached file. If it replaces older settings, or the settings can’t be found or
+        read, the inspector keeps the file locked, though PDFium may open it as not encrypted. If only a part of the file that can’t be read
+        has them, the inspector doesn’t know that the file is encrypted, and its text looks garbled. Original source and raw stream bytes
+        remain encrypted; readable properties and decoded streams are separate decrypted representations. Unsupported encryption remains
+        unavailable. For AES-256 files, a password that doesn’t work as typed is tried again after SASLprep, the normalisation PDF 2.0 asks
+        for, so a non-breaking space or a decomposed accent still matches. For RC4 and AES-128 files, a password with accented letters is
+        tried both as UTF-8 and as Latin-1, since writers encode it either way. If neither works, any accent stored separately from its
+        letter is joined to it and the password is tried again. When an AES-encrypted stream or string doesn’t end on a 16-byte block, the
+        inspector decrypts the whole blocks, leaves out the bytes after them and warns on that stream, or on the object that holds the
+        string, that its encrypted data is truncated. Data that was cut short usually doesn’t end in valid padding. The inspector still
+        keeps its whole blocks and warns about it, and a compressed stream that was cut short decodes as far as its data goes. The Decoded
+        view says so, and an attachment, font or image like that can’t be downloaded. An AES-encrypted stream or string of 16 bytes or fewer
+        is shown as empty, with a warning unless it has no data. A stream like that can’t be downloaded either, because nothing shows
+        whether it was cut short. In RC4 and AES-128 files, an object whose cross-reference entry gives another generation than its header
+        can still be missing. A <code>/Contents</code> string written in a signature dictionary isn’t encrypted, so it’s shown as stored. So
+        is a stream with an <code>/Identity</code> crypt filter. PDFium decrypts that stream anyway, so the preview and page text search
+        can’t read it, and Issues warns when objects are packed in one. A stream that names a crypt filter other than <code>/Identity</code>{' '}
+        and the file’s own stream filter can’t be decoded, and neither can one whose crypt filter the inspector can’t work out for certain.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>
@@ -753,10 +758,11 @@ const Limitations = function Limitations() {
         The overview doesn’t read XMP metadata, so a title or date stored only there isn’t shown, and one that differs isn’t mentioned. When
         an update leaves <code>/Info</code> out of its trailer, they come from the newest older trailer that has one, and the overview says
         so. The dictionary is always read as it is in the file now. If an update removed only the link, the old details still show. If it
-        deleted the dictionary itself, they don’t. If an update leaves out <code>/Encrypt</code>, the details may be encrypted and aren’t
-        shown. When the cross-references are rebuilt by scanning, they can come from an older trailer, and the overview says so. Values
-        longer than {MAX_DETAIL_LENGTH} characters are cut short. The overview reads UTF-8 text, but Properties still shows it as
-        PDFDocEncoding, so accented letters look different there. A date that breaks the PDF format is shown as stored.
+        deleted the dictionary itself, they don’t. If the last update left out <code>/Encrypt</code> and saved the dictionary or a value it
+        refers to, the overview says that the details may look garbled. When the cross-references are rebuilt by scanning, they can come
+        from an older trailer, and the overview says so. Values longer than {MAX_DETAIL_LENGTH} characters are cut short. The overview reads
+        UTF-8 text, but Properties still shows it as PDFDocEncoding, so accented letters look different there. A date that breaks the PDF
+        format is shown as stored.
       </p>
       <p>
         In a hybrid-reference file, the xref table and its <code>/XRefStm</code> cross-reference stream can give the same object number

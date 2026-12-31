@@ -55,7 +55,8 @@ const OpenSection = function OpenSection() {
         <dt>Encrypted PDFs</dt>
         <dd>
           Files with an empty opening password unlock automatically. For other files, enter the opening or owner password; it stays in
-          memory and is cleared when you close the document. Original bytes stay available while a file is locked.
+          memory and is cleared when you close the document. Original bytes stay available while a file is locked. If the last update left
+          the encryption settings out, the inspector uses those from the version before it, and Issues says so.
         </dd>
         <dt>Damaged files</dt>
         <dd>

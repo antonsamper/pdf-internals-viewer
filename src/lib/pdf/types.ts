@@ -81,11 +81,10 @@ export interface DocumentDetails {
   from?: 'earlier-version' | 'other-trailer';
   /** The dictionary's object. Unset when the trailer holds the dictionary itself. */
   id?: string;
-  /**
-   * Why the dictionary couldn't be read. A locked file still says that it has one. `encryption-left-out` means that an older trailer has
-   * encryption settings and the newest has none, so any text in the dictionary may be encrypted.
-   */
-  problem?: 'locked' | 'encryption-left-out' | DetailProblem;
+  /** Set when an update that left out the file's encryption settings saved the dictionary or a value, so decrypting it probably garbles it. */
+  mayBeGarbled?: true;
+  /** Why the dictionary couldn't be read. A locked file still says that it has one. */
+  problem?: 'locked' | DetailProblem;
 }
 export interface PdfDocumentInfo {
   filename: string;

@@ -61,6 +61,12 @@ describe('issue openings', () => {
       'Encrypted document unlocked locally. Properties and decoded streams are decrypted; source, raw streams, and file offsets refer to the original encrypted bytes.',
     ],
     [
+      'Newest part leaves out encryption settings',
+      'visible',
+      'The newest part of this file leaves out its encryption settings, so anything saved there may look garbled or empty.',
+      'Encryption settings: the newest trailer has no /Encrypt, so the inspector uses the one from the cross-reference section at offset 900. It decrypts the whole file with that one, so anything that an update saved unencrypted may be unreadable.',
+    ],
+    [
       'Main record or page list found by decrypting',
       'visible',
       "The file's index is broken, so Chrome can't find the main record that lists the pages and can't open the file.",

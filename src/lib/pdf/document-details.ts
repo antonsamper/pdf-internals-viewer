@@ -1,6 +1,6 @@
 import type { PdfDict, PdfObject } from '@libpdf/core';
 
-import { inspectionOlderTrailers } from 'pdf-internals-viewer/inspection';
+import { inspectionEncryptedObjectStreams, inspectionEncryptedStrings, inspectionOlderTrailers } from 'pdf-internals-viewer/inspection';
 
 import type { ObjectIndex } from './object-records.ts';
 import type { DetailKey, DetailProblem, DetailText, DocumentDetail, DocumentDetails } from './types';
@@ -123,6 +123,21 @@ const problemWith = (value: PdfObject | undefined): DetailProblem => {
   return value ? { found: value.type } : 'unresolved';
 };
 
+/**
+ * Whether an object comes after the version of the file that gives the encryption settings. The update that saved it left them out, so it
+ * probably saved the object unencrypted, and decrypting that garbles it.
+ */
+const isPastEncryption = ({ parsed }: ObjectIndex, id: string | undefined) => {
+  const { source } = parsed.encryptEntry;
+  const entry = id === undefined ? undefined : parsed.xref.get(Number.parseInt(id, 10));
+  const isPacked = entry?.type === 'compressed';
+  const stored = isPacked ? parsed.xref.get(entry.streamObjNum) : entry;
+  // Some settings leave strings or streams unencrypted.
+  const isDecrypted = isPacked ? inspectionEncryptedObjectStreams : inspectionEncryptedStrings;
+
+  return source !== undefined && stored?.type === 'uncompressed' && stored.offset > source.end && isDecrypted(parsed.securityHandler);
+};
+
 const readDetail = (key: DetailKey, dictionary: PdfDict, index: ObjectIndex): DocumentDetail | undefined => {
   const found = follow(dictionary.get(key), index);
 
@@ -152,21 +167,6 @@ const infoEntry = ({ trailer }: ObjectIndex['parsed']): { from?: DocumentDetails
 };
 
 /**
- * Whether an update left out the encryption an older trailer has. The parser then takes the file as not encrypted, and decrypts nothing.
- * Settings that can't be found still count, but a null /Encrypt means there are none.
- */
-const losesEncryption = (index: ObjectIndex) => {
-  const { isEncrypted, trailer } = index.parsed;
-
-  return (
-    !isEncrypted &&
-    inspectionOlderTrailers(trailer).some((section) => {
-      return follow(section.trailer.get('Encrypt'), index) !== undefined;
-    })
-  );
-};
-
-/**
  * The title, author, producer and dates in the document information dictionary the trailers name, read as it is in the file now.
  * Undefined when there is none, or when it has none of them.
  */
@@ -185,17 +185,19 @@ export const documentDetails = (index: ObjectIndex, locked: boolean): DocumentDe
   const { value } = found;
   const place = { ...found.place, ...(from ? { from } : {}) };
 
-  if (losesEncryption(index)) {
-    return { details: [], ...place, problem: 'encryption-left-out' };
-  }
-
   if (value?.type !== 'dict') {
-    return { details: [], ...place, problem: problemWith(value) };
+    const mayBeGarbled = isPastEncryption(index, place.id);
+
+    return { details: [], ...place, problem: problemWith(value), ...(mayBeGarbled ? { mayBeGarbled } : {}) };
   }
 
   const details = DETAIL_KEYS.flatMap((key) => {
     return readDetail(key, value, index) ?? [];
   });
 
-  return details.length ? { details, ...place } : undefined;
+  const mayBeGarbled = [place, ...details].some(({ id }) => {
+    return isPastEncryption(index, id);
+  });
+
+  return details.length ? { details, ...place, ...(mayBeGarbled ? { mayBeGarbled } : {}) } : undefined;
 };

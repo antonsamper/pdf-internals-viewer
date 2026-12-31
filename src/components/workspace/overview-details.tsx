@@ -44,19 +44,13 @@ const SOURCE_NOTES: Record<NonNullable<DocumentDetails['from']>, string> = {
   'other-trailer': 'This file has more than one trailer. The first leaves out the link to these details, so another one was used.',
 };
 
-const unreadable = (problem: NonNullable<DocumentDetails['problem']>, from: DocumentDetails['from'], canUnlock: boolean) => {
+const GARBLED = 'An update that left out the file’s encryption settings saved it, so it may not decrypt.';
+
+const unreadable = (problem: NonNullable<DocumentDetails['problem']>, { from, mayBeGarbled }: DocumentDetails, canUnlock: boolean) => {
   if (problem === 'locked') {
     return canUnlock
       ? 'Locked. Unlock the PDF to read any title, author, producer and dates it has.'
       : 'Locked. The inspector can’t decrypt this PDF, so it can’t read any title, author, producer or dates it has.';
-  }
-
-  if (problem === 'encryption-left-out') {
-    return 'This file’s encryption settings are missing from its newest trailer. These details may still be encrypted, so they aren’t shown.';
-  }
-
-  if (problem === 'unresolved' && from === 'earlier-version') {
-    return 'An earlier version of this file linked to document information, but the inspector can’t find or read it in the file now.';
   }
 
   const fault =
@@ -64,7 +58,12 @@ const unreadable = (problem: NonNullable<DocumentDetails['problem']>, from: Docu
       ? 'The document information reference leads to no object the inspector could read.'
       : `The document information should be a dictionary, but it is ${foundType(problem)}, so it can’t be read.`;
 
-  return from ? `${fault} ${SOURCE_NOTES[from]}` : fault;
+  const [cause, note] =
+    problem === 'unresolved' && from === 'earlier-version'
+      ? ['An earlier version of this file linked to document information, but the inspector can’t find or read it in the file now.']
+      : [fault, from && SOURCE_NOTES[from]];
+
+  return [cause, note, mayBeGarbled && GARBLED].filter(Boolean).join(' ');
 };
 
 /** The title, author, producer and dates from the document information dictionary, as the file gives them. */
@@ -83,7 +82,7 @@ export const OverviewDetails = ({
   recovered: boolean;
   onNavigate: (id: string) => void;
 }) => {
-  const { from, id, problem } = details;
+  const { from, id, mayBeGarbled, problem } = details;
   const link = id && objectMap.has(id) ? <ObjectLink id={id} onNavigate={onNavigate} /> : undefined;
 
   return (
@@ -91,7 +90,7 @@ export const OverviewDetails = ({
       <SectionHeading id="details-heading">Document details</SectionHeading>
       {problem ? (
         <Note>
-          {unreadable(problem, from, canUnlock)} {link && <>See {link}.</>}
+          {unreadable(problem, details, canUnlock)} {link && <>See {link}.</>}
         </Note>
       ) : (
         <>
@@ -102,6 +101,8 @@ export const OverviewDetails = ({
           </dl>
           <Note className="mt-3">
             Decoded from the document information dictionary{link ? <>, {link}</> : ' in the trailer'}. {from && `${SOURCE_NOTES[from]} `}
+            {mayBeGarbled &&
+              'An update that left out the file’s encryption settings saved some or all of these details, so they may look garbled or empty. '}
             The program that wrote the file sets these values, and nothing checks them.
             {recovered && ' The cross-references were rebuilt, so they may come from an older version of the file.'}
             {detailsInDoubt(details, objectMap) && ' The inspector has warnings about an object they come from, so some may be wrong.'}

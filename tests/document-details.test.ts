@@ -446,30 +446,39 @@ describe('where the document details come from', () => {
     expect(await readDetails(update)).toEqual({ details: [], problem: 'locked' });
     expect(await readDetails(update, 'secret')).toEqual({ details: [text('Title', 'Quarterly')], from: 'earlier-version', id: '8 0' });
 
-    const problem = 'encryption-left-out';
+    // Only the older trailer has /Encrypt.
+    const leftOut = updated(undefined, '', infoPdf([[8, body]], `/Info 8 0 R ${trailer}`));
 
-    // Only the older trailer has /Encrypt, so the parser decrypts nothing.
-    expect(await readDetails(updated(undefined, '', infoPdf([[8, body]], `/Info 8 0 R ${trailer}`)))).toEqual({
-      details: [],
-      from: 'earlier-version',
-      id: '8 0',
-      problem,
-    });
-    expect(await readDetails(updated(undefined, '/Info 8 0 R', infoPdf([[8, body]], `/Info 8 0 R ${trailer}`)))).toEqual({
-      details: [],
-      id: '8 0',
-      problem,
-    });
+    expect(await readDetails(leftOut)).toEqual({ details: [], problem: 'locked' });
+    expect(await readDetails(leftOut, 'secret')).toEqual({ details: [text('Title', 'Quarterly')], from: 'earlier-version', id: '8 0' });
   });
 
-  it.each([
-    ['null', { details: [text('Title', 'Plain')] }],
-    ['7 0 R', { details: [], problem: 'encryption-left-out' }],
-  ])('takes an older /Encrypt of %s as no encryption only when it is null', async (encrypt, details) => {
-    const base = infoPdf([[8, '<< /Title (Plain) >>']], `/Info 8 0 R /Encrypt ${encrypt}`);
+  it('says that details may be garbled when an update without /Encrypt saved them', async () => {
+    const base = infoPdf([[8, encryptBody(8, 0, '<< /Title (Quarterly) >>')]], `/Info 8 0 R ${ENCRYPT_TRAILER}`);
+    const saved = await readDetails(updated([8, '<< /Title (A new title, saved unencrypted) >>'], '/Info 8 0 R', base));
 
-    expect(await readDetails(updated(undefined, '', base))).toEqual({ ...details, from: 'earlier-version', id: '8 0' });
-    expect(await readDetails(updated(undefined, '/Info 8 0 R', base))).toEqual({ ...details, id: '8 0' });
+    expect(saved).toMatchObject({ id: '8 0', mayBeGarbled: true });
+    expect(saved?.details[0].text).not.toContain('title');
+    expect(await readDetails(updated([9, '<< >>'], '/Info 8 0 R', base))).toEqual({ details: [text('Title', 'Quarterly')], id: '8 0' });
+  });
+
+  it('takes an older /Encrypt as no encryption only when it is null', async () => {
+    const base = infoPdf([[8, '<< /Title (Plain) >>']], '/Info 8 0 R /Encrypt null');
+    const missing = infoPdf([[8, '<< /Title (Plain) >>']], '/Info 8 0 R /Encrypt 7 0 R');
+    const details = [text('Title', 'Plain')];
+
+    expect(await readDetails(updated(undefined, '', base))).toEqual({ details, from: 'earlier-version', id: '8 0' });
+    expect(await readDetails(updated(undefined, '/Info 8 0 R', base))).toEqual({ details, id: '8 0' });
+    expect(await readDetails(updated(undefined, '/Info 8 0 R', missing))).toEqual({ details: [], problem: 'locked' });
+  });
+
+  it('stays locked when a null /Encrypt overrides the settings of an older trailer', async () => {
+    const base = infoPdf([[8, encryptBody(8, 0, '<< /Title (Quarterly) >>')]], `/Info 8 0 R ${ENCRYPT_TRAILER}`);
+
+    expect(await readDetails(updated(undefined, '/Info 8 0 R /Encrypt null', base))).toEqual({
+      details: [],
+      problem: 'locked',
+    });
   });
 
   it('doubts details from an object the parser has warnings about', async () => {
