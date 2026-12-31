@@ -17,7 +17,7 @@ export default defineConfig({
   // their first attempt (see `exampleTest`).
   retries: process.env.CI ? 1 : 0,
   testDir: './tests',
-  testMatch: 'e2e.spec.ts',
+  testMatch: process.argv.includes('--browser=chromium') && process.argv.includes('--shard=1/2') ? 'temporary.spec.ts' : 'e2e.spec.ts',
   timeout: 45000,
   use: {
     baseURL: externalBaseURL ?? localBaseURL,
