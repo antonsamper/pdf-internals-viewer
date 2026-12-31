@@ -13841,7 +13841,7 @@ test('previews a large photo with a colour profile and a mask, as the page shows
   const image = card.getByRole('img');
 
   await expect(image).toHaveAttribute('src', /^blob:/);
-  await expect(card.getByText('Transparency is left out. Colours may differ slightly from the page.')).toBeVisible();
+  await expect(card.getByText('Transparency is left out. Colours may differ from the page.')).toBeVisible();
 
   const shown = await image.evaluate(async (element: HTMLImageElement) => {
     await element.decode();
@@ -15327,6 +15327,11 @@ test('reports an image that cannot be decoded and disables its download', async 
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
   await expect(resources).toContainText("This image can't be previewed or saved: its data couldn't be read. invalid block type");
+  const saved = resources.getByText('PNG · saved at full size.');
+
+  await expect(saved).toBeHidden();
+  // The line keeps its space, so nothing below it moves.
+  expect(await saved.boundingBox()).not.toBeNull();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   // The inspector prepares the export as soon as it opens, so the error shows before any click.
   await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
@@ -15370,6 +15375,7 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   await expect(resources).toContainText('No preview: The browser could not encode a PNG.');
   await expect(resources.locator('[data-image-file-size]')).toContainText('Download size unavailable');
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
+  await expect(resources.getByText('PNG · saved at full size.')).toBeVisible();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
 

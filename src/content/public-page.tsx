@@ -514,9 +514,9 @@ const ResourcesGuide = function ResourcesGuide() {
         any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
       </p>
       <p>
-        Colour profiles aren’t applied, so the card says when colours may differ slightly from the page. A JPEG is previewed and saved
-        without its transparency. Other images with transparency, 1-bit colour or a palette can’t be previewed or saved. A CMYK JPEG, made
-        for printing, can be saved, but has a preview only when the PDF marks its colours as inverted. JPEG previews are limited to{' '}
+        Colour profiles aren’t applied, so the card says when colours may differ from the page. A JPEG is previewed and saved without its
+        transparency. Other images with transparency, 1-bit colour or a palette can’t be previewed or saved. A CMYK JPEG, made for printing,
+        can be saved, but has a preview only when the PDF marks its colours as inverted. JPEG previews are limited to{' '}
         {MAX_JPEG_PIXELS / 1_000_000} megapixels, PNG conversion to 4 megapixels and 4096 pixels per side, and image data to 32 MiB.
       </p>
       <h2>Attachments are separate resources</h2>

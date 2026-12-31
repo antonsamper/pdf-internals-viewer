@@ -185,13 +185,23 @@ const ImageNote = ({ hidden, note }: { hidden: boolean; note: string | undefined
   return note ? <p className={cn('my-2.5 text-xs leading-[1.6]', hidden && 'invisible')}>{note}</p> : null;
 };
 
-/** What the download is, or why there is none when no preview has said so. */
-const FormatNote = ({ format, problem, showPreview }: { format?: 'jpeg' | 'png'; problem: string | undefined; showPreview: boolean }) => {
+/** What the download is, or why there is none when no preview has said so. It's hidden, not removed, so nothing below it moves. */
+const FormatNote = ({
+  format,
+  hidden,
+  problem,
+  showPreview,
+}: {
+  format?: 'jpeg' | 'png';
+  hidden: boolean;
+  problem: string | undefined;
+  showPreview: boolean;
+}) => {
   const saved =
     format === 'jpeg' ? 'JPEG · saved as it is in the PDF, so it may look different from the page.' : 'PNG · saved at full size.';
   const text = format ? saved : !showPreview && problem;
 
-  return text ? <p className="mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground">{text}</p> : null;
+  return text ? <p className={cn('mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground', hidden && 'invisible')}>{text}</p> : null;
 };
 
 /** A failed export's error, unless the preview or the format note already shows it. */
@@ -299,6 +309,7 @@ export const ImageDownload = ({
     return downloadPlan(object, objects);
   }, [object, objects]);
   const loaded = state.object === object;
+  const unsaveable = Boolean(state.exportError && !state.retryable);
 
   useEffect(() => {
     if (!visible || loaded || !plan) {
@@ -379,13 +390,13 @@ export const ImageDownload = ({
       <DownloadButton
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
         // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.
-        disabled={pending || !plan || Boolean(state.exportError && !state.retryable)}
+        disabled={pending || !plan || unsaveable}
         pending={pending}
         onClick={() => {
           return void download();
         }}
       />
-      <FormatNote format={plan?.format} problem={problem} showPreview={showPreview} />
+      <FormatNote format={plan?.format} hidden={unsaveable} problem={problem} showPreview={showPreview} />
     </div>
   );
 };

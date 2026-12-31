@@ -401,7 +401,7 @@ export const imagePlan = (object: PdfObjectRecord, objects: Objects, jpeg = fals
   }
 
   const { channels, exact, profile } = imageColours(object, objects, jpeg);
-  const notes = [transparent && 'Transparency is left out.', !exact && 'Colours may differ slightly from the page.'];
+  const notes = [transparent && 'Transparency is left out.', !exact && 'Colours may differ from the page.'];
 
   return { ...size, channels, note: notes.filter(Boolean).join(' '), profile };
 };

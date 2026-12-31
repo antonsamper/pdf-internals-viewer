@@ -129,7 +129,7 @@ describe('bounded image previews', () => {
     expect(imagePlan(image({ ColorSpace: space }), objects)).toEqual({
       channels,
       height: 1,
-      note: 'Colours may differ slightly from the page.',
+      note: 'Colours may differ from the page.',
       profile: '9 0',
       width: 2,
     });
@@ -182,7 +182,7 @@ describe('bounded image previews', () => {
 
     objects.set('5 0', object('5 0', {}));
     expect(imagePlan(image({ ColorSpace: space, Height: number(3508), SMask: ref('5 0'), Width: number(2480) }), objects, true).note).toBe(
-      'Transparency is left out. Colours may differ slightly from the page.'
+      'Transparency is left out. Colours may differ from the page.'
     );
     expect(() => {
       return imagePlan(image({ Height: number(8001), Width: number(8000) }), none, true);
@@ -194,7 +194,7 @@ describe('bounded image previews', () => {
 
     expect(imagePlan(image({ ColorSpace: name('DeviceCMYK'), Decode: inverted }), none, true)).toMatchObject({
       channels: 4,
-      note: 'Colours may differ slightly from the page.',
+      note: 'Colours may differ from the page.',
     });
     expect(() => {
       return imagePlan(image({ ColorSpace: name('DeviceCMYK') }), none, true);
