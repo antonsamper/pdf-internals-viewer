@@ -168,13 +168,13 @@ const inspect = async (sections: Sections, tail = '', encrypt = false) => {
   };
 };
 
-const NO_CATALOGUE = 'PDFium finds no usable catalogue';
+const NO_CATALOGUE = 'Chrome finds no usable main record';
 const CANNOT_OPEN = "PDFium can't open the file after it rebuilds the cross-references.";
 const MAY_NOT_OPEN = 'PDFium may not open the file after it rebuilds the cross-references.';
 const INCOMPLETE = 'the check for objects that PDFium reads differently is incomplete';
 const pdfiumTitles = (issues: string[]) => {
   return issues.filter((title) => {
-    return title.startsWith('PDFium');
+    return title.startsWith('Chrome');
   });
 };
 
@@ -702,7 +702,7 @@ describe('an older catalogue without pages that PDFium reads before it rebuilds'
 
     expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'pages' });
     expect(warnings).toContain(`but keeps the copy it read before that, at offset ${offsets.older}.`);
-    expect(issues).toContain('PDFium reads a different catalogue');
+    expect(issues).toContain('Chrome reads the main record differently');
     expect(notes).toContain('and reads an unindexed copy of object 1 as the catalogue.');
   });
 
@@ -859,7 +859,7 @@ describe('a kept copy of the catalogue that is a reference', () => {
     expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root', unusableCatalogue: 'certain' });
     expect(warnings).toContain("Object 1 0: PDFium can't open the file. It keeps an in-use entry it reads first");
     expect(warnings).toContain(`at offset ${offsets.kept}, generation 1. That copy is a reference that doesn't lead to a dictionary`);
-    expect(issues).toContain("PDFium can't use the catalogue it keeps");
+    expect(issues).toContain('Chrome reads an unusable copy of the main record');
   });
 
   it('stops PDFium opening the file when it also finds no page without the /XRefStm entries it skips', async () => {
@@ -940,7 +940,7 @@ it('says PDFium may keep another copy of the object that the one the last traile
     object(10, '<< /Type /Catalog /Pages 6 0 R >>') + object(9, '10 0 R') + trailer('9 0 R')
   );
 
-  expect(new Set(pdfiumTitles(issues))).toEqual(new Set(['PDFium may find no page', 'PDFium may read a different catalogue']));
+  expect(new Set(pdfiumTitles(issues))).toEqual(new Set(['Chrome may find no pages', 'Chrome may read the main record differently']));
   expect(rebuild).toMatchObject({ keptCopy: 10, limited: true, noPage: 'possible', root: '9 0' });
   expect(warnings).toContain('The last trailer in the file names object 9 0. PDFium may have read another copy of object 10 before');
   expect(warnings).toContain('PDFium may have read another copy of the object it takes as the catalogue, of one that object refers to');
@@ -980,8 +980,8 @@ describe('a copy of the catalogue PDFium may have kept from before the rebuild',
     );
     expect(warnings).not.toContain('PDFium reads a different catalogue');
     expect(warnings).toContain(INCOMPLETE);
-    expect(pdfiumTitles(issues)).toContain('PDFium may read a different catalogue');
-    expect(pdfiumTitles(issues)).not.toContain('PDFium reads a different catalogue');
+    expect(pdfiumTitles(issues)).toContain('Chrome may read the main record differently');
+    expect(pdfiumTitles(issues)).not.toContain('Chrome reads the main record differently');
     expect(issues).toContain('Inspection limited');
     expect(notes).toContain('PDFium may have read another copy of object 1 before the rebuild');
   });
@@ -1451,7 +1451,9 @@ describe('a copy of the catalogue PDFium may have kept from before the rebuild',
 
     expect(rebuild).toMatchObject({ keptCopy: 9, limited: true, root: '9 0' });
     expect(rebuild).not.toHaveProperty('unusableCatalogue');
-    expect(new Set(pdfiumTitles(issues))).toEqual(new Set(['PDFium may read a different catalogue', 'PDFium reads a different object']));
+    expect(new Set(pdfiumTitles(issues))).toEqual(
+      new Set(['Chrome may read the main record differently', 'Chrome reads some objects differently'])
+    );
     expect(warnings).toMatch(new RegExp(`Object 9 0: .* at offset ${tailOffset}\\. .* ${mayKeep(9)}`));
     expect(warnings).toContain('PDFium may read a different catalogue. The last trailer in the file names object 9 0.');
     expect(warnings).toContain("or have none if that copy isn't a dictionary");
@@ -1472,7 +1474,7 @@ describe('a copy of the catalogue PDFium may have kept from before the rebuild',
 
     expect(rebuild).toMatchObject({ limited: true, unusableAfterRebuild: 'trailer', unusableCatalogue: 'possible' });
     expect(rebuild).not.toHaveProperty('keptCopy');
-    expect(pdfiumTitles(issues)).toContain('PDFium may find no usable catalogue');
+    expect(pdfiumTitles(issues)).toContain('Chrome may find no usable main record');
     expect(warnings).toContain(MAY_NOT_OPEN);
     expect(notes).toContain('PDFium may not open the file');
   });

@@ -7,7 +7,7 @@ import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
 
 const DATA = 'BT /F1 24 Tf 72 700 Td (Hello) Tj ET';
-const TITLE = 'Damaged stream keyword';
+const TITLE = 'Start of data not marked properly';
 const STREXM =
   'Damaged stream keyword: the word after the dictionary is "strexm" instead of "stream", so the inspector doesn\'t read the data that follows.';
 const UNREADABLE =

@@ -47,7 +47,12 @@ const inspect = async (bytes: Uint8Array) => {
   const document = await new PdfInspector().open(bytes);
   const evidence = documentIssues(document)
     .filter(({ title }) => {
-      return ['/Kids entry without a page', 'Page tree root without /Kids', 'Page written as a stream'].includes(title);
+      return [
+        'Inspector found no page at a page list entry',
+        'Nothing listed in the page list',
+        'Unusual object where the page list should be',
+        'Unusual object in the page list',
+      ].includes(title);
     })
     .map((issue) => {
       return issue.evidence;

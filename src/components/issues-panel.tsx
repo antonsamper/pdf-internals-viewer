@@ -183,6 +183,7 @@ export const IssuesPanel = ({
               </div>
               <p className="my-1.5">{issue.summary}</p>
               <Evidence>{issue.evidence}</Evidence>
+              {issue.technicalName && <IssueNote>Technical name: {issue.technicalName}</IssueNote>}
               {issue.explanation && (
                 <Disclosure
                   label={issue.pdfium ? 'How PDFium decides' : 'Technical details'}

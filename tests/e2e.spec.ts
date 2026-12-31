@@ -1587,12 +1587,13 @@ test('opens the full account of an issue from the keyboard, and keeps it open af
   const issue = page
     .getByRole('region', { name: 'PDF issues' })
     .getByRole('listitem')
-    .filter({ has: page.getByRole('heading', { name: "/Count doesn't match the pages" }) });
+    .filter({ has: page.getByRole('heading', { name: "Page count doesn't match the pages found" }) });
   const account = issue.getByText(/^\/Count should give the number of pages/);
 
   await expect(issue.getByText('May affect what you see')).toBeVisible();
   await expect(issue.getByText(/^The file claims more pages than it has, so page 3 can't be shown in Chrome\./)).toBeVisible();
   await expect(issue.getByText(/^Object 2 0: \/Count is 3, but the page tree lists 2 pages/)).toBeVisible();
+  await expect(issue.getByText("Technical name: /Count doesn't match the pages", { exact: true })).toBeVisible();
   await expect(account).toBeHidden();
   await issue.getByText('How PDFium decides').focus();
   await page.keyboard.press('Enter');
@@ -1721,7 +1722,7 @@ test('lists the open action from the xref table entry of a hybrid file and notes
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
-  await expect(issues.getByRole('heading', { name: 'Conflicting cross-reference entries' })).toBeVisible();
+  await expect(issues.getByRole('heading', { name: 'Two index entries for the same object' })).toBeVisible();
   await expect(issues).toContainText('Object 1 0: the xref table and the /XRefStm cross-reference stream give different objects');
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-conflict-issues.png') });
 });
@@ -1770,7 +1771,7 @@ test('says PDFium uses the /XRefStm entry of a hybrid file when it has a higher 
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const heading = issues.getByRole('heading', { name: 'Conflicting cross-reference entries' });
+  const heading = issues.getByRole('heading', { name: 'Two index entries for the same object' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText('PDFium uses the stream entry, because it has a higher generation, and may show a different object.');
@@ -1856,7 +1857,7 @@ test('says which catalogue a recovered file with no trailer is read from, in Act
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
-  const heading = issues.getByRole('heading', { name: 'Catalogue not from the last trailer' });
+  const heading = issues.getByRole('heading', { name: 'Inspector had to pick a starting point' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText('Recovered catalogue: No readable trailer names a /Root. The inspector reads 1 0 obj');
@@ -1889,7 +1890,7 @@ test('notes the catalogue PDFium reads after rebuilding the cross-references of 
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
-  await expect(issues.getByRole('heading', { name: 'PDFium reads a different object' })).toBeVisible();
+  await expect(issues.getByRole('heading', { name: 'Chrome reads some objects differently' })).toBeVisible();
   await expect(issues).toContainText('Object 1 0: PDFium reads a different object for this number.');
   await page.screenshot({ animations: 'disabled', path: screenshotPath('hybrid-rebuild-issues.png') });
 });
@@ -1917,7 +1918,7 @@ test('notes the catalogue PDFium reads by rebuilding when the xref table marks t
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const heading = issues.getByRole('heading', { name: 'Catalogue without a cross-reference entry' });
+  const heading = issues.getByRole('heading', { name: 'Main record missing from the index' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText(
@@ -1955,7 +1956,7 @@ test('notes the catalogue PDFium reads when an older section frees the catalogue
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+  const heading = issues.getByRole('heading', { name: 'Chrome reads the main record differently' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText(
@@ -1997,7 +1998,7 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+  const heading = issues.getByRole('heading', { name: 'Chrome reads the main record differently' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText(
@@ -2062,7 +2063,7 @@ for (const { cause, name, sections: layout } of [
     await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
     await overviewFinding(page, 'issues').click();
     const issues = page.getByRole('region', { name: 'PDF issues' });
-    const heading = issues.getByRole('heading', { name: "PDFium can't use the catalogue it keeps" });
+    const heading = issues.getByRole('heading', { name: 'Chrome reads an unusable copy of the main record' });
 
     await expect(heading).toBeVisible();
     await expect(issues).toContainText(`Object 1 0: PDFium can't open the file. ${cause}`);
@@ -2105,7 +2106,7 @@ test('notes the action PDFium reads when an older section gives it in use with a
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const heading = issues.getByRole('heading', { name: 'PDFium reads a different object' });
+  const heading = issues.getByRole('heading', { name: 'Chrome reads some objects differently' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText(`so it reads the copy the first entry gives, at offset ${fixture.offsets.scripted}, generation 1.`);
@@ -2141,7 +2142,7 @@ test('notes the catalogue PDFium reads when an /XRefStm stream the inspector can
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+  const heading = issues.getByRole('heading', { name: 'Chrome reads the main record differently' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText(
@@ -2179,7 +2180,7 @@ test("notes the catalogue PDFium reads when it can't load an /XRefStm stream", a
   await sections.getByRole('button', { exact: true, name: 'Overview' }).click();
   await overviewFinding(page, 'issues').click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const heading = issues.getByRole('heading', { name: 'PDFium reads a different catalogue' });
+  const heading = issues.getByRole('heading', { name: 'Chrome reads the main record differently' });
 
   await expect(heading).toBeVisible();
   await expect(issues).toContainText("because its /W isn't an array of at least three widths, so it rebuilds the cross-references");
@@ -2324,7 +2325,7 @@ test('shows what a cut-off Flate content stream decodes to, and says it is incom
     .getByRole('button', { name: /^Issues/ })
     .first()
     .click();
-  await expect(page.getByText('Stream decoded only in part')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Data cut off or damaged' })).toBeVisible();
 });
 
 test('says a page text search may be partial when a stream keyword is damaged, and lists the object in Issues', async ({ page }) => {
@@ -2355,7 +2356,7 @@ test('says a page text search may be partial when a stream keyword is damaged, a
     .getByRole('button', { name: /^Issues/ })
     .first()
     .click();
-  await expect(page.getByText('Damaged stream keyword', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start of data not marked properly' })).toBeVisible();
   await expect(page.getByText('the word after the dictionary is "strexm" instead of "stream"')).toBeVisible();
 });
 
@@ -2426,7 +2427,7 @@ test('says a page text search with no match may be partial when a content stream
     .getByRole('button', { name: /^Issues/ })
     .first()
     .click();
-  await expect(page.getByText('Stream decoded only in part')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Data cut off or damaged' })).toBeVisible();
 });
 
 const textStream = (text: string) => {
@@ -2961,9 +2962,9 @@ test('lists the page under a /Kids chain 6,000 levels deep and says PDFium does 
     .click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
-  await expect(issues.getByRole('heading', { name: 'Pages PDFium does not load' })).toBeVisible();
+  await expect(issues.getByRole('heading', { name: 'Page list too deep for Chrome' })).toBeVisible();
   await expect(issues).toContainText('Object 6002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root');
-  await expect(issues.getByRole('heading', { name: 'Page tree could not be read' })).toHaveCount(0);
+  await expect(issues.getByRole('heading', { name: 'Page list could not be read' })).toHaveCount(0);
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('deep-kids-issues.png') });
   await issues.getByRole('button', { name: 'Inspect 6002 0 obj' }).click();
@@ -11516,8 +11517,8 @@ test('lists cross-reference and object streams with a cut-off last row in Issues
     .getByRole('navigation', { name: 'Document sections' })
     .getByRole('button', { name: /^Issues/ })
     .click();
-  await expect(page.getByText('Object stream ends partway through a row', { exact: true })).toBeVisible();
-  await expect(page.getByText('Cross-reference stream ends partway through a row', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bytes left over in a block of objects' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bytes left over at the end of the index' })).toBeVisible();
 });
 
 /** Two attachments and two fonts, each a resource of its own. The first of each kind can't be decoded. */
@@ -14460,8 +14461,9 @@ test('collects PDF issues with evidence links and resets on document replacement
   await overviewFinding(page, 'issues').click();
   const panel = page.getByRole('region', { name: 'PDF issues' });
 
-  await expect(panel.getByRole('heading', { name: 'Unresolved object reference' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: "Refers to an object the inspector can't read" })).toBeVisible();
   await expect(panel).toContainText('99 0 R');
+  await expect(panel.getByText('Technical name: Unresolved object reference', { exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Inspect 1 0 obj' }).click();
   await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('/Missing');
   await page.getByRole('button', { name: /^Issues/ }).click();

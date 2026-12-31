@@ -349,7 +349,7 @@ describe('catalogue choice in a file recovered by scanning', () => {
       return candidate.evidence.startsWith('Recovered catalogue:');
     });
 
-    expect(issue).toMatchObject({ severity: 'warning', title: 'Catalogue not from the last trailer' });
+    expect(issue).toMatchObject({ severity: 'warning', title: 'Inspector had to pick a starting point' });
     expect(issue?.objectId).toBeUndefined();
   });
 
@@ -644,7 +644,7 @@ describe('recoveredCatalogReport', () => {
   it('classifies its warning ahead of the generic rules', () => {
     const [warning] = recoveredCatalogReport({ rejected: null, source: 'scan' }, '1 0').warnings;
 
-    expect(diagnosticIssue(warning).title).toBe('Catalogue not from the last trailer');
+    expect(diagnosticIssue(warning).title).toBe('Inspector had to pick a starting point');
   });
 });
 

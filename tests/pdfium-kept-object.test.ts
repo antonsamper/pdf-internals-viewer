@@ -40,7 +40,7 @@ const inspect = async (sections: Section[], tail = '') => {
 
 const issue = (document: Awaited<ReturnType<typeof inspect>>['document']) => {
   return documentIssues(document).find((item) => {
-    return item.title === 'PDFium reads a different object';
+    return item.title === 'Chrome reads some objects differently';
   });
 };
 
@@ -1658,7 +1658,7 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
         expect(document.warnings.join(' ')).not.toContain('a different catalogue');
         expect(
           documentIssues(document).find((item) => {
-            return item.title === "PDFium can't use the catalogue it keeps";
+            return item.title === 'Chrome reads an unusable copy of the main record';
           })
         ).toMatchObject({ severity: 'warning' });
         expect(actions.notes.join(' ')).toContain(

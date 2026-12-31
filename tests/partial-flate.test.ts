@@ -213,7 +213,7 @@ describe('objects packed in a cut-off Flate object stream', () => {
     );
     expect(
       documentIssues(document).filter((issue) => {
-        return issue.title.startsWith('Packed object may be');
+        return /^Object from (?:the end of )?a damaged block$/.test(issue.title);
       })
     ).toHaveLength(3);
   });

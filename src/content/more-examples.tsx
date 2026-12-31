@@ -389,14 +389,14 @@ export const BrokenXrefExample = function BrokenXrefExample() {
         <strong> 1 error</strong> and <strong>1 warning</strong>.
       </p>
       <p>
-        The red <strong>Invalid cross-reference target</strong> error reports that object <code>6 0</code> has an invalid offset of{' '}
+        The red <strong>Index entry doesn’t match the file</strong> error reports that object <code>6 0</code> has an invalid offset of{' '}
         <code>999999</code>. This byte offset is beyond the end of this small PDF.
       </p>
       <ExamplePreview
         src="/examples/broken-xref.png"
         width={619}
         height={926}
-        alt="Issues panel showing one red invalid cross-reference error and one amber unresolved reference warning for the broken metadata object."
+        alt="Issues panel with a red error, Index entry doesn’t match the file, and an amber warning, Refers to an object the inspector can’t read. Both are about the broken metadata object."
         caption="Both findings come from the deliberately damaged metadata index entry."
       />
       <h2>2. Inspect the broken index entry</h2>
@@ -415,7 +415,8 @@ export const BrokenXrefExample = function BrokenXrefExample() {
       </p>
       <h2>3. Follow the related warning</h2>
       <p>
-        Return to <strong>Issues</strong>. The amber <strong>Unresolved object reference</strong> warning reports <code>6 0 R</code>. Choose
+        Return to <strong>Issues</strong>. The amber <strong>Refers to an object the inspector can’t read</strong> warning reports{' '}
+        <code>6 0 R</code>. Choose
         <strong> Inspect 1 0 obj</strong> to see the referring catalogue's
         <code> /Metadata 6 0 R</code> entry. The warning and error have the same underlying cause: the metadata target could not be indexed.
       </p>

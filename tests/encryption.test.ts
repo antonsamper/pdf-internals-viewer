@@ -168,7 +168,7 @@ describe.each(['AES-128', 'AES-256'])('%s ciphertext that is not block-aligned',
     ]);
     expect(
       documentIssues(document).find((issue) => {
-        return issue.objectId === content.id && issue.title === 'Encrypted stream data truncated';
+        return issue.objectId === content.id && issue.title === 'Encrypted data may be cut off';
       })?.severity
     ).toBe('warning');
     expect(inspector.readStream(content.id, 'decoded').text).toBe(intactInspector.readStream(content.id, 'decoded').text);
@@ -288,7 +288,7 @@ describe.each([
       documentIssues(document).find((issue) => {
         return issue.objectId === '3 0';
       })?.title
-    ).toBe('Encrypted stream data truncated');
+    ).toBe('Encrypted data may be cut off');
   });
 
   it('shows the whole blocks of a stream cut off at the end of a block, and says its padding is invalid', async () => {
@@ -794,7 +794,7 @@ describe.each([
       documentIssues(document).find((issue) => {
         return issue.objectId === '3 0';
       })?.title
-    ).toBe('Encrypted string data truncated');
+    ).toBe('Encrypted text may be cut off');
   });
 
   it('shows the whole blocks of a string cut off at the end of a block, and says its padding is invalid', async () => {
@@ -1632,7 +1632,7 @@ describe.each([
       documentIssues(document).map((issue) => {
         return [issue.objectId, issue.title];
       })
-    ).toContainEqual(['3 0', "PDFium can't read this object stream"]);
+    ).toContainEqual(['3 0', "Chrome can't read this block of objects"]);
   });
 
   const objectStream = (value: string, entries: string) => {

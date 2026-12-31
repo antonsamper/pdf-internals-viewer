@@ -31,11 +31,21 @@ interface OpeningVariant extends Opening {
   matches: RegExp;
 }
 
+/** The title for evidence that shows another problem, or is more certain, than the rule's own title. The first match is used. */
+interface TitleVariant {
+  matches: RegExp;
+  technicalName: string;
+  title: string;
+}
+
 interface IssueText extends Opening {
   /** The full account, shown on request. Left out when the opening and the evidence already say it all. */
   explanation?: string;
   severity: IssueSeverity;
+  /** What someone who knows PDFs calls the issue, in the specification's terms. Left out when the title already says it. */
+  technicalName?: string;
   title: string;
+  titleVariants?: TitleVariant[];
   variants?: OpeningVariant[];
 }
 
@@ -69,7 +79,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The file's index is broken, so Chrome can't find the main record that lists the pages. The inspector found it by decrypting more of the file. Chrome may not open the file.",
-    title: 'Catalogue in an encrypted object stream',
+    technicalName: 'Catalogue or page tree in an encrypted object stream',
+    title: 'Main record or page list found by decrypting',
     variants: [
       {
         effect: 'visible',
@@ -94,7 +105,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The file's index is broken, so the inspector rebuilt it. It had to decrypt some data to find every object. Chrome doesn't find those objects, so pages or text may be missing there.",
-    title: 'Object streams decrypted during recovery',
+    technicalName: 'Object streams decrypted during recovery',
+    title: 'Some objects found by decrypting',
   },
   {
     effect: 'visible',
@@ -105,7 +117,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The file's index is broken and doesn't lead to its contents, so Chrome can't open it. The inspector picked a starting point by scanning the file. Other readers may pick another and show something else.",
-    title: 'Catalogue not from the last trailer',
+    technicalName: 'Catalogue not from the last trailer',
+    title: 'Inspector had to pick a starting point',
   },
   {
     effect: 'visible',
@@ -164,38 +177,39 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary:
-      'The file gives two places for at least one object. Readers may pick different ones, and so show different content or run different actions.',
-    title: 'Conflicting cross-reference entries',
+      "The file's index has two entries for at least one object. Readers may use different ones, and so show different content or run different actions.",
+    technicalName: 'Conflicting cross-reference entries',
+    title: 'Two index entries for the same object',
     variants: [
       {
         effect: 'readers',
         matches: /, as PDFium does\.|leads to the same object\.$|PDFium uses it too/,
         summary:
-          'The file gives two places for one object. The inspector and Chrome read the same object, but another reader may read the other one and show different content or run different actions.',
+          "The file's index has two entries for one object. The inspector and Chrome read the same object, but a reader that uses the other entry may show different content or run different actions.",
       },
       {
         effect: 'visible',
         matches: /it shows neither object\.$/,
         summary:
-          "The file gives two places for one object, but Chrome can't open the file, so it reads neither. Another reader may use either one. Another issue in this list says why.",
+          "The file's index has two entries for one object, but Chrome can't open the file, so it reads neither. Another reader may use either one. Another issue in this list says why.",
       },
       {
         effect: 'visible',
         matches: /reads no object/,
         summary:
-          'The file gives two places for one object, and Chrome finds nothing for it. Pages, text or actions listed here may be missing there. Another reader may use either place.',
+          "The file's index has two entries for one object, and Chrome finds nothing for it. Pages, text or actions listed here may be missing there. Another reader may use either entry.",
       },
       {
         effect: 'readers',
         matches: /The check for the entry PDFium uses is incomplete/,
         summary:
-          "The file gives two places for one object, and the inspector can't tell which one Chrome uses. Readers may show different content or run different actions.",
+          "The file's index has two entries for one object, and the inspector can't tell which one Chrome uses. Readers may show different content or run different actions.",
       },
       {
         effect: 'readers',
         matches: /PDFium (?:uses|rebuilds).*may show a different object\.$/,
         summary:
-          "The file gives two places for one object, and Chrome may not use the same one as the inspector. It may show other content or run actions that aren't listed here.",
+          "The file's index has two entries for one object, and Chrome may not use the same one as the inspector. It may show other content or run actions that aren't listed here.",
       },
     ],
   },
@@ -209,7 +223,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The file's index leaves out its main record, so the inspector lists no pages. Chrome still reads a copy and may show pages or run actions that aren't listed here.",
-    title: 'Catalogue without a cross-reference entry',
+    technicalName: 'Catalogue without a cross-reference entry',
+    title: 'Main record missing from the index',
   },
   {
     effect: 'visible',
@@ -220,7 +235,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'Chrome may not open this file. It looks for the main record that lists the pages in another way than the inspector, and may not find one it can use. Other readers may still show the pages.',
-    title: 'PDFium may find no usable catalogue',
+    technicalName: 'PDFium may find no usable catalogue',
+    title: 'Chrome may find no usable main record',
   },
   {
     effect: 'visible',
@@ -231,7 +247,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "Chrome can't open this file. It looks for the main record that lists the pages in another way than the inspector, and finds none it can use. Other readers may still show the pages.",
-    title: 'PDFium finds no usable catalogue',
+    technicalName: 'PDFium finds no usable catalogue',
+    title: 'Chrome finds no usable main record',
   },
   {
     effect: 'visible',
@@ -242,7 +259,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'Chrome opens this file without any pages, because it looks for them in another way than the inspector. Open Pages to see any that the inspector found. Other readers may show those.',
-    title: 'PDFium finds no page',
+    technicalName: 'PDFium finds no page',
+    title: 'Chrome finds no pages',
     variants: [
       {
         effect: 'visible',
@@ -261,7 +279,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'Chrome may not open this file, or may open it without any pages, because it looks for them in another way than the inspector. Open Pages to see any that the inspector found.',
-    title: 'PDFium may find no page',
+    technicalName: 'PDFium may find no page',
+    title: 'Chrome may find no pages',
   },
   {
     effect: 'visible',
@@ -272,7 +291,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "Chrome may not open this file. It reads another copy of the main record that lists the pages, and that copy can't be used. Other readers may still show the file.",
-    title: "PDFium can't use the catalogue it keeps",
+    technicalName: "PDFium can't use the catalogue it keeps",
+    title: 'Chrome reads an unusable copy of the main record',
     variants: [
       {
         effect: 'visible',
@@ -291,7 +311,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary: "Chrome reads another copy of this file's main record, so it may show other pages or run actions that aren't listed here.",
-    title: 'PDFium reads a different catalogue',
+    technicalName: 'PDFium reads a different catalogue',
+    title: 'Chrome reads the main record differently',
     variants: [
       {
         effect: 'visible',
@@ -310,7 +331,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "Chrome may read another copy of this file's main record, or none it can use. It may show other pages, run actions that aren't listed here, or not open the file.",
-    title: 'PDFium may read a different catalogue',
+    technicalName: 'PDFium may read a different catalogue',
+    title: 'Chrome may read the main record differently',
   },
   {
     effect: 'readers',
@@ -322,7 +344,15 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary: "Chrome may read other copies of some objects in this file, and so show other content or run actions that aren't listed here.",
-    title: 'PDFium reads a different object',
+    technicalName: 'PDFium reads a different object',
+    title: 'Chrome reads some objects differently',
+    titleVariants: [
+      {
+        matches: /^PDFium rebuild: PDFium can't load the \/XRefStm stream/,
+        technicalName: "PDFium can't load an /XRefStm stream",
+        title: "Chrome can't read part of the index",
+      },
+    ],
     variants: [
       {
         effect: 'readers',
@@ -373,7 +403,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The file's index was damaged, so the inspector rebuilt it by scanning the file. Objects or pages may be missing here, and other readers may not open it. If you trust where it came from, ask for a fresh copy.",
-    title: 'Damaged cross-references recovered',
+    technicalName: 'Damaged cross-references recovered',
+    title: 'Damaged index rebuilt',
     variants: [
       {
         effect: 'visible',
@@ -389,7 +420,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'error',
     summary:
       "The file's index gives the wrong place for an object, so the inspector can't read it. Text, images or pages that need it may be missing here. Other readers may still find it.",
-    title: 'Invalid cross-reference target',
+    technicalName: 'Invalid cross-reference target',
+    title: "Index entry doesn't match the file",
     variants: [
       {
         effect: 'visible',
@@ -404,16 +436,18 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/Dangling or unresolved references not listed:/),
     severity: 'warning',
     summary:
-      'This object refers to more missing objects than the list names one by one, so some content may be missing. The message below says how many more.',
-    title: 'More unresolved object references',
+      "This object refers to more objects the inspector can't find or read than the list names one by one, so some content may be missing. The message below says how many more.",
+    technicalName: 'More unresolved object references',
+    title: "Refers to more objects the inspector can't read",
   },
   {
     effect: 'visible',
     matches: matching(/Dangling or unresolved reference:/),
     severity: 'warning',
     summary:
-      "This object refers to another one that the inspector can't find, so some content may be missing. If the list has other errors, look at those first, as they may be the cause.",
-    title: 'Unresolved object reference',
+      "This object refers to another one that the inspector can't find or read, so some content may be missing. If the list has other errors, look at those first, as they may be the cause.",
+    technicalName: 'Unresolved object reference',
+    title: "Refers to an object the inspector can't read",
   },
   {
     effect: 'visible',
@@ -423,7 +457,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "This file's page list is nested too deeply for Chrome, which leaves out some pages. The page preview and page text search here may not work. Open Pages to see every page the inspector found.",
-    title: 'Pages PDFium does not load',
+    technicalName: 'Page tree too deep for PDFium',
+    title: 'Page list too deep for Chrome',
     variants: [
       {
         effect: 'visible',
@@ -454,8 +489,9 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary:
-      "An entry in the file's page list points to its page in a roundabout way, which Chrome doesn't follow. A page may be missing there. The page preview and page text search here may not work.",
-    title: 'Page behind another reference',
+      "An entry in the file's page list reaches its object in a roundabout way, which Chrome doesn't follow. Any page it leads to may be missing there. The page preview and page text search here may not work.",
+    technicalName: '/Kids entry that leads through another reference',
+    title: 'Page list entry that takes a roundabout way',
   },
   {
     effect: 'visible',
@@ -468,7 +504,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The inspector finds no page at an entry in the file's page list, so Pages leaves it out. Chrome may show a page there, or count one it can't show. Page preview and page text search here may not work.",
-    title: '/Kids entry without a page',
+    technicalName: '/Kids entry without a page',
+    title: 'Inspector found no page at a page list entry',
     variants: [
       {
         effect: 'visible',
@@ -498,20 +535,21 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary:
-      'A page in this file is stored in an unusual way. Pages may leave it out. The page preview and page text search here may not work.',
-    title: 'Page written as a stream',
+      "An entry in the file's page list leads to an object that isn't stored the way a page should be. Pages may leave it out. The page preview and page text search here may not work.",
+    technicalName: '/Kids entry that leads to a stream',
+    title: 'Unusual object in the page list',
     variants: [
       {
         effect: 'visible',
         matches: /PDFium loads page ([\d,]+) from it/,
         summary:
-          "Page $1, as Chrome counts the pages, is stored in an unusual way. Chrome can load it. The page preview and page text search here don't work for this file.",
+          "The file's page list leads to an object that isn't stored the way a page should be. Chrome can load it as page $1. The page preview and page text search here don't work for this file.",
       },
       {
         effect: 'visible',
         matches: /PDFium has all its pages before this entry/,
         summary:
-          'A page in this file is stored in an unusual way. Chrome has all its pages before it and leaves it out, but another reader may show it.',
+          "An entry in the file's page list leads to an object that isn't stored the way a page should be. Chrome has all its pages before it and leaves it out, but another reader may show it.",
       },
     ],
   },
@@ -524,7 +562,15 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The file's page list has no pages in it, so Chrome may count a page that it can't show. The page preview and page text search here may not work.",
-    title: 'Page tree root without /Kids',
+    technicalName: 'Page tree root without /Kids',
+    title: 'Nothing listed in the page list',
+    titleVariants: [
+      {
+        matches: /is a stream without \/Kids, so the page preview|PDFium loads it as page 1/,
+        technicalName: 'Page tree root written as a stream',
+        title: 'Unusual object where the page list should be',
+      },
+    ],
     variants: [
       {
         effect: 'visible',
@@ -536,13 +582,13 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
         effect: 'visible',
         matches: /is a stream without \/Kids, so the page preview/,
         summary:
-          'The file has a page where its page list should be, stored in an unusual way. Pages may leave it out. The page preview and page text search here may not work.',
+          'The file has an unusual object where its page list should be. Pages may leave it out. The page preview and page text search here may not work.',
       },
       {
         effect: 'visible',
         matches: /PDFium loads it as page 1/,
         summary:
-          "The file has one page where its page list should be, stored in an unusual way. Chrome can load it as page 1. The page preview and page text search here don't work for this file.",
+          "The file has an unusual object where its page list should be. Chrome can load it as page 1. The page preview and page text search here don't work for this file.",
       },
     ],
   },
@@ -556,7 +602,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary: "Part of the file's page list can't be read, so pages may be missing here, in Chrome and in other readers.",
-    title: '/Kids is not an array',
+    technicalName: '/Kids is not an array',
+    title: 'Broken part in the page list',
     variants: [
       {
         effect: 'visible',
@@ -582,7 +629,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "An object marked as a page also has its own page list. The inspector and Chrome read it as a list, so it isn't in Pages, but another reader may show it as a page.",
-    title: 'Page object with /Kids',
+    technicalName: 'Page object with /Kids',
+    title: 'Page with its own page list',
   },
   {
     effect: 'readers',
@@ -593,8 +641,9 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary:
-      'The file gives the wrong number of pages for part of its page list, so other readers may count the pages differently. Open Pages to see the ones the inspector found.',
-    title: "/Count doesn't match the pages",
+      "The page count for part of the file's page list doesn't match the pages the inspector found, so other readers may count the pages differently. Open Pages to see the ones it found.",
+    technicalName: "/Count doesn't match the pages",
+    title: "Page count doesn't match the pages found",
     variants: [
       {
         effect: 'visible',
@@ -638,7 +687,15 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'The file has or claims more pages than Chrome can open, so Chrome and the page preview may show none. Open Pages to see the ones the inspector found. Other readers may show them.',
-    title: 'Too many pages for PDFium',
+    technicalName: 'Page count that may be too high for PDFium',
+    title: 'Page count may be too high for Chrome',
+    titleVariants: [
+      {
+        matches: /count of the pages reaches |PDFium still counts too many pages/,
+        technicalName: 'Too many pages for PDFium',
+        title: 'Page count too high for Chrome',
+      },
+    ],
   },
   {
     effect: 'visible',
@@ -648,7 +705,15 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'Chrome may count the pages of this file differently, so some may be missing from Chrome, the page preview or Pages here. The message below says which.',
-    title: 'PDFium counts the pages differently',
+    technicalName: 'PDFium may count the pages differently',
+    title: 'Chrome may count the pages differently',
+    titleVariants: [
+      {
+        matches: /: PDFium takes this page tree/,
+        technicalName: 'PDFium counts the pages differently',
+        title: 'Chrome counts the pages differently',
+      },
+    ],
     variants: [
       {
         effect: 'visible',
@@ -678,7 +743,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The inspector couldn't read the file's page list, so Pages may be empty or incomplete. Open Document catalogue to follow the list yourself.",
-    title: 'Page tree could not be read',
+    technicalName: 'Page tree could not be read',
+    title: 'Page list could not be read',
   },
   {
     effect: 'visible',
@@ -688,7 +754,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "This object's encrypted data may be cut off, so the end of its text, image or other content may be missing. If you trust where it came from, ask for a fresh copy.",
-    title: 'Encrypted stream data truncated',
+    technicalName: 'Encrypted stream data truncated',
+    title: 'Encrypted data may be cut off',
     variants: [
       {
         effect: 'visible',
@@ -712,7 +779,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "This object's encrypted data may be cut off or damaged, so its text, image or other content may be wrong or cut short. If you trust where it came from, ask for a fresh copy.",
-    title: 'Encrypted stream padding invalid',
+    technicalName: 'Encrypted stream padding invalid',
+    title: 'Encrypted data may be damaged',
   },
   {
     effect: 'visible',
@@ -720,7 +788,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "This object's data is cut off or damaged. Any text, image or other content it holds may be incomplete or wrong. Open the object to see what the inspector could read.",
-    title: 'Stream decoded only in part',
+    technicalName: 'Stream decoded only in part',
+    title: 'Data cut off or damaged',
   },
   {
     effect: 'visible',
@@ -730,7 +799,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The word that marks the start of this object's data is damaged or missing, so the data isn't read. A page may lack the text, image or font it holds. The original bytes still show it.",
-    title: 'Damaged stream keyword',
+    technicalName: 'Damaged stream keyword',
+    title: 'Start of data not marked properly',
   },
   {
     effect: 'visible',
@@ -740,7 +810,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The file's index has some bytes left over at the end. If it was cut off, some objects may be missing. If not, they are extra bytes that nothing needs.",
-    title: 'Cross-reference stream ends partway through a row',
+    technicalName: 'Cross-reference stream ends partway through a row',
+    title: 'Bytes left over at the end of the index',
   },
   {
     effect: 'visible',
@@ -750,7 +821,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'A block that holds several objects is cut off or damaged. The last ones may be missing or cut short, and others may be wrong. If you trust where it came from, ask for a fresh copy.',
-    title: 'Object stream cut off or damaged',
+    technicalName: 'Object stream cut off or damaged',
+    title: 'Block of objects cut off or damaged',
   },
   {
     effect: 'visible',
@@ -760,7 +832,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'A block that holds several objects ends partway through. The last ones may be missing or cut short, or the left-over bytes may be extra ones that nothing needs.',
-    title: 'Object stream ends partway through a row',
+    technicalName: 'Object stream ends partway through a row',
+    title: 'Bytes left over in a block of objects',
   },
   {
     effect: 'visible',
@@ -768,7 +841,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'More blocks of data end partway through than this list names one by one. Objects at the end of them may be missing. The message below says how many more.',
-    title: 'More streams end partway through a row',
+    technicalName: 'More streams end partway through a row',
+    title: 'More blocks with bytes left over',
   },
   {
     effect: 'visible',
@@ -779,7 +853,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "Chrome can't read this block of objects. If the main record or a page is in it, Chrome may show another copy or not open the file.",
-    title: "PDFium can't read this object stream",
+    technicalName: "PDFium can't read this object stream",
+    title: "Chrome can't read this block of objects",
   },
   {
     effect: 'visible',
@@ -789,7 +864,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'This object comes from the end of a block of data that is cut off or damaged, so what you see may be wrong or cut short. If you trust where it came from, ask for a fresh copy.',
-    title: 'Packed object may be cut off or damaged',
+    technicalName: 'Object at the end of a damaged object stream',
+    title: 'Object from the end of a damaged block',
   },
   {
     effect: 'visible',
@@ -801,7 +877,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'This object comes from a block of data that is cut off or damaged, so what you see for it may be wrong. Nothing shows exactly where the damage is.',
-    title: 'Packed object may be damaged',
+    technicalName: 'Object in a damaged object stream',
+    title: 'Object from a damaged block',
   },
   {
     effect: 'visible',
@@ -809,7 +886,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'More objects come from damaged blocks of data than this list names, so what you see for them may be wrong. Each one shows its own warning when you open it.',
-    title: 'More packed objects may be damaged',
+    technicalName: 'More objects in damaged object streams',
+    title: 'More objects from damaged blocks',
   },
   {
     effect: 'visible',
@@ -819,7 +897,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'Some encrypted text in this object may be cut off, so what you see may be cut short or empty. The message below says how many pieces are affected.',
-    title: 'Encrypted string data truncated',
+    technicalName: 'Encrypted string data truncated',
+    title: 'Encrypted text may be cut off',
   },
   {
     effect: 'visible',
@@ -829,7 +908,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       'Some encrypted text in this object may be cut off or damaged, so the end of it may be wrong or missing. The message below says how many pieces are affected.',
-    title: 'Encrypted string padding invalid',
+    technicalName: 'Encrypted string padding invalid',
+    title: 'Encrypted text may be damaged',
   },
   {
     effect: 'visible',
@@ -847,7 +927,8 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     severity: 'warning',
     summary:
       "The inspector couldn't read an object in this file. Any page, text or image that needs it may be missing here. Other readers may still show it.",
-    title: 'Object unavailable',
+    technicalName: 'Indirect object that could not be resolved',
+    title: 'Object could not be read',
   },
 ];
 
@@ -855,7 +936,8 @@ const PARSER_WARNING: IssueText = {
   severity: 'warning',
   summary:
     "The inspector found something it didn't expect in the file, and can't tell whether it changes what you see. If something looks wrong, start with the message below.",
-  title: 'Parser warning',
+  technicalName: 'Parser warning',
+  title: 'Something unexpected in the file',
   variants: [
     {
       effect: 'visible',
@@ -919,7 +1001,8 @@ const UNREADABLE_STREAM: IssueText = {
   severity: 'warning',
   summary:
     "The inspector couldn't read this object's data, so any text, image or other content in it may be missing here. Other readers may still show it. This alone doesn't prove the file is damaged.",
-  title: 'Stream could not be read',
+  technicalName: 'Stream could not be read',
+  title: 'Data could not be read',
 };
 
 /** Every text an issue can have, for the tests that check them. */
@@ -953,15 +1036,24 @@ const openingOf = (text: IssueText, evidence: string) => {
   return { effect, pdfium: Boolean(text.pdfium ?? pdfium), summary: summary.replace('$1', captured) + where };
 };
 
+const titleOf = (text: IssueText, evidence: string) => {
+  const { technicalName, title } =
+    text.titleVariants?.find(({ matches }) => {
+      return matches.test(evidence);
+    }) ?? text;
+
+  return { technicalName, title };
+};
+
 const issueFrom = (text: IssueText, evidence: string, objectId?: string): PdfIssue => {
   return {
     ...openingOf(text, evidence),
+    ...titleOf(text, evidence),
     evidence,
     explanation: text.explanation,
     id: JSON.stringify([objectId ?? null, evidence]),
     objectId,
     severity: text.severity,
-    title: text.title,
   };
 };
 
@@ -1095,6 +1187,8 @@ export interface PdfIssue {
   explanation?: string;
   /** Whether the issue is about what PDFium does. */
   pdfium: boolean;
+  /** What someone who knows PDFs calls the issue, when the title is in plain words. */
+  technicalName?: string;
   objectId?: string;
 }
 export const issueOrder: IssueSeverity[] = ['error', 'warning', 'limitation', 'info'];

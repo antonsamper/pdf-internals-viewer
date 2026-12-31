@@ -37,7 +37,13 @@ const evidenceOf = (issues: PdfIssue[]) => {
 const open = async (root: string, nodes?: Nodes, options?: object) => {
   const document = await new PdfInspector().open(treePdf(root, nodes, options));
   const issues = documentIssues(document).filter(({ title }) => {
-    return ["/Count doesn't match the pages", 'PDFium counts the pages differently', 'Too many pages for PDFium'].includes(title);
+    return [
+      "Page count doesn't match the pages found",
+      'Chrome counts the pages differently',
+      'Chrome may count the pages differently',
+      'Page count too high for Chrome',
+      'Page count may be too high for Chrome',
+    ].includes(title);
   });
 
   return { document, evidence: evidenceOf(issues), issues };
@@ -728,7 +734,7 @@ describe('more pages than PDFium opens', () => {
       evidence:
         "Object 2 0: /Count is 1,048,576, which PDFium ignores because it is too high. PDFium's own count of the pages reaches 1,048,575, which is too many for it, so it finds no pages.",
       objectId: '2 0',
-      title: 'Too many pages for PDFium',
+      title: 'Page count too high for Chrome',
     });
   });
 
@@ -753,7 +759,7 @@ describe('many nodes with a wrong /Count', () => {
     expect(evidence.at(-1)).toBe('Wrong /Count values not listed: 30.');
     expect(
       issues.every(({ title }) => {
-        return title === "/Count doesn't match the pages";
+        return title === "Page count doesn't match the pages found";
       })
     ).toBe(true);
   });

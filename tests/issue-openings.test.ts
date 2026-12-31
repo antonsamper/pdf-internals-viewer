@@ -16,10 +16,14 @@ const withoutPageNumber = (summary: string) => {
   return summary.replace(/\bpage (?:\$1|\d+)/i, 'page');
 };
 
-/** Each opening an issue can have, with its title. */
+/** Each opening an issue can have, with the titles it can go with. */
 const OPENINGS = ISSUE_TEXTS.flatMap((text) => {
   return [...(text.variants ?? []), text].map((opening) => {
-    return { ...opening, pdfium: opening.pdfium ?? text.pdfium, title: text.title };
+    const titles = [text, ...(text.titleVariants ?? [])].map(({ title }) => {
+      return title;
+    });
+
+    return { ...opening, pdfium: opening.pdfium ?? text.pdfium, title: text.title, titles };
   });
 });
 
@@ -57,31 +61,31 @@ describe('issue openings', () => {
       'Encrypted document unlocked locally. Properties and decoded streams are decrypted; source, raw streams, and file offsets refer to the original encrypted bytes.',
     ],
     [
-      'Catalogue in an encrypted object stream',
+      'Main record or page list found by decrypting',
       'visible',
       "The file's index is broken, so Chrome can't find the main record that lists the pages and can't open the file.",
       'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 8 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.',
     ],
     [
-      'Catalogue in an encrypted object stream',
+      'Main record or page list found by decrypting',
       'readers',
       "The file's index is broken, and Chrome reads another copy of the main record that lists the pages.",
       'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 1 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it reads another copy.',
     ],
     [
-      'Catalogue in an encrypted object stream',
+      'Main record or page list found by decrypting',
       'visible',
       "The file's index is broken, so Chrome can't find the main record that lists the pages.",
       'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 8 0 obj after decrypting the stream.',
     ],
     [
-      'Object streams decrypted during recovery',
+      'Some objects found by decrypting',
       'visible',
       "The file's index is broken, so the inspector rebuilt it.",
       'Recovered structure: the objects stored in object stream 5 0 obj were read by decrypting it. PDFium rebuilds the cross-references before it decrypts the file, so it does not read them.',
     ],
     [
-      'Catalogue not from the last trailer',
+      'Inspector had to pick a starting point',
       'visible',
       "The file's index is broken and doesn't lead to its contents, so Chrome can't open it.",
       'Recovered catalogue: No readable trailer names a /Root. The inspector reads 1 0 obj, the first catalogue found by scanning the file. PDFium does not open such a file.',
@@ -123,211 +127,211 @@ describe('issue openings', () => {
       'The encryption information is invalid or unsupported. Try an unencrypted copy.',
     ],
     [
-      'Conflicting cross-reference entries',
+      'Two index entries for the same object',
       'readers',
-      'The file gives two places for one object.',
+      "The file's index has two entries for one object.",
       'Object 5 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 252 and the stream to offset 283. The table entry is used, as PDFium does. A reader that uses the stream entry may show a different object.',
     ],
     [
-      'Conflicting cross-reference entries',
+      'Two index entries for the same object',
       'visible',
-      "The file gives two places for one object, but Chrome can't open the file, so it reads neither.",
+      "The file's index has two entries for one object, but Chrome can't open the file, so it reads neither.",
       "Object 5 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 192 and the stream to offset 211. The inspector uses the table entry. PDFium can't open the file, so it shows neither object.",
     ],
     [
-      'Conflicting cross-reference entries',
+      'Two index entries for the same object',
       'visible',
-      'The file gives two places for one object, and Chrome finds nothing for it.',
+      "The file's index has two entries for one object, and Chrome finds nothing for it.",
       'Object 4 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 0 and the stream to offset 627. No object can start at the table offset, so the stream entry is used. PDFium uses the table entry, so it reads no object for this number.',
     ],
     [
-      'Conflicting cross-reference entries',
+      'Two index entries for the same object',
       'readers',
-      "The file gives two places for one object, and the inspector can't tell which one Chrome uses.",
+      "The file's index has two entries for one object, and the inspector can't tell which one Chrome uses.",
       'Object 5 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 252 and the stream to offset 283. The inspector uses the table entry. The check for the entry PDFium uses is incomplete, because the inspector cannot tell whether PDFium rebuilds the cross-references.',
     ],
     [
-      'Conflicting cross-reference entries',
+      'Two index entries for the same object',
       'readers',
-      'The file gives two places for one object, and Chrome may not use the same one as the inspector.',
+      "The file's index has two entries for one object, and Chrome may not use the same one as the inspector.",
       'Object 2 0: the xref table and the /XRefStm cross-reference stream give different objects for this number. The table points to offset 72 and the stream to offset 15. The inspector uses the table entry. PDFium rebuilds the cross-references by scanning the file instead, and may show a different object.',
     ],
     [
-      'Conflicting cross-reference entries',
+      'Two index entries for the same object',
       'readers',
-      'The file gives two places for at least one object.',
+      "The file's index has two entries for at least one object.",
       'Cross-reference conflicts not listed: 3 more object numbers have different objects.',
     ],
     [
-      'Catalogue without a cross-reference entry',
+      'Main record missing from the index',
       'visible',
       "The file's index leaves out its main record, so the inspector lists no pages.",
       "Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium doesn't apply the entry that marks it free and reads an older entry, at offset 15.",
     ],
     [
-      'Catalogue without a cross-reference entry',
+      'Main record missing from the index',
       'visible',
       "The file's index leaves out its main record, so the inspector lists no pages.",
       "Object 1 0: the cross-references give the catalogue no in-use entry, so the inspector reads none. PDFium doesn't apply the entry that marks it free and reads an older entry, at index 0 of object stream 8.",
     ],
     [
-      'PDFium may find no usable catalogue',
+      'Chrome may find no usable main record',
       'visible',
       'Chrome may not open this file.',
       "PDFium rebuild: PDFium may not open the file after it rebuilds the cross-references. PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file. The last trailer in the file names object 9 0 as the catalogue, but that object isn't a dictionary.",
     ],
     [
-      'PDFium finds no usable catalogue',
+      'Chrome finds no usable main record',
       'visible',
       "Chrome can't open this file.",
       "PDFium rebuild: PDFium can't open the file after it rebuilds the cross-references. The cross-references give the catalogue no in-use entry, so PDFium rebuilds them by scanning the file. The /Root of the last trailer in the file isn't a reference, so PDFium finds no catalogue.",
     ],
     [
-      'PDFium finds no page',
+      'Chrome finds no pages',
       'visible',
       "Chrome can't open this file.",
       "PDFium rebuild: PDFium finds no page after it rebuilds the cross-references, so it can't open the file. PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file. The catalogue is object 1 0, but the page tree it leads to has no page.",
     ],
     [
-      'PDFium finds no page',
+      'Chrome finds no pages',
       'visible',
       'Chrome opens this file without any pages, because it looks for them in another way than the inspector.',
       'PDFium rebuild: PDFium finds no page after it rebuilds the cross-references, and opens the file without pages. PDFium counts no pages, so it rebuilds the cross-references by scanning the file. The catalogue is object 1 0, but the page tree it leads to has no page.',
     ],
     [
-      'PDFium may find no page',
+      'Chrome may find no pages',
       'visible',
       'Chrome may not open this file, or may open it without any pages, because it looks for them in another way than the inspector.',
       "PDFium rebuild: PDFium may find no page after it rebuilds the cross-references, and may then open the file without pages or not at all. PDFium can't load an /XRefStm stream, so it rebuilds the cross-references by scanning the file. The catalogue is object 1 0, but the page tree it leads to has no page.",
     ],
     [
-      "PDFium can't use the catalogue it keeps",
+      'Chrome reads an unusable copy of the main record',
       'visible',
       "Chrome can't open this file.",
       "Object 1 0: PDFium can't open the file. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset 556. That copy isn't a dictionary, so PDFium can't use it as the catalogue. The inspector uses the cross-reference entry, offset 15.",
     ],
     [
-      "PDFium can't use the catalogue it keeps",
+      'Chrome reads an unusable copy of the main record',
       'visible',
       'Chrome may not open this file.',
       "Object 1 0: PDFium may not open the file. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset 556. That copy isn't a dictionary, so PDFium can't use it as the catalogue. The inspector uses the cross-reference entry, offset 15.",
     ],
     [
-      'PDFium reads a different catalogue',
+      'Chrome reads the main record differently',
       'visible',
       "Chrome reads another copy of this file's main record, or finds none.",
       'Object 1 0: PDFium reads a different catalogue, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset 444, generation 1, because it keeps an in-use entry with a higher generation for it.',
     ],
     [
-      'PDFium reads a different catalogue',
+      'Chrome reads the main record differently',
       'readers',
       "Chrome reads another copy of this file's main record, so it may show other pages or run actions that aren't listed here.",
       "Object 1 0: PDFium reads a different catalogue. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset 556. The inspector uses the cross-reference entry, offset 15.",
     ],
     [
-      'PDFium reads a different catalogue',
+      'Chrome reads the main record differently',
       'readers',
       "Chrome reads another copy of this file's main record, so it may show other pages or run actions that aren't listed here.",
       "Object 1 0: PDFium reads a different catalogue. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at index 0 of object stream 6. The inspector uses the cross-reference entry, offset 15.",
     ],
     [
-      'PDFium may read a different catalogue',
+      'Chrome may read the main record differently',
       'visible',
       "Chrome may read another copy of this file's main record, or none it can use.",
       'PDFium rebuild: after the rebuild, PDFium may read a different catalogue. The last trailer in the file names object 6 0. PDFium may have read another copy of object 6 before the rebuild, and it then keeps that one.',
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'visible',
       'Chrome reads another copy of this object, or finds none.',
       'Object 4 0: PDFium reads a different object for this number, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset 281, generation 1, because it keeps an in-use entry with a higher generation for it.',
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'readers',
       "Chrome reads another copy of this object, so it may show other content or run actions that aren't listed here.",
       "Object 1 0: PDFium reads a different object for this number. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset 556. The inspector uses the cross-reference entry, offset 15.",
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'readers',
       "Chrome reads another copy of this object, so it may show other content or run actions that aren't listed here.",
       "Object 1 0: PDFium reads a different object for this number. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at index 0 of object stream 12. The inspector uses the cross-reference entry, offset 143.",
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'visible',
       'Chrome finds nothing where the inspector finds this object, so pages, text or actions listed here may be missing there.',
       "Object 4 0: PDFium reads no object for this number. The object is at index 0 of object stream 6, and PDFium can't read that stream, because it keeps an in-use entry with a higher generation for it.",
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'visible',
       "Chrome reads an object that the inspector doesn't list, so it may show content or run actions that aren't listed here.",
       "Object 1 0: PDFium reads an object for this number, and the inspector has none. PDFium doesn't apply the entry that marks it free and reads an older entry, at offset 224.",
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'visible',
       "Chrome reads an object that the inspector doesn't list, so it may show content or run actions that aren't listed here.",
       "Object 1 0: PDFium reads an object for this number, and the inspector has none. PDFium doesn't apply the entry that marks it free and reads an older entry, at index 0 of object stream 8.",
     ],
     [
-      'PDFium reads a different object',
+      "Chrome can't read part of the index",
       'readers',
       "Chrome can't read part of this file's index, so it scans the whole file instead.",
       "PDFium rebuild: PDFium can't load the /XRefStm stream at offset 707, because its /Prev is negative, so it rebuilds the cross-references by scanning the file and reads the last copy of each object.",
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'readers',
       "Chrome starts from another main record than the inspector, so it may show other pages or run actions that aren't listed here.",
       'PDFium rebuild: after the rebuild, PDFium reads object 9 0 as the catalogue, because the last trailer in the file names it.',
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'readers',
       'Chrome reads other copies of more objects in this file than this list names one by one,',
       'PDFium rebuild: 3 more object numbers that PDFium reads differently are not listed.',
     ],
     [
-      'Damaged cross-references recovered',
+      'Damaged index rebuilt',
       'visible',
       "The file's index was damaged, and the inspector couldn't read all the data it needed to rebuild it.",
       'Recovered structure: the objects stored in object stream 3 0 obj are missing, because it could not be read while the cross-references were rebuilt.',
     ],
     [
-      'Damaged cross-references recovered',
+      'Damaged index rebuilt',
       'visible',
       "The file's index was damaged, so the inspector rebuilt it by scanning the file.",
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
     ],
     [
-      'Invalid cross-reference target',
+      "Index entry doesn't match the file",
       'visible',
       "The file's index gives the wrong place for an object, so the inspector can't read it.",
       'Object 5 0 is unavailable: invalid cross-reference offset 0.',
     ],
     [
-      'More unresolved object references',
+      "Refers to more objects the inspector can't read",
       'visible',
-      'This object refers to more missing objects than the list names one by one, so some content may be missing.',
+      "This object refers to more objects the inspector can't find or read than the list names one by one",
       'Dangling or unresolved references not listed: 1. Warnings list the first 1,000 of each object and 10,000 in all.',
     ],
     [
-      'Unresolved object reference',
+      "Refers to an object the inspector can't read",
       'visible',
-      "This object refers to another one that the inspector can't find, so some content may be missing.",
+      "This object refers to another one that the inspector can't find or read, so some content may be missing.",
       'Dangling or unresolved reference: 4 0 R',
     ],
     [
-      'Pages PDFium does not load',
+      'Page list too deep for Chrome',
       'visible',
       "This file's page list is nested too deeply for Chrome, which leaves out page",
       "Object 1027 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root, so it doesn't load page 1.",
     ],
     [
-      'Pages PDFium does not load',
+      'Page list too deep for Chrome',
       'visible',
       "This file's page list is nested too deeply for Chrome, which leaves out some pages.",
       'Object 5 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root.',
@@ -339,299 +343,304 @@ describe('issue openings', () => {
       'Object 3 0: the page tree lists this page 2 times, as pages 1 and 2.',
     ],
     [
-      'Page behind another reference',
+      'Page list entry that takes a roundabout way',
       'visible',
-      "An entry in the file's page list points to its page in a roundabout way, which Chrome doesn't follow.",
+      "An entry in the file's page list reaches its object in a roundabout way, which Chrome doesn't follow. Any page it leads to may be missing there.",
       "Object 2 0 /Kids[1]: 6 0 leads to 4 0 through another reference. PDFium follows only one reference here, so it can't load any page from this entry.",
     ],
     [
-      '/Kids entry without a page',
+      'Inspector found no page at a page list entry',
       'visible',
       "and can't show it.",
       "Object 2 0 /Kids[1]: 6 0 is null, so PDFium can't load page 2, which it counts here.",
     ],
     [
-      '/Kids entry without a page',
+      'Inspector found no page at a page list entry',
       'readers',
       'Chrome has all its pages before it, but another reader may count the pages differently.',
       "Object 2 0 /Kids[1]: 6 0 is null, so PDFium can't load a page here, but it has all its pages before this entry.",
     ],
     [
-      '/Kids entry without a page',
+      'Inspector found no page at a page list entry',
       'visible',
       "The inspector finds no page at an entry in the file's page list, so Pages leaves it out.",
       'Object 2 0 /Kids[1]: 5 0 is marked free, so PDFium may not load a page here.',
     ],
     [
-      'Page written as a stream',
+      'Unusual object in the page list',
       'visible',
-      ', as Chrome counts the pages, is stored in an unusual way.',
+      "an object that isn't stored the way a page should be. Chrome can load it as page ",
       "Object 2 0 /Kids[1]: 6 0 is a stream without /Kids. PDFium loads page 2 from it, but the page preview and page text search can't.",
     ],
     [
-      'Page written as a stream',
+      'Unusual object in the page list',
       'visible',
       'Chrome has all its pages before it and leaves it out, but another reader may show it.',
       'Object 2 0 /Kids[1]: 6 0 is a stream without /Kids, but PDFium has all its pages before this entry.',
     ],
     [
-      'Page written as a stream',
+      'Unusual object in the page list',
       'visible',
       'Pages may leave it out.',
       'Object 2 0 /Kids[1]: 6 0 is a stream without /Kids, so the page preview and page text search may not work.',
     ],
     [
-      'Page tree root without /Kids',
+      'Nothing listed in the page list',
       'visible',
       "The file's page list has no pages in it.",
       "Object 2 0: the page tree root has no /Kids. PDFium counts it as page 1 and can't load it.",
     ],
     [
-      'Page tree root without /Kids',
+      'Unusual object where the page list should be',
       'visible',
-      'The file has one page where its page list should be, stored in an unusual way.',
+      'The file has an unusual object where its page list should be. Chrome can load it as page 1.',
       "Object 2 0: the page tree root is a stream without /Kids. PDFium loads it as page 1, but the page preview and page text search can't.",
     ],
     [
-      'Page tree root without /Kids',
+      'Nothing listed in the page list',
       'visible',
       "The file's page list has no pages in it, so Chrome may count a page that it can't show.",
       'Object 2 0: the page tree root has no /Kids, so PDFium may not load a page here.',
     ],
     [
-      '/Kids is not an array',
+      'Broken part in the page list',
       'visible',
       "The file's page list can't be read.",
       "Object 2 0: /Kids isn't an array and doesn't lead to one. This page tree root is a /Type /Page object, so Pages lists the object itself. PDFium finds no pages, because /Count doesn't give any.",
     ],
     [
-      '/Kids is not an array',
+      'Broken part in the page list',
       'visible',
       "The file's page list can't be read, so pages may be missing.",
       "Object 2 0: /Kids isn't an array and doesn't lead to one. This page tree root is a /Type /Page object, so Pages lists the object itself.",
     ],
     [
-      '/Kids is not an array',
+      'Broken part in the page list',
       'visible',
       "Part of the file's page list can't be read, so pages may be missing here, in Chrome and in other readers.",
       "Object 6 0: /Kids isn't an array and doesn't lead to one, so Pages lists no page from it. PDFium may not load it either.",
     ],
     [
-      'Page object with /Kids',
+      'Page with its own page list',
       'visible',
       'An object marked as a page also has its own page list.',
       'Object 6 0: this /Type /Page object has /Kids, so it is read as a /Pages node and not listed as a page.',
     ],
     [
-      "/Count doesn't match the pages",
+      "Page count doesn't match the pages found",
       'visible',
       'The file claims more pages than it has, so page',
       "Object 6 0: /Count is 5, but this node has no /Kids. PDFium takes this page tree to have 6 pages, so it can't load page 3.",
     ],
     [
-      "/Count doesn't match the pages",
+      "Page count doesn't match the pages found",
       'visible',
       'The file may claim more pages than it has, so Chrome may not show page',
       'Object 6 0: /Count is 3, but the page tree lists 1 page under this node. PDFium may take this page tree to have 4 pages, so it may not load page 4.',
     ],
     [
-      "/Count doesn't match the pages",
+      "Page count doesn't match the pages found",
       'visible',
       'The file claims fewer pages than it has, so Chrome and the page preview may leave out page',
       "Object 2 0: /Count is 1, but the page tree lists 3 pages under this node. PDFium takes this page tree to have 1 page, so it doesn't reach page 2 in Pages (4 0).",
     ],
     [
-      "/Count doesn't match the pages",
+      "Page count doesn't match the pages found",
       'visible',
       'The file claims far too many pages, so Chrome and the page preview may show none.',
       "Object 4 0: /Count is 1,048,574, but the page tree lists 1 page under this node. PDFium's own count of the pages reaches 1,048,575, which is too many for it, so it finds no pages.",
     ],
     [
-      "/Count doesn't match the pages",
+      "Page count doesn't match the pages found",
       'visible',
       'The file gives the wrong number of pages, so some may be missing from Chrome, the page preview or Pages here.',
       'Object 2 0: /Count is 1, but the page tree lists 2 pages under this node. PDFium takes this page tree to have 1 page, so Pages leaves out 6 0.',
     ],
     [
-      "/Count doesn't match the pages",
+      "Page count doesn't match the pages found",
       'readers',
-      'The file gives the wrong number of pages for part of its page list, so other readers may count the pages differently.',
+      "The page count for part of the file's page list doesn't match the pages the inspector found, so other readers may count the pages differently.",
       'Object 7 0: /Count is 2, but the page tree lists 1 page under this node.',
     ],
     [
-      'Too many pages for PDFium',
+      'Page count too high for Chrome',
       'visible',
       'The file has or claims more pages than Chrome can open, so Chrome and the page preview may show none.',
       "Object 2 0: PDFium's own count of the pages reaches 1,048,575, which is too many for it, so it finds no pages.",
     ],
     [
-      'PDFium counts the pages differently',
+      'Chrome counts the pages differently',
       'visible',
       'Chrome counts more pages in this file than it can load, so page',
       "Object 2 0: PDFium takes this page tree to have 1 page, so it can't load page 1.",
     ],
     [
-      'PDFium counts the pages differently',
+      'Chrome may count the pages differently',
       'visible',
       'Chrome may count more pages in this file than it can load, so it may not show page',
       'Object 2 0: PDFium may take this page tree to have 1 page, so it may not load page 1.',
     ],
     [
-      'PDFium counts the pages differently',
+      'Chrome counts the pages differently',
       'visible',
       'Chrome may stop before the last page of this file, so it and the page preview may leave out page',
       "Object 2 0: PDFium takes this page tree to have 1 page, so it doesn't reach page 1 in Pages (3 0).",
     ],
     [
-      'PDFium counts the pages differently',
+      'Chrome counts the pages differently',
       'visible',
       'Chrome may count the pages of this file differently, so some may be missing from Chrome, the page preview or Pages here.',
       'Object 2 0: PDFium takes this page tree to have 1 page, so Pages leaves out 4 0.',
     ],
     [
-      'Page tree could not be read',
+      'Page list could not be read',
       'visible',
       "The inspector couldn't read the file's page list, so Pages may be empty or incomplete.",
       'Page tree: /Kids is not an array.',
     ],
     [
-      'Encrypted stream data truncated',
+      'Encrypted data may be cut off',
       'visible',
       "This object's encrypted data has a few bytes left over at the end, which the inspector leaves out.",
       "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 1 byte was left out and not decrypted. The blocks before them decrypt with valid padding, so the left-out bytes are probably extra data after the encrypted stream, such as an end-of-line that /Length counts.",
     ],
     [
-      'Encrypted stream data truncated',
+      'Encrypted data may be cut off',
       'visible',
       "This object's data is empty once decrypted.",
       'Encrypted stream data truncated: the stream has a 16-byte AES initialisation vector and no ciphertext after it. The decrypted stream is empty.',
     ],
     [
-      'Encrypted stream data truncated',
+      'Encrypted data may be cut off',
       'visible',
       "This object's encrypted data may be cut off, so the end of its text, image or other content may be missing.",
       "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 1 byte was left out and not decrypted. The whole blocks don't end in valid padding, so the stream was probably cut off, or it was never encrypted.",
     ],
     [
-      'Encrypted stream padding invalid',
+      'Encrypted data may be damaged',
       'visible',
       "This object's encrypted data may be cut off or damaged, so its text, image or other content may be wrong or cut short.",
       "Encrypted stream padding invalid: the AES ciphertext doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are kept.",
     ],
     [
-      'Stream decoded only in part',
+      'Data cut off or damaged',
       'visible',
       "This object's data is cut off or damaged.",
       "The stream's Flate data ends before its end marker, so it was probably cut off and some of its decoded data may be missing.",
     ],
     [
-      'Damaged stream keyword',
+      'Start of data not marked properly',
       'visible',
       "The word that marks the start of this object's data is damaged or missing, so the data isn't read.",
       `Damaged stream keyword: the word after the dictionary is "streem" instead of "stream", so the inspector doesn't read the data that follows.`,
     ],
     [
-      'Cross-reference stream ends partway through a row',
+      'Bytes left over at the end of the index',
       'visible',
       "The file's index has some bytes left over at the end.",
       'Cut-off row in this cross-reference stream: The data ends partway through a PNG predictor row: the last row has 3 of its 8 bytes, including its filter-type byte. Those 3 bytes are left out of the decoded data.',
     ],
     [
-      'Object stream cut off or damaged',
+      'Block of objects cut off or damaged',
       'visible',
       'A block that holds several objects is cut off or damaged.',
       'Cut-off row in this object stream, whose encrypted data is cut off or damaged: The data ends partway through a PNG predictor row: the last row has 1 of its 8 bytes, including its filter-type byte. That byte is left out of the decoded data.',
     ],
     [
-      'Object stream ends partway through a row',
+      'Bytes left over in a block of objects',
       'visible',
       'A block that holds several objects ends partway through.',
       'Cut-off row in this object stream: The data ends partway through a PNG predictor row: the last row has 2 of its 6 bytes, including its filter-type byte. Those 2 bytes are left out of the decoded data.',
     ],
     [
-      'More streams end partway through a row',
+      'More blocks with bytes left over',
       'visible',
       'More blocks of data end partway through than this list names one by one.',
       'Cut-off rows not listed: 3 more streams have one.',
     ],
     [
-      "PDFium can't read this object stream",
+      "Chrome can't read this block of objects",
       'visible',
       "Chrome can't read this block of objects.",
       "PDFium can't read this object stream because of its /Crypt filter, so it reads none of the objects packed in it and may use other copies of them.",
     ],
     [
-      'Packed object may be cut off or damaged',
+      'Object from the end of a damaged block',
       'visible',
       'This object comes from the end of a block of data that is cut off or damaged, so what you see may be wrong or cut short.',
       'Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream 3 0, whose encrypted data is cut off or damaged.',
     ],
     [
-      'Packed object may be damaged',
+      'Object from a damaged block',
       'visible',
       'This object comes from a block of data that is cut off or damaged, so what you see for it may be wrong.',
       'Packed object may be damaged: it is in object stream 5 0, whose Flate data is cut off or damaged.',
     ],
     [
-      'More packed objects may be damaged',
+      'More objects from damaged blocks',
       'visible',
       'More objects come from damaged blocks of data than this list names, so what you see for them may be wrong.',
       'More packed objects may be damaged: 700 more objects are in object streams whose data is cut off or damaged. Issues lists the first 100.',
     ],
     [
-      'Encrypted string data truncated',
+      'Encrypted text may be cut off',
       'visible',
       'Some encrypted text in this object may be cut off, so what you see may be cut short or empty.',
       'Encrypted string data truncated: 1 string in this object has a 16-byte AES initialisation vector and no ciphertext after it. The decrypted string is empty.',
     ],
     [
-      'Encrypted string padding invalid',
+      'Encrypted text may be damaged',
       'visible',
       'Some encrypted text in this object may be cut off or damaged, so the end of it may be wrong or missing.',
       "Encrypted string padding invalid: the AES ciphertext of 1 string in this object doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are shown.",
     ],
     ['Object cut off or damaged', 'visible', 'This object looks cut off or damaged.', 'Object 5 0 appears corrupted or truncated'],
-    ['Object unavailable', 'visible', "The inspector couldn't read an object in this file.", 'Object 3 0 could not be resolved.'],
+    ['Object could not be read', 'visible', "The inspector couldn't read an object in this file.", 'Object 3 0 could not be resolved.'],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       'visible',
       'The inspector had trouble reading an object in this file, so any page, text or image that needs it may be missing or wrong.',
       'Object 4 0: Unexpected keyword: e',
     ],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       'visible',
       'More objects look cut off or damaged than this list names one by one.',
       'Corrupted or truncated objects not listed: 3 more objects run into the next one.',
     ],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       'visible',
       "The inspector couldn't read part of the file's index, so some objects, pages or text may be missing here.",
       'Circular xref reference at offset 655',
     ],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       'readers',
       "The inspector can't tell exactly how Chrome reads this file's index.",
       "Cross-reference sections: whitespace or a comment comes before a section, so the offset that leads there may be wrong. The inspector can't tell that PDFium reads the file by its sections, so it rebuilt the cross-references by scanning the file. PDFium may read different copies of objects.",
     ],
-    ['Parser warning', 'visible', "The file's page list leads back to itself.", 'Circular reference in page tree: 6 0'],
+    ['Something unexpected in the file', 'visible', "The file's page list leads back to itself.", 'Circular reference in page tree: 6 0'],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       'visible',
       'The file asks for one version of an object but holds another.',
       'Generation mismatch for object 3: expected 1, got 0',
     ],
-    ['Parser warning', 'visible', "The file doesn't start the way a PDF should.", 'PDF header found at offset 5 (expected 0)'],
     [
-      'Parser warning',
+      'Something unexpected in the file',
+      'visible',
+      "The file doesn't start the way a PDF should.",
+      'PDF header found at offset 5 (expected 0)',
+    ],
+    [
+      'Something unexpected in the file',
       'visible',
       'The file gives the wrong length for some data, so the inspector searched for its end.',
       'Object parse warning at offset 361: Stream /Length 7 does not point at endstream, scanning for actual end',
     ],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       undefined,
       "The inspector found something it didn't expect in the file, and can't tell whether it changes what you see.",
       'Unexpected keyword: y',
@@ -643,43 +652,43 @@ describe('issue openings', () => {
       'Page tree: Document reached the 128 MiB total decoded-data limit',
     ],
     [
-      'Page tree root without /Kids',
+      'Unusual object where the page list should be',
       'visible',
-      'The file has a page where its page list should be, stored in an unusual way. Pages may leave it out.',
+      'The file has an unusual object where its page list should be. Pages may leave it out.',
       'Object 2 0: the page tree root is a stream without /Kids, so the page preview and page text search may not work.',
     ],
     [
-      'Invalid cross-reference target',
+      "Index entry doesn't match the file",
       'visible',
       "The file's index leads to an object with another number or version.",
       'Cross-reference target has a different object identity.',
     ],
     [
-      '/Kids entry without a page',
+      'Inspector found no page at a page list entry',
       'visible',
       "An entry in the file's page list leads to no page, so Chrome may count a page that it can't show.",
       "Object 7 0 /Kids[0]: this entry is null, so PDFium can't load a page here.",
     ],
     [
-      '/Kids entry without a page',
+      'Inspector found no page at a page list entry',
       'visible',
       "The inspector finds no page at an entry in the file's page list, so Pages leaves it out.",
       '/Kids entries without a page not listed: 999,899.',
     ],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       'visible',
       'The inspector had trouble reading an object in this file,',
       'Failed to extract object at index 3 from stream 4: Unexpected delimiter: ]',
     ],
     [
-      'Parser warning',
+      'Something unexpected in the file',
       'visible',
       'Two objects in this file have the same number, and one holds the encryption details.',
       'Object 9 in object stream 5 is ignored: the encryption dictionary has its number',
     ],
     [
-      'PDFium reads a different object',
+      'Chrome reads some objects differently',
       'readers',
       'Chrome may read other copies of some objects in this file,',
       "PDFium rebuild: something this version doesn't know.",
@@ -703,8 +712,12 @@ describe('issue openings', () => {
         return title + withoutPageNumber(summary.replace(OFFSET_SENTENCE, ''));
       })
     );
-    const missing = OPENINGS.filter(({ summary, title }) => {
-      return !reached.has(title + withoutPageNumber(summary)) && title !== 'Stream could not be read';
+    const missing = OPENINGS.filter(({ summary, title, titles }) => {
+      const isReached = titles.some((name) => {
+        return reached.has(name + withoutPageNumber(summary));
+      });
+
+      return !isReached && title !== 'Data could not be read';
     });
 
     expect(missing).toEqual([]);
@@ -755,7 +768,7 @@ describe('issues for streams that could not be read whole', () => {
       objectId: '4 0',
       severity: 'warning',
       summary: expect.stringContaining("couldn't read this object's data"),
-      title: 'Stream could not be read',
+      title: 'Data could not be read',
     });
   });
 
@@ -791,13 +804,13 @@ describe('openings that say the page preview and page text search do not work', 
   const PAGE = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>';
   const PAGE_STREAM = '<< /Type /Page /MediaBox [0 0 300 200] /Length 1 >>\nstream\nx\nendstream';
   const FILES: [title: string, page: number, root: string, node?: string][] = [
-    ["/Count doesn't match the pages", 3, '<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R] >>'],
-    ["/Count doesn't match the pages", 1, '<< /Type /Pages /Count 1 /Kids [] >>'],
-    ['PDFium counts the pages differently', 2, '<< /Type /Pages /Kids [3 0 R 5 0 R] >>', '<< /Type /Page /Kids [] >>'],
-    ['/Kids entry without a page', 2, '<< /Type /Pages /Count 2 /Kids [3 0 R null] >>'],
-    ['Page written as a stream', 2, '<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] >>', PAGE_STREAM],
-    ['Page tree root without /Kids', 1, '<< /Type /Pages /Count 1 >>'],
-    ['Page tree root without /Kids', 1, PAGE_STREAM],
+    ["Page count doesn't match the pages found", 3, '<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R] >>'],
+    ["Page count doesn't match the pages found", 1, '<< /Type /Pages /Count 1 /Kids [] >>'],
+    ['Chrome counts the pages differently', 2, '<< /Type /Pages /Kids [3 0 R 5 0 R] >>', '<< /Type /Page /Kids [] >>'],
+    ['Inspector found no page at a page list entry', 2, '<< /Type /Pages /Count 2 /Kids [3 0 R null] >>'],
+    ['Unusual object in the page list', 2, '<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] >>', PAGE_STREAM],
+    ['Nothing listed in the page list', 1, '<< /Type /Pages /Count 1 >>'],
+    ['Unusual object where the page list should be', 1, PAGE_STREAM],
   ];
   const issueOf = async (bytes: Uint8Array, title: string) => {
     return documentIssues(await new PdfInspector().open(bytes)).find((issue) => {
@@ -941,7 +954,11 @@ describe('openings checked against what the inspector and PDFium show for a file
   it('says so too when only its generation is another', async () => {
     const { document, issue } = await inspect(bytesOf(latin1(twoPages().bytes).replace('6 0 obj', '6 1 obj')), 'different object identity');
 
-    expect(issue).toMatchObject({ objectId: '6 0', summary: expect.stringContaining('another number or version') });
+    expect(issue).toMatchObject({
+      objectId: '6 0',
+      summary: expect.stringContaining('another number or version'),
+      title: "Index entry doesn't match the file",
+    });
     expect(
       document.objects.some(({ id }) => {
         return id === '6 0';
@@ -957,8 +974,51 @@ describe('openings checked against what the inspector and PDFium show for a file
     const { document, issue } = await inspect(bytes, `5 0 ${fault}, so PDFium may not load a page here.`);
 
     expect(document.pages).toEqual(['3 0']);
-    expect(issue?.summary).toContain('so Pages leaves it out. Chrome may show a page there');
+    expect(issue).toMatchObject({
+      summary: expect.stringContaining('so Pages leaves it out. Chrome may show a page there'),
+      title: 'Inspector found no page at a page list entry',
+    });
     expect(await listedPages(bytes)).toBe(2);
+  });
+
+  /** Page 3, then a page list (7) over page 5. */
+  const nestedPages = (root: string, nested: string, more: [number, string][] = []) => {
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, `<< /Type /Pages ${root}/Kids [3 0 R 7 0 R] >>`],
+      [3, pageOf(4)],
+      [4, contents('1')],
+      [5, pageOf(6)],
+      [6, contents('2')],
+      [7, `<< /Type /Pages /Parent 2 0 R ${nested} >>`],
+      ...more,
+    ];
+
+    return classicPdf(objects).bytes as Uint8Array;
+  };
+
+  it('does not call a page count wrong when it is higher than the pages found because a page list can not be read', async () => {
+    const bytes = nestedPages('/Count 3 ', '/Count 2 /Kids [5 0 R 8 0 R] /Foo ]', [[8, pageOf(6)]]);
+    const { document, issue } = await inspect(bytes, '/Count');
+
+    expect(document.pages).toEqual(['3 0']);
+    expect(issue?.title).toBe("Page count doesn't match the pages found");
+    expect(await listedPages(bytes)).toBe(3);
+  });
+
+  it('says the page count, not the number of pages, is too high for Chrome in a file with two pages', async () => {
+    const twice: [number, string][] = [
+      [8, '<< /A 1 >>'],
+      [8, '<< /A 2 >>'],
+    ];
+    const text = latin1(nestedPages('', '/Count 1048574 /Kids [5 0 R]', twice));
+    // The index leads to the first copy, and PDFium's rebuild takes the last one.
+    const bytes = bytesOf(text.replace(offsetRow(text.lastIndexOf('8 0 obj')), offsetRow(text.indexOf('8 0 obj'))));
+    const { document, issue } = await inspect(bytes, 'PDFium still counts too many pages');
+
+    expect(document.pages).toEqual(['3 0', '5 0']);
+    expect(issue?.title).toBe('Page count too high for Chrome');
+    expect(await listedPages(bytes)).toBe(0);
   });
 
   it('says a page that could not be taken from an object stream may be missing', async () => {

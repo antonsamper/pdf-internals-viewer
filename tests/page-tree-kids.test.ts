@@ -322,7 +322,7 @@ describe('/Kids entries behind another reference', () => {
         evidence:
           "Object 2 0 /Kids[1]: 6 0 leads to 4 0 through another reference. PDFium follows only one reference here, so it can't load any page from this entry (page 2 in Pages).",
         objectId: '2 0',
-        title: 'Page behind another reference',
+        title: 'Page list entry that takes a roundabout way',
       },
     ]);
   });
@@ -380,7 +380,7 @@ describe('/Kids entries behind another reference', () => {
   it('describes the first 100 entries and counts the rest', async () => {
     const document = await openKids(`[${'6 0 R '.repeat(102)}]`, [[6, '4 0 R']], 102);
     const behind = issues(document).filter(({ title }) => {
-      return title === 'Page behind another reference';
+      return title === 'Page list entry that takes a roundabout way';
     });
 
     expect(behind).toHaveLength(101);
@@ -436,7 +436,7 @@ describe('/Kids that gives no array', () => {
         evidence:
           'Object 2 0: /Kids leads to another reference instead of an array, so Pages lists no page from it. PDFium may not load it either.',
         objectId: '2 0',
-        title: '/Kids is not an array',
+        title: 'Broken part in the page list',
       },
     ]);
   });
@@ -458,14 +458,14 @@ describe('/Kids that gives no array', () => {
       const document = await root(count, kids);
       const report = documentActions(document, objectsOf(document));
       const [issue, ...others] = issues(document).filter(({ title }) => {
-        return title !== 'Unresolved object reference';
+        return title !== "Refers to an object the inspector can't read";
       });
 
       expect(document.pages).toEqual(['2 0']);
       expect(report.actions).toHaveLength(1);
       expect(report.notes).toEqual([]);
       expect(others).toEqual([]);
-      expect(issue).toMatchObject({ objectId: '2 0', title: '/Kids is not an array' });
+      expect(issue).toMatchObject({ objectId: '2 0', title: 'Broken part in the page list' });
       expect(issue.evidence).toMatch(/This page tree root is a \/Type \/Page object, so Pages lists the object itself\./);
       expect(issue.evidence.includes("PDFium finds no pages, because /Count doesn't give any.")).toBe(!count);
     }
@@ -498,7 +498,7 @@ describe('/Kids that gives no array', () => {
   ])('names a node, or an inline one, whose /Kids is %s', async (_, kids) => {
     const document = await openKids(`[3 0 R 6 0 R << /Kids ${kids} >> 5 0 R]`, [[6, `<< /Type /Pages /Kids ${kids} >>`]], 2);
     const found = issues(document).filter(({ title }) => {
-      return title === '/Kids is not an array';
+      return title === 'Broken part in the page list';
     });
 
     // PDFium lists these two pages.
@@ -524,7 +524,7 @@ describe('/Type /Page objects with /Kids', () => {
     expect(issues(document)).toContainEqual({
       evidence: 'Object 6 0: this /Type /Page object has /Kids, so it is read as a /Pages node and not listed as a page.',
       objectId: '6 0',
-      title: 'Page object with /Kids',
+      title: 'Page with its own page list',
     });
   });
 
