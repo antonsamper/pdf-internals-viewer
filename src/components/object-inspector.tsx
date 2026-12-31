@@ -520,7 +520,7 @@ const ObjectDownloads = ({
     <>
       {object.stream && hasSubtype(object, 'Image') && (
         <div className="mx-5.5 mb-4">
-          <ImageDownload key={object.id} object={object} extractImage={extractImage} />
+          <ImageDownload key={object.id} object={object} objects={objects} extractImage={extractImage} extractStream={extractStream} />
         </div>
       )}
       {assets.length > 0 && (

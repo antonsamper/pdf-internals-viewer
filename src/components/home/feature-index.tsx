@@ -17,7 +17,7 @@ const FEATURES = [
   ['Encrypted PDFs', 'Unlock with a password that is never saved', '/limitations'],
   ['Damaged files', 'Rebuilt structure, labelled as recovered', '/examples/broken-xref'],
   ['Issues', 'Parser errors and warnings, linked to the objects they affect', '/examples/broken-xref'],
-  ['Embedded files', 'Save fonts, images and attachments', '/guides/find-pdf-attachments'],
+  ['Embedded files', 'Save attachments, embedded fonts and many images', '/guides/find-pdf-attachments'],
 ] as const;
 
 const FeatureRow = ({ entry, feature: [title, text, href] }: { entry: number; feature: (typeof FEATURES)[number] }) => {

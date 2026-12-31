@@ -167,5 +167,8 @@ export const MAX_RENDER_PIXELS = 8192 * 8192;
  */
 export const MAX_RENDER_SIDE = 30_000;
 
+/** Pixels in a JPEG the browser decodes for a preview, 256 MB of RGBA. Above a 50 megapixel photo and an A4 scan at 600 dpi. */
+export const MAX_JPEG_PIXELS = 64_000_000;
+
 /** V8 hashes longer text by its length alone, so a map with thousands of such keys compares each with all the others. */
 export const MAX_HASHED_TEXT = 16_383;

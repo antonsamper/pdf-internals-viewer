@@ -1,6 +1,8 @@
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
 
-import { hasSubtype, property, resourceScopes } from './navigation';
+import { MAX_JPEG_PIXELS } from './limits';
+import { hasSubtype, property, resolved, resourceScopes } from './navigation';
+
 export const resourceKind = (object: PdfObjectRecord): 'Font' | 'Image' | 'Form' | undefined => {
   const type = property(object.value, 'Type');
 
@@ -304,65 +306,111 @@ export const compareObjects = (left: PdfObjectRecord, right: PdfObjectRecord): C
   });
 };
 
-/** Fail closed on masks, nonstandard decoding and color spaces requiring interpretation. */
-export const imagePlan = (object: PdfObjectRecord): ImagePlan => {
-  if (!hasSubtype(object, 'Image')) {
-    throw new Error('This object is not an image XObject.');
-  }
-
-  const { height, width } = imageDimensions(object);
-
-  if (
-    ['Decode', 'ImageMask', 'Mask', 'SMask', 'SMaskInData'].some((key) => {
-      return property(object.value, key) !== undefined;
-    })
-  ) {
-    throw new Error(
-      'Thumbnail unavailable: custom decoding or image masks require a full renderer. Inspect the dictionary and stream instead.'
-    );
-  }
-
-  return { channels: imageChannels(object), height, width };
-};
-
-const numberProperty = (object: PdfObjectRecord, key: string) => {
-  const value = property(object.value, key);
-
+const numberOf = (value: PdfValue | undefined) => {
   return value?.type === 'number' ? value.value : NaN;
 };
 
-const validImageSide = (size: number) => {
-  return Number.isSafeInteger(size) && size > 0 && size <= 4096;
+const CHANNELS: Record<string, number> = { CalGray: 1, CalRGB: 3, DeviceCMYK: 4, DeviceGray: 1, DeviceRGB: 3 };
+
+/** An image's colour space and its channels. One with a colour profile has them in the profile. */
+const colourSpace = (object: PdfObjectRecord, objects: Objects) => {
+  const space = resolved(object.value, 'ColorSpace', objects);
+  const [family, profile] = space?.type === 'array' ? space.items : [space];
+  const name = family?.type === 'name' ? family.value : '';
+  const id = name === 'ICCBased' && profile?.type === 'reference' ? profile.ref : '';
+  const source = objects.get(id);
+
+  return { channels: source ? numberOf(resolved(source.value, 'N', objects)) : CHANNELS[name], name, profile: source && id };
 };
 
-const imageDimensions = (object: PdfObjectRecord) => {
-  const width = numberProperty(object, 'Width'),
-    height = numberProperty(object, 'Height');
+/** The `/Decode` that leaves colours as they are, by channels. Browsers take the ink values in a JPEG as inverted, so that needs one. */
+const PLAIN_DECODE: Record<number, string> = { 1: '0,1', 3: '0,1,0,1,0,1', 4: '1,0,1,0,1,0,1,0' };
 
-  if (!validImageSide(width) || !validImageSide(height) || width * height > 4000000) {
-    throw new Error('Thumbnail unavailable: image dimensions exceed the 4 megapixel / 4096 pixel safety limit or are invalid.');
+/** A value that isn't null, or a reference to an object that wasn't found, because other readers may find it. */
+const given = (object: PdfObjectRecord, key: string, objects: Objects) => {
+  const value = resolved(object.value, key, objects) ?? property(object.value, key);
+
+  return value?.type === 'null' ? undefined : value;
+};
+
+/** Whether the PDF says a JPEG's colours are stored as RGB. The browser can't be told. */
+const isRawJpeg = (object: PdfObjectRecord, objects: Objects) => {
+  const parms = resolved(object.value, 'DecodeParms', objects);
+  const last = parms?.type === 'array' ? parms.items.at(-1) : parms;
+  const settings = last?.type === 'reference' ? objects.get(last.ref)?.value : last;
+
+  return settings && numberOf(resolved(settings, 'ColorTransform', objects)) === 0;
+};
+
+const isRecoloured = (object: PdfObjectRecord, objects: Objects, channels: number) => {
+  const decode = given(object, 'Decode', objects);
+  const ranges = decode?.type === 'array' ? decode.items.map(numberOf).join() : decode?.type;
+
+  return (ranges || channels === 4) && ranges !== PLAIN_DECODE[channels];
+};
+
+const imageColours = (object: PdfObjectRecord, objects: Objects, jpeg: boolean) => {
+  const { channels, name, profile } = colourSpace(object, objects);
+  const bits = jpeg ? 8 : numberOf(resolved(object.value, 'BitsPerComponent', objects));
+
+  if (!(channels in PLAIN_DECODE) || bits !== 8 || (channels === 4 && !jpeg)) {
+    throw new Error("its colours are stored in a way this app can't convert.");
+  }
+
+  if (isRecoloured(object, objects, channels) || (jpeg && isRawJpeg(object, objects))) {
+    throw new Error(
+      channels === 4
+        ? 'its colours are meant for printing, and the browser would show them wrongly.'
+        : 'the PDF changes its colours when it draws it.'
+    );
+  }
+
+  return { channels, exact: ['DeviceGray', 'DeviceRGB'].includes(name), profile };
+};
+
+const imageDimensions = (object: PdfObjectRecord, objects: Objects, jpeg: boolean) => {
+  const [width, height] = ['Width', 'Height'].map((key) => {
+    return numberOf(resolved(object.value, key, objects));
+  });
+
+  if (!(Number.isSafeInteger(width) && Number.isSafeInteger(height) && Math.min(width, height) > 0)) {
+    throw new Error("its size isn't given, or isn't valid.");
+  }
+
+  if (jpeg ? width * height > MAX_JPEG_PIXELS : Math.max(width, height) > 4096 || width * height > 4_000_000) {
+    throw new Error("it's too large to open safely in the browser.");
   }
 
   return { height, width };
 };
 
-const imageChannels = (object: PdfObjectRecord): ImagePlan['channels'] => {
-  const space = property(object.value, 'ColorSpace');
+/** How to show or convert an image. Throws why it can't be, in plain words. The browser decodes a JPEG, so that can be larger. */
+export const imagePlan = (object: PdfObjectRecord, objects: Objects, jpeg = false): ImagePlan => {
+  const size = imageDimensions(object, objects, jpeg);
+  const stencil = resolved(object.value, 'ImageMask', objects);
+  const transparent = ['Mask', 'SMask'].some((key) => {
+    return given(object, key, objects) !== undefined;
+  });
 
-  if (space?.type !== 'name' || !['DeviceRGB', 'DeviceGray'].includes(space.value) || numberProperty(object, 'BitsPerComponent') !== 8) {
-    throw new Error(
-      'Thumbnail unavailable: only 8-bit DeviceRGB and DeviceGray images are supported here. Inspect the dictionary and stream instead.'
-    );
+  if (stencil?.type === 'boolean' && stencil.value) {
+    throw new Error("it's only a shape, which the page fills with a colour.");
   }
 
-  return space.value === 'DeviceRGB' ? 3 : 1;
+  if (transparent && !jpeg) {
+    throw new Error("parts of it are transparent, which this app can't convert.");
+  }
+
+  const { channels, exact, profile } = imageColours(object, objects, jpeg);
+  const notes = [transparent && 'Transparency is left out.', !exact && 'Colours may differ from the page.'];
+
+  return { ...size, channels, note: notes.filter(Boolean).join(' '), profile };
 };
 
 export const imageRgba = (plan: ImagePlan, bytes: Uint8Array): Uint8ClampedArray => {
   const expected = plan.width * plan.height * plan.channels;
 
   if (bytes.length !== expected) {
-    throw new Error('Thumbnail unavailable: decoded sample length does not match the image dimensions.');
+    throw new Error("its data doesn't match its size.");
   }
 
   const rgba = new Uint8ClampedArray(plan.width * plan.height * 4);
@@ -383,8 +431,13 @@ export interface ComparisonRow {
   right?: PdfValue;
   status: 'same' | 'added' | 'removed' | 'changed';
 }
+type Objects = Map<string, PdfObjectRecord>;
 export type ImagePlan = {
   width: number;
   height: number;
-  channels: 1 | 3;
+  channels: number;
+  /** How the result differs from the image on the page, or empty. */
+  note: string;
+  /** The id of its colour profile. */
+  profile?: string;
 };

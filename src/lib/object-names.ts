@@ -7,10 +7,11 @@ import type { PdfObjectRecord } from '@/lib/pdf/types';
 import { typeLabel } from '@/lib/object-types';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
+import { resolved } from '@/lib/pdf/navigation';
 import { referencedPage } from '@/lib/pdf/page-listing';
 import { plural } from '@/lib/pdf/plural';
 import { resourceKind } from '@/lib/pdf/resource-tools';
-import { nameText, resolved, resourceTitle, UNNAMED_FONT } from '@/lib/resource-list';
+import { nameText, resourceTitle, UNNAMED_FONT } from '@/lib/resource-list';
 
 type Objects = Map<string, PdfObjectRecord>;
 

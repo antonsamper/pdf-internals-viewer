@@ -12129,8 +12129,10 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
     .getByRole('button', { name: /^Resources/ })
     .click();
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
-  await expect(resources).toContainText('Image export unavailable: custom decoding or image masks');
-  await expect(resources).toContainText('Preview unavailable: custom decoding or image masks');
+  await expect(resources.getByText('parts of it are transparent')).toHaveCount(1);
+  await expect(resources).toContainText(
+    "This image can't be previewed or saved: parts of it are transparent, which this app can't convert."
+  );
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toHaveCount(0);
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(imageExportPdf({ data: Buffer.alloc(5), height: 2, width: 2 }).bytes),
@@ -12142,7 +12144,7 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
     .getByRole('navigation', { name: 'Document sections' })
     .getByRole('button', { name: /^Resources/ })
     .click();
-  await expect(resources).toContainText('decoded sample length does not match the image dimensions');
+  await expect(resources).toContainText("its data doesn't match its size.");
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
 
@@ -12421,7 +12423,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
   await expect(note.or(page.getByText(/^Download: \d+ B, without/)).first()).toBeVisible();
   await failNextExport(page);
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
-  await expect(resources.getByText('Preview unavailable: The browser could not encode a PNG.')).toBeVisible();
+  await expect(resources.getByText('No preview: The browser could not encode a PNG.')).toBeVisible();
   await expect(resources.getByText(/^Download size unavailable/)).toBeVisible();
   expect(await gap()).toBe(before);
 });
@@ -12429,7 +12431,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
 test('says why an image without its cut-off last row cannot be exported', async ({ page }) => {
   const resources = await openCutRowDownloads(page, cutRowDownloadsPdf(1));
 
-  await expect(resources).toContainText(`decoded sample length does not match the image dimensions. ${CUT_ROW}`);
+  await expect(resources).toContainText(`its data doesn't match its size. ${CUT_ROW}`);
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
 });
 
@@ -14199,7 +14201,7 @@ test('heads resource cards with font names and image sizes beside the object num
   // An inline dictionary's text has line breaks, which aren't hidden characters.
   await expect(card('4 0')).toContainText('/Differences');
   await expect(card('4 0')).not.toContainText('⟨U+');
-  await expect(card('8 0')).toContainText('the filter combination /ASCII85Decode, /DCTDecode is not supported for this image');
+  await expect(card('8 0')).toContainText("This image can't be previewed or saved: it's stored in a format this app can't convert.");
   expect(
     await resources.evaluate((element) => {
       return element.scrollWidth <= element.clientWidth;
@@ -14309,7 +14311,7 @@ const imageObject = (dictionary: string, data: string) => {
   );
 };
 
-/** Three images: a PNG export, a JPEG whose mask rules out a preview but not a download, and another PNG export. */
+/** Three images: a PNG export, a cut-off JPEG, which has no preview but can be saved, and another PNG export. */
 const imagePreviewsPdf = () => {
   const samples = Buffer.alloc(40 * 30 * 3, 128).toString('latin1');
   const jpeg = Buffer.from([255, 216, 255, 217]).toString('latin1');
@@ -14354,7 +14356,7 @@ for (const { fails, width } of [
     await releaseStreams(page);
 
     if (fails) {
-      await expect(image.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+      await expect(image.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
     } else {
       await expect(image.getByRole('img', { exact: true, name: 'Image object 6 0' })).toBeVisible();
     }
@@ -14390,7 +14392,7 @@ for (const width of [1440, 390, 320]) {
     const button = resources.getByRole('article', { name: /\b5 0 obj$/ }).getByRole('button', { exact: true, name: 'Download image' });
 
     await expect(resources.getByRole('img')).toHaveCount(2);
-    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+    await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
 
     // The previews are done, so only the export below meets a canvas that can't encode.
     await failNextExport(page);
@@ -14409,6 +14411,183 @@ for (const width of [1440, 390, 320]) {
     expect(download.suggestedFilename()).toBe('image-5-0.jpg');
   });
 }
+
+/** A JPEG photo drawn in the page: red on the left, blue on the right. */
+const photo = async (page: Page, width: number, height: number) => {
+  const base64 = await page.evaluate(
+    ([w, h]) => {
+      const canvas = document.createElement('canvas');
+
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext('2d')!;
+
+      context.fillStyle = '#d02020';
+      context.fillRect(0, 0, w / 2, h);
+      context.fillStyle = '#2040d0';
+      context.fillRect(w / 2, 0, w / 2, h);
+
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    },
+    [width, height]
+  );
+
+  return Buffer.from(base64, 'base64');
+};
+
+/** The same JPEG, marked as a photo taken with the camera on its side. */
+const turned = (jpeg: Buffer) => {
+  const exif = Buffer.from('Exif\0\0MM\0*\0\0\0\b\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0', 'latin1');
+
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif, jpeg.subarray(2)]);
+};
+
+test('previews a large photo with a colour profile and a mask, as the page shows it', async ({ page }) => {
+  const height = 3508;
+  const width = 2480;
+  const fixture = imageExportPdf({
+    data: turned(await photo(page, width, height)),
+    extra: '/SMask 8 0 R',
+    filter: 'DCTDecode',
+    height,
+    more: [
+      [7, `<< /N 3 /Length 20 >>\nstream\n${' '.repeat(16)}RGB \nendstream`],
+      [
+        8,
+        '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\nx\nendstream',
+      ],
+    ],
+    width,
+  });
+  const resources = await openResources(
+    page,
+    Buffer.from(Buffer.from(fixture.bytes).toString('latin1').replace('/ColorSpace /DeviceRGB', '/ColorSpace[/ICCBased 7 0 R]'), 'latin1'),
+    /^Images 2$/
+  );
+  const card = resources.getByRole('article', { name: /\b6 0 obj$/ });
+  const image = card.getByRole('img');
+
+  await expect(image).toHaveAttribute('src', /^blob:/);
+  await expect(card.getByText('Transparency is left out. Colours may differ from the page.')).toBeVisible();
+
+  const shown = await image.evaluate(async (element: HTMLImageElement) => {
+    await element.decode();
+    const canvas = document.createElement('canvas');
+
+    canvas.width = element.naturalWidth;
+    canvas.height = element.naturalHeight;
+    const context = canvas.getContext('2d')!;
+
+    context.drawImage(element, 0, 0);
+
+    return {
+      left: [...context.getImageData(20, 80, 1, 1).data],
+      right: [...context.getImageData(90, 80, 1, 1).data],
+      size: [canvas.width, canvas.height],
+    };
+  });
+
+  // Upright, because PDF readers ignore the camera's rotation.
+  expect(shown.size).toEqual([113, 160]);
+  expect(shown.left[0]).toBeGreaterThan(180);
+  expect(shown.left[2]).toBeLessThan(60);
+  expect(shown.right[0]).toBeLessThan(60);
+  expect(shown.right[2]).toBeGreaterThan(180);
+});
+
+test('says an image cannot be saved when it has no preview and its data cannot be read', async ({ page }) => {
+  const resources = await openResources(
+    page,
+    imageExportPdf({ data: Buffer.from('nothing'), extra: '/Decode [1 0 1 0 1 0]', filter: 'DCTDecode', height: 1, width: 1 }).bytes,
+    /^Images 1$/
+  );
+
+  await expect(resources.getByText("This image can't be previewed or saved: its data isn't a JPEG file.")).toBeVisible();
+  await expect(resources.getByText('you can save this image')).toHaveCount(0);
+  await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
+});
+
+test('gives one plain reason for a cut-off JPEG and still saves it', async ({ page }) => {
+  const whole = await photo(page, 200, 100);
+  const jpeg = whole.subarray(0, whole.length - 20);
+  const resources = await openResources(
+    page,
+    imageExportPdf({ data: jpeg, filter: 'DCTDecode', height: 100, width: 200 }).bytes,
+    /^Images 1$/
+  );
+
+  await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
+  await expect(resources.getByText('its data is cut off or damaged')).toHaveCount(1);
+  await expect(resources.getByRole('img')).toHaveCount(0);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    resources.getByRole('button', { exact: true, name: 'Download image' }).click(),
+  ]);
+
+  expect(download.suggestedFilename()).toBe('image-6-0.jpg');
+});
+
+test('skips the images of cards that are scrolled past, and reads none twice', async ({ page }) => {
+  const count = 40;
+  const bytes = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    ...Array.from({ length: count }, (_, index) => {
+      return [index + 4, imageObject('/Width 1 /Height 1', 'abc')] as [number, Buffer];
+    }),
+  ]).bytes;
+
+  await page.evaluate(() => {
+    const target = window as typeof window & { imageReads: string[] };
+    const postMessage = Worker.prototype.postMessage;
+
+    target.imageReads = [];
+    Worker.prototype.postMessage = function (message) {
+      if (message?.purpose === 'image') {
+        target.imageReads.push(message.objectId);
+      }
+
+      postMessage.call(this, message, []);
+    };
+  });
+
+  // Holds the first image, so the queue is still waiting when the cards go past.
+  await holdStreams(page, 'image');
+  const resources = await openResources(page, bytes, /^Images 40$/);
+
+  await expect(resources.getByText('Loading image preview…').first()).toBeVisible();
+
+  for (let index = 0; index < count; index += 2) {
+    await resources.getByRole('article').nth(index).scrollIntoViewIfNeeded();
+  }
+
+  const last = resources.getByRole('article').last();
+
+  await last.scrollIntoViewIfNeeded();
+  await releaseStreams(page);
+  await expect(last.getByRole('img')).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      return (window as typeof window & { imageReads: string[] }).imageReads.length;
+    })
+  ).toBeLessThan(15);
+
+  // A card that was skipped loads when it is back in view.
+  const skipped = resources.getByRole('article').nth(20);
+
+  await skipped.scrollIntoViewIfNeeded();
+  await expect(skipped.getByRole('img')).toBeVisible();
+
+  // The first image was already being read when its card went out of view, so it isn't read again.
+  await resources.getByRole('article').first().scrollIntoViewIfNeeded();
+  await expect(resources.getByRole('article').first().getByRole('img')).toBeVisible();
+  const ids = await page.evaluate(() => {
+    return (window as typeof window & { imageReads: string[] }).imageReads;
+  });
+
+  expect(new Set(ids).size).toBe(ids.length);
+});
 
 /** Resizes across 900px and waits for the panes of the new layout. */
 const crossTo = async (page: Page, width: number) => {
@@ -14432,7 +14611,7 @@ for (const { category, item, kind, object } of [
       // Every background export is done, so only the click below meets the canvas that can't encode.
       if (kind === 'image') {
         await expect(resources.getByRole('img')).toHaveCount(2);
-        await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+        await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
       }
 
       if (view !== 'Resources') {
@@ -14593,7 +14772,7 @@ const startHeldDownload = async (page: Page, { category, kind }: (typeof running
   // Every background export is done, so only the click below is held.
   if (kind === 'image') {
     await expect(resources.getByRole('img')).toHaveCount(2);
-    await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
+    await expect(resources.getByText('No preview, but you can save this image: its data is cut off or damaged.')).toBeVisible();
   }
 
   await holdStreams(page, kind === 'image' ? 'image' : 'download');
@@ -15774,7 +15953,12 @@ test('reports an image that cannot be decoded and disables its download', async 
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
-  await expect(resources).toContainText('Preview unavailable: invalid block type');
+  await expect(resources).toContainText("This image can't be previewed or saved: its data couldn't be read. invalid block type");
+  const saved = resources.getByText('PNG · saved at full size.');
+
+  await expect(saved).toBeHidden();
+  // The line keeps its space, so nothing below it moves.
+  expect(await saved.boundingBox()).not.toBeNull();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   // The inspector prepares the export as soon as it opens, so the error shows before any click.
   await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
@@ -15815,9 +15999,10 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   const resources = page.getByRole('region', { name: 'Visual resource browser' });
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
-  await expect(resources).toContainText('Preview unavailable: The browser could not encode a PNG.');
+  await expect(resources).toContainText('No preview: The browser could not encode a PNG.');
   await expect(resources.locator('[data-image-file-size]')).toContainText('Download size unavailable');
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
+  await expect(resources.getByText('PNG · saved at full size.')).toBeVisible();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
 

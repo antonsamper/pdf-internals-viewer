@@ -268,7 +268,14 @@ export const ResourceBrowser = function ResourceBrowser({
               ) : kind === 'Image' ? (
                 <>
                   <ImageDetails object={object} objectMap={objectMap} />
-                  <ImageDownload showPreview key={`download-${object.id}`} object={object} extractImage={extractImage} />
+                  <ImageDownload
+                    showPreview
+                    key={`download-${object.id}`}
+                    object={object}
+                    objects={objectMap}
+                    extractImage={extractImage}
+                    extractStream={extractStream}
+                  />
                 </>
               ) : kind === 'Form' ? (
                 <p className="my-3 text-xs text-muted-foreground">
