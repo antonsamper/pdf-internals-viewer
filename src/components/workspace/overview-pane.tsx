@@ -1,6 +1,6 @@
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 
-import { ArrowUpRight, FileCode2, FilePlus2, Files, FolderOpen, Image, LockKeyhole } from 'lucide-react';
+import { ArrowUpRight, FileCode2, FilePlus2, Files, FolderOpen, Image, LockKeyhole, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ValueView } from '@/components/value-view';
 import { fileSize } from '@/lib/file-size';
+import { leadingIssue } from '@/lib/pdf/issues';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { pageRotationSummary } from '@/lib/pdf/page-rotation';
 import { plural } from '@/lib/pdf/plural';
@@ -111,6 +112,33 @@ const DocumentFacts = ({ bytes, document, objectMap, objects }: DocumentProps) =
       <Fact label="Cross-references">{document.xrefFormat}</Fact>
       <Fact label="Encryption">{document.encrypted ? 'Encrypted' : 'None'}</Fact>
     </dl>
+  );
+};
+
+const whatIsHere = ({ pages }: PdfDocumentInfo, objectCount: number) => {
+  if (!objectCount) {
+    return 'The inspector found no objects, but you can still look at the bytes.';
+  }
+
+  return `You can still explore what is here: ${pages.length ? plural(pages.length, 'page') : 'no pages'}, ${plural(objectCount, 'object')}.`;
+};
+
+/** Says in the words of the issue in Issues that the file looks cut off, before anything the missing part affects. */
+const CutOffNotice = ({ document, issues, objects }: DocumentProps) => {
+  const issue = leadingIssue(issues);
+
+  return (
+    issue && (
+      <Warning className="mb-6.5" render={<div />} data-cut-off="">
+        <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <p>
+            <strong className="font-[550]">{issue.title}.</strong> {issue.summary}
+          </p>
+          {!document.locked && <p>{whatIsHere(document, objects.length)}</p>}
+        </div>
+      </Warning>
+    )
   );
 };
 
@@ -506,6 +534,7 @@ export const OverviewPane = (props: OverviewPaneProps) => {
       </PaneIntro>
       {document ? (
         <>
+          <CutOffNotice {...props} document={document} />
           <EncryptionNotice {...props} document={document} />
           {section === 'structure' ? (
             <>

@@ -535,7 +535,7 @@ describe('catalogue choice in a file recovered by scanning', () => {
     ['is a stream', '12 0 obj\n<< /Length 500 >>\nstream\nabc\n', 'Stream has no valid /Length and no endstream found'],
   ])('gives the reason once for an object it cannot read that %s', async (_name, raw, reason) => {
     const { bytes } = recoveredCatalogPdf({ trailers: [SCRIPTED_TRAILER] });
-    const { document } = await inspect(Buffer.concat([bytes, Buffer.from(raw)]));
+    const { document } = await inspect(Buffer.concat([bytes, Buffer.from(`${raw}%%EOF\n`)]));
 
     expect(
       documentIssues(document)

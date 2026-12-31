@@ -288,7 +288,7 @@ const PdfWorkspace = ({
       <TooltipProvider delay={250}>
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground" data-app-shell="" {...drop.handlers}>
           <FileInput ref={input} onFile={openLocal} />
-          <OpeningAnnouncer busy={opening} error={loader.error} opening={loader.opening} />
+          <OpeningAnnouncer busy={opening} error={loader.error} issues={loader.issues} opening={loader.opening} />
           <WorkspaceHeader
             busy={busy}
             byteCount={bytes.length}

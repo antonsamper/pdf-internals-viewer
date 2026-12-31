@@ -6,7 +6,7 @@ import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 // @ts-expect-error local JavaScript fixtures have no declarations
 import { classicPdf, minimalPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { diagnosticIssue, documentIssues, issueSummary } from '../src/lib/pdf/issues';
+import { diagnosticIssue, documentIssues, issueGroups, issueSummary } from '../src/lib/pdf/issues';
 import { MAX_DANGLING_WARNINGS, MAX_DOCUMENT_DANGLING_WARNINGS, MAX_PACKED_DAMAGE_ISSUES } from '../src/lib/pdf/limits';
 import { omittedWarning } from '../src/lib/pdf/value-tree';
 
@@ -506,5 +506,82 @@ describe('issue summary', () => {
   it('leaves out severities with no issues', () => {
     expect(issueSummary([issue('limitation'), issue('error')])).toBe('1 error · 1 inspection limitation');
     expect(issueSummary([issue('info')])).toBe('1 information note');
+  });
+});
+
+describe('issueGroups', () => {
+  const OTHER_IDENTITY = 'Cross-reference target has a different object identity';
+  const MISSING_VALUE = 'Missing value for key Limit';
+  const CUT_OFF = 'File end unclear: no %%EOF follows object 7 0, which starts at offset 1200.';
+  const outline = (issues: PdfIssue[]) => {
+    return issueGroups(issues).map(({ issues: [first, ...others] }) => {
+      return [first.title, 1 + others.length];
+    });
+  };
+
+  it('puts issues that read the same in one group, with the most severe first', () => {
+    const issues = [diagnosticIssue(OTHER_IDENTITY, '3 0'), diagnosticIssue(CUT_OFF), diagnosticIssue(OTHER_IDENTITY, '5 0')];
+    const groups = issueGroups(issues);
+
+    expect(
+      groups.map((group) => {
+        return group.issues;
+      })
+    ).toEqual([[issues[1]], [issues[0], issues[2]]]);
+    expect(
+      new Set(
+        groups.map(({ id }) => {
+          return id;
+        })
+      ).size
+    ).toBe(2);
+  });
+
+  it('keeps issues apart when their opening points to a message that differs', () => {
+    const issues = [
+      diagnosticIssue(MISSING_VALUE, '3 0'),
+      diagnosticIssue('Missing value for key Budget', '4 0'),
+      diagnosticIssue(MISSING_VALUE, '5 0'),
+    ];
+
+    expect(
+      issueGroups(issues).map((group) => {
+        return group.issues;
+      })
+    ).toEqual([[issues[0], issues[2]], [issues[1]]]);
+  });
+
+  it('keeps issues apart when their opening points to an offset that differs', () => {
+    const issues = [1200, 3400].map((offset) => {
+      const issue = diagnosticIssue(OTHER_IDENTITY, '3 0');
+
+      return {
+        ...issue,
+        evidence: `${OTHER_IDENTITY} at offset ${offset}`,
+        summary: `${issue.summary} Go to the offset below to read that copy.`,
+      };
+    });
+
+    expect(issueGroups(issues)).toHaveLength(2);
+  });
+
+  it('gives issues that point to long evidence a row each', () => {
+    const issues = ['3 0', '4 0'].map((objectId) => {
+      return { ...diagnosticIssue(MISSING_VALUE, objectId), evidence: 'x'.repeat(1001) };
+    });
+
+    expect(issueGroups(issues)).toHaveLength(2);
+  });
+
+  it('starts with the issue that can explain the others, then goes by severity', () => {
+    const info = diagnosticIssue('Encrypted document unlocked locally');
+    const error = { ...diagnosticIssue(MISSING_VALUE), severity: 'error', title: 'An error' } as PdfIssue;
+
+    expect(outline([info, diagnosticIssue(MISSING_VALUE), error, diagnosticIssue(CUT_OFF)])).toEqual([
+      ['This file may be incomplete', 1],
+      ['An error', 1],
+      ['Something unexpected in the file', 1],
+      ['Document unlocked locally', 1],
+    ]);
   });
 });

@@ -163,7 +163,7 @@ const inspect = async (sections: Sections, tail = '', encrypt = false) => {
     notes: documentActions(document, objects).notes.join(' '),
     offsets,
     rebuild: document.pdfiumRebuild,
-    tailOffset: bytes.length - tail.length,
+    tailOffset: Buffer.from(bytes).lastIndexOf(tail, undefined, 'latin1'),
     warnings: document.warnings.join('\n'),
   };
 };

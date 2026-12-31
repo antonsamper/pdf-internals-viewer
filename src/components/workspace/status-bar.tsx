@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 
-import { Check, ShieldCheck } from 'lucide-react';
+import { Check, ShieldCheck, TriangleAlert } from 'lucide-react';
 
 import type { PdfDocumentInfo } from '@/lib/pdf/types';
 
@@ -59,7 +59,7 @@ export const StatusBar = ({
           'Inspecting'
         ) : document ? (
           <>
-            <Check size={12} />
+            {document.recovered ? <TriangleAlert size={12} aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}
             {documentStatus(document, objectCount)}
           </>
         ) : (

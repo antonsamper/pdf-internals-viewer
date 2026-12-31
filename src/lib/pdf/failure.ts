@@ -9,6 +9,13 @@ export const workerFailure = function workerFailure(detail?: string): string {
   return detail ? `${WORKER_FAILED} ${detail}` : WORKER_FAILED;
 };
 
+/** How the inspector's error starts for a file that isn't a PDF, and for one with too little of it to open. */
+export const NOT_A_PDF = 'This file doesn’t look like a PDF.';
+export const INCOMPLETE_FILE = 'This file looks incomplete.';
+export const MAYBE_INCOMPLETE_FILE = 'This file may be incomplete.';
+
+const FRESH_COPY = 'If you trust where it came from, try downloading it again.';
+
 const isWorkerFailure = function isWorkerFailure(message: string): boolean {
   return message === WORKER_FAILED || message.startsWith(`${WORKER_FAILED} `);
 };
@@ -26,11 +33,39 @@ const reportsLimit = function reportsLimit(message: string): boolean {
   });
 };
 
-export const inspectionFailure = function inspectionFailure(message?: string): {
+interface Failure {
   title: string;
   explanation: string;
   suggestion: string;
-} {
+}
+
+/** For a file that isn't a PDF, or has too little of one. */
+const wrongFile = (message = ''): Failure | undefined => {
+  if (message.startsWith(NOT_A_PDF)) {
+    return {
+      explanation:
+        'The header or the objects that every PDF has are missing. It may be another kind of file, or a web page that was saved in place of the PDF.',
+      suggestion: `Check that you chose the right file. ${FRESH_COPY}`,
+      title: 'This file doesn’t look like a PDF',
+    };
+  }
+
+  if (message.startsWith(INCOMPLETE_FILE) || message.startsWith(MAYBE_INCOMPLETE_FILE)) {
+    const isCertain = message.startsWith(INCOMPLETE_FILE);
+
+    return {
+      explanation: isCertain
+        ? 'The end of the file is missing, and what is here isn’t enough to show its structure.'
+        : 'The end of the file may be missing, and what is here isn’t enough to show its structure.',
+      suggestion: FRESH_COPY,
+      title: isCertain ? 'This file looks incomplete' : 'This file may be incomplete',
+    };
+  }
+
+  return undefined;
+};
+
+const readingFailure = (message?: string): Failure => {
   if (message && isWorkerFailure(message)) {
     return {
       explanation:
@@ -70,4 +105,8 @@ export const inspectionFailure = function inspectionFailure(message?: string): {
     suggestion: 'Try opening it in another PDF reader or export a fresh copy from the source application.',
     title: 'PDF structure could not be read',
   };
+};
+
+export const inspectionFailure = function inspectionFailure(message?: string): Failure {
+  return wrongFile(message) ?? readingFailure(message);
 };

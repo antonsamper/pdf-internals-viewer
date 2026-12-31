@@ -45,7 +45,7 @@ const bytesOf = (text: string) => {
 
 /** A later copy of the page that no cross-reference gives. Only a rebuild reads it. */
 const withLaterPage = (bytes: Uint8Array) => {
-  return Buffer.concat([bytes, bytesOf(`3 0 obj\n${page(300)}\nendobj\n`)]);
+  return Buffer.concat([bytes, bytesOf(`3 0 obj\n${page(300)}\nendobj\n%%EOF\n`)]);
 };
 
 /** A prefixed file with a later copy of the page before its startxref, which `end` replaces with all that follows it. */

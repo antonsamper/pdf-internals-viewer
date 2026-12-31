@@ -18,6 +18,7 @@ import { PREVIEW_DRAW_TIMEOUT_MS, startPreview } from '@/lib/pdf/preview-engine'
 import { loadedPages, pageNotLoadedMessage, previewPosition, shownPage } from '@/lib/pdf/preview-page';
 import { MAX_PREVIEW_ZOOM, MIN_PREVIEW_ZOOM, previewRenderPlan, previewWidth } from '@/lib/pdf/preview-render';
 import { unloadablePage, unloadablePreviewMessage } from '@/lib/pdf/unloadable-page';
+import { unopenedPreviewMessage } from '@/lib/pdf/unopened-document';
 import { cn } from '@/lib/utils';
 
 /** The engine's refusal of a render over `maxOutputPixels`, made before it allocates the bitmap. */
@@ -45,9 +46,9 @@ const errorMessage = (error: unknown): string => {
 const openFailure = (error: unknown) => {
   const pageNumber = unloadablePage(error);
 
-  return pageNumber === undefined
-    ? { error: errorMessage(error), technical: null }
-    : { error: unloadablePreviewMessage(pageNumber), technical: errorMessage(error) };
+  const plain = pageNumber === undefined ? unopenedPreviewMessage(error) : unloadablePreviewMessage(pageNumber);
+
+  return { error: plain ?? errorMessage(error), technical: plain ? errorMessage(error) : null };
 };
 
 /** The opened document, if it belongs to these bytes. A new file shows as opening until its own document arrives. */

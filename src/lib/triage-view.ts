@@ -47,6 +47,7 @@ const losesObjects = (warning: string, objects: Map<string, PdfObjectRecord>) =>
 export const mayMissObjects = (document: PdfDocumentInfo, objects: Map<string, PdfObjectRecord>): boolean => {
   return (
     document.recovered ||
+    document.cutOff !== undefined ||
     document.warnings.some((warning) => {
       return losesObjects(warning, objects);
     }) ||

@@ -168,6 +168,11 @@ const sectionStart = (bytes: Uint8Array, startXref: number, countedFrom = 0) => 
   return found ? start : undefined;
 };
 
+/** Where the header is, or -1 when there is none where PDFium looks for one. */
+export const findHeader = (bytes: Uint8Array) => {
+  return byteText(bytes.subarray(0, MAX_HEADER_OFFSET + HEADER.length)).indexOf(HEADER);
+};
+
 /** The first bytes at an offset, or undefined when the offset is outside the file. */
 export const startXrefRange = (offset: number, byteCount: number): ByteRange | undefined => {
   if (offset >= byteCount) {
@@ -209,7 +214,7 @@ const headerSection = (bytes: Uint8Array, startXref: number, headerOffset: numbe
  * nothing shows which was meant.
  */
 export const startXrefPlace = (bytes: Uint8Array, startXref: number, recovered: boolean, fromHeader?: boolean): StartXrefPlace => {
-  const found = byteText(bytes.subarray(0, MAX_HEADER_OFFSET + HEADER.length)).indexOf(HEADER);
+  const found = findHeader(bytes);
   const placeAt = (from: StartXrefPlace['from'], start: number, section?: boolean): StartXrefPlace => {
     return { from, headerOffset: found === -1 ? undefined : found, range: startXrefRange(start, bytes.length), section };
   };

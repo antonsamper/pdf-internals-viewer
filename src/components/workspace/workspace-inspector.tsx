@@ -292,6 +292,9 @@ export const WorkspaceInspector = ({
       onIssueLimitChange={(issueLimit) => {
         return exploration.updateViewports({ issueLimit });
       }}
+      onIssueListLimitChange={(id, limit) => {
+        return exploration.updateViewports({ issueListLimits: new Map(exploration.viewports.issueListLimits).set(id, limit) });
+      }}
       onNavigate={(id, page) => {
         return navigate(id, undefined, undefined, page);
       }}

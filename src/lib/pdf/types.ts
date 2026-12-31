@@ -136,6 +136,8 @@ export interface PdfDocumentInfo {
   /** Objects PDFium reads differently: it rebuilds the cross-references of this file, or keeps other entries than the inspector. */
   pdfiumRebuild?: PdfiumRebuild;
   trailingData?: TrailingData;
+  /** Set when the end of the file is missing, or may be when it isn't `certain`. */
+  cutOff?: { certain: boolean };
 }
 export interface PdfiumRebuild {
   /**
