@@ -82,7 +82,7 @@ export const WorkspaceInspector = ({
 }) => {
   const { busy, bytes, document, filename } = loader;
   const { navigate, section, selected, selection, viewports } = exploration;
-  const { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries, resourceObjects } = resources;
+  const { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries } = resources;
   const { forgetLoaded, leadsTo, setLoaded } = usePreviewReturn({ document, objectMap, preview, selection });
   // The preview's code can still be loading when the click that opened it settles, so its scroll area takes focus once it shows.
   const scrollLoadedPreview = useRef(false);
@@ -135,7 +135,6 @@ export const WorkspaceInspector = ({
       objectMap={objectMap}
       objects={objects}
       resourceEntries={resourceEntries}
-      resourceObjects={resourceObjects}
       scrollPositionRef={viewports.inspector}
       section={section}
       unlockError={loader.unlockError}

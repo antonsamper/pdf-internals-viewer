@@ -482,8 +482,8 @@ const ResourcesGuide = function ResourcesGuide() {
           Open the sample and choose <strong>Resources</strong> in the Explorer.
         </li>
         <li>
-          Choose <strong>Fonts</strong> to find <strong>Helvetica</strong>, object 5. Inspect its <code>/BaseFont</code> and{' '}
-          <code>/Subtype</code>.
+          Choose <strong>Fonts</strong> to find <strong>Helvetica</strong>, object 5, which isn’t embedded. Inspect its{' '}
+          <code>/BaseFont</code> and <code>/Subtype</code>.
         </li>
         <li>
           Choose <strong>Images</strong> to find <strong>1 × 1 image</strong>, object 6, with <code>/ColorSpace /DeviceRGB</code> and 8 bits

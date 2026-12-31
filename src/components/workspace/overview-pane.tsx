@@ -24,7 +24,6 @@ import { Input } from '@/components/ui/input';
 import { ValueView } from '@/components/value-view';
 import { fileSize } from '@/lib/file-size';
 import { leadingIssue } from '@/lib/pdf/issues';
-import { hasSubtype } from '@/lib/pdf/navigation';
 import { pageRotationSummary } from '@/lib/pdf/page-rotation';
 import { plural } from '@/lib/pdf/plural';
 import { recoveredTrailerNote } from '@/lib/pdf/recovered-catalog';
@@ -57,7 +56,6 @@ export interface OverviewPaneProps {
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
   resourceEntries: ResourceEntry[];
-  resourceObjects: PdfObjectRecord[];
   scrollPositionRef: ScrollPosition;
   section: Section;
   unlockError: string | null;
@@ -408,13 +406,13 @@ const ExploreSection = ({ document, narrow, onNavigate, onOpenFile, onPreview }:
   );
 };
 
-const ResourceCounts = ({ objects, resourceObjects }: DocumentProps) => {
-  const fonts = resourceObjects.filter((object) => {
-    return object.kind === 'Font';
-  });
-  const images = resourceObjects.filter((object) => {
-    return hasSubtype(object, 'Image');
-  });
+const ResourceCounts = ({ document, objects, resourceEntries }: DocumentProps) => {
+  const count = (kind: ResourceEntry['kind']) => {
+    return resourceEntries.filter((entry) => {
+      return entry.kind === kind;
+    }).length;
+  };
+
   const streams = objects.filter((object) => {
     return object.stream;
   });
@@ -423,9 +421,14 @@ const ResourceCounts = ({ objects, resourceObjects }: DocumentProps) => {
     <>
       <SectionHeading>Resources</SectionHeading>
       <OverviewText>
-        {plural(fonts.length, 'font object')} · {plural(images.length, 'image object')} · {plural(streams.length, 'stream')}
+        {document.locked
+          ? 'Locked'
+          : `${plural(count('Font'), 'font')} · ${plural(count('Image'), 'image')} · ${plural(streams.length, 'stream')}`}
       </OverviewText>
-      <Note>Counts describe the indexed object set, including unreferenced objects. They are not a content inventory.</Note>
+      <Note>
+        Counts cover everything indexed, including objects nothing refers to. A font stored as two objects counts once. They are not a
+        content inventory.
+      </Note>
     </>
   );
 };

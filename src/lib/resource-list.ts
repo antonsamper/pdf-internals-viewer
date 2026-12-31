@@ -3,6 +3,7 @@ import type { PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
 import { MAX_STORED_NAME_LENGTH, visibleStoredName } from '@/lib/pdf/downloads';
 import { hasSubtype, property, resolved } from '@/lib/pdf/navigation';
+import { descendantFont } from '@/lib/pdf/resource-catalog';
 
 type Objects = Map<string, PdfObjectRecord>;
 
@@ -80,6 +81,64 @@ const imageTitle = (object: PdfObjectRecord, objects: Objects) => {
 
 export const UNNAMED_FONT = 'Unnamed font';
 
+/**
+ * A key that is left out is null, as in a PDF. Undefined is a value that can't be read, which includes a null in another object: the parser
+ * reads an object it can't make sense of as one.
+ */
+const valueOrNull = (value: PdfValue | undefined, key: string, objects: Objects): PdfValue | undefined => {
+  if (value?.type !== 'dictionary') {
+    return value?.type === 'null' ? value : undefined;
+  }
+
+  const found = resolved(value, key, objects);
+
+  if (found && found.type !== 'null') {
+    return found;
+  }
+
+  return property(value, key)?.type === 'reference' ? undefined : { text: 'null', type: 'null' };
+};
+
+/** Whether a font's descriptor leads to a font file. Undefined when that can't be read. */
+const hasFontFile = (font: PdfValue | undefined, objects: Objects) => {
+  const descriptor = valueOrNull(font, 'FontDescriptor', objects);
+  const types = ['FontFile', 'FontFile2', 'FontFile3'].map((key) => {
+    return valueOrNull(descriptor, key, objects)?.type;
+  });
+
+  return types.includes('stream') || (types.join() === 'null,null,null' && font?.type === 'dictionary' ? false : undefined);
+};
+
+/** What a font's card starts with. It comes from the font, not its downloads, because the download list stops at a limit. */
+export const fontEmbedding = (object: PdfObjectRecord, objects: Objects) => {
+  const subtype = nameText(resolved(object.value, 'Subtype', objects));
+
+  if (subtype === 'Type3') {
+    return 'Drawn by the PDF’s own instructions';
+  }
+
+  const font = (subtype === 'Type0' ? descendantFont(object.value, objects) : object)?.value;
+  const embedded = hasFontFile(font, objects);
+
+  if (font && embedded) {
+    const descriptor = resolved(font, 'FontDescriptor', objects) ?? font;
+    const names = [
+      resolved(object.value, 'BaseFont', objects),
+      resolved(font, 'BaseFont', objects),
+      resolved(descriptor, 'FontName', objects),
+    ];
+    const subset = names.some((name) => {
+      return /^[A-Z]{6}\+/.test(nameText(name) ?? '');
+    });
+
+    return subset ? 'Embedded, subset' : 'Embedded';
+  }
+
+  return subtype && embedded === false
+    ? 'Not embedded: readers use a substitute'
+    : 'Not known if embedded: the font’s details can’t be read';
+};
+
 /** What a resource card is headed with: a font's name, an image's size, or the kind of resource. */
 export const resourceTitle = ({ kind, object }: Pick<ResourceEntry, 'kind' | 'object'>, objects: Objects) => {
   if (kind === 'Font') {
@@ -96,10 +155,11 @@ const searchText = (entry: ResourceEntry, objects: Objects) => {
   let text = searchTexts.get(entry);
 
   if (text === undefined) {
-    const { downloads, kind, object } = entry;
+    const { downloads, inner, kind, object } = entry;
 
     text = [
       object.id,
+      inner && `${inner} ${objects.get(inner)?.label}`,
       object.label,
       property(object.value, 'BaseFont')?.text ?? '',
       kind,
