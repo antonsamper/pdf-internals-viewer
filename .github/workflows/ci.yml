@@ -252,8 +252,11 @@ jobs:
       # oxfmt needs no install scripts or generated parser files.
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run format:check
+  # check and browsers wait for the three quick jobs above, so a failure there
+  # skips them. That needs no runner, so it works when every runner is busy, and
+  # no token, so it works on a pull request from a fork.
   check:
-    needs: changes
+    needs: [secrets, changes, format]
     if: needs.changes.outputs.code != 'false' && needs.changes.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -311,7 +314,7 @@ jobs:
           retention-days: 7
           overwrite: true
   browsers:
-    needs: changes
+    needs: [secrets, changes, format]
     if: needs.changes.outputs.code != 'false' && needs.changes.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     # The image ships the browsers and their system packages, so jobs don't
@@ -369,15 +372,15 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           overwrite: true
-  # When a required job fails, its stop job cancels the rest of the run. There
-  # is one for each, because a job that needs several waits for all of them.
+  # If check or browsers fails while the other runs, a stop job cancels the rest
+  # of the run. Each has its own, because a job that needs both waits for both.
   # Cancelling needs actions: write, which every step of a job can use, so only
   # these jobs have it and they run no code from the repository. A pull request
-  # from a fork gets a read-only token, so its other jobs run to the end.
-  stop-secrets:
-    name: Stop if secrets fails
-    needs: secrets
-    if: ${{ !cancelled() && needs.secrets.result == 'failure' }}
+  # from a fork gets a read-only token, so there the other job runs to the end.
+  stop-check:
+    name: Stop if check fails
+    needs: check
+    if: ${{ !cancelled() && needs.check.result == 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -389,33 +392,6 @@ jobs:
         run: |
           gh api --silent --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" \
             || echo "::notice::The other jobs could not be stopped, so they run to the end."
-  stop-changes:
-    name: Stop if changes fails
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'failure' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps: *stop-run
-  stop-format:
-    name: Stop if format fails
-    needs: format
-    if: ${{ !cancelled() && needs.format.result == 'failure' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps: *stop-run
-  stop-check:
-    name: Stop if check fails
-    needs: check
-    if: ${{ !cancelled() && needs.check.result == 'failure' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps: *stop-run
   stop-browsers:
     name: Stop if browsers fails
     needs: browsers
@@ -444,7 +420,7 @@ jobs:
           # check and browsers may skip only when changes reported code=false
           # or, on main, reuse=true. A missing or empty result counts as a code
           # change that needs both. Failed jobs come first, because the jobs
-          # they stopped are listed as cancelled.
+          # they stopped are listed as cancelled or skipped.
           failed=$(jq -r --arg event "$GITHUB_EVENT_NAME" '.changes.outputs as $out
             | ($out.code == "false" or ($event == "push" and $out.reuse == "true")) as $may_skip
             | to_entries | sort_by(.value.result != "failure") | .[]

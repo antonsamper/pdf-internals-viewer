@@ -13,16 +13,22 @@ const jobs = new Map(
     })
 );
 
-const required = /\n {4}needs: \[(.+)\]/.exec(jobs.get('passed') ?? '')?.[1]?.split(', ') ?? [];
+const needs = (id: string) => {
+  return /\n {4}needs: \[(.+)\]/.exec(jobs.get(id) ?? '')?.[1]?.split(', ') ?? [];
+};
+
+const long = ['check', 'browsers'];
+
+const quick = needs('passed').filter((id) => {
+  return !long.includes(id);
+});
 
 describe('stopping a Checks run when a required job fails', () => {
-  it('finds the required jobs', () => {
-    expect(required).toContain('browsers');
-  });
-
-  it.each(required)('has a stop job for %s', (id) => {
+  it.each(long)('starts %s only after every quick required job, and stops the run if it fails', (id) => {
     const stop = jobs.get(`stop-${id}`);
 
+    expect(quick).toContain('format');
+    expect(needs(id)).toEqual(quick);
     expect(stop).toContain(`\n    needs: ${id}\n`);
     expect(stop).toContain(`needs.${id}.result == 'failure'`);
     expect(stop).toMatch(/\n {4}steps: [&*]stop-run\n/);
@@ -37,11 +43,7 @@ describe('stopping a Checks run when a required job fails', () => {
       writers.map(([id]) => {
         return id;
       })
-    ).toEqual(
-      required.map((id) => {
-        return `stop-${id}`;
-      })
-    );
+    ).toEqual(['stop-check', 'stop-browsers']);
 
     for (const [, job] of writers) {
       expect(job).not.toContain('uses:');
