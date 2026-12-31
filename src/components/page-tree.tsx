@@ -1,15 +1,19 @@
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode, Ref, RefObject } from 'react';
 
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef } from 'react';
 
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
+import { drawnGroups, groupsHeight, PAGE_GROUP } from '@/lib/page-groups';
 import { directPageOwner } from '@/lib/pdf/direct-page';
+import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { connectionLabel } from '@/lib/pdf/name-labels';
 import { effectiveResources, property } from '@/lib/pdf/navigation';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
+import { usePageWindow } from '@/lib/use-page-window';
+import { useTreeFocus } from '@/lib/use-tree-focus';
 import { cn } from '@/lib/utils';
 
 const NodeDetail = ({ children }: { children: ReactNode }) => {
@@ -17,7 +21,17 @@ const NodeDetail = ({ children }: { children: ReactNode }) => {
 };
 
 /** The expand button, or a spacer of the same width when the node has no children. */
-const NodeToggle = ({ expanded, label, onToggle }: { expanded: boolean; label: string; onToggle?: () => void }) => {
+const NodeToggle = ({
+  expanded,
+  label,
+  tabStop,
+  onToggle,
+}: {
+  expanded: boolean;
+  label: string;
+  tabStop: boolean;
+  onToggle?: () => void;
+}) => {
   return onToggle ? (
     <button
       className={cn(
@@ -27,6 +41,7 @@ const NodeToggle = ({ expanded, label, onToggle }: { expanded: boolean; label: s
       )}
       aria-label={label}
       aria-expanded={expanded}
+      tabIndex={tabStop ? 0 : -1}
       onClick={onToggle}
     >
       {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -36,27 +51,48 @@ const NodeToggle = ({ expanded, label, onToggle }: { expanded: boolean; label: s
   );
 };
 
-/** A node's label and object number, on one line when they fit: a button when the node opens an object. */
-const NodeLabel = ({ children, current, onSelect }: { children: ReactNode; current?: boolean; onSelect?: () => void }) => {
+/**
+ * A node's label and object number, on one line when they fit: a button when the node opens an object. Other labels take focus
+ * too, so the arrow keys pass every row.
+ */
+const NodeLabel = ({
+  children,
+  current,
+  tabStop,
+  onSelect,
+}: {
+  children: ReactNode;
+  current?: boolean;
+  tabStop: boolean;
+  onSelect?: () => void;
+}) => {
   const className = cn(
     'flex min-w-0 flex-1 flex-wrap content-center items-baseline self-stretch',
     'gap-x-2 py-1.25 pr-1.25 text-left text-detail [overflow-wrap:anywhere]',
     // Rows touch, so the next one would paint over an outline drawn outside this one.
     'focus-visible:-outline-offset-2'
   );
+  const focus = { 'data-tree-label': '', tabIndex: tabStop ? 0 : -1 };
 
   return onSelect ? (
-    <button className={className} aria-current={current ? 'true' : undefined} onClick={onSelect}>
+    <button className={className} aria-current={current ? 'true' : undefined} onClick={onSelect} {...focus}>
       {children}
     </button>
   ) : (
-    <span className={className}>{children}</span>
+    <span className={cn(className, 'rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring')} {...focus}>
+      {children}
+    </span>
   );
 };
 
-const ShowMoreButton = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => {
+const ShowMoreButton = ({ children, tabStop, onClick }: { children: ReactNode; tabStop: boolean; onClick: () => void }) => {
   return (
-    <button className="m-1.5 p-1.25 text-detail text-reference underline underline-offset-3" onClick={onClick}>
+    <button
+      className="m-1.5 p-1.25 text-detail text-reference underline underline-offset-3"
+      data-tree-label=""
+      tabIndex={tabStop ? 0 : -1}
+      onClick={onClick}
+    >
       {children}
     </button>
   );
@@ -86,6 +122,13 @@ interface TreeNodeProps {
   page?: number;
 }
 
+/** What a page's row needs in a list that draws only some of its rows. */
+interface ListedPageProps {
+  /** The height of the pages left out above this one. */
+  gap?: number;
+  pageCount?: number;
+}
+
 /** The focus props `useRevealedItemFocus` gives the first node a Show more click revealed. */
 interface NodeFocusProps {
   ref?: Ref<HTMLLIElement>;
@@ -98,7 +141,9 @@ interface TreeContext {
   /** The number the selected page was opened under. */
   selectedPage: number | undefined;
   state: PageTreeState;
-  onNavigate: (id: string, trail: ExplorationStep[]) => void;
+  /** The key of the row Tab goes to. */
+  tabStop: string;
+  onNavigate: (nodeKey: string, id: string, trail: ExplorationStep[]) => void;
   onShowMore: (key: string, limit: number) => void;
   onToggle: (key: string) => void;
 }
@@ -233,6 +278,7 @@ const MissingObjectId = ({ id }: { id: string }) => {
 const NodeRow = ({
   expanded,
   label,
+  nodeKey,
   object,
   page,
   refId,
@@ -242,6 +288,7 @@ const NodeRow = ({
 }: {
   expanded: boolean;
   label: string;
+  nodeKey: string;
   object: PdfObjectRecord | undefined;
   page: number | undefined;
   refId: string | undefined;
@@ -251,6 +298,7 @@ const NodeRow = ({
 }) => {
   // A page listed more than once has a row for each number, and only the one that was opened is selected.
   const selected = !!refId && tree.selectedId === refId && (page === undefined || page === tree.selectedPage);
+  const tabStop = tree.tabStop === nodeKey;
 
   return (
     <div
@@ -262,20 +310,22 @@ const NodeRow = ({
       <NodeToggle
         expanded={expanded}
         label={`${expanded ? 'Collapse' : 'Expand'} ${label}${refId ? ` ${refId}` : ''}`}
+        tabStop={tabStop}
         onToggle={onToggle}
       />
       {refId && object ? (
         <NodeLabel
           current={selected}
+          tabStop={tabStop}
           onSelect={() => {
-            return tree.onNavigate(refId, selectTrail);
+            return tree.onNavigate(nodeKey, refId, selectTrail);
           }}
         >
           <span>{label}</span>
           <code className="text-caption text-muted-foreground in-aria-[current=true]:text-accent-foreground">{refId} obj</code>
         </NodeLabel>
       ) : (
-        <NodeLabel>
+        <NodeLabel tabStop={tabStop}>
           <span>{label}</span>
           {refId && <MissingObjectId id={refId} />}
         </NodeLabel>
@@ -300,6 +350,7 @@ const NodeChildren = ({
 }) => {
   const limit = tree.state.limits[nodeKey] ?? 50;
   const focus = useRevealedItemFocus<HTMLLIElement>(limit, branches.length);
+  const moreKey = `${nodeKey}/more`;
 
   return (
     <ul className="ml-2.5 border-l pl-1.75">
@@ -318,8 +369,9 @@ const NodeChildren = ({
         );
       })}
       {branches.length > limit && (
-        <li>
+        <li data-tree-row={moreKey}>
           <ShowMoreButton
+            tabStop={tree.tabStop === moreKey}
             onClick={() => {
               focus.showMore(limit + 50);
 
@@ -376,18 +428,35 @@ const nodeModel = (node: TreeNodeProps, tree: TreeContext) => {
   };
 };
 
-const PageTreeNode = ({ ref, tabIndex, tree, ...node }: TreeNodeProps & NodeFocusProps & { tree: TreeContext }) => {
+const PageTreeNode = ({
+  gap,
+  pageCount,
+  ref,
+  tabIndex,
+  tree,
+  ...node
+}: TreeNodeProps & NodeFocusProps & ListedPageProps & { tree: TreeContext }) => {
   const { branches, branchTrail, details, emptyPage, expandable, open, resolved } = nodeModel(node, tree);
 
   return (
     <li
       ref={ref}
       tabIndex={tabIndex}
-      className={cn('focus-visible:rounded-[4px]', 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring')}
+      style={gap ? { marginTop: gap } : undefined}
+      aria-posinset={node.page}
+      aria-setsize={pageCount}
+      data-tree-row={node.nodeKey}
+      // A second line's margin would stick out below the row, and measuring the row would miss it.
+      className={cn(
+        'flow-root',
+        'focus-visible:rounded-[4px]',
+        'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+      )}
     >
       <NodeRow
         expanded={tree.state.expanded.has(node.nodeKey)}
         label={node.label}
+        nodeKey={node.nodeKey}
         object={resolved.object}
         page={node.page}
         refId={resolved.ref}
@@ -440,8 +509,14 @@ const NoPages = ({ locked }: { locked: boolean }) => {
   );
 };
 
+/** Names the open object, and the page number it was opened under. */
+const openKey = (id: string | null, page: number | undefined) => {
+  return `${id} ${page}`;
+};
+
 export const PageTree = ({
   document,
+  focusedRef,
   objects,
   revealed,
   selectedId,
@@ -451,8 +526,10 @@ export const PageTree = ({
   onNavigate,
 }: {
   document: PdfDocumentInfo;
+  /** Set while a row has focus. */
+  focusedRef: RefObject<boolean>;
   objects: Map<string, PdfObjectRecord>;
-  /** A page opened by its number, whose row scrolls into view if it's in the list. */
+  /** A page to scroll to, even if it's the one already open. */
   revealed: RevealedPage | null;
   selectedId: string | null;
   selectedPage: number | undefined;
@@ -460,10 +537,32 @@ export const PageTree = ({
   onStateChange: (state: PageTreeState) => void;
   onNavigate: (id: string, trail: ExplorationStep[]) => void;
 }) => {
+  const count = document.pages.length;
+  const pages = usePageWindow(count);
+  const focus = useTreeFocus({
+    count,
+    expanded: state.expanded,
+    focusedRef,
+    followScroll: pages.followScroll,
+    navRef: pages.navRef,
+    open: openKey(selectedId, selectedPage),
+    openPage: selectedPage,
+    topRow: pages.topRow,
+  });
+  const openedHere = useRef<number>(undefined);
   const tree: TreeContext = {
     objects,
-    onNavigate,
+    onNavigate: (nodeKey, id, trail) => {
+      const page = pageNumberOf(id, document.pages, trail);
+
+      openedHere.current = page;
+      focus.holdRow(nodeKey, openKey(id, page));
+      onNavigate(id, trail);
+    },
     onShowMore: (key, limit) => {
+      // The first new row, which takes the button's place.
+      focus.holdPressedRow(`${key}/${limit - 50}`);
+
       return onStateChange({ ...state, limits: { ...state.limits, [key]: limit } });
     },
     onToggle: (key) => {
@@ -475,45 +574,73 @@ export const PageTree = ({
         expanded.add(key);
       }
 
+      focus.holdPressedRow(key);
       onStateChange({ ...state, expanded });
     },
     selectedId,
     selectedPage,
     state,
+    tabStop: focus.tabStop,
   };
-  // Root pagination is cheap and does not affect expanded branches.
-  const rootLimit = state.limits.root ?? 50;
-  const focus = useRevealedItemFocus<HTMLLIElement>(rootLimit, document.pages.length);
-  const pagesRef = useRef<HTMLUListElement>(null);
+  // The open page is always drawn, so it can be scrolled to and is marked for assistive technology wherever the list is.
+  const groups = drawnGroups(count, pages.view, selectedPage ? [selectedPage - 1, ...focus.kept] : focus.kept);
+
+  const scrollToPage = useEffectEvent((page: number) => {
+    // The page's own line, since its branches can be taller than the list.
+    const row = pages.listRef.current?.querySelector(`[data-tree-row="page-${page - 1}"]`)?.firstElementChild;
+
+    if (row) {
+      row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      pages.followScroll();
+    }
+  });
+
+  useLayoutEffect(() => {
+    // A row the reader pressed in the list stays where it is.
+    if (selectedPage && openedHere.current !== selectedPage) {
+      scrollToPage(selectedPage);
+    }
+
+    openedHere.current = undefined;
+  }, [selectedPage]);
 
   useLayoutEffect(() => {
     if (revealed) {
-      // The page's own line, since its branches can be taller than the list.
-      pagesRef.current?.children[revealed.page - 1]?.firstElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      scrollToPage(revealed.page);
     }
   }, [revealed]);
 
   return (
-    <nav className="min-h-50 flex-1 overflow-auto px-2 pb-3 narrow:min-h-60" aria-label="Page relationships">
-      <ul ref={pagesRef}>
-        {document.pages.slice(0, rootLimit).map((id, index) => {
-          const root = pageNode(id, index);
-
-          return <PageTreeNode key={root.nodeKey} {...root} {...focus.itemProps(index)} tree={tree} />;
-        })}
-      </ul>
-      {document.pages.length > rootLimit && (
-        <ShowMoreButton
-          onClick={() => {
-            focus.showMore(rootLimit + 50);
-
-            return tree.onShowMore('root', rootLimit + 50);
-          }}
+    <nav
+      ref={pages.navRef}
+      className="min-h-50 flex-1 overflow-auto px-2 pb-3 outline-none [overflow-anchor:none] narrow:min-h-60"
+      data-keeps-place
+      aria-label="Page relationships"
+      // Firefox makes every scroll area a tab stop of its own without this.
+      tabIndex={-1}
+      onScroll={pages.onScroll}
+      {...focus.listProps}
+    >
+      {count > 0 ? (
+        <ul
+          ref={pages.listRef}
+          aria-label="Pages. Use the up and down arrow keys to move, right and left to expand and collapse, and Enter to open."
+          style={{ paddingBottom: groupsHeight(count, pages.heights, groups.at(-1)! + 1, Infinity) }}
         >
-          Show {Math.min(50, document.pages.length - rootLimit)} more {document.pages.length - rootLimit === 1 ? 'page' : 'pages'}
-        </ShowMoreButton>
+          {groups.flatMap((group, order) => {
+            const start = group * PAGE_GROUP;
+            const gap = groupsHeight(count, pages.heights, order ? groups[order - 1] + 1 : 0, group);
+
+            return document.pages.slice(start, start + PAGE_GROUP).map((id, index) => {
+              const root = pageNode(id, start + index);
+
+              return <PageTreeNode key={root.nodeKey} {...root} gap={index ? 0 : gap} pageCount={count} tree={tree} />;
+            });
+          })}
+        </ul>
+      ) : (
+        <NoPages locked={document.locked} />
       )}
-      {!document.pages.length && <NoPages locked={document.locked} />}
     </nav>
   );
 };

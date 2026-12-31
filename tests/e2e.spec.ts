@@ -10530,7 +10530,7 @@ test('labels cyclic, shared and unavailable page connections', async ({ page }) 
   await expect(tree).toContainText('Unavailable reference');
 });
 
-test('pages large trees and preserves later-page expansion through navigation', async ({ page }) => {
+test('lists every page and preserves later-page expansion through navigation', async ({ page }) => {
   const ids = Array.from({ length: 52 }, (_, index) => {
     return index + 3;
   });
@@ -10561,8 +10561,7 @@ test('pages large trees and preserves later-page expansion through navigation', 
   await sections.getByRole('button', { name: /^Pages/ }).click();
   const tree = page.getByRole('navigation', { name: 'Page relationships' });
 
-  await expect(tree.getByRole('button', { exact: true, name: 'Page 52 54 0 obj' })).toHaveCount(0);
-  await tree.getByRole('button', { exact: true, name: 'Show 2 more pages' }).click();
+  await scrollPageTree(page, 100_000);
   await tree.getByRole('button', { exact: true, name: 'Expand Page 52 54 0' }).click();
   await tree.getByRole('button', { exact: true, name: 'Page 52 54 0 obj' }).click();
   await expect(page.locator('[data-object-explanation]')).toContainText('Page 52 of 52');
@@ -11864,11 +11863,19 @@ test('marks the open explorer section for assistive technology', async ({ page }
   await expect(current).toHaveText(['File structure']);
 });
 
-/** Opens a file of `count` pages with content and a font, so each page's row can be expanded. */
-const openListedPages = async (page: Page, count: number) => {
+/**
+ * Opens a file of `count` pages with content and a font, so each page's row can be expanded. The first page can have a link to
+ * another one, or a number of links that go nowhere. The row of a page in `blank` has a second line in place of the expand button.
+ */
+const openListedPages = async (
+  page: Page,
+  count: number,
+  { blank = [], linked, links = 0 }: { blank?: number[]; linked?: number; links?: number } = {}
+) => {
   const ids = Array.from({ length: count }, (_, index) => {
     return index + 5;
   });
+  const font = '/Resources << /Font << /F1 4 0 R >> >>';
 
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(
@@ -11880,19 +11887,24 @@ const openListedPages = async (page: Page, count: number) => {
             .map((id) => {
               return `${id} 0 R`;
             })
-            .join(' ')}] /Count ${count} /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> >>`,
+            .join(' ')}] /Count ${count} /MediaBox [0 0 300 300] ${blank.length ? '' : font} >>`,
         ],
         [3, '<< /Length 1 >>\nstream\nq\nendstream'],
         [4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
-        ...ids.map((id) => {
-          return [id, '<< /Type /Page /Parent 2 0 R /Contents 3 0 R >>'];
+        ...ids.map((id, index) => {
+          const own = blank.length ? ` ${font}` : '';
+          const target = linked ? `<< /Subtype /Link /Rect [0 0 9 9] /Dest [${linked + 4} 0 R /Fit] >>` : '';
+          const annotations = target + '<< /Subtype /Link /Rect [0 0 9 9] >> '.repeat(links);
+          const link = annotations && !index ? ` /Annots [${annotations}]` : '';
+
+          return [id, `<< /Type /Page /Parent 2 0 R ${blank.includes(index + 1) ? '' : `/Contents 3 0 R${own}`}${link} >>`];
         }),
       ]).bytes
     ),
     mimeType: 'application/pdf',
     name: 'listed-pages.pdf',
   });
-  await expect(page.getByRole('contentinfo')).toContainText(`${count + 4} objects indexed`);
+  await expect(page.getByRole('contentinfo')).toContainText(`${(count + 4).toLocaleString('en-US')} objects indexed`);
   await chooseSection(page, /^Pages/);
 };
 
@@ -12034,26 +12046,633 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("shows a previewed page in the explorer's list, which Back and Forward leave where it is", async ({ page }) => {
-  await openListedPages(page, 60);
+/** The row of a page in the explorer's list, whether or not it opens an object. */
+const pageRow = (page: Page, number: number) => {
+  return pageTree(page).locator(`[data-tree-row="page-${number - 1}"] > div`);
+};
+
+/** The label of a page's row, which the arrow keys move focus to. */
+const pageLabel = (page: Page, number: number) => {
+  return pageRow(page, number).locator('[data-tree-label]');
+};
+
+const scrollPageTree = async (page: Page, top: number) => {
+  await pageTree(page).evaluate((element, position) => {
+    element.scrollTop = position;
+  }, top);
+
+  await waitFrames(page);
+};
+
+const tabToPageTree = async (page: Page) => {
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Actions/ })
+    .focus();
+  await tabToNextControl(page);
+};
+
+test('marks and scrolls to a page far down the list, however it is opened', async ({ page }) => {
+  await openListedPages(page, 420, { linked: 400 });
+  const row = pageRow(page, 400);
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+  const back = page.getByRole('button', { exact: true, name: 'Back' });
+  const expectShown = async (how: string) => {
+    await expect(inspector, how).toContainText('Page 400 of 420.');
+    await expect(pageLabel(page, 400), how).toHaveAttribute('aria-current', 'true');
+    await expect(pageTree(page).locator('[aria-current]'), how).toHaveCount(1);
+    await expect(row, how).toBeInViewport({ ratio: 1 });
+  };
+
+  await pageLabel(page, 1).click();
+  await inspector.getByRole('button', { exact: true, name: '404 0 R' }).first().click();
+  await expectShown('a link');
+  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+
+  await scrollPageTree(page, 0);
+  await expect(row).not.toBeInViewport();
+  await page
+    .getByRole('region', { exact: true, name: 'Bookmarks' })
+    .getByRole('button', { name: /^Page 400/ })
+    .first()
+    .click();
+  await expectShown('a bookmark on the open page');
+
+  await back.click();
+  await expect(inspector).toContainText('Page 1 of 420.');
+  await expect(pageRow(page, 1)).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { exact: true, name: 'Forward' }).click();
+  await expectShown('Forward');
+
   await chooseSection(page, /^Pages/);
+  await scrollPageTree(page, 0);
+  await back.click();
+  await expectShown('Back');
+
+  // The list is taken away and comes back.
+  await chooseSection(page, /^Overview/);
+  await back.click();
+  await expectShown('Back from another section');
+
+  await chooseSection(page, /^Pages/);
+  await scrollPageTree(page, 0);
+  await page.getByRole('textbox', { exact: true, name: 'Go to page' }).fill('400');
+  await page.getByRole('button', { exact: true, name: 'Open page' }).click();
+  await expectShown('its number');
+});
+
+test("shows a previewed page in the explorer's list", async ({ page }) => {
+  test.setTimeout(90000);
+  await cacheEngineAssets(page);
+  await openListedPages(page, 420);
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
-  await previewPageField(page).fill('42', { timeout: 60000 });
+  await previewPageField(page).fill('300', { timeout: 60000 });
   await previewPageField(page).press('Enter');
-  await page.getByRole('button', { exact: true, name: 'Inspect page 42' }).click();
-  const row = pageTree(page).getByRole('button', { exact: true, name: 'Page 42 46 0 obj' });
+  await page.getByRole('button', { exact: true, name: 'Inspect page 300' }).click();
+  await expect(pageLabel(page, 300)).toHaveAttribute('aria-current', 'true');
+  await expect(pageRow(page, 300)).toBeInViewport({ ratio: 1 });
+});
 
-  await expect(row).toHaveAttribute('aria-current', 'true');
-  await expect(row).toBeInViewport({ ratio: 1 });
+test('leaves the page list where it is when a page is opened or expanded in it', async ({ page }) => {
+  await openListedPages(page, 420);
+  // The first row in view is cut off.
+  await scrollPageTree(page, 6010);
+  const position = () => {
+    return pageTree(page).evaluate((element) => {
+      return element.scrollTop;
+    });
+  };
 
-  await pageTree(page).evaluate((element) => {
-    element.scrollTop = 0;
+  const cut = pageLabel(page, 201);
+
+  await expect(cut).toBeInViewport();
+
+  await cut.evaluate((element: HTMLElement) => {
+    element.click();
   });
 
-  await page.getByRole('button', { exact: true, name: 'Back' }).click();
-  await page.getByRole('button', { exact: true, name: 'Forward' }).click();
-  await expect(row).toHaveAttribute('aria-current', 'true');
-  await expect(row).not.toBeInViewport();
+  await expect(cut).toHaveAttribute('aria-current', 'true');
+  await waitFrames(page);
+  expect(await position()).toBe(6010);
+  await pageRow(page, 203)
+    .getByRole('button', { name: /^Expand/ })
+    .click();
+  await expect(pageTree(page).locator('[data-tree-row="page-202/0"]')).toBeInViewport();
+  expect(await position()).toBe(6010);
+});
+
+for (const width of [1440, 768, 390]) {
+  test.describe(`the explorer's page list at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    test('scrolls through 5,000 pages, and draws only some of them', async ({ page }) => {
+      await openListedPages(page, 5000);
+      const rows = pageTree(page).locator(':scope > ul > li');
+
+      await expect(rows).toHaveCount(50);
+
+      for (const share of [0.5, 0.21, 1]) {
+        await pageTree(page).evaluate((element, part) => {
+          element.scrollTop = (element.scrollHeight - element.clientHeight) * part;
+        }, share);
+
+        const middle = Math.round(5000 * share);
+
+        await expect(pageRow(page, Math.min(5000, middle)), String(share)).toBeInViewport();
+        expect(await rows.count(), String(share)).toBeLessThanOrEqual(250);
+      }
+
+      await expect(pageRow(page, 5000)).toBeInViewport({ ratio: 1 });
+      await expect(rows.last()).toHaveAttribute('aria-posinset', '5000');
+      await expect(rows.last()).toHaveAttribute('aria-setsize', '5000');
+      // The browser's Find in page still reaches these.
+      await expect(pageRow(page, 1)).toBeAttached();
+      await expect(pageRow(page, 50)).toBeAttached();
+    });
+
+    test('is passed with Tab in two presses, and moves with the keys', async ({ page }) => {
+      await openListedPages(page, 420);
+      await tabToPageTree(page);
+      await expect(pageRow(page, 1).getByRole('button', { name: /^Expand/ })).toBeFocused();
+      await tabToNextControl(page);
+      await expect(pageLabel(page, 1)).toBeFocused();
+      await tabToNextControl(page);
+      await expect(page.locator('nav[aria-label="Page relationships"] :focus, body:focus')).toHaveCount(0);
+      await pressTab(page, 'Shift+Tab');
+      await expect(pageLabel(page, 1)).toBeFocused();
+
+      for (const [key, number] of [
+        ['End', 420],
+        ['ArrowDown', 420],
+        ['ArrowUp', 419],
+        ['Home', 1],
+        ['ArrowUp', 1],
+        ['ArrowDown', 2],
+      ] as const) {
+        await page.keyboard.press(key);
+        await expect(pageLabel(page, number), key).toBeFocused();
+        await expect(pageRow(page, number), key).toBeInViewport({ ratio: 1 });
+      }
+
+      const focused = pageTree(page).locator(':focus');
+
+      await page.keyboard.press('PageDown');
+      await page.keyboard.press('PageDown');
+      await expect(pageLabel(page, 2)).not.toBeFocused();
+      await expect(focused).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('PageUp');
+      await page.keyboard.press('PageUp');
+      await expect(pageLabel(page, 2)).toBeFocused();
+      await expect(pageTree(page).locator('[aria-current]')).toHaveCount(0);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('[data-tree-row="page-1"] > div [data-tree-label]')).toHaveAttribute('aria-current', 'true');
+    });
+
+    test('opens and closes branches with the arrow keys', async ({ page }) => {
+      await openListedPages(page, 60);
+      await tabToPageTree(page);
+      const row = (key: string) => {
+        return pageTree(page).locator(`[data-tree-row="${key}"] > div`);
+      };
+
+      await page.keyboard.press('ArrowRight');
+      await expect(row('page-0').getByRole('button', { name: /^Collapse/ })).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect(row('page-0/0').locator('[data-tree-label]')).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      // Inherited resources are written in the page tree, so this row opens nothing. The keys still reach it.
+      await expect(row('page-0/1').locator('[data-tree-label]')).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(pageLabel(page, 2)).toBeFocused();
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowLeft');
+      await expect(pageLabel(page, 1)).toBeFocused();
+      await page.keyboard.press('ArrowLeft');
+      await expect(row('page-0/0')).toHaveCount(0);
+      await expect(pageLabel(page, 1)).toBeFocused();
+    });
+
+    test('keeps focus on a row that is scrolled out of view', async ({ page }) => {
+      await openListedPages(page, 1000);
+      await tabToPageTree(page);
+      await page.keyboard.press('ArrowDown');
+      await scrollPageTree(page, 20000);
+      await expect(pageRow(page, 2)).not.toBeInViewport();
+      await expect(pageLabel(page, 2)).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(pageLabel(page, 3)).toBeFocused();
+      await expect(pageRow(page, 3)).toBeInViewport({ ratio: 1 });
+    });
+  });
+}
+
+test('does not jump while the page list scrolls past expanded pages', async ({ page }) => {
+  await openListedPages(page, 1000);
+
+  for (const number of [120, 240, 260]) {
+    await scrollPageTree(page, (number - 3) * 30);
+    await pageRow(page, number)
+      .getByRole('button', { name: /^Expand/ })
+      .click();
+  }
+
+  // The list comes back without the heights it had measured.
+  await chooseSection(page, /^Overview/);
+  await chooseSection(page, /^Pages/);
+  await scrollPageTree(page, 12000);
+
+  const jumps = await pageTree(page).evaluate(async (element) => {
+    const list = element.querySelector('ul')!;
+    const found: number[] = [];
+
+    for (let step = 0; step < 55; step++) {
+      const { top } = element.getBoundingClientRect();
+      const row = Array.from(list.children).find((item) => {
+        return item.getBoundingClientRect().bottom > top;
+      })!;
+      const before = row.getBoundingClientRect().top;
+      const from = element.scrollTop;
+
+      element.scrollTop -= 200;
+      const moved = from - element.scrollTop;
+
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setTimeout(resolve);
+          });
+        });
+      });
+
+      if (row.isConnected && Math.abs(row.getBoundingClientRect().top - before - moved) > 1) {
+        found.push(step);
+      }
+    }
+
+    return found;
+  });
+
+  expect(jumps).toEqual([]);
+});
+
+for (const [rows, blank, css] of [
+  ['rows with a second line', true, ''],
+  // Stands in for any height that measuring gets wrong.
+  ['rows that take more room than they measure', false, '[data-tree-row]:nth-child(50n) { margin-bottom: 300px }'],
+] as const) {
+  test(`scrolls the page list in small steps past ${rows}`, async ({ page }) => {
+    const pages = Array.from({ length: 500 }, (_, index) => {
+      return index + 1;
+    });
+
+    await openListedPages(page, 500, { blank: blank ? pages : [] });
+    await expect(pageTree(page).getByText('No content, resources, or annotations').first()).toBeVisible({ visible: blank });
+
+    await page.evaluate((rule) => {
+      // The deployed style policy blocks an added style element.
+      const sheet = new CSSStyleSheet();
+
+      sheet.replaceSync(rule);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }, css);
+
+    // Past the two places where a group of pages comes close enough to the view to be drawn, below it and above.
+    await pageTree(page).evaluate(async (element) => {
+      const nextFrame = () => {
+        return new Promise(requestAnimationFrame);
+      };
+
+      // The list has its real height once every group has been drawn.
+      for (let top = 0; top < element.scrollHeight && element.isConnected; top += 2 * element.clientHeight) {
+        element.scrollTop = top;
+        await nextFrame();
+      }
+
+      // Where the fourth of ten groups starts.
+      const start = 0.3 * element.scrollHeight;
+
+      for (const edge of [start - 2 * element.clientHeight, start + element.clientHeight]) {
+        for (let offset = -330; offset < 330 && element.isConnected; offset += 5) {
+          element.scrollTop = edge + offset;
+          await nextFrame();
+        }
+      }
+    });
+
+    // React replaces the explorer with an error when the corrections never end.
+    await expect(pageTree(page)).toBeVisible();
+    await settledScrollTop(pageTree(page));
+  });
+}
+
+test('keeps the row a key goes to in view when the pages above turn out taller than expected', async ({ page }) => {
+  await openListedPages(page, 300, { blank: [103, 108, 112, 118, 121] });
+  const field = page.getByRole('textbox', { exact: true, name: 'Go to page' });
+
+  for (const number of [250, 180]) {
+    // The field is in the summary, which an opened page replaces.
+    await chooseSection(page, /^Pages/);
+    await field.fill(String(number));
+    await field.press('Enter');
+    await expect(pageLabel(page, number)).toBeInViewport({ ratio: 1 });
+  }
+
+  await tabToPageTree(page);
+  await tabToNextControl(page);
+  await expect(pageLabel(page, 180)).toBeFocused();
+
+  for (const key of [...Array<string>(4).fill('PageUp'), ...Array<string>(30).fill('ArrowUp')]) {
+    await page.keyboard.press(key);
+    await waitFrames(page);
+
+    expect(
+      await pageTree(page).evaluate((element) => {
+        const view = element.getBoundingClientRect();
+        const row = document.activeElement!.closest('[data-tree-row] > div')!.getBoundingClientRect();
+
+        return row.top >= view.top - 1 && row.bottom <= view.bottom + 1;
+      }),
+      key
+    ).toBe(true);
+  }
+});
+
+test('keeps the last page in view when the pages above it turn out shorter than expected', async ({ page }) => {
+  // The second lines among the first pages raise the height expected of every other page.
+  await openListedPages(page, 430, { blank: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20] });
+  await tabToPageTree(page);
+  await page.keyboard.press('End');
+  await expect(pageLabel(page, 430)).toBeFocused();
+  await settledScrollTop(pageTree(page));
+  await expect(pageLabel(page, 430)).toBeInViewport({ ratio: 1 });
+
+  // The list comes back without the heights it had measured.
+  await chooseSection(page, /^Overview/);
+  await chooseSection(page, /^Pages/);
+  await page.getByRole('textbox', { exact: true, name: 'Go to page' }).fill('430');
+  await page.getByRole('button', { exact: true, name: 'Open page' }).click();
+  await expect(pageLabel(page, 430)).toHaveAttribute('aria-current', 'true');
+  await settledScrollTop(pageTree(page));
+  await expect(pageLabel(page, 430)).toBeInViewport({ ratio: 1 });
+});
+
+test('scrolls back to the focused row for a key that keeps focus there', async ({ page }) => {
+  await openListedPages(page, 420);
+  await tabToPageTree(page);
+  await tabToNextControl(page);
+
+  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowLeft']) {
+    await scrollPageTree(page, 200 * 30);
+    await expect(pageLabel(page, 1)).not.toBeInViewport();
+    await page.keyboard.press(key);
+    await expect(pageLabel(page, 1)).toBeInViewport({ ratio: 1 });
+    await expect(pageLabel(page, 1)).toBeFocused();
+  }
+
+  await page.keyboard.press('End');
+  await scrollPageTree(page, 200 * 30);
+  await expect(pageLabel(page, 420)).not.toBeInViewport();
+  await page.keyboard.press('PageDown');
+  await expect(pageLabel(page, 420)).toBeInViewport({ ratio: 1 });
+  await expect(pageLabel(page, 420)).toBeFocused();
+});
+
+test('goes on from the last row of an expanded last page when End is pressed twice', async ({ page }) => {
+  await openListedPages(page, 60);
+  await tabToPageTree(page);
+  const branch = (index: number) => {
+    return pageTree(page).locator(`[data-tree-row="page-59/${index}"] > div [data-tree-label]`);
+  };
+
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await expect(branch(1)).toBeVisible();
+  await page.keyboard.press('End');
+  await expect(branch(1)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(branch(1)).toBeFocused();
+  await expect(branch(1)).toHaveAttribute('tabindex', '0');
+  await page.keyboard.press('ArrowUp');
+  await expect(branch(0)).toBeFocused();
+});
+
+test('goes on from a row whose expand button was clicked', async ({ page }) => {
+  await openListedPages(page, 420);
+  await scrollPageTree(page, 300 * 30);
+  // Once the list rests, so that the row in view first isn't where the keys start anyway.
+  await expect(pageLabel(page, 301)).toHaveAttribute('tabindex', '0');
+  // Safari gives a click on a button to the scroll area it is in. Playwright's WebKit focuses the button.
+  await pageTree(page).focus();
+  await pressWithoutFocus(pageRow(page, 304).getByRole('button', { name: /^Expand/ }));
+  await page.keyboard.press('ArrowDown');
+  await expect(pageTree(page).locator('[data-tree-row="page-303/0"] > div [data-tree-label]')).toBeFocused();
+});
+
+test('shows the new entries where "Show more" was when it was the first row in view', async ({ page }) => {
+  await openListedPages(page, 60, { links: 150 });
+  await pageRow(page, 1)
+    .getByRole('button', { name: /^Expand/ })
+    .click();
+  const links = pageTree(page)
+    .locator('[data-tree-row^="page-0/"]')
+    .filter({ hasText: /^Annotations/ });
+  const key = (await links.getAttribute('data-tree-row'))!;
+
+  await links.getByRole('button', { name: /^Expand/ }).click();
+
+  await pageTree(page).evaluate((element, name) => {
+    element.scrollTop +=
+      element.querySelector(`[data-tree-row="${name}"]`)!.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  }, `${key}/more`);
+
+  await waitFrames(page);
+  await pageTree(page)
+    .getByRole('button', { name: /^Show 50 more/ })
+    .click();
+  await expect(pageTree(page).locator(`[data-tree-row="${key}/99"]`)).toBeAttached();
+  await settledScrollTop(pageTree(page));
+  await expect(pageTree(page).locator(`[data-tree-row="${key}/50"] [data-tree-label]`)).toBeInViewport({ ratio: 1 });
+});
+
+test('scrolls the page list with the keys after a click beside its rows', async ({ page }) => {
+  await openListedPages(page, 1000);
+  await page.getByRole('textbox', { exact: true, name: 'Go to page' }).fill('5');
+  await page.getByRole('button', { exact: true, name: 'Open page' }).click();
+  await expect(pageLabel(page, 5)).toHaveAttribute('aria-current', 'true');
+  await scrollPageTree(page, 700 * 30);
+  // The padding beside the rows.
+  await pageTree(page).click({ position: { x: 3, y: 60 } });
+  await expect(pageTree(page)).toBeFocused();
+  await page.keyboard.press('PageDown');
+  await expect
+    .poll(() => {
+      return pageTree(page).evaluate((element) => {
+        return element.scrollTop;
+      });
+    })
+    .toBeGreaterThan(700 * 30 + 60);
+});
+
+test('goes on from the first new entry when "Show more" was clicked, and with Tab from the row after the button', async ({ page }) => {
+  await openListedPages(page, 60, { links: 150 });
+  const row = (key: string) => {
+    return pageTree(page).locator(`[data-tree-row="${key}"]`);
+  };
+
+  await pageRow(page, 1)
+    .getByRole('button', { name: /^Expand/ })
+    .click();
+  const links = pageTree(page)
+    .locator('[data-tree-row^="page-0/"]')
+    .filter({ hasText: /^Annotations/ });
+  const key = (await links.getAttribute('data-tree-row'))!;
+
+  await links.getByRole('button', { name: /^Expand/ }).click();
+  const more = row(`${key}/more`).getByRole('button', { name: /^Show 50 more/ });
+
+  await more.scrollIntoViewIfNeeded();
+  await waitFrames(page);
+  // As Safari does, which gives a click on a button to the scroll area it is in.
+  await pageTree(page).focus();
+  await pressWithoutFocus(more);
+  await expect(row(`${key}/99`)).toBeAttached();
+  await page.keyboard.press('ArrowDown');
+  await expect(row(`${key}/51`).locator('[data-tree-label]')).toBeFocused();
+  await expect(row(`${key}/51`)).toBeInViewport({ ratio: 1 });
+
+  // The button goes away once it is used, so Tab can't be left with it.
+  await chooseSection(page, /^Overview/);
+  await chooseSection(page, /^Pages/);
+
+  await pageTree(page).evaluate((element, name) => {
+    element.scrollTop +=
+      element.querySelector(`[data-tree-row="${name}"]`)!.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  }, `${key}/more`);
+
+  await expect
+    .poll(() => {
+      return pageTree(page).evaluate((element, name) => {
+        const labels = Array.from(element.querySelectorAll<HTMLElement>('[data-tree-label]'));
+        const button = labels.findIndex((label) => {
+          return label.closest(`[data-tree-row="${name}"]`);
+        });
+
+        return [labels[button].tabIndex, labels[button + 1].tabIndex];
+      }, `${key}/more`);
+    })
+    .toEqual([-1, 0]);
+});
+
+test('goes to the first branch in view with Tab when the line of its page is out of view', async ({ page }) => {
+  await openListedPages(page, 60);
+  await pageRow(page, 3)
+    .getByRole('button', { name: /^Expand/ })
+    .click();
+  // The list starts again without a row that had focus.
+  await chooseSection(page, /^Overview/);
+  await chooseSection(page, /^Pages/);
+  await scrollPageTree(page, 3 * 30);
+  const branch = pageTree(page).locator('[data-tree-row="page-2/0"] > div [data-tree-label]');
+
+  await expect(branch).toHaveAttribute('tabindex', '0');
+  await tabToPageTree(page);
+  await expect(pageTree(page).locator('[data-tree-row="page-2/0"] > div :focus')).toBeInViewport({ ratio: 1 });
+});
+
+test('keeps the page at the top of the list when the pane narrows between a scroll and its event', async ({ page }) => {
+  await openListedPages(page, 1000);
+  await scrollPageTree(page, 700 * 30);
+
+  const top = await pageTree(page).evaluate(async (element) => {
+    element.style.width = '110px';
+    element.dispatchEvent(new Event('scroll'));
+
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(resolve);
+      });
+    });
+
+    const { top } = element.getBoundingClientRect();
+
+    return Array.from(element.querySelectorAll(':scope > ul > li'))
+      .find((row) => {
+        return row.getBoundingClientRect().bottom > top + 1;
+      })
+      ?.getAttribute('aria-posinset');
+  });
+
+  expect(top).toBe('701');
+});
+
+test('keeps the page at the top of the list when the window crosses 900px', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await openListedPages(page, 1000);
+  // Tab goes to the open page, so its group is drawn and not the one in view.
+  await page.getByRole('textbox', { exact: true, name: 'Go to page' }).fill('5');
+  await page.getByRole('button', { exact: true, name: 'Open page' }).click();
+  await expect(pageLabel(page, 5)).toHaveAttribute('aria-current', 'true');
+  await scrollPageTree(page, 700 * 30);
+
+  for (const width of [800, 1280]) {
+    await page.setViewportSize({ height: 900, width });
+
+    if (width === 800) {
+      await phonePane(page, 'Explorer').click();
+    }
+
+    await expect
+      .poll(() => {
+        return pageTree(page).evaluate((element) => {
+          const { top } = element.getBoundingClientRect();
+
+          return Array.from(element.querySelectorAll(':scope > ul > li'))
+            .find((row) => {
+              return row.getBoundingClientRect().bottom > top + 1;
+            })
+            ?.getAttribute('aria-posinset');
+        });
+      }, String(width))
+      .toBe('701');
+  }
+});
+
+test('goes to the first page in view with Tab, or to the open one', async ({ page }) => {
+  await openListedPages(page, 420);
+  await scrollPageTree(page, 100 * 30);
+  // Once the list rests.
+  await expect(pageLabel(page, 101)).toHaveAttribute('tabindex', '0');
+  await tabToPageTree(page);
+  await expect(pageRow(page, 101).getByRole('button', { name: /^Expand/ })).toBeFocused();
+
+  await page.getByRole('textbox', { exact: true, name: 'Go to page' }).fill('300');
+  await page.getByRole('button', { exact: true, name: 'Open page' }).click();
+  await expect(pageLabel(page, 300)).toHaveAttribute('aria-current', 'true');
+  await tabToPageTree(page);
+  await tabToNextControl(page);
+  await expect(pageLabel(page, 300)).toBeFocused();
+});
+
+test('keeps focus when assistive technology collapses the branch it is in, or replaces the page list', async ({ page }) => {
+  await openListedPages(page, 60);
+  await tabToPageTree(page);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(pageTree(page).locator('[data-tree-row="page-0/0"] [data-tree-label]')).toBeFocused();
+  await pressWithoutFocus(pageRow(page, 1).getByRole('button', { name: /^Collapse/ }));
+  await expect(pageLabel(page, 1)).toBeFocused();
+  await pressWithoutFocus(page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { name: /^All objects/ }));
+  await expect(objectRow(page, 1)).toBeFocused();
+});
+
+test('moves focus from a page row to the toolbar when another PDF opens', async ({ page }) => {
+  await openListedPages(page, 420);
+  await tabToPageTree(page);
+  await page.keyboard.press('End');
+  await expect(pageLabel(page, 420)).toBeFocused();
+  await openFromKeyboard(page, samplePath('resources.pdf'));
+  await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
+  await expect(documentToolbar(page)).toBeFocused();
 });
 
 test('starts the page list from the top after leaving Pages, not at a page opened by its number before', async ({ page }) => {
@@ -16849,7 +17468,7 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
 });
 
 test('keeps keyboard focus in the page tree after its last Show more click', async ({ page }) => {
-  // 52 pages, and the last one has 52 annotations, so both the page list and that page's annotations end in a Show more button.
+  // The last of 52 pages has 52 annotations, so its annotations end in a Show more button.
   const ids = Array.from({ length: 52 }, (_, index) => {
     return index + 3;
   });
@@ -16885,19 +17504,13 @@ test('keeps keyboard focus in the page tree after its last Show more click', asy
   const tree = page.getByRole('navigation', { name: 'Page relationships' });
   const pages = tree.locator(':scope > ul > li');
 
-  // The last click removes the button, so focus moves to the first node it revealed, and Tab continues inside that node.
-  await tree.getByRole('button', { exact: true, name: 'Show 2 more pages' }).focus();
-  await page.keyboard.press('Enter');
-  await expect(tree.getByRole('button', { name: /^Show \d+ more pages$/ })).toHaveCount(0);
+  await scrollPageTree(page, 100_000);
   await expect(pages).toHaveCount(52);
-  await expect(pages.nth(50)).toBeFocused();
-  await tabToNextControl(page);
-  await expect(tree.getByRole('button', { exact: true, name: 'Page 51 53 0 obj' })).toBeFocused();
-
   await tree.getByRole('button', { exact: true, name: 'Expand Page 52 54 0' }).click();
   await tree.getByRole('button', { exact: true, name: 'Expand Annotations · /Annots' }).click();
   const entries = pages.nth(51).locator(':scope > ul > li > ul > li');
 
+  // The last click removes the button, so focus moves to the first node it revealed, and Tab continues inside that node.
   await tree.getByRole('button', { exact: true, name: 'Show 2 more entries' }).focus();
   await page.keyboard.press('Enter');
   await expect(tree.getByRole('button', { name: /^Show \d+ more entries$/ })).toHaveCount(0);

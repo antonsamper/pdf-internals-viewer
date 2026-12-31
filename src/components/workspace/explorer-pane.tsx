@@ -544,7 +544,8 @@ interface ExplorerPaneProps {
   onPageTreeChange: (state: PageTreeState) => void;
   onRemoveBookmark: (key: number) => void;
   onScroll: (top: number) => void;
-  onVisitBookmark: (saved: Selection) => void;
+  /** `page` is the number of the page the bookmark is on, which can be the one already open. */
+  onVisitBookmark: (saved: Selection, page: number | undefined) => void;
 }
 
 const NO_PAGES: string[] = [];
@@ -625,6 +626,7 @@ export const ExplorerPane = ({
       {section === 'pages' && document ? (
         <PageTree
           document={document}
+          focusedRef={focusedRef}
           objects={objectMap}
           revealed={revealedPage}
           selectedId={selection.id}
@@ -649,7 +651,9 @@ export const ExplorerPane = ({
       <SessionBookmarks
         bookmarks={namedBookmarks}
         saved={bookmarksSaved}
-        onVisit={onVisitBookmark}
+        onVisit={(saved) => {
+          return onVisitBookmark(saved, pageNumberOf(saved.id, pages, saved.trail));
+        }}
         onNote={onNoteBookmark}
         onRemove={onRemoveBookmark}
       />
