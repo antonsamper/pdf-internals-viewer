@@ -147,9 +147,9 @@ export interface PdfiumRebuild {
    * `freed-root`: they give it one, but PDFium keeps a free entry with a higher generation, so it rebuilds them.
    * `unparsed-root`: PDFium keeps another entry for the catalogue from an `/XRefStm` stream the inspector can't parse.
    * `unparsed-rebuild`: it keeps such an entry, which marks the catalogue free or doesn't lead to it, so it rebuilds them.
-   * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps one with a higher generation, which
+   * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps an older in-use one, which
    * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
-   * `generation-objects`: PDFium keeps such entries for other objects only, and reads other copies of them or none.
+   * `generation-objects`: PDFium keeps older entries, in use or free, for other objects only, and reads other copies or none.
    * `generation-pages`: PDFium keeps such entries and finds no page, so it rebuilds them.
    * `unusable-root`: the copy of the catalogue PDFium keeps isn't a dictionary, so it rebuilds them and reads the catalogue the
    * last trailer names.

@@ -51,12 +51,12 @@ const SCRIPTED_CATALOG = '<< /Type /Catalog /Pages 6 0 R /OpenAction 8 0 R >>';
 const pad = offset => { return String(offset).padStart(10, '0'); };
 
 /** One cross-reference stream row with /W [1 4 2]. */
-const xrefRow = ([type, field, generation]) => {
-    const row = Buffer.alloc(7);
+const xrefRow = ([type, field, generation], generationWidth = 2) => {
+    const row = Buffer.alloc(5 + generationWidth);
 
     row[0] = type;
     row.writeUInt32BE(field, 1);
-    row.writeUInt16BE(generation, 5);
+    row.writeUIntBE(generation, 5, generationWidth);
 
     return row;
 };
@@ -103,7 +103,7 @@ const catalogRow = (kind, targets) => {
 };
 
 const addXrefStream = (writer, id, rows, index) => {
-    const data = Buffer.concat(rows.map(xrefRow));
+    const data = Buffer.concat(rows.map((row) => { return xrefRow(row); }));
     const dictionary = `<< /Type /XRef /Size 11 /Index [${index}] /W [1 4 2] /Length ${data.length} >>\nstream\n`;
 
     return writer.add(id, Buffer.concat([ascii(dictionary), data, ascii('\nendstream')]));
@@ -233,7 +233,7 @@ export const streamSectionConflictPdf = ({ main: mainKind = 'scripted', generati
 
         return offsets.has(id) ? [1, offsets.get(id), 0] : [0, 0, 0];
     });
-    const data = Buffer.concat(rows.map(xrefRow));
+    const data = Buffer.concat(rows.map((row) => { return xrefRow(row); }));
 
     writer.add(9, Buffer.concat([ascii(`<< /Type /XRef /Size 11 /Root 1 0 R${previous} /XRefStm ${xrefStm} /W [1 4 2] /Length ${data.length} >>\nstream\n`), data, ascii('\nendstream')]));
     writer.append(`startxref\n${main}\n%%EOF\n`);
@@ -241,9 +241,9 @@ export const streamSectionConflictPdf = ({ main: mainKind = 'scripted', generati
     return { bytes: new Uint8Array(writer.bytes), catalogs };
 };
 
-/** Rows for a cross-reference stream with /W [1 4 2], as `/Index` pairs and data, from `[id, row]` pairs in ascending order. */
-const streamRows = (rows) => {
-    return { data: Buffer.concat(rows.map(([, row]) => { return xrefRow(row); })), index: rows.map(([id]) => { return `${id} 1`; }).join(' ') };
+/** Rows for a cross-reference stream with /W [1 4 2], or a wider last field, as `/Index` pairs and data, from `[id, row]` pairs in ascending order. */
+const streamRows = (rows, generationWidth) => {
+    return { data: Buffer.concat(rows.map(([, row]) => { return xrefRow(row, generationWidth); })), index: rows.map(([id]) => { return `${id} 1`; }).join(' ') };
 };
 
 /**
@@ -276,9 +276,9 @@ const freedCatalogSubsection = (kind, catalogs) => {
 };
 
 /** Writes a cross-reference stream object with `[id, row]` rows, and returns its offset. */
-const addRowsStream = (writer, id, rows, extra, { widths = '1 4 2', overrun = false, type = 'XRef' } = {}) => {
+const addRowsStream = (writer, id, rows, extra, { generationWidth = 2, widths = `1 4 ${generationWidth}`, overrun = false, type = 'XRef' } = {}) => {
     const at = writer.bytes.length;
-    const { data, index } = streamRows([...rows, [id, [1, at, 0]]].toSorted((a, b) => { return a[0] - b[0]; }));
+    const { data, index } = streamRows([...rows, [id, [1, at, 0]]].toSorted((a, b) => { return a[0] - b[0]; }), generationWidth);
     const ranges = overrun ? `${index} 20 5` : index;
 
     writer.add(id, Buffer.concat([ascii(`<< /Type /${type} /Index [${ranges}] /W [${widths}] /Length ${data.length}${extra} >>\nstream\n`), data, ascii('\nendstream')]));
@@ -795,9 +795,13 @@ export const KEPT_OBJECT_BODIES = {
 /**
  * An in-use row for `keptObjectPdf`: an object's key, a packed `key.number`, `[key, generation]` for an object's offset with
  * another generation, `stray`, generation 1 at an offset inside the header, which holds no object, or `zero`, generation 0 at
- * offset 0. `free` gives a free row with generation 0, and `freed` one with generation 1.
+ * offset 0. `free` gives a free row with generation 0, `freed` one with generation 1 and `['freed', generation]` one with any other.
  */
 const keptObjectRow = (target, at, packed) => {
+    if (target[0] === 'freed') {
+        return [0, 0, target[1]];
+    }
+
     if (Array.isArray(target)) {
         return [1, at.get(target[0]).offset, target[1]];
     }
@@ -828,8 +832,8 @@ const keptObjectTable = (writer, { format, id, rows, stmRows, trailer, unsized }
  * /OpenAction 4; page 3 is 300 by 300 and page 5 is 612 by 792, and both name 2 as /Parent. `sections`, oldest first, give
  * each section's `format`, `table`, `stream` or `hybrid`, the `objects` written before it as `[key, number, body,
  * generation]`, with a body array making an object stream as in `hybridLayoutPdf`, and `entries`, mapping object numbers to
- * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free`, `freed`, `stray` or `zero`. A
- * hybrid section's table takes `entries` and its /XRefStm stream takes `xrefStm`. With `unsized` that stream has no /Size, so
+ * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free`, `freed`, `['freed', generation]`, `stray` or `zero`.
+ * With `wide` a stream section has room for a generation above 65535. A hybrid section's table takes `entries` and its /XRefStm stream takes `xrefStm`. With `unsized` that stream has no /Size, so
  * only PDFium reads it. The first section also writes and lists the catalogue and the pages. Section `i` uses object `20 + i`
  * for a stream. `tail` is appended after the last section.
  */
@@ -841,7 +845,7 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
 
     let previous;
 
-    sections.forEach(({ entries, format, objects = [], unsized, xrefStm }, index) => {
+    sections.forEach(({ entries, format, objects = [], unsized, wide, xrefStm }, index) => {
         const id = 20 + index;
         const base = index === 0 ? KEPT_OBJECT_BASE : { entries: {}, objects: [] };
 
@@ -850,7 +854,7 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
         const rows = [...(index === 0 ? [[0, [0, 0, 65535]]] : []), ...rowsOf({ ...base.entries, ...entries })];
         const trailer = ` /Size 30 /Root 1 0 R${previous === undefined ? '' : ` /Prev ${previous}`}`;
         const start = format === 'stream'
-            ? addRowsStream(writer, id, rows, trailer)
+            ? addRowsStream(writer, id, rows, trailer, { generationWidth: wide ? 4 : 2 })
             : keptObjectTable(writer, { format, id, rows, stmRows: rowsOf(xrefStm), trailer, unsized });
 
         writer.append(`startxref\n${start}\n%%EOF\n`);

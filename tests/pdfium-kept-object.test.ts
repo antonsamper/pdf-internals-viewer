@@ -20,9 +20,10 @@ const { letterTree, script, smallTree, uri } = KEPT_OBJECT_BODIES as Record<stri
 
 type Section = {
   format: 'table' | 'stream' | 'hybrid';
-  objects?: [string, number, string | [number, string][], number?][];
+  objects?: [string, number, string | [number, string][], number?, boolean?][];
   entries: Record<number, string | [string, number]>;
   unsized?: true;
+  wide?: true;
   xrefStm?: Record<number, string>;
 };
 
@@ -66,12 +67,17 @@ const copyWarning = ({ read, used, kept = 1, id = '4 0' }: { read: number; used:
   return `Object ${id}: PDFium reads a different object for this number. It keeps an in-use entry it reads first, with generation ${kept}, and doesn't let the in-use entry, generation ${generation}, replace it, so it reads the copy the first entry gives, at offset ${read}, generation ${kept}. The inspector uses the cross-reference entry, ${used}.`;
 };
 
+/** For an object the inspector has none for, as a newer table frees it with generation 0. */
+const unlistedWarning = (id: string, read: string) => {
+  return `Object ${id}: PDFium reads an object for this number, and the inspector has none. PDFium ignores the free entry with generation 0 that a newer xref table gives, and keeps the in-use entry it reads first, at ${read}.`;
+};
+
 const isAboutPdfium = (warning: string) => {
   return warning.includes('PDFium');
 };
 
 const PAGES_CAUSE =
-  "PDFium keeps in-use entries with a higher generation than the inspector's, and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file and takes the last copy";
+  'PDFium keeps entries it reads before the ones the inspector uses, and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file and takes the last copy';
 
 const OPENS_EMPTY = 'PDFium finds no page after it rebuilds the cross-references, and opens the file without pages.';
 
@@ -79,7 +85,7 @@ const OPENS_EMPTY = 'PDFium finds no page after it rebuilds the cross-references
 const REBUILT_LIMIT = 'the inspector finds no object for a number PDFium reads after it rebuilds';
 
 const OBJECTS_NOTE =
-  "PDFium keeps in-use entries with a higher generation than the ones the inspector uses and reads a different object for object number 4. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
+  "PDFium keeps entries it reads before the ones the inspector uses and reads a different object for object number 4. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
 
 describe('an in-use entry that PDFium keeps over a lower-generation one for an object other than the catalogue', () => {
   it.each<[string, Section[]]>([
@@ -159,7 +165,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
     ]);
     expect(issue(document)).toMatchObject({ severity: 'warning' });
     expect(actions.notes[0]).toBe(
-      'PDFium keeps in-use entries with a higher generation than the ones the inspector uses and reads no object for object number 4. Actions are read from the cross-reference entries, so PDFium may not run every action listed. Issues gives the entries PDFium uses.'
+      'PDFium keeps entries it reads before the ones the inspector uses and reads no object for object number 4. Actions are read from the cross-reference entries, so PDFium may not run every action listed. Issues gives the entries PDFium uses.'
     );
   });
 
@@ -176,10 +182,10 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
 
     expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['2 0'], reason: 'generation-pages' });
     expect(document.warnings).toEqual([
-      `Object 2 0: PDFium reads a different object for this number. PDFium keeps in-use entries with a higher generation than the inspector's, and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${read}, generation 5. The inspector uses the cross-reference entry, offset ${offsets.tree}.`,
+      `Object 2 0: PDFium reads a different object for this number. PDFium keeps entries it reads before the ones the inspector uses, and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file and takes the last copy, at offset ${read}, generation 5. The inspector uses the cross-reference entry, offset ${offsets.tree}.`,
     ]);
     expect(actions.notes[0]).toMatch(
-      /^PDFium keeps in-use entries with a higher generation than the ones the inspector uses and finds no page through the entries it has, so it rebuilds/
+      /^PDFium keeps entries it reads before the ones the inspector uses and finds no page through the entries it has, so it rebuilds/
     );
   });
 
@@ -315,7 +321,7 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
 
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 1, ids: ['6 0'], limited: true, reason: 'generation-objects' });
     expect(document.warnings[0]).toBe(
-      `Object 1 0: PDFium reads a different catalogue, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset ${offsets.kept}, generation 1, because it keeps an in-use entry with a higher generation for it.`
+      `Object 1 0: PDFium reads a different catalogue, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset ${offsets.kept}, generation 1, because it keeps an entry for it that it reads before the inspector's.`
     );
     expect(document.warnings.at(-1)).toContain('so it cannot tell whether PDFium finds a page');
     expect(actions.notes[0]).toContain('an unindexed copy of object 1 as the catalogue');
@@ -865,9 +871,10 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
         { entries: { ...freed, 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
       ]);
 
-      expect(document.pdfiumRebuild).toMatchObject({ count: 1, ids: ['4 0'], reason });
+      expect(document.pdfiumRebuild).toMatchObject({ count: 2, ids: ['2 0', '4 0'], reason });
       expect(document.pdfiumRebuild?.limited).toBeUndefined();
       expect(document.warnings).toContain(copyWarning({ read: offsets.old, used: `offset ${offsets.uri}` }));
+      expect(document.warnings).toContain(unlistedWarning('2 0', `offset ${offsets.kept}`));
       expect(document.warnings.join(' ')).not.toContain('rebuilds');
     });
 
@@ -1548,6 +1555,282 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
 });
 
 // PDFium reports "failed to open base document" for each file these tests say it can't open, and opens the others.
+// PDFium reports no open action where a warning says it reads no object, and the JavaScript one where it names the scripted copy.
+describe('an older entry that PDFium keeps for an object other than the catalogue when no in-use generation is higher', () => {
+  /** The page tree and an entry for the action, whose scripted copy has a generation. */
+  const oldest = (action: Section['entries'][number], format: Section['format'] = 'table', generation = 0): Section => {
+    return {
+      entries: { 2: 'tree', 4: action },
+      format,
+      objects: [
+        ['tree', 2, letterTree],
+        ['scripted', 4, script, generation],
+      ],
+    };
+  };
+
+  const NOT_RUN_NOTE =
+    'PDFium keeps entries it reads before the ones the inspector uses and reads no object for object number 4. Actions are read from the cross-reference entries, so PDFium may not run every action listed. Issues gives the entries PDFium uses.';
+
+  it.each<[string, Section['format'], Section['format']]>([
+    ['tables', 'table', 'table'],
+    ['streams', 'stream', 'stream'],
+    ['a table and a newer stream', 'table', 'stream'],
+  ])('warns that PDFium reads no object when it keeps a free entry, in %s', async (_, first, second) => {
+    const { actions, document, offsets } = await inspect([oldest('freed', first), uriUpdate(second)]);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
+    expect(document.warnings).toEqual([
+      `Object 4 0: PDFium reads no object for this number. It keeps an entry it reads first, which marks the object free with generation 1, and doesn't let the in-use entry, generation 0, replace it. The inspector uses the cross-reference entry, offset ${offsets.uri}.`,
+    ]);
+    expect(issue(document)).toMatchObject({ severity: 'warning' });
+    expect(actions.notes[0]).toBe(NOT_RUN_NOTE);
+  });
+
+  it('gives the copy PDFium reads after it rebuilds when it keeps a free entry for the page tree', async () => {
+    const tail = `2 0 obj\n${smallTree}\nendobj\n`;
+    const { bytes, document } = await inspect(
+      [
+        { entries: { 2: 'freed', 4: 'uri' }, format: 'table', objects: [['uri', 4, uri]] },
+        { entries: { 2: 'tree' }, format: 'table', objects: [['tree', 2, letterTree]] },
+      ],
+      tail
+    );
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['2 0'], reason: 'no-pages' });
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([
+      expect.stringContaining(`takes the last copy, at offset ${Buffer.from(bytes).toString('latin1').lastIndexOf(tail)}.`),
+    ]);
+  });
+
+  it('gives the offset PDFium reads when a newer table frees the object with generation 0', async () => {
+    const { actions, document, offsets } = await inspect([oldest('scripted', 'stream'), { entries: { 4: 'free' }, format: 'table' }]);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['4 0'], reason: 'generation-objects' });
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([unlistedWarning('4 0', `offset ${offsets.scripted}`)]);
+    expect(issue(document)).toMatchObject({ severity: 'warning' });
+    expect(actions.notes[0]).toBe(OBJECTS_NOTE);
+  });
+
+  it('gives the object stream when the older copy is packed in one', async () => {
+    const { document } = await inspect([
+      {
+        entries: { 2: 'tree', 4: 'packed.4', 6: 'packed' },
+        format: 'stream',
+        objects: [
+          ['tree', 2, letterTree],
+          ['packed', 6, [[4, script]]],
+        ],
+      },
+      { entries: { 4: 'free' }, format: 'table' },
+    ]);
+
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([unlistedWarning('4 0', 'index 0 of object stream 6')]);
+  });
+
+  it.each<[string, string, string[]]>([
+    ['0, as PDFium still reads it', 'free', ['6 0']],
+    ['1, as neither reader has the objects in it', 'freed', []],
+  ])('follows an object stream that a newer table frees with generation %s', async (_, row, ids) => {
+    const { document, offsets } = await inspect([
+      {
+        entries: { 2: 'tree', 4: 'packed.4', 6: 'packed' },
+        format: 'stream',
+        objects: [
+          ['tree', 2, letterTree],
+          ['packed', 6, [[4, script]]],
+        ],
+      },
+      { entries: { 6: row }, format: 'table' },
+    ]);
+
+    expect(document.pdfiumRebuild?.ids ?? []).toEqual(ids);
+    expect(document.warnings.filter(isAboutPdfium)).toEqual(
+      ids.map((id) => {
+        return unlistedWarning(id, `offset ${offsets.packed}`);
+      })
+    );
+  });
+
+  it('says the check is incomplete when the older copies are in an object stream that is too long to read', async () => {
+    const numbers = [7, 8, 9, 10, 11, 12];
+    const entries = (target: (number: number) => string) => {
+      return Object.fromEntries(
+        numbers.map((number) => {
+          return [number, target(number)];
+        })
+      );
+    };
+
+    const { document } = await inspect([
+      {
+        entries: {
+          2: 'tree',
+          4: 'list',
+          6: 'packed',
+          ...entries((number) => {
+            return `packed.${number}`;
+          }),
+        },
+        format: 'stream',
+        objects: [
+          ['tree', 2, letterTree],
+          [
+            'list',
+            4,
+            `[${numbers
+              .map((number) => {
+                return `${number} 0 R`;
+              })
+              .join(' ')}]`,
+          ],
+          [
+            'packed',
+            6,
+            numbers.map((number): [number, string] => {
+              return [number, uri.padEnd(2 * 1024 * 1024)];
+            }),
+            0,
+            true,
+          ],
+        ],
+      },
+      {
+        entries: entries(() => {
+          return 'free';
+        }),
+        format: 'table',
+      },
+    ]);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], limited: true, reason: 'generation-objects' });
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([
+      expect.stringContaining('could not read an object stream that PDFium may read'),
+    ]);
+  });
+
+  it('counts all the data of each object stream it decodes for an older copy', async () => {
+    const packed = [7, 8, 9, 10, 11, 12, 13, 14].map((number) => {
+      return { key: `packed${number}`, number, stream: number + 15 };
+    });
+    const { document } = await inspect([
+      {
+        entries: {
+          2: 'tree',
+          4: 'list',
+          ...Object.fromEntries(
+            packed.flatMap(({ key, number, stream }) => {
+              return [
+                [number, `${key}.${number}`],
+                [stream, key],
+              ];
+            })
+          ),
+        },
+        format: 'stream',
+        objects: [
+          ['tree', 2, letterTree],
+          ['list', 4, '[7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R]'],
+          ...packed.map(({ key, number, stream }): [string, number, [number, string][], number, boolean] => {
+            return [key, stream, [[number, uri.padEnd(7 * 1024 * 1024)]], 0, true];
+          }),
+        ],
+      },
+      { entries: { 7: 'free', 8: 'free', 9: 'free', 10: 'free', 11: 'free', 12: 'free', 13: 'free', 14: 'free' }, format: 'table' },
+    ]);
+
+    expect(document.pdfiumRebuild).toMatchObject({ count: 5, limited: true });
+    expect(document.warnings.join(' ')).toContain('32 MiB of the objects they lead to');
+  });
+
+  it.each<[string, Section['format'], number, number]>([
+    ['an xref table gives 65536, which PDFium takes as 0', 'table', 65_536, 1],
+    ['a cross-reference stream gives 65536, whose entry PDFium skips', 'stream', 65_536, 0],
+    ['a cross-reference stream gives 70000, whose entry PDFium skips', 'stream', 70_000, 1],
+  ])('gives the offset PDFium reads when %s', async (_, format, generation, kept) => {
+    const { actions, document, offsets } = await inspect([
+      oldest('scripted', 'table', kept),
+      { entries: { 4: ['uri', generation] }, format, objects: [['uri', 4, uri]], wide: true },
+    ]);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: [`4 ${generation}`], reason: 'generation-objects' });
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([
+      `Object 4 ${generation}: PDFium reads a different object for this number. It keeps an in-use entry it reads first, with generation ${kept}, and doesn't let the in-use entry, generation ${generation}, which is above 65535, replace it, so it reads the copy the first entry gives, at offset ${offsets.scripted}${kept ? `, generation ${kept}` : ''}. The inspector uses the cross-reference entry, offset ${offsets.uri}, generation ${generation}.`,
+    ]);
+    expect(actions.notes[0]).toBe(OBJECTS_NOTE);
+  });
+
+  it('names the older catalogue when the newer entry has a generation above 65535', async () => {
+    const { actions, document, offsets } = await inspect([
+      oldest('uri', 'table'),
+      {
+        entries: { 1: ['newer', 70_000], 4: 'uri' },
+        format: 'stream',
+        objects: [
+          ['newer', 1, '<< /Type /Catalog /Pages 2 0 R >>'],
+          ['uri', 4, uri],
+        ],
+        wide: true,
+      },
+    ]);
+
+    expect(document.pdfiumRebuild).toEqual({ catalogue: '1 70000', count: 0, ids: [], reason: 'generation-root' });
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([
+      expect.stringContaining(
+        `which is above 65535, replace it, so it reads the copy the first entry gives, at offset ${offsets.catalogue}. The inspector`
+      ),
+    ]);
+    expect(actions.notes[0]).toMatch(/^PDFium keeps an in-use catalogue entry it reads before the one the inspector uses and reads /);
+  });
+
+  it.each<[string, Section[]]>([
+    [
+      'a newer stream frees the object with generation 0, which PDFium applies',
+      [oldest('scripted'), { entries: { 4: 'free' }, format: 'stream' }],
+    ],
+    ['a newer table frees the object with generation 1', [oldest('scripted'), { entries: { 4: 'freed' }, format: 'table' }]],
+    [
+      'the newer table gives 65536 and the older entry has generation 0',
+      [oldest('scripted'), { entries: { 4: ['uri', 65_536] }, format: 'table', objects: [['uri', 4, uri]] }],
+    ],
+    [
+      'the object is freed with generation 1 and reused with it',
+      [
+        oldest('scripted'),
+        { entries: { 4: 'freed' }, format: 'table' },
+        { entries: { 4: 'uri' }, format: 'table', objects: [['uri', 4, uri, 1]] },
+      ],
+    ],
+    ['the free entry has generation 0, so the object is reused', [oldest('free'), uriUpdate('table')]],
+    // Word writes these free entries in its first section, and the object streams that give the objects in the next one.
+    ['the free entry has generation 65535', [oldest(['freed', 65_535]), uriUpdate('stream')]],
+    [
+      'no object refers to the freed one',
+      [
+        {
+          ...oldest('uri'),
+          entries: { 2: 'tree', 4: 'scripted', 9: 'other' },
+          objects: [...(oldest('uri').objects ?? []), ['other', 9, uri]],
+        },
+        { entries: { 9: 'free' }, format: 'table' },
+      ],
+    ],
+    [
+      'the entry for a number without an object has offset 0',
+      [
+        { ...oldest('scripted'), entries: { 2: 'tree', 4: 'scripted', 9: 'freed' } },
+        { entries: { 9: 'zero' }, format: 'table' },
+      ],
+    ],
+  ])('stays quiet when %s', async (_, sections) => {
+    const { actions, document } = await inspect(sections);
+
+    expect(document.warnings.filter(isAboutPdfium)).toEqual([]);
+    expect(document.pdfiumRebuild).toBeUndefined();
+    expect(actions.notes.filter(isAboutPdfium)).toEqual([]);
+  });
+});
+
 describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
   const base: Section['objects'] = [
     ['tree', 2, letterTree],
@@ -2165,6 +2448,6 @@ describe('a catalogue copy PDFium keeps that is not a dictionary', () => {
     );
 
     expect(document.pdfiumRebuild).toMatchObject({ limited: true, reason: 'unusable-root', root: '9 0' });
-    expect(document.warnings.join(' ')).toContain('10,000 older entries with a higher generation');
+    expect(document.warnings.join(' ')).toContain("10,000 entries that PDFium keeps over the inspector's");
   });
 });

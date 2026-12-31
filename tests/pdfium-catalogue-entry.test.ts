@@ -401,7 +401,7 @@ describe('an in-use catalogue entry that PDFium keeps free', () => {
 });
 
 const GENERATION_NOTE =
-  "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
+  "PDFium keeps an in-use catalogue entry it reads before the one the inspector uses and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets.";
 
 const generationWarning = ({ read, inspector, kept = 1 }: { read: string; inspector: string; kept?: number }) => {
   return `Object 1 0: PDFium reads a different catalogue. It keeps an in-use entry it reads first, with generation ${kept}, and doesn't let the in-use entry, generation 0, replace it, so it reads the copy the first entry gives, at ${read}. The inspector uses the cross-reference entry, ${inspector}.`;
@@ -540,7 +540,7 @@ describe('an in-use catalogue entry that PDFium keeps over a lower-generation on
       generationRebuildWarning({ inspector: fixture.catalogs.plain, read: `offset ${fixture.catalogs.scripted}, generation 1` }),
     ]);
     expect(actions.notes[0]).toBe(
-      "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
+      "PDFium keeps an in-use catalogue entry it reads before the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file and reads an unindexed copy of object 1 as the catalogue. Actions are read from the cross-reference entries, so PDFium may run actions that are not listed. The objects PDFium reads aren't indexed, so Keys search doesn't find them either. Issues gives their offsets."
     );
   });
 

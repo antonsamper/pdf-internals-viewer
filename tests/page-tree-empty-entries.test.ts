@@ -601,7 +601,13 @@ describe('a page tree in a file PDFium may read by scanning it for objects', () 
     const packed = { 6: '<< /Type /Pages /Count 2 /Kids [4 0 R 5 0 R] >>' };
     const entry = 'Object 2 0 /Kids[2]: this entry is null, so PDFium';
 
-    expect(await claims(sectionsPdf([{ free: [41], objects }, { packed }]))).toEqual([`${entry} may not load a page here.`]);
+    expect(await claims(sectionsPdf([{ free: [41], objects }, { packed }]))).toEqual([
+      expect.stringMatching(
+        /^Object 41 0: PDFium reads no object for this number\. It keeps an entry it reads first, which marks the object free /
+      ),
+      expect.stringMatching(/^Object 6 0: PDFium reads no object for this number\. The object is at index 0 of object stream 41, /),
+      `${entry} may not load a page here.`,
+    ]);
     expect(await pdfium(sectionsPdf([{ free: [41], objects }, { packed }]))).toEqual({ fails: 2 });
     expect(await claims(sectionsPdf([{ objects }, { packed }]))).toEqual([`${entry} can't load page 4, which it counts here.`]);
     expect(await pdfium(sectionsPdf([{ objects }, { packed }]))).toEqual({ fails: 4 });

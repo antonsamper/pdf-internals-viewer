@@ -1053,10 +1053,6 @@ describe('a rebuild that follows the page count', () => {
       ],
     ],
     // PDFium ignores the free entry of an xref table with generation 0, and still finds the page.
-    [
-      'a page that only the inspector takes as free',
-      [{ objects: tree('/Kids [9 0 R]', [[9, PAGE]]) }, { free: [[9, 0]], unlisted: [LATER_INFO] }],
-    ],
     ['a tree without a page in a file with one copy of each object', [{ objects: EMPTY }]],
     ['a later copy with the same content', [{ objects: counted, unlisted: counted.slice(0, 2).map(again) }]],
     // PDFium rebuilds for these too, but the inspector can't tell that it reads the tree in the same way.
@@ -1071,6 +1067,15 @@ describe('a rebuild that follows the page count', () => {
     const { document } = await inspect(sections, layout);
 
     expect(rebuildReports(document.warnings)).toEqual([]);
+  });
+
+  it('gives the page that only the inspector takes as free, without a rebuild', async () => {
+    const { document } = await inspect([{ objects: tree('/Kids [9 0 R]', [[9, PAGE]]) }, { free: [[9, 0]], unlisted: [LATER_INFO] }]);
+
+    expect(document.pdfiumRebuild).toEqual({ count: 1, ids: ['9 0'], reason: 'generation-objects' });
+    expect(rebuildReports(document.warnings)).toEqual([
+      expect.stringMatching(/^Object 9 0: PDFium reads an object for this number, and the inspector has none\./),
+    ]);
   });
 
   it('keeps the reason of a rebuild that follows the entries PDFium keeps', async () => {
