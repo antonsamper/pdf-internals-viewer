@@ -4,11 +4,14 @@ import { ChevronDown, ChevronRight, ChevronUp, Eye, FileCode2, Search } from 'lu
 
 import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 
+import { ActionButton, ActionRow } from '@/components/inspector/actions';
 import { ObjectName } from '@/components/inspector/object-name';
 import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { SearchResultsPopover } from '@/components/search-results-popover';
 import { Button } from '@/components/ui/button';
+import { reloadAdvice } from '@/lib/app-files';
 import { PAGE_TEXT_COVERAGE } from '@/lib/pdf/document-search';
+import { ENGINE_LOAD_FAILED } from '@/lib/pdf/engine-load';
 import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
 import { plural } from '@/lib/pdf/plural';
 import { cn } from '@/lib/utils';
@@ -500,6 +503,33 @@ const CoverageNote = ({ message, resultsScope }: { message: string; resultsScope
   );
 };
 
+/** A deploy can have replaced the engine's files, and then only a reload loads them. */
+const SearchFailure = ({ message }: { message: string }) => {
+  const engineMissing = message === ENGINE_LOAD_FAILED;
+
+  return (
+    <>
+      <ResultsNote role="status">
+        {message}
+        {engineMissing && ` ${reloadAdvice(window.location.search)}`}
+      </ResultsNote>
+      {engineMissing && (
+        <ActionRow className="px-3.5 pb-3">
+          <ActionButton
+            size="sm"
+            className="narrow:min-h-11"
+            onClick={() => {
+              window.location.reload();
+            }}
+          >
+            Reload page
+          </ActionButton>
+        </ActionRow>
+      )}
+    </>
+  );
+};
+
 /** Arrow keys on a result card step through the results and keep focus on the active card. */
 const stepWithArrows = (search: Search) => {
   return (event: KeyboardEvent<HTMLElement>) => {
@@ -533,7 +563,7 @@ const ResultsBody = ({ search, textSource }: { search: Search; textSource: TextS
           Previous results for “{resultsQuery}”
         </ResultsNote>
       )}
-      {interrupted === 'failed' && message && <ResultsNote role="status">{message}</ResultsNote>}
+      {interrupted === 'failed' && message && <SearchFailure message={message} />}
       <div className="flex flex-col gap-3 bg-muted p-3 group-data-searching/results:opacity-55" data-search-matches="">
         {results.map((result, index) => {
           return <ResultItem key={keys[index]} index={index} result={result} search={search} textSource={textSource} />;
@@ -546,7 +576,7 @@ const ResultsBody = ({ search, textSource }: { search: Search; textSource: TextS
 };
 
 export const SearchResultsPanel = ({ search, textSource }: { search: Search; textSource: TextSource | null }) => {
-  const { formRef, inputRef, open, results, resultsId, searching, setOpen, showPrevious } = search;
+  const { formRef, inputRef, interrupted, open, results, resultsId, searching, setOpen, showPrevious } = search;
 
   if (results === null) {
     return null;
@@ -571,7 +601,8 @@ export const SearchResultsPanel = ({ search, textSource }: { search: Search; tex
         aria-label="Search results"
         data-search-results=""
         data-searching={searching || undefined}
-        data-hold-height={searching || showPrevious || undefined}
+        // A failure can need more room than the results before it.
+        data-hold-height={searching || (showPrevious && interrupted !== 'failed') || undefined}
         onKeyDown={stepWithArrows(search)}
       >
         <PanelBoundary

@@ -1126,8 +1126,7 @@ test('never lists a check that was cut short or could not run with the ones that
   await expect(triageRow(page, 'after-eof').locator('dd')).toHaveText('No %%EOF marker');
 
   await page.getByLabel('Open local PDF').setInputFiles({
-    buffer: Buffer.from('not a pdf'),
-    mimeType: 'application/pdf',
+    ...emptyStructure,
     name: 'unreadable.pdf',
   });
   await expect(page.locator('[data-filename]')).toContainText('unreadable.pdf');
@@ -3558,6 +3557,10 @@ const keepFocusWhenDisabled = (control: Locator) => {
 
 const notPdf = { buffer: Buffer.alloc(5000, 'not a PDF '), mimeType: 'application/pdf', name: 'broken.pdf' };
 
+/** Has a header and nothing else, so it takes the open PDF's place and then fails to open. */
+const emptyStructure = { ...notPdf, buffer: Buffer.from('%PDF-1.7\nnothing else') };
+const NO_STRUCTURE = 'Could not recover PDF structure';
+
 for (const { fails, width } of [
   { fails: false, width: 1440 },
   { fails: false, width: 390 },
@@ -3570,7 +3573,7 @@ for (const { fails, width } of [
 
     // Opening ends between the mouse press and its release.
     await holdParser(page);
-    await page.getByLabel('Open local PDF').setInputFiles(fails ? notPdf : samplePath('hidden-attachment.pdf'));
+    await page.getByLabel('Open local PDF').setInputFiles(fails ? emptyStructure : samplePath('hidden-attachment.pdf'));
     await expect(page.locator('[data-filename]')).toContainText(fails ? 'broken.pdf' : 'hidden-attachment.pdf');
     await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeVisible();
     await page.getByRole('button', { name: width === 1440 ? /^Resources/ : 'Explorer' }).hover();
@@ -3587,7 +3590,7 @@ for (const { fails, width } of [
       const workspace = page.locator('[data-workspace]');
       const before = await workspace.boundingBox();
 
-      await expect(page.getByRole('alert')).toContainText('doesn’t look like a PDF');
+      await expect(page.getByRole('alert')).toContainText(NO_STRUCTURE);
       await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
       await expect(page.getByRole('alert')).toHaveCount(0);
       expect(await workspace.boundingBox()).toEqual(before);
@@ -3731,13 +3734,13 @@ for (const width of [390, 320]) {
     await holdParser(page);
     await page
       .getByLabel('Open local PDF')
-      .setInputFiles({ ...notPdf, name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf' });
+      .setInputFiles({ ...emptyStructure, name: 'a-very-long-document-filename-for-mobile-layout-testing.pdf' });
     await expect(button('Cancel')).toBeVisible();
     expect((await toolbar.boundingBox())!.height).toBe(height);
     await expectTapAreas([...travel, button('Cancel')], [button('Cancel opening PDF'), ...searchRow]);
 
     await releaseParser(page);
-    await expect(page.getByRole('alert')).toContainText('doesn’t look like a PDF');
+    await expect(page.getByRole('alert')).toContainText(NO_STRUCTURE);
     expect((await toolbar.boundingBox())!.height).toBe(height);
     await expectTapAreas([...travel, button('Dismiss error')], [button('Close PDF'), ...searchRow]);
 
@@ -4569,13 +4572,18 @@ for (const width of [1440, 390]) {
 
 const emptyPdf = { ...notPdf, buffer: Buffer.alloc(0), name: 'empty.pdf' };
 
-/** Gives the app a file of this size, dropped on the window or as if the file picker returned it. */
-const giveFile = (page: Page, size: number, how: 'drop' | 'picker') => {
+/** Gives the app a file of this size that starts like a PDF, or with this text, dropped on the window or as if the picker returned it. */
+const giveFile = (page: Page, content: number | string, how: 'drop' | 'picker', name = 'next.pdf') => {
   return page.evaluate(
-    ({ dropped, length }) => {
+    ({ dropped, filename, given }) => {
       const dataTransfer = new DataTransfer();
+      const data = typeof given === 'string' ? given : new Uint8Array(given);
 
-      dataTransfer.items.add(new File([new Uint8Array(length)], 'next.pdf', { type: 'application/pdf' }));
+      if (typeof data !== 'string' && data.length) {
+        data.set([0x25, 0x50, 0x44, 0x46]);
+      }
+
+      dataTransfer.items.add(new File([data], filename, { type: 'application/pdf' }));
 
       if (dropped) {
         document.querySelector('main')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
@@ -4586,17 +4594,27 @@ const giveFile = (page: Page, size: number, how: 'drop' | 'picker') => {
         input.dispatchEvent(new Event('change', { bubbles: true }));
       }
     },
-    { dropped: how === 'drop', length: size }
+    { dropped: how === 'drop', filename: name, given: content }
   );
 };
 
 /** Makes the check of a chosen file wait until `settleReads`, then pass, or fail as it does for a folder or a file that has moved. */
 const holdFileChecks = (page: Page, outcome: 'fail' | 'pass' = 'fail') => {
   return page.evaluate((result) => {
-    const read = Blob.prototype.arrayBuffer;
+    const { arrayBuffer: read, slice } = Blob.prototype;
+    const starts = new WeakSet<Blob>();
+
+    // Only the check reads part of a file.
+    Blob.prototype.slice = function (this: Blob, ...range: Parameters<Blob['slice']>) {
+      const start = slice.apply(this, range);
+
+      starts.add(start);
+
+      return start;
+    };
 
     Blob.prototype.arrayBuffer = function (this: Blob) {
-      if (this.size !== 1) {
+      if (!starts.has(this)) {
         return read.call(this);
       }
 
@@ -4605,7 +4623,7 @@ const holdFileChecks = (page: Page, outcome: 'fail' | 'pass' = 'fail') => {
           'settle-reads',
           () => {
             if (result === 'pass') {
-              done(new ArrayBuffer(1));
+              done(read.call(this));
             } else {
               reject(new DOMException('The file could not be read.', 'NotReadableError'));
             }
@@ -4697,6 +4715,245 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+const NOT_OPENED = 'That file doesn’t look like a PDF, so it wasn’t opened';
+
+for (const width of [1440, 390]) {
+  for (const how of ['picker', 'drop'] as const) {
+    test(`keeps the open PDF when the next file from a ${how} has no PDF in it at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ height: 844, width });
+      await openMinimal(page);
+
+      const expectPlace = await leavePlace(page);
+      const panes = await page.locator('[data-workspace]').boundingBox();
+      const announced = await recordAnnouncements(page);
+
+      for (const [index, text] of ['Watch the trailer first', '<!doctype html><title>Sign in</title>'].entries()) {
+        await giveFile(page, text, how, `notes-${index}.pdf`);
+        await expect(documentToolbar(page)).toContainText(NOT_OPENED);
+        await expect(documentToolbar(page)).toContainText(`notes-${index}.pdf`);
+        expect(await announced(`notes-${index}.pdf`)).toBe(1);
+        await expectPlace();
+        expect(await page.locator('[data-workspace]').boundingBox()).toEqual(panes);
+      }
+
+      await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toContainText('4 0');
+      await expectPlace();
+    });
+  }
+}
+
+test('keeps the previewed page, its zoom and the bookmarks when a file dropped on the preview has no PDF in it', async ({ page }) => {
+  await cacheEngineAssets(page);
+  await page.goto('/?sample=page-rotation');
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  await page
+    .getByRole('button', { name: /bookmark/i })
+    .first()
+    .click();
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await page.getByRole('button', { exact: true, name: 'Next preview page' }).click();
+  await page.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+  const shown = page.getByRole('img', { exact: true, name: 'page-rotation.pdf, page 2' });
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+  const before = await sections.innerText();
+
+  await shown.evaluate((image) => {
+    const dataTransfer = new DataTransfer();
+
+    dataTransfer.items.add(new File(['Meeting notes'], 'notes.pdf'));
+    image.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+
+  await expect(documentToolbar(page)).toContainText(NOT_OPENED);
+  await expect(shown).toBeVisible();
+  await expect(documentInspection(page)).toContainText('125%');
+  await expect(page).toHaveURL(/\?sample=page-rotation$/);
+  expect(await sections.innerText()).toBe(before);
+});
+
+for (const { name, shows } of [
+  { name: `${'a-very-long-name-'.repeat(20)}.pdf`, shows: '“\u2068a-very-long' },
+  { name: '', shows: 'wasn’t opened.' },
+  { name: 'תפריט.pdf', shows: '“\u2068תפריט.pdf\u2069”' },
+  { name: 'invoice\u202Efdp.exe\n', shows: 'invoice⟨U+202E⟩fdp.exe⟨U+000A⟩' },
+]) {
+  test(`shows why a file named ${JSON.stringify(name.slice(0, 20))} wasn't opened at 390px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width: 390 });
+    await openMinimal(page);
+    const toolbar = documentToolbar(page);
+    const { height } = (await toolbar.boundingBox())!;
+
+    await giveFile(page, 'Meeting notes', 'picker', name);
+    await expect(page.getByRole('alert')).toContainText(NOT_OPENED);
+    await expect(page.getByRole('alert')).toContainText(shows);
+    expect((await toolbar.boundingBox())!.height).toBe(height);
+
+    // The reason is in view, whatever the name does to the lines after it.
+    const hidden = await toolbar.locator('[title]', { hasText: NOT_OPENED }).evaluate((element, length) => {
+      const range = document.createRange();
+
+      range.setStart(element.firstChild!, 0);
+      range.setEnd(element.firstChild!, length);
+
+      return range.getBoundingClientRect().bottom - element.getBoundingClientRect().bottom;
+    }, NOT_OPENED.length);
+
+    expect(hidden).toBeLessThanOrEqual(1);
+  });
+}
+
+for (const [kind, bytes] of [
+  [
+    'has lost its start and its end',
+    async () => {
+      const file = await readFile(samplePath('minimal.pdf'));
+
+      return file.subarray(Math.floor(file.length * 0.6), Math.floor(file.length * 0.9));
+    },
+  ],
+  [
+    'has lost its header',
+    async () => {
+      return (await readFile(samplePath('resources.pdf'))).subarray(9);
+    },
+  ],
+  [
+    'is cut off',
+    async () => {
+      return (await readFile(samplePath('resources.pdf'))).subarray(0, 700);
+    },
+  ],
+  [
+    'is locked',
+    () => {
+      return readFile(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+    },
+  ],
+  [
+    'has only a header',
+    async () => {
+      return emptyStructure.buffer;
+    },
+  ],
+] as const) {
+  test(`replaces the open PDF with one that ${kind}`, async ({ page }) => {
+    await openMinimal(page);
+    await page
+      .getByLabel('Open local PDF')
+      .setInputFiles({ buffer: Buffer.from(await bytes()), mimeType: 'application/pdf', name: 'damaged.pdf' });
+    await expect(page.locator('[data-filename]')).toContainText('damaged.pdf');
+    await expect(documentInspection(page)).toHaveAttribute('aria-busy', 'false');
+    await expect(documentToolbar(page)).not.toContainText(NOT_OPENED);
+  });
+}
+
+test('replaces a file that is not a PDF with another, as there is no open PDF to keep', async ({ page }) => {
+  for (const name of ['first.pdf', 'second.pdf']) {
+    await page.getByLabel('Open local PDF').setInputFiles({ ...notPdf, name });
+    await expect(page.locator('[data-filename]')).toContainText(name);
+    await expect(page.getByRole('region', { name: 'Why structure is unavailable' })).toBeVisible();
+  }
+});
+
+test('opens the PDF chosen while a file that is not one is being checked, and stops the check', async ({ page }) => {
+  await openMinimal(page);
+  await holdParser(page);
+  await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+  await expect(documentToolbar(page)).toContainText('Opening PDF…');
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+  await releaseParser(page);
+  await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('finishes opening a PDF when a file that is not one is chosen meanwhile', async ({ page }) => {
+  await openMinimal(page);
+  await holdParser(page);
+  await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
+  await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+  await expect(page.locator('[data-filename]')).not.toContainText(' 0 B');
+  await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+  await releaseParser(page);
+  await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
+  await expect(documentToolbar(page)).toContainText(NOT_OPENED);
+  await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
+});
+
+test('keeps the open PDF when the parser is cancelled partway through the check, or no file is chosen', async ({ page }) => {
+  await openMinimal(page);
+  const expectPlace = await leavePlace(page);
+
+  await holdParser(page);
+  await giveFile(page, 'Meeting notes', 'picker');
+  await pressButton(page.getByRole('button', { exact: true, name: 'Cancel' }));
+  await releaseParser(page);
+  await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toContainText('4 0');
+  await chooseFile(page.getByRole('button', { exact: true, name: 'Open PDF' }), []);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expectPlace();
+});
+
+test('ends the parser that checked a file, whether the check finishes or is cancelled', async ({ page }) => {
+  await openMinimal(page);
+
+  await page.evaluate(() => {
+    const watched = Object.assign(window, { checks: { ended: 0, started: 0 } });
+    const { postMessage, terminate } = Worker.prototype;
+    const checking = new Set<Worker>();
+
+    Worker.prototype.postMessage = function (this: Worker, ...args: Parameters<Worker['postMessage']>) {
+      if (args[0]?.type === 'open') {
+        checking.add(this);
+        watched.checks.started += 1;
+      }
+
+      // The second file's check never gets an answer, so only Cancel can end it.
+      if (args[0]?.filename !== 'held.pdf') {
+        postMessage.apply(this, args);
+      }
+    };
+
+    Worker.prototype.terminate = function (this: Worker) {
+      watched.checks.ended += checking.delete(this) ? 1 : 0;
+      terminate.call(this);
+    };
+  });
+
+  const checks = () => {
+    return page.evaluate(() => {
+      return (window as typeof window & { checks: { ended: number; started: number } }).checks;
+    });
+  };
+
+  await giveFile(page, 'Meeting notes', 'picker');
+  await expect(documentToolbar(page)).toContainText(NOT_OPENED);
+  expect(await checks()).toEqual({ ended: 1, started: 1 });
+
+  await giveFile(page, 'Meeting notes', 'picker', 'held.pdf');
+  await expect.poll(checks).toEqual({ ended: 1, started: 2 });
+  await pressButton(page.getByRole('button', { exact: true, name: 'Cancel' }));
+  await expect.poll(checks).toEqual({ ended: 2, started: 2 });
+});
+
+test('does not get stuck when the browser cannot start a parser for the check', async ({ page }) => {
+  await openMinimal(page);
+
+  await page.evaluate(() => {
+    window.Worker = new Proxy(window.Worker, {
+      construct() {
+        throw new Error('No more workers');
+      },
+    });
+  });
+
+  await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+  await expect(page.getByRole('alert')).toContainText('PDF parser worker failed.');
+  await expect(page.getByRole('button', { exact: true, name: 'Cancel' })).toHaveCount(0);
+});
 
 test('keeps the open PDF when the check of the next file is cancelled', async ({ page }) => {
   await openMinimal(page);
@@ -11800,7 +12057,7 @@ const openFromKeyboard = async (page: Page, file: Parameters<FileChooser['setFil
 for (const width of [1440, 390]) {
   for (const [outcome, file, name] of [
     ['opens', samplePath('resources.pdf'), 'resources.pdf'],
-    ['fails to open', notPdf, notPdf.name],
+    ['fails to open', emptyStructure, emptyStructure.name],
   ] as const) {
     test(`moves focus from an object row to the toolbar when another PDF ${outcome} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ height: 900, width });
@@ -15441,6 +15698,9 @@ test('preserves later issues and scroll position when returning from evidence', 
   await expect(rows).toContainText('55 issues');
   await expect(rows.getByRole('heading')).toHaveText("Refers to an object the inspector can't read");
   await expect(rows.getByText('Technical name: Unresolved object reference', { exact: true })).toBeVisible();
+  await expect(rows.getByText('Show all 55', { exact: true })).toHaveAccessibleName(
+    "Show all 55: Refers to an object the inspector can't read"
+  );
   await rows.getByText('Show all 55', { exact: true }).click();
   await expect(rows).toHaveCount(51);
   await panel.getByRole('button', { name: 'Show more (5 remaining)' }).click();
@@ -16673,11 +16933,92 @@ test('page text search blames the engine, not the file, when the engine fails to
   await expect(results).toContainText('The page text engine did not load within 2 minutes. Check your connection and search again.');
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   release();
-  await expect(results).toContainText(
-    'The page text engine could not load. Check your connection and search again. If PDF Internals was updated since this page opened, reload the page.'
-  );
+  await expect(results).toContainText('The page text engine could not load. Check your connection and search again.');
   await expect(results).not.toContainText('smaller PDF');
 });
+
+for (const width of [1440, 390]) {
+  test(`shows why a page text search failed above results that were scrolled down at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+
+    await page.route('**/embedpdf-worker*.js', (route) => {
+      return route.fulfill({ body: 'Not found', status: 404 });
+    });
+
+    await upload(page, 'resources.pdf');
+    const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+    const results = page.getByRole('region', { exact: true, name: 'Search results' });
+    const body = results.locator('[data-search-results-body]');
+    const top = () => {
+      return body.evaluate((element) => {
+        return element.scrollTop;
+      });
+    };
+
+    const reload = results.getByRole('button', { exact: true, name: 'Reload page' });
+    const next = results.getByRole('button', { exact: true, name: 'Next search result' });
+
+    await search.fill('0');
+    await search.press('Enter');
+    await expect(next).toBeEnabled();
+    await results.getByRole('button', { exact: true, name: 'Previous search result' }).click();
+    await expect.poll(top).toBeGreaterThan(100);
+    await selectSearchScope(page, 'pageText');
+    await search.fill('internals');
+    await search.press('Enter');
+    await expect(reload).toBeInViewport({ ratio: 1 });
+    await expect.poll(top).toBe(0);
+
+    // The active result is brought into view again within this time if a browser drops the scroll to it.
+    await page.waitForTimeout(800);
+    expect(await top()).toBe(0);
+    await search.press('Escape');
+    await page.getByRole('button', { exact: true, name: 'Show search results' }).click();
+    await expect(reload).toBeInViewport({ ratio: 1 });
+
+    // The earlier results can still be stepped through.
+    await results.getByRole('button', { exact: true, name: 'Previous search result' }).click();
+    await expect.poll(top).toBeGreaterThan(100);
+  });
+}
+
+for (const { opens, reopens, width } of [
+  { opens: 'a local file', reopens: 'You will need to open your PDF again.', width: 1440 },
+  { opens: 'a sample', reopens: 'The sample opens again after the reload.', width: 390 },
+]) {
+  test(`offers a reload when a deploy has removed the page text engine, with ${opens} open at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+
+    await page.route('**/embedpdf-worker*.js', (route) => {
+      return route.fulfill({ body: 'Not found', status: 404 });
+    });
+
+    if (opens === 'a sample') {
+      await page.goto('/?sample=minimal');
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+    } else {
+      await upload(page, 'minimal.pdf');
+    }
+
+    const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+    const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+    // One short result, whose height the panel keeps while the next search runs.
+    await search.fill('Catalog');
+    await search.press('Enter');
+    await expect(results).toContainText('1 match');
+    await page.keyboard.press('Escape');
+    await selectSearchScope(page, 'pageText');
+    await search.fill('internals');
+    await search.press('Enter');
+    await expect(results.getByRole('status').filter({ hasText: 'could not load' })).toContainText(reopens);
+    const reload = results.getByRole('button', { exact: true, name: 'Reload page' });
+
+    await expect(reload).toBeInViewport({ ratio: 1 });
+    await Promise.all([page.waitForEvent('framenavigated'), reload.click()]);
+    await expect(search).toHaveCount(opens === 'a sample' ? 1 : 0);
+  });
+}
 
 for (const width of [1440, 390]) {
   test(`keeps popover results stable while searching and preserves them when hidden at ${width}px`, async ({ page }) => {

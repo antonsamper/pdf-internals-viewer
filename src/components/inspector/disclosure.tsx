@@ -7,11 +7,14 @@ export const Disclosure = ({
   children,
   className,
   label,
+  name,
   open,
   onOpenChange,
   ...props
-}: Omit<ComponentProps<'details'>, 'onToggle' | 'open'> & {
+}: Omit<ComponentProps<'details'>, 'name' | 'onToggle' | 'open'> & {
   label: string;
+  /** What screen readers call it, when the label alone doesn't tell it from others in the pane. It has to start with the label. */
+  name?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) => {
@@ -28,6 +31,7 @@ export const Disclosure = ({
       {...props}
     >
       <summary
+        aria-label={name}
         className={cn(
           'cursor-pointer px-3 py-2 narrow:py-3',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'

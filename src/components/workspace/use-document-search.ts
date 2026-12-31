@@ -57,6 +57,9 @@ export const useDocumentSearch = (deps: SearchDeps) => {
   const [interrupted, setInterrupted] = useState<'cancelled' | 'failed' | null>(null);
   const [sourceLocationsPage, setSourceLocationsPage] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [failures, setFailures] = useState(0);
+  /** A search failed and no result was chosen since, so the results show its message at their top instead of the active result. */
+  const showFailure = useRef(false);
 
   useEffect(() => {
     if (!open) {
@@ -68,6 +71,12 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       const item = activeMatchRef.current?.closest<HTMLElement>('[data-search-result-item]');
 
       if (!item) {
+        return;
+      }
+
+      if (showFailure.current) {
+        item.closest('[data-search-results-body]')?.scrollTo({ behavior: 'instant', top: 0 });
+
         return;
       }
 
@@ -104,8 +113,8 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       cancelAnimationFrame(frame);
       clearTimeout(settle);
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- scroll the active result into view when results or the active index change.
-  }, [activeResult, results, open]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- scroll the active result into view when results or the active index change, and a failure when there is a new one.
+  }, [activeResult, failures, results, open]);
 
   const running = searching || checking;
 
@@ -166,6 +175,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
   };
 
   const selectResult = (result: SearchResult, index: number, resultScope = resultsScope) => {
+    showFailure.current = false;
     setActiveResult(index);
     if (result.pageText) {
       const location = result.pageText;
@@ -249,6 +259,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
 
     abort.current = controller;
     checkAbort.current = null;
+    showFailure.current = false;
     setOpen(true);
     setSearching(true);
     setChecking(false);
@@ -284,6 +295,12 @@ export const useDocumentSearch = (deps: SearchDeps) => {
 
   const fail = (reason: unknown) => {
     setChecking(false);
+    showFailure.current = true;
+
+    setFailures((count) => {
+      return count + 1;
+    });
+
     setInterrupted('failed');
     setMessage(reason instanceof Error ? reason.message : 'Search failed.');
     setSearching(false);

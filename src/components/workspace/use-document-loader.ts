@@ -5,9 +5,12 @@ import type { ExtractStream, PdfDocumentInfo } from '@/lib/pdf/types';
 import type { SitePath } from '@/lib/site-content';
 
 import { PdfWorkerClient } from '@/lib/pdf/client';
+import { visibleStoredName } from '@/lib/pdf/downloads';
+import { NOT_A_PDF } from '@/lib/pdf/failure';
 import { documentIssues, streamIssue } from '@/lib/pdf/issues';
 import { MAX_INPUT_BYTES } from '@/lib/pdf/limits';
 import { preparePassword } from '@/lib/pdf/prepared-password';
+import { findHeader } from '@/lib/pdf/start-xref';
 import { ALL_SAMPLES } from '@/lib/site-content';
 import { replaceSampleParam } from '@/lib/site-route';
 
@@ -38,15 +41,78 @@ const sizeProblem = (file: File) => {
   return file.size ? undefined : 'That file is empty. Choose a PDF with content.';
 };
 
-/** Reads one byte, which fails for a folder or a file that has moved, without holding a second PDF in memory. */
-const canRead = async (file: File) => {
-  try {
-    await file.slice(0, 1).arrayBuffer();
+/** Covers every place `findHeader` looks. */
+const HEADER_READ_BYTES = 2048;
 
-    return true;
-  } catch {
-    return false;
+const readBytes = async (file: Blob) => {
+  return new Uint8Array(await file.arrayBuffer());
+};
+
+/** Words and cross-reference rows that other files don't have, so a piece from the middle of a PDF still counts as one. */
+const STRUCTURE = /endobj|endstream|startxref|trailer[\0\s]*<<|\d{10} \d{5} [fn]/;
+const SEARCH_BYTES = 1024 * 1024;
+/** Longer than any of those, for one that two parts of the search share. */
+const SEARCH_OVERLAP = 64;
+
+const hasStructure = (bytes: Uint8Array) => {
+  const decoder = new TextDecoder('latin1');
+
+  for (let at = 0; at < bytes.length; at += SEARCH_BYTES) {
+    if (STRUCTURE.test(decoder.decode(bytes.subarray(at, at + SEARCH_BYTES + SEARCH_OVERLAP)))) {
+      return true;
+    }
   }
+
+  return false;
+};
+
+/** The name is cut off first when the toolbar has no room, so it comes last. The invisible marks keep its direction to itself. */
+const notPdfMessage = (name: string) => {
+  const reason = 'That file doesn’t look like a PDF, so it wasn’t opened';
+
+  return name.trim() ? `${reason}: “\u2068${visibleStoredName(name)}\u2069”` : `${reason}.`;
+};
+
+/** Whether the parser finds nothing of a PDF in these bytes. */
+const isNotPdf = async (bytes: Uint8Array, name: string, signal: AbortSignal) => {
+  let client: PdfWorkerClient | undefined;
+
+  signal.addEventListener('abort', () => {
+    client?.dispose();
+  });
+
+  try {
+    client = new PdfWorkerClient();
+    await client.open(bytes, name);
+
+    return false;
+  } catch (reason) {
+    return reason instanceof Error && reason.message.startsWith(NOT_A_PDF);
+  } finally {
+    client?.dispose();
+  }
+};
+
+/**
+ * Why a file can't take the open one's place, if it can't. Reading fails for a folder or a file that has moved. A file with a header
+ * has some of a PDF in it, so the rest of it isn't read here, which would hold two PDFs in memory.
+ */
+const contentProblem = async (file: File, signal: AbortSignal, openIsPdf: boolean) => {
+  let bytes: Uint8Array;
+
+  try {
+    const start = await readBytes(file.slice(0, HEADER_READ_BYTES));
+
+    if (!openIsPdf || findHeader(start) !== -1) {
+      return undefined;
+    }
+
+    bytes = await readBytes(file);
+  } catch {
+    return "That file can't be read. Choose another PDF.";
+  }
+
+  return !signal.aborted && !hasStructure(bytes) && (await isNotPdf(bytes, file.name, signal)) ? notPdfMessage(file.name) : undefined;
 };
 
 // The browser's own text for a dropped connection differs between browsers and doesn't say what to do next.
@@ -68,8 +134,8 @@ const downloadSample = async (file: string, signal: AbortSignal) => {
 export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNotice }: LoaderDeps) => {
   const client = useRef<PdfWorkerClient | null>(null);
   const requestId = useRef(0);
-  /** Counts the files chosen, so a slow check of one can't replace a newer one. */
-  const choice = useRef(0);
+  /** Ends the check of the file chosen last, so a slow one can't replace a newer file. */
+  const check = useRef<AbortController | null>(null);
   const sampleDownload = useRef<AbortController | null>(null);
   /** The request that opens a sample, from its download until it is parsed. */
   const sampleRequestId = useRef<number | null>(null);
@@ -105,7 +171,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
 
   useEffect(() => {
     return () => {
-      choice.current++;
+      check.current?.abort();
       sampleDownload.current?.abort();
       client.current?.dispose();
     };
@@ -227,14 +293,14 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
   };
 
   const cancelCheck = () => {
-    choice.current++;
+    check.current?.abort();
     setChecking(false);
   };
 
-  /** Opens a local file. The open PDF closes only once the file's size is allowed and it can be read. */
+  /** Opens a local file. The open PDF closes only once the file's size is allowed, it can be read and it has some of a PDF in it. */
   const open = async (file: File) => {
     cancelCheck();
-    const chosen = choice.current;
+    const { signal } = (check.current = new AbortController());
     const problem = sizeProblem(file);
 
     countOpening();
@@ -249,16 +315,16 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
 
     if (bytes.length) {
       setChecking(true);
-      const readable = await canRead(file);
+      const reason = await contentProblem(file, signal, !inspectionError?.startsWith(NOT_A_PDF));
 
-      if (chosen !== choice.current) {
+      if (signal.aborted) {
         return;
       }
 
       setChecking(false);
 
-      if (!readable) {
-        setError("That file can't be read. Choose another PDF.");
+      if (reason) {
+        setError(reason);
 
         return;
       }

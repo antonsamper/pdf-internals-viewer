@@ -44,8 +44,8 @@ const OpenSection = function OpenSection() {
         <dd>
           Choose a file with Open PDF or <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>O</kbd>, or drop it anywhere on the window. Files up to{' '}
           {MAX_INPUT_BYTES / MiB} MiB and {MAX_OBJECTS.toLocaleString('en-US')} objects are indexed in a background worker. You can open
-          another file the same way while a PDF is open. If that file is empty, too large or can't be read at all, the open PDF stays as it
-          was.
+          another file the same way while a PDF is open. If that file is empty, too large, can't be read at all or isn't a PDF, the open PDF
+          stays as it was.
         </dd>
         <dt>Sample PDFs</dt>
         <dd>
