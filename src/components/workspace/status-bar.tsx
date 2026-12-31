@@ -36,7 +36,9 @@ export const StatusBar = ({
         'h-7.25 min-h-7.25 gap-3 px-4.5',
         'bg-sidebar text-caption text-muted-foreground',
         'border-t border-border',
-        'max-w480:h-8.5 max-w480:min-h-8.5 narrow:px-3'
+        'max-w480:h-8.5 max-w480:min-h-8.5 narrow:px-3',
+        // The page preview needs the room. The bar stays while its link has focus, which hiding it would drop.
+        'low:in-[[data-app-shell]:has([data-pane]:not([inert])_[data-preview-toolbar])]:not-focus-within:hidden'
       )}
     >
       <span className="flex items-center gap-1.5 whitespace-nowrap max-w480:gap-1.25 max-w480:text-micro">

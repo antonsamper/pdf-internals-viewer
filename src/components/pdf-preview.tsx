@@ -91,7 +91,10 @@ const PreviewToolbar = ({
   onZoom: Dispatch<SetStateAction<number>>;
 }) => {
   return (
-    <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+    <div
+      className="col-start-2 row-start-1 flex min-h-11 flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
+      data-preview-toolbar=""
+    >
       <div className="flex items-center gap-1">
         <Button
           aria-label="Previous preview page"
@@ -363,7 +366,12 @@ const PreviewFooter = ({
   unmatchedPage: number | undefined;
 }) => {
   return (
-    <div className="border-t px-3 py-2 text-detail text-muted-foreground">
+    <div
+      className={cn(
+        'col-span-full row-start-4 border-t px-3 py-2 text-detail text-muted-foreground',
+        unmatchedPage === undefined && 'low:sr-only'
+      )}
+    >
       {search && hasPage && (
         <p role="status" className="break-words">
           {plural(matchCount, 'text match', 'text matches')} on this page for “{search.query}”
@@ -372,7 +380,9 @@ const PreviewFooter = ({
       {unmatchedPage !== undefined && (
         <p>Page {unmatchedPage} can’t be opened in the inspector, because the inspector has no page object for it.</p>
       )}
-      <p>Rendered locally with EmbedPDF · preview positions are not file offsets</p>
+      <p className={cn(unmatchedPage !== undefined && 'low:hidden')}>
+        Rendered locally with EmbedPDF · preview positions are not file offsets
+      </p>
     </div>
   );
 };
@@ -507,7 +517,7 @@ const PageScrollArea = ({ busy, children, content }: { busy: boolean; children: 
   const { ref, scrollable } = useScrollable(busy, content);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative col-span-full row-start-3 flex min-h-0 flex-1 flex-col">
       <PaneScrollArea
         ref={ref}
         className="peer relative bg-muted/40 p-5 outline-none"
@@ -674,7 +684,7 @@ export const PdfPreview = ({
   }, [bytes, password]);
 
   return (
-    <section aria-label="Rendered page preview" className="flex h-full min-h-0 flex-col">
+    <section aria-label="Rendered page preview" className="flex h-full min-h-0 flex-col narrow:low:contents">
       <PreviewToolbar opening={opening} pageCount={pages.length} position={position} zoom={zoom} onNavigate={navigate} onZoom={setZoom} />
 
       <PageScrollArea busy={opening || rendering} content={imageUrl}>

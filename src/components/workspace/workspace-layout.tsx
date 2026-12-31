@@ -12,7 +12,14 @@ const PANES = ['explorer', 'inspector', 'bytes'] as const;
 
 const PaneSwitcher = ({ shown, onShow }: { shown: string; onShow: (pane: string) => void }) => {
   return (
-    <nav className="flex gap-1.25 border-b px-3 py-1.25" aria-label="Workspace pane">
+    <nav
+      className={cn(
+        'flex gap-1.25 border-b px-3 py-1.25',
+        // Beside the search, which comes just before these buttons in the toolbar.
+        'low-row:-mt-11.25 low-row:mb-px low-row:h-11 low-row:self-end low-row:border-b-0 low-row:py-1.5'
+      )}
+      aria-label="Workspace pane"
+    >
       {PANES.map((pane) => {
         return (
           <Button

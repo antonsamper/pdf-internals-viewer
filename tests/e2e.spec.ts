@@ -14411,6 +14411,232 @@ for (const [from, to] of [
   });
 }
 
+/** The minimal sample with a wrong startxref, so its structure is recovered, and a name that doesn't fit the header. */
+const openShortPreview = async (page: Page) => {
+  const minimal = await readFile(samplePath('minimal.pdf'), 'latin1');
+
+  await page.goto('/');
+  await openBytes(page, `${'quarterly-report-'.repeat(8)}.pdf`, Buffer.from(minimal.replace(/startxref\s+\d+/, 'startxref\n7'), 'latin1'));
+  await openFirstPage(page).click();
+  await previewButton(page).click();
+  await expect(page.getByRole('group', { exact: true, name: 'Rendered page' }).getByRole('img')).toBeVisible();
+};
+
+for (const { height, width } of [
+  { height: 360, width: 640 },
+  { height: 450, width: 720 },
+  { height: 390, width: 844 },
+]) {
+  test(`gives the page at least half of a ${width} × ${height} window, with every control in reach`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width });
+    await openShortPreview(page);
+    await page.setViewportSize({ height, width });
+    const inspector = documentInspection(page);
+    const area = page.getByRole('group', { exact: true, name: 'Rendered page' });
+    const statusBar = page.getByRole('contentinfo');
+    const controls = [
+      toolbarButton(page, 'Back'),
+      toolbarButton(page, 'Forward'),
+      page.getByRole('textbox', { exact: true, name: 'Search document' }),
+      ...['Explorer', 'Inspector', 'Original bytes'].map((name) => {
+        return phonePane(page, name);
+      }),
+      ...['Bookmark', 'Pin to compare', 'Inspect', 'Previous preview page', 'Next preview page', 'Zoom out preview', 'Zoom in preview'].map(
+        (name) => {
+          return inspector.getByRole('button', { exact: true, name });
+        }
+      ),
+      inspector.getByRole('textbox', { exact: true, name: 'Preview page number' }),
+    ];
+    const check = async () => {
+      await expect
+        .poll(async () => {
+          return (await area.boundingBox())!.height;
+        })
+        .toBeGreaterThanOrEqual(height / 2);
+      const { y: top } = (await area.boundingBox())!;
+
+      for (const control of controls) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+        const box = (await control.boundingBox())!;
+
+        expect(box.y + box.height).toBeLessThanOrEqual(top);
+      }
+    };
+
+    await expect(statusBar).toBeHidden();
+    await check();
+    await page
+      .getByLabel('Open local PDF')
+      .setInputFiles({ buffer: Buffer.from('Not a PDF'), mimeType: 'application/pdf', name: 'notes.pdf' });
+    await expect(documentToolbar(page).getByRole('button', { exact: true, name: 'Dismiss error' })).toBeInViewport({ ratio: 1 });
+    await check();
+
+    // What the status bar says is one press away.
+    await phonePane(page, 'Explorer').click();
+    await expect(statusBar).toContainText('Recovered structure');
+    await expect(statusBar).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test('leaves room for the search text in a short window with a larger browser font', async ({ browserName, page }) => {
+  test.skip(browserName !== 'chromium', 'Playwright can change the browser font size only through the Chromium protocol');
+  const session = await page.context().newCDPSession(page);
+
+  await session.send('Page.setFontSizes', { fontSizes: { standard: 20 } });
+  await page.setViewportSize({ height: 1000, width: 640 });
+  await openShortPreview(page);
+  expect(
+    await page.evaluate(() => {
+      return getComputedStyle(document.documentElement).fontSize;
+    })
+  ).toBe('20px');
+
+  const field = page.getByRole('textbox', { exact: true, name: 'Search document' });
+
+  await field.fill('FlateDecode');
+  await field.press('Enter');
+  await expect(page.getByRole('button', { exact: true, name: 'Show search results' })).toBeVisible();
+
+  const textWidth = async (height: number, width: number) => {
+    await page.setViewportSize({ height, width });
+    await waitFrames(page);
+
+    return field.evaluate((input) => {
+      const style = getComputedStyle(input);
+
+      return input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    });
+  };
+
+  for (const { height, width } of [
+    { height: 360, width: 640 },
+    { height: 450, width: 720 },
+  ]) {
+    const tall = await textWidth(1000, width);
+
+    expect(tall).toBeGreaterThan(150);
+    expect(await textWidth(height, width)).toBe(tall);
+  }
+});
+
+test('keeps the preview buttons on one row at 640 × 360 for an object opened from Resources', async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 640 });
+  await page.goto('/?sample=embedded-font');
+  await phonePane(page, 'Explorer').click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const inspector = documentInspection(page);
+
+  await inspector
+    .getByRole('button', { name: /\b\d+ 0 obj/ })
+    .first()
+    .click();
+  const browse = inspector.getByRole('button', { exact: true, name: 'Browse resources' });
+
+  await expect(browse).toBeVisible();
+  await previewButton(page).click();
+  const area = page.getByRole('group', { exact: true, name: 'Rendered page' });
+
+  await expect(area.getByRole('img')).toBeVisible();
+  await page.setViewportSize({ height: 360, width: 640 });
+  await expect(browse).toBeHidden();
+  expect((await area.boundingBox())!.height).toBeGreaterThanOrEqual(180);
+  await inspector.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await expect(browse).toBeVisible();
+});
+
+for (const width of [500, 640]) {
+  test(`keeps the header's controls centred with a full tap area at ${width} × 360`, async ({ page }) => {
+    await page.setViewportSize({ height: 360, width });
+    await page.goto('/');
+    const header = (await page.getByRole('banner').boundingBox())!;
+
+    for (const name of ['Open PDF', /^Switch to/]) {
+      const control = page.getByRole('banner').getByRole('button', { name });
+      const box = (await control.boundingBox())!;
+
+      expect(Math.abs(box.y + box.height / 2 - (header.y + 22))).toBeLessThanOrEqual(1);
+      expect(
+        await control.evaluate((button) => {
+          const { left, width: across } = button.getBoundingClientRect();
+
+          return Array.from({ length: 44 }, (_, row) => {
+            return button.contains(document.elementFromPoint(left + across / 2, row + 0.5));
+          }).filter(Boolean).length;
+        })
+      ).toBeGreaterThanOrEqual(43);
+    }
+  });
+}
+
+test('keeps the page, zoom, place and focus when the window gets short and tall again', async ({ page }) => {
+  const tall = { height: 700, width: 640 };
+  const short = { height: 360, width: 640 };
+
+  await page.setViewportSize(tall);
+  await openShortPreview(page);
+  const inspector = documentInspection(page);
+  const area = page.getByRole('group', { exact: true, name: 'Rendered page' });
+  const zoomIn = inspector.getByRole('button', { exact: true, name: 'Zoom in preview' });
+  const limitations = page.getByRole('contentinfo').getByRole('link', { exact: true, name: 'Limitations' });
+
+  await zoomIn.click();
+  await expect(area.getByRole('img')).toBeVisible();
+  await setScrollTop(area, 120);
+  await zoomIn.focus();
+  const before = await area.boundingBox();
+
+  for (const size of [short, tall]) {
+    await page.setViewportSize(size);
+    await waitFrames(page);
+    await expect(zoomIn).toBeFocused();
+    await expect(inspector).toContainText('125%');
+    await expect(inspector.getByRole('textbox', { exact: true, name: 'Preview page number' })).toHaveValue('1');
+    expect(await scrollTopOf(area)).toBe(120);
+  }
+
+  expect(await area.boundingBox()).toEqual(before);
+
+  // The status bar stays while its link has focus, so focus isn't lost.
+  await limitations.focus();
+  await page.setViewportSize(short);
+  await waitFrames(page);
+  await expect(limitations).toBeFocused();
+  await area.focus();
+  await expect(limitations).toBeHidden();
+});
+
+test('moves nothing above the page when the keyboard of an upright phone makes the window short', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await openShortPreview(page);
+  const inspector = documentInspection(page);
+  const parts = [
+    page.getByRole('textbox', { exact: true, name: 'Search document' }),
+    phonePane(page, 'Explorer'),
+    inspector.getByRole('button', { exact: true, name: 'Inspect' }),
+    inspector.getByRole('textbox', { exact: true, name: 'Preview page number' }),
+  ];
+  const places = () => {
+    return Promise.all(
+      parts.map((part) => {
+        return part.boundingBox();
+      })
+    );
+  };
+
+  await parts[3].focus();
+  const before = await places();
+
+  await page.setViewportSize({ height: 400, width: 390 });
+  await waitFrames(page);
+  expect(await places()).toEqual(before);
+  await expect(parts[3]).toBeFocused();
+  await expect(page.getByRole('contentinfo')).toBeVisible();
+});
+
 test('keeps focus on the page when a resize to 390px hides the control that was clicked', async ({ page }) => {
   await page.setViewportSize({ height: 1000, width: 390 });
   await openMinimal(page);
