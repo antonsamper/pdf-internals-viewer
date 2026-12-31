@@ -429,6 +429,29 @@ const namedPage = (term: string, request: SearchRequest): SearchResult | undefin
   return object && objectResult(object, request, number);
 };
 
+/**
+ * Tells whether the name or type a list shows for an object has the term. Digits alone aren't looked for, because image sizes and font
+ * names are full of them. `namedPage` finds pages, so that "page 1" doesn't list page 10.
+ */
+const titleSearch = ({ document, objectMap, scope, term }: SearchRequest) => {
+  const needle = term.toLowerCase();
+  // Sizes read "1200 × 800", which is hard to type.
+  const size = needle.replace(/(\d)\s*[x×]\s*(?=\d)/g, '$1 × ');
+  const pages = document?.pages ?? [];
+  const searched = scope === 'objects' && /[^\d\s]/.test(term);
+
+  return (object: PdfObjectRecord) => {
+    if (!searched || pageNumberOf(object.id, pages) !== undefined) {
+      return false;
+    }
+
+    const { name, type = '' } = objectTitle(object, objectMap);
+    const title = `${name}\n${type}`.toLowerCase();
+
+    return title.includes(needle) || title.includes(size);
+  };
+};
+
 const searchObjects = (request: SearchRequest): SearchOutcome => {
   const { objects, scope, term } = request;
   const needle = term.toLowerCase();
@@ -467,21 +490,33 @@ const searchObjects = (request: SearchRequest): SearchOutcome => {
     return name.matches || `${id} ${id} r ${name.start}`.includes(needle);
   };
 
+  const hasTitle = titleSearch(request);
   const page = scope === 'objects' ? namedPage(term, request) : undefined;
   const found: SearchResult[] = page ? [page] : [];
+  const titled: PdfObjectRecord[] = [];
 
   for (const object of objects) {
-    const matches = scope === 'keys' ? objectHasKey(object.value) : objectNamed(object);
-
-    if (!matches || object.id === page?.id) {
+    if (object.id === page?.id) {
       continue;
     }
 
-    found.push(objectResult(object, request));
+    if (scope === 'keys' ? objectHasKey(object.value) : objectNamed(object)) {
+      found.push(objectResult(object, request));
+    } else if (hasTitle(object)) {
+      titled.push(object);
+    }
+
     if (found.length > MAX_RESULTS) {
       break;
     }
   }
+
+  // Objects found by number or type come first.
+  found.push(
+    ...titled.slice(0, MAX_RESULTS + 1 - found.length).map((object) => {
+      return objectResult(object, request);
+    })
+  );
 
   const { found: shown, notice } = capResults(found);
 

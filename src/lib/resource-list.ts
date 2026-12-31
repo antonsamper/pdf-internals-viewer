@@ -1,18 +1,30 @@
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
-import { resolveValue } from '@/lib/pdf/content-stream';
-import { visibleStoredName } from '@/lib/pdf/downloads';
+import { MAX_STORED_NAME_LENGTH, visibleStoredName } from '@/lib/pdf/downloads';
 import { hasSubtype, property } from '@/lib/pdf/navigation';
 
 type Objects = Map<string, PdfObjectRecord>;
 
-const resolved = (value: PdfValue, key: string, objects: Objects) => {
-  return resolveValue(property(value, key), objects);
+/** An Objects search names every object, and all of them can lead to one long chain of references. */
+const MAX_REFERENCES = 16;
+
+/** A dictionary's value for a key, through references. */
+export const resolved = (value: PdfValue, key: string, objects: Objects) => {
+  let found = property(value, key);
+
+  for (let step = 0; found?.type === 'reference' && step < MAX_REFERENCES; step++) {
+    found = objects.get(found.ref)?.value;
+  }
+
+  return found?.type === 'reference' ? undefined : found;
 };
 
+/** A name with only spaces where a list would show it counts as none. */
 export const nameText = (value: PdfValue | undefined) => {
-  return (value?.type === 'name' || value?.type === 'string') && value.value.trim() ? value.value : undefined;
+  return (value?.type === 'name' || value?.type === 'string') && value.value.slice(0, MAX_STORED_NAME_LENGTH).trim()
+    ? value.value
+    : undefined;
 };
 
 /** The name as the PDF gives it, subset prefix included. Type 3 fonts have no `/BaseFont`, but their descriptor can name them. */

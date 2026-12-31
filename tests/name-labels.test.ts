@@ -41,6 +41,15 @@ describe('page-tree connection labels', () => {
     ]);
   });
 
+  it('shows a resource by its own name, whatever that is', () => {
+    expect(connectionLabel('Font', true)).toBe('/Font');
+  });
+
+  it('shows hidden characters in a key as code points, and cuts a long one', () => {
+    expect(connectionLabel('F\u202e1')).toBe('/F⟨U+202E⟩1');
+    expect(connectionLabel('F'.repeat(5000))).toBe(`/${'F'.repeat(200)}…`);
+  });
+
   it('shows other keys, including the names plain objects inherit, as the bare name', () => {
     for (const name of ['Unknown', ...INHERITED]) {
       expect(connectionLabel(name)).toBe(`/${name}`);

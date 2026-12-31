@@ -1,3 +1,5 @@
+import { visibleStoredName } from './downloads';
+
 // Dictionary keys come from the document, so these tables are Maps: a plain object would answer `/__proto__` or `/toString`
 // with an inherited property.
 
@@ -34,9 +36,12 @@ export const keyExplanation = (name: string): string | undefined => {
   return KEY_EXPLANATIONS.get(name);
 };
 
-/** A page-tree row for the key `name`, given without its slash: a plain-language label first for the common ones. */
-export const connectionLabel = (name: string) => {
-  const label = CONNECTION_LABELS.get(name);
+/**
+ * A page-tree row for the key `name`, given without its slash: a plain-language label first for the common ones. A `resource`, such as a
+ * font, can have one of those keys as its own name.
+ */
+export const connectionLabel = (name: string, resource = false) => {
+  const label = resource ? undefined : CONNECTION_LABELS.get(name);
 
-  return label ? `${label} · /${name}` : `/${name}`;
+  return label ? `${label} · /${name}` : `/${visibleStoredName(name)}`;
 };

@@ -10,7 +10,9 @@ import { Note } from '@/components/inspector/notes';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { objectTitle } from '@/lib/object-names';
 import { keyExplanation } from '@/lib/pdf/name-labels';
+import { hasSubtype } from '@/lib/pdf/navigation';
 import { itemCount, moreItems } from '@/lib/pdf/value-tree';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useListFocus } from '@/lib/use-list-focus';
@@ -21,6 +23,8 @@ const SCALAR_TONE: Record<string, string> = { name: 'text-foreground', string: '
 interface ValueContext {
   onNavigate: (id: string, path?: string[]) => void;
   expansion?: ListExpansion;
+  /** Gives an image's size after a reference to it. */
+  imageSizes?: boolean;
   depth: number;
   objects?: Map<string, PdfObjectRecord>;
   ancestors: string[];
@@ -53,6 +57,9 @@ const ReferenceSuffix = ({ value, ...context }: ValueContext & { value: Extract<
 };
 
 const ReferenceValue = ({ value, ...context }: ValueContext & { value: Extract<PdfValue, { type: 'reference' }> }) => {
+  const { imageSizes, objects } = context;
+  const image = imageSizes ? objects?.get(value.ref) : undefined;
+
   return (
     <span className="inline-block max-w-full align-top">
       <ReferenceButton
@@ -64,6 +71,9 @@ const ReferenceValue = ({ value, ...context }: ValueContext & { value: Extract<P
         {value.text}
         <ChevronRight size={12} />
       </ReferenceButton>
+      {objects && image && hasSubtype(image, 'Image') && (
+        <span className="text-muted-foreground"> · {objectTitle(image, objects).name}</span>
+      )}
       <ReferenceSuffix value={value} {...context} />
     </span>
   );
@@ -232,6 +242,7 @@ export const ValueView = function ValueView({
   value,
   onNavigate,
   expansion,
+  imageSizes,
   depth = 0,
   objects,
   ancestors = [],
@@ -242,13 +253,14 @@ export const ValueView = function ValueView({
   onNavigate: (id: string, path?: string[]) => void;
   /** Where long arrays record how far they are expanded, so Back restores them. */
   expansion?: ListExpansion;
+  imageSizes?: boolean;
   depth?: number;
   objects?: Map<string, PdfObjectRecord>;
   ancestors?: string[];
   path?: string[];
   referenceDepth?: number;
 }) {
-  const context = { ancestors, depth, expansion, objects, onNavigate, path, referenceDepth };
+  const context = { ancestors, depth, expansion, imageSizes, objects, onNavigate, path, referenceDepth };
 
   if (depth > 12) {
     return <span className="text-muted-foreground">Expand this object in Source to inspect deeper nesting.</span>;
@@ -273,6 +285,7 @@ const InlineReference = function InlineReference({
   target,
   onNavigate,
   expansion,
+  imageSizes,
   objects,
   ancestors,
   path,
@@ -282,6 +295,7 @@ const InlineReference = function InlineReference({
   target: PdfObjectRecord;
   onNavigate: (id: string, path?: string[]) => void;
   expansion?: ListExpansion;
+  imageSizes?: boolean;
   objects?: Map<string, PdfObjectRecord>;
   ancestors: string[];
   path: string[];
@@ -314,6 +328,7 @@ const InlineReference = function InlineReference({
             value={target.value}
             onNavigate={onNavigate}
             expansion={expansion}
+            imageSizes={imageSizes}
             objects={objects}
             ancestors={[...ancestors, target.id]}
             path={path}

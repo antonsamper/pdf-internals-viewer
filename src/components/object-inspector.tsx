@@ -269,6 +269,7 @@ const PageResources = ({
       <ValueView
         key={`${objectId}-resources`}
         value={resources.value}
+        imageSizes
         onNavigate={
           inheritedFrom
             ? (id) => {
