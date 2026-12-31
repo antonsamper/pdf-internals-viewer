@@ -10,6 +10,8 @@ let first = 0;
 let kept = 0;
 /** The number of the browser's newest entry, counting public pages as well. */
 let newest = 0;
+/** How many entries can be added now. WebKit allows 100 changes to its history in 10 seconds, and the rest are for the site's links and address. */
+let room = 80;
 /** The entry a move is on its way to. WebKit makes one move out of two asked for together, so there is only ever one. */
 let heading: number | null = null;
 let isRetry = false;
@@ -32,6 +34,11 @@ const push = (entry: StepEntry, url?: string | URL) => {
   window.history.pushState(entry, '', url);
   current = readEntry() ?? current;
   newest = current.entry + current.away;
+  room--;
+
+  setTimeout(() => {
+    room++;
+  }, 10_000);
 };
 
 /** Chromium can drop a move when the reader presses Back at the same moment. Trying again changes nothing if it arrived. */
@@ -57,17 +64,16 @@ const addEntries = () => {
   first += current.entry - kept;
   kept = current.entry;
 
-  try {
-    if (!readEntry()) {
-      window.history.replaceState({ ...window.history.state, ...current }, '');
-    }
+  if (!readEntry()) {
+    window.history.replaceState({ ...window.history.state, ...current }, '');
+  }
 
-    for (let next = kept + 1; next <= first + step && current.entry === kept; next++) {
-      push({ away: 0, entry: next });
-      kept = current.entry;
-    }
-  } catch {
-    // Holding down a key can pass the browser's limit on new entries. WebKit then throws, and Chromium ignores them.
+  const end = Math.min(first + step, kept + room);
+
+  // Chromium ignores new entries past its own limit.
+  for (let next = kept + 1; next <= end && current.entry === kept; next++) {
+    push({ away: 0, entry: next });
+    kept = current.entry;
   }
 };
 
@@ -76,6 +82,21 @@ const hasMoved = () => {
   const { away, entry } = readEntry() ?? current;
 
   return entry + away !== current.entry + current.away;
+};
+
+/** Makes the changes that wait until the browser is on the right entry. */
+const arrive = (inWorkspace: boolean) => {
+  try {
+    onArrival?.();
+    onArrival = undefined;
+
+    if (inWorkspace && Math.max(first + step, current.entry) > kept) {
+      addEntries();
+    }
+  } catch {
+    // WebKit throws once it has had too many changes.
+    tryLater();
+  }
 };
 
 /** Brings the browser to the entry of the step the workspace shows, adding it if there is none. */
@@ -90,49 +111,66 @@ const follow = (inWorkspace = window.location.pathname === '/') => {
     heading = target;
     tryLater();
     window.history.go(target - current.entry - current.away);
-
-    return;
-  }
-
-  onArrival?.();
-  onArrival = undefined;
-
-  if (inWorkspace && Math.max(first + step, current.entry) > kept) {
-    addEntries();
+  } else {
+    arrive(inWorkspace);
   }
 };
 
-const land = () => {
-  const entry = readEntry();
-  const { away, entry: reached } = entry ?? { away: 0, entry: 0 };
-  const moved = reached - current.entry;
-  let shown = reached - first;
-
+/** Finds the step to show at an entry the browser has reached. */
+const stepAt = (reached: StepEntry | undefined) => {
   // From before the first step. New steps can start on the home page, and the entries after it aren't theirs.
-  if (!entry) {
+  if (!reached) {
     kept = window.location.pathname === '/' ? 0 : kept;
     first = Math.min(first, kept);
     newest = kept;
     heading = null;
-  } else if (heading !== null) {
-    // If this isn't where the move was going, the reader pressed Back or Forward too, and the move still lands as far from here.
-    const arrived = heading === reached && !away;
 
-    shown = arrived ? step : step + moved;
-    heading = arrived ? null : heading + moved;
+    return 0;
   }
 
-  shown = Math.max(0, Math.min(last, shown));
-  current = { away, entry: reached };
-  newest = Math.max(newest, reached + away);
-  kept = Math.max(kept, Math.min(reached, first + shown));
+  if (heading !== null) {
+    // If this isn't where the move was going, the reader pressed Back or Forward too, and the move still lands as far from here.
+    const arrived = heading === reached.entry && !reached.away;
+    const moved = reached.entry - current.entry;
+
+    heading = arrived ? null : heading + moved;
+    isRetry = isRetry && !arrived;
+
+    return arrived ? step : step + moved;
+  }
+
+  // The entries before the first step show it too, so this one takes its place and the next Back goes on from here.
+  if (reached.entry < first) {
+    first = reached.entry;
+    kept = first;
+    newest = Math.min(newest, first + window.history.length - 1);
+  }
+
+  return reached.entry - first;
+};
+
+const land = () => {
+  const entry = readEntry();
+  const reached = entry ?? { away: 0, entry: 0 };
+  const isForward = reached.entry > current.entry;
+  const shown = Math.max(0, Math.min(last, stepAt(entry)));
+
+  current = reached;
+  newest = Math.max(newest, reached.entry + reached.away);
+  kept = Math.max(kept, Math.min(reached.entry, first + shown));
 
   if (shown !== step) {
     step = shown;
     showStep?.(shown);
   }
 
-  follow();
+  // Forward from the last step reaches entries left from before a reload. A page the reader opened may come after them.
+  if (isForward && heading === null && !reached.away && reached.entry > first + last) {
+    tryLater();
+    window.history.go(1);
+  } else {
+    follow();
+  }
 };
 
 /** The browser can keep the workspace in memory while the reader visits another page, but may drop the entries after this one. */
@@ -149,7 +187,8 @@ export const connectBrowserSteps = (onShow: (step: number) => void) => {
   showStep = onShow;
   window.addEventListener('popstate', land);
   window.addEventListener('pageshow', restore);
-  // A reload keeps the entries but not the PDF, so this goes back to the first.
+  // A reload keeps the entries but not the PDF, so this goes back to the first. Loading on a later entry isn't a move forward.
+  current = readEntry() ?? current;
   land();
 };
 

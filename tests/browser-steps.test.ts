@@ -281,3 +281,97 @@ test('makes no move from an entry it has yet to hear of', async () => {
   expect(seen).toEqual([{ away: 0, entry: 5 }]);
   expect(shown).toEqual([]);
 });
+
+/** As after a reload, which keeps the browser's entries and starts the app again. */
+const reload = async () => {
+  vi.clearAllTimers();
+  vi.resetModules();
+  const steps = await import('../src/lib/browser-steps.ts');
+
+  steps.connectBrowserSteps(() => {
+    return undefined;
+  });
+
+  vi.advanceTimersByTime(5000);
+
+  return steps;
+};
+
+test('goes forward past the entries from before a reload to the page after them', async () => {
+  const { browser, steps } = await open();
+
+  steps.openPage('/guide');
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  await reload();
+  expect(browser.now().state).toEqual({ away: 0, entry: 0 });
+  browser.go(1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: { away: 1, entry: 5 }, url: '/guide' });
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: { away: 0, entry: 0 }, url: '/' });
+});
+
+test('counts lost moves again after one that arrived', async () => {
+  const { browser, shown, steps } = await open();
+
+  browser.faults.lostMoves = 1;
+  steps.setStep(4);
+  vi.advanceTimersByTime(1500);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  browser.faults.lostMoves = 1;
+  steps.setStep(3);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 3 });
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(shown).toEqual([2]);
+});
+
+test('goes on back past the entry it started from after two lost moves', async () => {
+  const { browser } = await open();
+
+  browser.faults.lostMoves = 2;
+  const steps = await reload();
+
+  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+
+  for (const entry of [4, 3]) {
+    browser.go(-1);
+    vi.advanceTimersByTime(5000);
+    expect(browser.now().state).toEqual({ away: 0, entry });
+  }
+
+  steps.setStep(1, true);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+});
+
+test('leaves room under the limit for opening a page, and adds the other entries later', async () => {
+  const { browser, steps } = await open();
+
+  for (let step = 6; step <= 120; step++) {
+    steps.setStep(step, true);
+  }
+
+  expect(browser.now().state).toEqual({ away: 0, entry: 80 });
+  vi.advanceTimersByTime(12_000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 120 });
+});
+
+test('tries a change to the address again when the browser refuses it', async () => {
+  const { steps } = await open();
+  let tries = 0;
+
+  steps.onStepEntry(() => {
+    tries++;
+
+    if (tries < 3) {
+      throw new Error('SecurityError');
+    }
+  });
+
+  vi.advanceTimersByTime(5000);
+  expect(tries).toBe(3);
+});

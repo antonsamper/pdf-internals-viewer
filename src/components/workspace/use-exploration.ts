@@ -12,7 +12,7 @@ import { referencedPage } from '@/lib/pdf/page-listing';
 
 import type { Section, Selection } from './types';
 
-import { scrollOpenedView } from './focus-targets';
+import { releaseOpenedView, scrollOpenedView } from './focus-targets';
 import { newViewports } from './types';
 
 const initialHistory = (): Selection[] => {
@@ -186,9 +186,13 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
 
   useEffect(() => {
     connectBrowserSteps((index) => {
+      releaseOpenedView();
       onBrowserTravel(index);
+
       // The step can remove the control that had focus, and Page Down would then have nothing to scroll. React renders it first.
-      queueMicrotask(scrollOpenedView);
+      queueMicrotask(() => {
+        scrollOpenedView(false);
+      });
     });
   }, []);
 

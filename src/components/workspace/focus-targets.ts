@@ -39,7 +39,7 @@ const openedView = () => {
  * that has focus keeps it. Chromium and WebKit would outline the view at the next key press, so `data-scroll-target` hides
  * that outline until the view loses focus.
  */
-export const scrollOpenedView = () => {
+export const scrollOpenedView = (bringIntoView = true) => {
   const view = openedView();
   const focused = document.activeElement;
 
@@ -68,7 +68,11 @@ export const scrollOpenedView = () => {
   // In a very short window the pane can clip the whole view, and Page Down in Firefox doesn't bring it back. WebKit can skip
   // the scroll that comes with focus when the click disabled the focused button, so this scrolls separately.
   view.focus({ preventScroll: true });
-  view.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+  if (bringIntoView) {
+    view.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   view.dataset.scrollTarget = '';
 
   const release = () => {
@@ -86,6 +90,11 @@ export const scrollOpenedView = () => {
   };
 
   view.addEventListener('blur', release);
+};
+
+/** A view that has focus scrolls into sight as its content changes. In a short pane that hides the title above it. */
+export const releaseOpenedView = () => {
+  document.querySelector<HTMLElement>('[data-scroll-target]')?.blur();
 };
 
 /** The row of the explorer's object list that Tab goes to, when the explorer shows such a list. Returns whether it does. */

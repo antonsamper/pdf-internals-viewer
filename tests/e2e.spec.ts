@@ -11221,6 +11221,67 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\/guide$/);
     });
 
+    test('go forward to the page opened after the steps, also once the page is reloaded', async ({ page }) => {
+      await takeThreeSteps(page);
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await page.reload();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+
+      await page.goForward();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('Document overview');
+    });
+
+    test('leave the public pages and the address working after a burst of steps', async ({ page }) => {
+      await openFirstPage(page).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+
+      // As when a key is held down. WebKit allows 100 changes to its history in 10 seconds.
+      await page.evaluate(async () => {
+        for (let step = 0; step < 120; step++) {
+          document.querySelector<HTMLElement>('main [role="tab"][aria-selected="false"]')!.click();
+          await new Promise(requestAnimationFrame);
+        }
+      });
+
+      await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+      await expect(page).toHaveURL(/\/guide$/);
+      await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(page).toHaveURL(/\?sample=minimal$/);
+      await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+      await expectEmptyHome(page);
+      await expect(page).toHaveURL(/\/$/);
+    });
+
+    test('leave the title of an object in view while another is pinned', async ({ page }) => {
+      const top = () => {
+        return page.evaluate(() => {
+          return [...document.querySelectorAll('[data-pane="inspector"] *')].reduce((total, element) => {
+            return total + element.scrollTop;
+          }, 0);
+        });
+      };
+
+      await openFirstPage(page).click();
+      await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+      await openReference(page, '2 0').click();
+      await expect(openedTitle(page)).toContainText('2 0 obj');
+      await page.goBack();
+      await expect(openedTitle(page)).toContainText('3 0 obj');
+      await expect(openedTitle(page)).toBeInViewport({ ratio: 1 });
+      expect(await top()).toBe(0);
+    });
+
     test('keep the steps on the way to a public page and back', async ({ page }) => {
       await takeThreeSteps(page);
       const guide = page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' });
