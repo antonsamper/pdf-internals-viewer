@@ -17,6 +17,8 @@ let heading: number | null = null;
 let isRetry = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let onArrival: (() => void) | undefined;
+/** The workspace's address. Entries left from before can have another. */
+let address: string | undefined;
 let showStep: ((step: number) => void) | undefined;
 
 const readEntry = (): StepEntry | undefined => {
@@ -89,6 +91,7 @@ const arrive = (inWorkspace: boolean) => {
   try {
     onArrival?.();
     onArrival = undefined;
+    address = inWorkspace ? window.location.href : address;
 
     if (inWorkspace && Math.max(first + step, current.entry) > kept) {
       addEntries();
@@ -166,7 +169,17 @@ const land = () => {
 
   // Forward from the last step reaches entries left from before a reload. A page the reader opened may come after them.
   if (isForward && heading === null && !reached.away && reached.entry > first + last) {
-    tryLater();
+    // Trying again would cancel a page that is slow to answer. With no page there, the next step or Back leaves this entry.
+    clearTimeout(retry);
+
+    try {
+      if (address !== window.location.href) {
+        window.history.replaceState(window.history.state, '', address);
+      }
+    } catch {
+      // WebKit throws once it has had too many changes.
+    }
+
     window.history.go(1);
   } else {
     follow();

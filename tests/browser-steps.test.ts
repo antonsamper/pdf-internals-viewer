@@ -177,7 +177,7 @@ test('starts at the oldest entry left when a new PDF opens after more steps than
   browser.go(-1);
   browser.go(1);
   vi.advanceTimersByTime(5000);
-  expect(browser.now().state).toEqual({ away: 0, entry: 11 });
+  expect(browser.now().state).toEqual({ away: 0, entry: 60 });
   expect(shown).toEqual([]);
   steps.setStep(1, true);
   steps.setStep(2, true);

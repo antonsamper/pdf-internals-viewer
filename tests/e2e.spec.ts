@@ -11183,7 +11183,8 @@ for (const width of [1440, 390]) {
         .poll(() => {
           return browserStep(page);
         })
-        .toBe(0);
+        .toBe(3);
+      await expect(page).toHaveURL(/\/$/);
       await expect(openedTitle(page)).toContainText('Document overview');
       await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
       await expect(travelButton(page, 'Back')).toBeDisabled();
@@ -11239,6 +11240,31 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\/guide$/);
       await page.goBack();
       await expect(openedTitle(page)).toContainText('Document overview');
+    });
+
+    test('go forward past old steps to a page that is slow to answer', async ({ page }) => {
+      await page.route('**/slow', async (route) => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1500);
+        });
+
+        await route.fulfill({ body: '<h1>Slow page</h1>', contentType: 'text/html' });
+      });
+
+      await takeThreeSteps(page);
+      await page.goto('/slow');
+      await page.goBack();
+      await page.reload();
+      await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+      await expect
+        .poll(() => {
+          return browserStep(page);
+        })
+        .toBe(0);
+
+      await page.goForward();
+      await expect(page.getByRole('heading', { name: 'Slow page' })).toBeVisible();
+      await expect(page).toHaveURL(/\/slow$/);
     });
 
     test('leave the public pages and the address working after a burst of steps', async ({ page }) => {
@@ -11473,7 +11499,7 @@ for (const width of [1440, 390]) {
         .poll(() => {
           return browserStep(page);
         })
-        .toBe(0);
+        .toBe(3);
       await expect(documentToolbar(page)).toContainText('Opening PDF…');
       await releaseParser(page);
       await expect(openedTitle(page)).toContainText('Document overview');
