@@ -4728,7 +4728,7 @@ for (const width of [1440, 390]) {
       const panes = await page.locator('[data-workspace]').boundingBox();
       const announced = await recordAnnouncements(page);
 
-      for (const [index, text] of ['Watch the trailer first', '<!doctype html><title>Sign in</title>'].entries()) {
+      for (const [index, text] of ['Watch the trailer first', '1767199321 48213 node: server listening on port 3000'].entries()) {
         await giveFile(page, text, how, `notes-${index}.pdf`);
         await expect(documentToolbar(page)).toContainText(NOT_OPENED);
         await expect(documentToolbar(page)).toContainText(`notes-${index}.pdf`);

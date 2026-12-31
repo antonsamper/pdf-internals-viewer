@@ -48,8 +48,8 @@ const readBytes = async (file: Blob) => {
   return new Uint8Array(await file.arrayBuffer());
 };
 
-/** Words and cross-reference rows that other files don't have, so a piece from the middle of a PDF still counts as one. */
-const STRUCTURE = /endobj|endstream|startxref|trailer[\0\s]*<<|\d{10} \d{5} [fn]/;
+/** Words and cross-reference rows that other files rarely have, so a piece from the middle of a PDF still counts as one. */
+const STRUCTURE = /endobj|endstream|startxref|trailer[\0\s]*<<|\d{10} \d{5} [fn]\b/;
 const SEARCH_BYTES = 1024 * 1024;
 /** Longer than any of those, for one that two parts of the search share. */
 const SEARCH_OVERLAP = 64;
