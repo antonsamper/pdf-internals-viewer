@@ -208,14 +208,15 @@ const resolveTwice = (value: PdfObject | undefined, resolve: Resolve) => {
 };
 
 /**
- * What PDFium's count of the pages comes to from a catalogue, or `unknown` when that isn't a dictionary, and whether the catalogue leads
- * to a page tree. `resolve` has to follow one reference only, and give an object that is itself a reference as it is.
+ * What PDFium's count of the pages comes to from a catalogue, and whether the catalogue leads to a page tree. Without an object for the
+ * catalogue it has none to count. The count is `unknown` when the object isn't a dictionary. `resolve` has to follow one reference only,
+ * and give an object that is itself a reference as it is.
  */
 export const countFrom = (root: EngineRef, resolve: Resolve): { count: PageCount; hasTree: boolean } => {
   const catalogue = resolveTwice(root, resolve);
 
   if (!isDict(catalogue)) {
-    return { count: 'unknown', hasTree: false };
+    return { count: resolve(root) ? 'unknown' : 'none', hasTree: false };
   }
 
   const pages = resolveTwice(catalogue.get('Pages'), resolve);

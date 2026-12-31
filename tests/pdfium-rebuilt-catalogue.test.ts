@@ -55,7 +55,8 @@ const REBUILDS: [string, Sections][] = [
   [
     'generation-rebuild',
     [
-      { objects: [...pages, catalogue, ['elsewhere', 8, '42', 1]], table: { 1: 'elsewhere', ...pageEntries } },
+      { objects: [...pages, catalogue, ['elsewhere', 8, '42', 1]], table: { 1: 'catalogue', ...pageEntries } },
+      { objects: [], table: { 1: 'elsewhere' } },
       { objects: [], table: { 1: 'catalogue' } },
     ],
   ],
@@ -587,7 +588,7 @@ it('checks the last copy when PDFium rebuilds before it reads the catalogue', as
     object(1, '42', 5)
   );
 
-  expect(rebuild).toMatchObject({ reason: 'pages', unusableAfterRebuild: 'copy', unusableCatalogue: 'certain' });
+  expect(rebuild).toMatchObject({ reason: 'first-entry', unusableAfterRebuild: 'copy', unusableCatalogue: 'certain' });
 });
 
 it('is not certain that PDFium cannot open the file when an xref table lists a number twice', async () => {

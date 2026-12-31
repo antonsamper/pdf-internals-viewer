@@ -354,17 +354,19 @@ const ActionsSection = function ActionsSection() {
           when the xref table and its <code>/XRefStm</code> stream give the same object number different objects, so a reader may run other
           actions, and whether PDFium uses the same entry as Actions. Another says when PDFium would rebuild a hybrid file’s
           cross-references and read different objects, including when it can’t load an <code>/XRefStm</code> stream. The same note appears
-          when PDFium counts no pages, or too many to open, rebuilds the cross-references for that and then reads different objects, if the
-          inspector can tell what PDFium counts. It also appears when PDFium would read a catalogue that the cross-references mark free or
-          leave out, or a different copy when PDFium keeps an entry, free or in use, with a higher generation than the in-use one or an
-          entry from an <code>/XRefStm</code> stream the inspector can’t parse. If the catalogue PDFium keeps, or finds after a rebuild,
-          isn’t a dictionary or a reference to one, the note says PDFium can’t open the file. If PDFium has a catalogue after a rebuild but
-          finds no page, or still counts too many, the note says whether it can’t open the file or opens it without pages. If PDFium may
-          have read another copy of the catalogue before the rebuild, the note says it may read a different one. A note also says when
-          PDFium keeps an older in-use entry with a higher generation for any other object, such as an action or the page tree, and reads
-          another copy of it or none. Others say when the file has more than one catalogue and which one Actions reads, when a rebuilt
-          file's last trailer names no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page tree in an encrypted
-          object stream, which PDFium can’t read. A note says when a source was read only in part, however many other notes the file causes.
+          when PDFium rebuilds because the first in-use entry of the oldest xref table or the catalogue’s entry doesn’t lead to its object.
+          It appears too when PDFium counts no pages, or too many to open, rebuilds the cross-references for that and then reads different
+          objects, if the inspector can tell what PDFium counts. It also appears when PDFium would read a catalogue that the
+          cross-references mark free or leave out, or a different copy when PDFium keeps an entry, free or in use, with a higher generation
+          than the in-use one or an entry from an <code>/XRefStm</code> stream the inspector can’t parse. If the catalogue PDFium keeps, or
+          finds after a rebuild, isn’t a dictionary or a reference to one, the note says PDFium can’t open the file. If PDFium has a
+          catalogue after a rebuild but finds no page, or still counts too many, the note says whether it can’t open the file or opens it
+          without pages. If PDFium may have read another copy of the catalogue before the rebuild, the note says it may read a different
+          one. A note also says when PDFium keeps an older in-use entry with a higher generation for any other object, such as an action or
+          the page tree, and reads another copy of it or none. Others say when the file has more than one catalogue and which one Actions
+          reads, when a rebuilt file's last trailer names no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page
+          tree in an encrypted object stream, which PDFium can’t read. A note says when a source was read only in part, however many other
+          notes the file causes.
         </dd>
         <dt>Triage</dt>
         <dd>

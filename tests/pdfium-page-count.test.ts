@@ -292,6 +292,46 @@ describe('a rebuild that follows the page count', () => {
     ],
     ['a tree with a /Count too high for PDFium to trust', [5], [{ objects: tree('/Count 1048576 /Kids []'), unlisted: [LATER_INFO] }]],
     ['a page tree root the entries leave out', [2], [{ objects: [[1, CATALOGUE], INFO], unlisted: [[2, node('/Kids []')]] }]],
+    [
+      'a catalogue whose entry leads to another object',
+      [1, 5],
+      [{ objects: tree('/Kids [3 0 R]', [[3, PAGE]]) }, { misled: [[1, 6, 0]], objects: [[6, '<< >>']], unlisted: [LATER_INFO] }],
+    ],
+    [
+      'a catalogue in an object stream whose entry leads to another object, and that stream',
+      [1, 5, 10],
+      [
+        { objects: [...tree('/Kids [3 0 R]', [[3, PAGE]]).slice(1), [10, objectStream([[1, CATALOGUE]])]], packed: [[1, 10, 0]] },
+        { misled: [[10, 6, 0]], objects: [[6, '<< >>']], packed: [], unlisted: [LATER_INFO] },
+      ],
+    ],
+    [
+      'a catalogue in an encrypted object stream whose entry leads to another object, which the inspector does not decrypt, so the list may be incomplete',
+      [1, 5, 80, expect.stringContaining('is incomplete')],
+      [
+        {
+          objects: [
+            ...encrypted([...tree('/Kids [3 0 R]', [[3, PAGE]]).slice(1), [80, objectStream([[1, CATALOGUE]])]]),
+            encryption,
+            [31, '256'],
+          ],
+          packed: [[1, 80, 0]],
+        },
+        { misled: [[80, 6, 0]], objects: encrypted([[6, '<< >>']]), packed: [], unlisted: encrypted([LATER_INFO]) },
+      ],
+      encryptionLayout,
+    ],
+    [
+      'other objects when the last copy of the object stream lacks the catalogue, which PDFium had read',
+      [5, 80],
+      [
+        {
+          objects: [...EMPTY.slice(1), [80, objectStream([[1, CATALOGUE]])]],
+          packed: [[1, 80, 0]],
+          unlisted: [[80, objectStream([[6, '(other)']])], LATER_INFO],
+        },
+      ],
+    ],
     ['a copy in an update', [5], [{ objects: EMPTY }, { objects: [[6, '<< >>']], unlisted: [LATER_INFO] }]],
     ['a file with a cross-reference stream', [5], [{ objects: EMPTY, packed: [], unlisted: [LATER_INFO] }]],
     [
@@ -356,6 +396,83 @@ describe('a rebuild that follows the page count', () => {
     ],
   ])('lists %s', async (_, expected, sections, layout) => {
     expect(await listed(sections, layout)).toEqual(expected);
+  });
+
+  it('names an object that PDFium reads in the copy of an object stream it had read, although the inspector reads the last copy', async () => {
+    const last = objectText([
+      80,
+      objectStream([
+        [1, CATALOGUE],
+        [6, '(last)'],
+      ]),
+    ]);
+    const text = updatedPdf([
+      {
+        objects: [
+          ...EMPTY.slice(1),
+          [
+            80,
+            objectStream([
+              [1, CATALOGUE],
+              [6, '(first)'],
+            ]),
+          ],
+        ],
+        packed: [
+          [1, 80, 0],
+          [6, 80, 1],
+        ],
+      },
+      {
+        misled: [[81, 7, 0]],
+        objects: [[7, '<< >>']],
+        packed: [[6, 81, 1]],
+        unlisted: [
+          [
+            80,
+            objectStream([
+              [1, CATALOGUE],
+              [6, '(last)'],
+            ]),
+          ],
+        ],
+      },
+    ]).toString('latin1');
+    const rowFor = (offset: number) => {
+      return String.fromCodePoint(1, offset >> 16, (offset >> 8) & 255, offset & 255, 0, 0);
+    };
+
+    const row = rowFor(text.indexOf('7 0 obj'));
+    const at = text.lastIndexOf(row);
+    const bytes = Buffer.from(`${text.slice(0, at)}${rowFor(text.indexOf(last))}${text.slice(at + row.length)}`, 'latin1');
+    const document = await new PdfInspector().open(new Uint8Array(bytes), 'kept-stream.pdf');
+
+    expect(document.pdfiumRebuild).toMatchObject({ ids: ['6 0', '80 0'], reason: 'no-pages' });
+  });
+
+  it('says the list is incomplete when the catalogue is missing and PDFium may not read the index of an object stream', async () => {
+    const decimal = objectStream([[6, '(listed)']]).replace('/N 1 ', '/N 1.0 ');
+    const claims = await listed([
+      { objects: [...tree('/Kids [3 0 R]', [[3, PAGE]]), [80, decimal]], packed: [[6, 80, 0]] },
+      { misled: [[1, 7, 0]], objects: [[7, '<< >>']], packed: [], unlisted: [[80, decimal.replace('listed', 'latest')]] },
+    ]);
+
+    expect(claims).toEqual([1, 80, expect.stringContaining('is incomplete')]);
+  });
+
+  it('does not say that a tree has no page when the rebuild finds the encrypted object stream it is in', async () => {
+    const packed = objectStream([[2, node('/Kids [3 0 R]')]]);
+    const { document } = await inspect(
+      [
+        { objects: [...encrypted([[1, CATALOGUE], [3, PAGE], INFO, [80, packed]]), encryption, [31, '256']], packed: [[2, 80, 0]] },
+        { misled: [[80, 6, 0]], objects: encrypted([[6, '<< >>']]), packed: [], unlisted: encrypted([LATER_INFO]) },
+      ],
+      encryptionLayout
+    );
+
+    // PDFium opens the file with its page.
+    expect(document.pdfiumRebuild).toMatchObject({ limited: true, reason: 'no-pages' });
+    expect(document.pdfiumRebuild?.noPage).toBeUndefined();
   });
 
   const packedTree: Copy[] = [

@@ -521,11 +521,11 @@ describe('a rebuild scan for a kept catalogue copy that is a reference', () => {
     ['number', 9, '42'],
   ];
 
-  // PDFium drops the older entries then, and only a copy with a higher generation makes the check go on without one.
+  // PDFium drops its entries then, so the check scans the file for every object and not only for the reference.
   it.each([
-    ['has a limit when the first entry of the oldest table is wrong', 0, [8 * 1024 * 1024]],
-    ['has none there when the check of a copy with a higher generation scans the file anyway', 1, [undefined]],
-  ])('%s', async (_, generation, steps) => {
+    ['no higher generation', 0],
+    ['a higher generation', 1],
+  ])('has no limit when the first entry of the oldest table is wrong and the copy has %s', async (_, generation) => {
     const { inspectionRebuildScan } = await vi.importActual<typeof Inspection>('pdf-internals-viewer/inspection');
 
     scan.mockReset();
@@ -544,7 +544,7 @@ describe('a rebuild scan for a kept catalogue copy that is a reference', () => {
       scan.mock.calls.map(([, , , limit]) => {
         return (limit as { steps?: number }).steps;
       })
-    ).toEqual(steps);
+    ).toEqual([undefined]);
   });
 
   it.each([

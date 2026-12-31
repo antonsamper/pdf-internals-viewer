@@ -107,6 +107,37 @@ describe('the PDFium rebuild check limit', () => {
     );
   });
 
+  it('lists no object with a single copy past the comparison limit when the entries lead past the first digits of the objects', async () => {
+    const objects = [
+      ['catalogue', 1, '<< /Type /Catalog /Pages 12 0 R >>'],
+      ['pages', 12, '<< /Type /Pages /Kids [13 0 R] /Count 1 >>'],
+      ['page', 13, '<< /Type /Page /Parent 12 0 R /MediaBox [0 0 612 792] >>'],
+      ['info', 14, '<< /Title (Single) >>'],
+    ];
+    const build = (at: Record<string, number>) => {
+      const table = { 1: 3, 12: at.pages + 1, 13: at.page + 1, 14: at.info + 1 };
+
+      return xrefSectionsPdf({ sections: [{ objects, table }, { table: { 1: 'catalogue' } }] });
+    };
+
+    const { offsets } = build({ info: 0, page: 0, pages: 0 });
+    const document = await new PdfInspector().open(build(offsets).bytes);
+
+    expect(document.pages).toHaveLength(1);
+    expect(document.pdfiumRebuild).toBeUndefined();
+  });
+
+  it('lists nothing past the comparison limit when the rebuild finds no catalogue', async () => {
+    const table = { 1: 3, 2: 'pages', 3: 'page' };
+    const { bytes } = xrefSectionsPdf({
+      sections: [{ objects: OBJECTS.slice(1), table }],
+      tail: `2 0 obj\n${OBJECTS[1][2]}\nendobj\n3 0 obj\n${OBJECTS[2][2]}\nendobj\n`,
+    });
+    const document = await new PdfInspector().open(bytes);
+
+    expect(document.pdfiumRebuild).toBeUndefined();
+  });
+
   it('stops checking objects PDFium reads through older entries at the comparison limit, and says so', async () => {
     const document = await new PdfInspector().open(
       keptObjectPdf({

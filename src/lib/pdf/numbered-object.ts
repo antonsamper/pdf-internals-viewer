@@ -123,10 +123,19 @@ const headerAt = (bytes: Uint8Array, offset: number) => {
   const generation = wordAt(bytes, number.end);
   const keyword = wordAt(bytes, generation.end);
   const value = integerOf(number.text);
+  const generationValue = integerOf(generation.text);
 
-  return value !== undefined && integerOf(generation.text) !== undefined && keyword.text === 'obj'
-    ? { header: { end: keyword.end, number: value, start: number.start }, reached: keyword.end }
+  return value !== undefined && generationValue !== undefined && keyword.text === 'obj'
+    ? { header: { end: keyword.end, generation: generationValue, number: value, start: number.start }, reached: keyword.end }
     : { reached: keyword.end };
+};
+
+/**
+ * The header of the object at an offset, past whitespace and comments, whatever its number is, and how far that took. There is none at
+ * offset 0.
+ */
+export const objectHeader = (bytes: Uint8Array, offset: number): ReturnType<typeof headerAt> => {
+  return offset > 0 ? headerAt(bytes, offset) : { reached: offset };
 };
 
 /** A number whose whole part PDFium reads as the inspector does. */
@@ -624,13 +633,18 @@ const walkToken = (open: Token[], token: Token): WalkState => {
   return isExpected ? 'open' : 'unclear';
 };
 
+/** Where the value of the object at an offset starts, after its header. */
+const afterHeader = (bytes: Uint8Array, offset: number) => {
+  return wordRange(bytes, wordRange(bytes, wordRange(bytes, offset).end).end).end;
+};
+
 /**
  * Follows the syntax of the object at an offset, only as far as it is asked to. What it gives reads on to a limit, and says how far that
  * is and the state there. It is "unclear" after syntax that PDFium may take for an end elsewhere, or a stream.
  */
-export const objectWalk = (bytes: Uint8Array, offset: number) => {
+export const objectWalk = (bytes: Uint8Array, offset: number, value = afterHeader(bytes, offset)) => {
   const open: Token[] = [];
-  let at = wordRange(bytes, wordRange(bytes, wordRange(bytes, offset).end).end).end;
+  let at = value;
   let state: WalkState = 'open';
   const readToken = tokenReader(bytes);
 

@@ -59,6 +59,7 @@ import {
   lengthResolver,
   namesOtherRoot,
   numberedObjectReader,
+  objectHeader,
   objectWalk,
   packedIn,
   packedLocation,
@@ -555,6 +556,8 @@ interface Compare {
   /** The entries the scan gives the numbers in `scanned`. */
   rebuilt: Map<number, RebuildEntry>;
   scanned: Set<number>;
+  /** The entries the scan gives the object streams that those in `rebuilt` lead into. */
+  streams: Map<number, RebuildEntry>;
   used: Map<number, UsedEntry>;
 }
 
@@ -566,8 +569,23 @@ const comparisonBudget = (bytes: Uint8Array) => {
   let comparisons = 0;
   let remaining = bytes.length;
   let unread = bytes.length;
+  let headerBytes = bytes.length;
+  const headers = new Map<number, ObjectHeader | undefined>();
 
   return {
+    /** The header of the object at an offset. What that reads has a limit of its own, as many entries can lead to one long comment. */
+    header: (offset: number) => {
+      if (headerBytes < 0 || headers.has(offset)) {
+        return headers.get(offset);
+      }
+
+      const { header, reached } = objectHeader(bytes, inspectionObjectStart(bytes, offset));
+
+      headerBytes -= reached - offset;
+      headers.set(offset, header);
+
+      return header;
+    },
     /** Whether `rawComparer` may still read. It has a limit of its own, as a long string can take it far past the bytes two copies share. */
     mayRead: () => {
       return unread > 0;
@@ -585,12 +603,13 @@ const comparisonBudget = (bytes: Uint8Array) => {
       return ++comparisons <= MAX_REBUILD_COMPARISONS && remaining >= 0;
     },
     tooMany: () => {
-      return comparisons > MAX_REBUILD_COMPARISONS || remaining < 0;
+      return headerBytes < 0 || comparisons > MAX_REBUILD_COMPARISONS || remaining < 0;
     },
   };
 };
 
 type ComparisonBudget = ReturnType<typeof comparisonBudget>;
+type ObjectHeader = NonNullable<ReturnType<typeof objectHeader>['header']>;
 
 /** How many bytes of two copies are compared at a time. */
 const COMPARED_BYTES = 1024;
@@ -598,10 +617,10 @@ const COMPARED_BYTES = 1024;
 /**
  * Compares the object at an offset with the copies at others, without parsing it, which can take many times its size in memory. It is
  * "unclear" when the inspector can't tell from the syntax where the object ends, as for a stream. `common` is how many bytes of the
- * object the copies share, and `read` how many bytes that took.
+ * object the copies share, and `read` how many bytes that took. `value` is where the object's value starts, if that is known.
  */
-const rawComparer = (bytes: Uint8Array, offset: number) => {
-  const walk = objectWalk(bytes, offset);
+const rawComparer = (bytes: Uint8Array, offset: number, value?: number) => {
+  const walk = objectWalk(bytes, offset, value);
 
   return (other: number): { common: number; read: number; result: 'different' | 'same' | 'unclear' } => {
     for (let from = 0; ; from += COMPARED_BYTES) {
@@ -625,13 +644,13 @@ const rawComparer = (bytes: Uint8Array, offset: number) => {
   };
 };
 
-/** Whether two copies differ, as far as that shows without parsing them. Past the budget for that it says no. */
+/** Whether the values at two offsets differ, as far as that shows without parsing them. Past the budget for that it says no. */
 const differRaw = ({ bytes }: Compare, a: number, b: number, budget: ComparisonBudget) => {
   if (!budget.mayRead()) {
     return false;
   }
 
-  const { common, read, result } = rawComparer(bytes, a)(b);
+  const { common, read, result } = rawComparer(bytes, a, a)(b);
 
   budget.read(read);
 
@@ -642,29 +661,67 @@ const differRaw = ({ bytes }: Compare, a: number, b: number, budget: ComparisonB
   return result === 'different';
 };
 
-/**
- * Two uncompressed copies with the same bytes, headers included, while comparisons remain. The inspector may not have parsed PDFium's
- * copy, which can be large, so it is only parsed when the bytes match.
- */
-const identical = (compare: Compare, used: UsedEntry | undefined, pdfium: RebuildEntry, budget: ComparisonBudget) => {
-  if (used?.type !== 'uncompressed' || pdfium.type !== 'uncompressed' || !budget.take()) {
+/** Whether the values after two headers are the same. */
+const sameValue = (compare: Compare, a: ObjectHeader, b: ObjectHeader, budget: ComparisonBudget) => {
+  const { bytes, bytesAt } = compare;
+
+  if (differRaw(compare, a.end, b.end, budget)) {
     return false;
   }
 
-  const start = inspectionObjectStart(compare.bytes, pdfium.offset);
-  const object = differRaw(compare, inspectionObjectStart(compare.bytes, used.offset), start, budget)
-    ? undefined
-    : compare.bytesAt(used.offset);
+  const value = bytesAt(a.start)?.subarray(a.end - a.start);
 
-  if (!object) {
+  if (!value) {
     return false;
   }
 
-  const common = commonLength(object, compare.bytes.subarray(start));
+  const common = commonLength(value, bytes.subarray(b.end));
 
   budget.spend(common);
 
-  return common === object.length && compare.bytesAt(start)?.length === common;
+  return common === value.length && bytesAt(b.start)?.length === b.end - b.start + common;
+};
+
+/** The header an entry leads to, unless the object is packed. */
+const headerOf = (entry: XRefEntry | RebuildEntry | undefined, budget: ComparisonBudget) => {
+  return entry?.type === 'uncompressed' ? budget.header(entry.offset) : undefined;
+};
+
+type PackedEntry = Extract<RebuildEntry, { type: 'compressed' }>;
+
+/** Whether two entries lead to one place in one object stream. They can give it different numbers, as its header may not match its entry. */
+const isSamePacked = (compare: Compare, used: PackedEntry, pdfium: PackedEntry, budget: ComparisonBudget) => {
+  const { before, parsed, streams } = compare;
+
+  // PDFium goes on using an object stream it had read, which may be another copy than the scan's.
+  if (used.indexInStream !== pdfium.indexInStream || (before && streamsRead(before).has(pdfium.streamObjNum))) {
+    return false;
+  }
+
+  const stream = headerOf(parsed.xref.get(used.streamObjNum), budget);
+
+  return stream !== undefined && stream.end === headerOf(streams.get(pdfium.streamObjNum), budget)?.end;
+};
+
+/**
+ * Whether two entries lead to one object, or to uncompressed copies with the same generation and value, while comparisons remain. The
+ * numbers in the headers don't matter: an entry can lead past the first digits of a header or to a comment before it, and the inspector and
+ * PDFium decrypt an object by the number of its entry. The inspector may not have parsed PDFium's copy, which can be large, so it is only
+ * parsed when the bytes match.
+ */
+const identical = (compare: Compare, used: UsedEntry | undefined, pdfium: RebuildEntry, budget: ComparisonBudget) => {
+  if (used?.type === 'compressed' && pdfium.type === 'compressed') {
+    return isSamePacked(compare, used, pdfium, budget);
+  }
+
+  const a = headerOf(used, budget);
+  const b = headerOf(pdfium, budget);
+
+  if (!a || !b) {
+    return false;
+  }
+
+  return a.end === b.end || (a.generation === b.generation && budget.take() && sameValue(compare, a, b, budget));
 };
 
 /** The object streams PDFium had read before a rebuild, for each state before one. */
@@ -1556,18 +1613,23 @@ const rebuildCheck = (
     };
 
     const bytesAt = objectBytesReader(bytes, parsed);
+    const rebuilt = scan.entries(tracked);
+    const streams = [...rebuilt.values()].flatMap((entry) => {
+      return entry.type === 'compressed' ? [entry.streamObjNum] : [];
+    });
     const compare: Compare = {
       before,
       bytes,
       bytesAt,
       isEmpty,
-      lacksPacked: packedCheck(file, followsCount(reason)),
+      lacksPacked: packedCheck(file, MAY_LACK_PACKED.includes(reason)),
       listed: listedEntries(),
       oldest,
       parsed,
-      rebuilt: scan.entries(tracked),
+      rebuilt,
       scanned: tracked,
       skips,
+      streams: scan.entries(new Set(streams)),
       used,
     };
     const { found, tooMany } = differences(compare, tracked);
@@ -1595,6 +1657,9 @@ const rebuildCheck = (
     return { differences: before ? loadedDifferences(before) : [], error: errorMessage(error), limited: [], reason };
   }
 };
+
+/** The rebuilds of ordinary files, whose object streams PDFium may read in another way than the inspector. */
+const MAY_LACK_PACKED: RebuildReason[] = ['first-entry', 'missing-root', 'no-pages', 'page-limit'];
 
 /** What an object stream holds, as PDFium reads its index. */
 interface PackedIndex {
@@ -1762,14 +1827,73 @@ const keptEntry = (file: RebuildFile, objectNumber: number, kept: XRefEntry | un
 
 /**
  * Whether a check names no other catalogue and nothing kept the scan from finding one, so a catalogue it doesn't find means
- * PDFium can't open the file. A number without an object after the rebuild, or a copy PDFium kept, doesn't matter then.
+ * PDFium can't open the file. A number without an object after the rebuild, a copy PDFium kept, or one that may be identical doesn't
+ * matter then.
  */
-const settled = (check: RebuildCheck) => {
+const settled = (check: RebuildCheck, others: CheckLimit[] = []) => {
+  const allowed = new Set<CheckLimit>(['comparisons', 'rebuilt', 'kept', ...others]);
+
   const complete = check.limited.every((limit) => {
-    return limit === 'rebuilt' || limit === 'kept';
+    return allowed.has(limit);
   });
 
   return !check.root && complete && !check.error;
+};
+
+/**
+ * What PDFium reads for a number after a rebuild: its bytes, undefined when there is no object, or "unreadable" when the inspector can't
+ * read it or can't tell. `before` gives the entries PDFium still has, for the numbers the scan doesn't find.
+ */
+const bodyAfterRebuild = (file: RebuildFile, before: (objectNumber: number) => XRefEntry | undefined) => {
+  const reader = numberedObjectReader(file.bytes, file.parsed, MAX_KEPT_OBJECT_BYTES);
+  const lacksPacked = packedCheck(file, false);
+
+  const entryOf = (number: number) => {
+    return (
+      file
+        .scan()
+        .entries(new Set([number]))
+        .get(number) ?? before(number)
+    );
+  };
+
+  return (number: number) => {
+    const entries = withStream(entryOf(number), entryOf);
+    const { entry, stream } = entries;
+    const isThere =
+      entry?.type === 'compressed'
+        ? stream?.type === 'uncompressed' && keptEntry(file, entry.streamObjNum, stream) && !lacksPacked(number, entry, stream)
+        : keptEntry(file, number, entry);
+
+    return isThere ? (copyAt(file, number, entries, reader)?.body ?? 'unreadable') : undefined;
+  };
+};
+
+/**
+ * The check, unless it finds no catalogue for PDFium after the rebuild. PDFium then can't open the file, so the other objects it would
+ * read don't matter. When the inspector can't read what PDFium finds, the check is incomplete.
+ */
+const unlessLacksCatalogue = (
+  file: RebuildFile,
+  { objectNumber }: EngineRef,
+  check: RebuildCheck,
+  before: (objectNumber: number) => XRefEntry | undefined
+) => {
+  // The catalogue is read here, so it doesn't matter that the check couldn't read it or the pages it leads to.
+  if (check.fault || !settled(check, ['nodes'])) {
+    return check;
+  }
+
+  const bodyOf = bodyAfterRebuild(file, before);
+  const body = bodyOf(objectNumber);
+  const target = body instanceof Uint8Array ? referencedNumber(body, 0) : null;
+  const catalogue = target === null ? body : bodyOf(target);
+
+  if (catalogue === 'unreadable') {
+    return { ...check, limited: [...new Set([...check.limited, 'nodes' as const])] };
+  }
+
+  return catalogue && valueKind(catalogue, 0) === 'dictionary' ? check : undefined;
 };
 
 /** Whether PDFium takes the catalogue from the number the inspector does, as far as the check can tell. */
@@ -2847,6 +2971,7 @@ const findsMissing = (
       rebuilt: new Map(),
       scanned: new Set(),
       skips,
+      streams: new Map(),
       used: new Map(),
     };
     const { kind } = readAfterRebuild(file, compare, leadsTo.objectNumber);
@@ -3403,7 +3528,24 @@ const countEntries = (file: RebuildFile, root: EngineRef, entries: ReaderEntries
   }
 
   const reader = pathReader(file, (numbered) => {
-    return { ...keptSource(file, new Map(), entries, numbered), settles: true };
+    const source = keptSource(file, new Map(), entries, numbered);
+
+    /** Whether the entry for an object stream leads to no object with its number, so PDFium finds nothing packed in it. */
+    const lacksStream = (streamNumber: number) => {
+      const entry = entries.entries.get(streamNumber)?.entry;
+
+      return entry?.type === 'uncompressed' && !numbered.exhausted() && !numbered.holds(entry.offset, streamNumber);
+    };
+
+    return {
+      ...source,
+      entryOf: (objectNumber) => {
+        const entry = entries.entries.get(objectNumber)?.entry;
+
+        return entry?.type === 'compressed' && lacksStream(entry.streamObjNum) ? undefined : source.entryOf(objectNumber);
+      },
+      settles: true,
+    };
   });
   const { count: counted } = countFrom(root, reader.resolve);
 
@@ -3631,7 +3773,10 @@ const settlesTree = (file: RebuildFile, root: EngineRef, found: Difference[]) =>
     return loaded.has(objectNumber);
   });
 
-  return !readsOthers && keepsCatalogue(file, root) && staysMissing(file, missing);
+  // An object packed in a stream with a wrong entry is found once the rebuild finds that stream.
+  const needed = new Set([...missing, ...containersOf(inspectionReaderEntries(), missing)]);
+
+  return !readsOthers && keepsCatalogue(file, root) && staysMissing(file, [...needed]);
 };
 
 /**
@@ -3642,7 +3787,7 @@ const countRebuild = (
   file: RebuildFile,
   root: EngineRef,
   skips: (objectNumber: number) => boolean,
-  { count, known, loaded }: CountedPages & { count: keyof typeof COUNT_REASONS; known: Difference[] }
+  { count, known, loaded, missing }: CountedPages & { count: keyof typeof COUNT_REASONS; known: Difference[] }
 ) => {
   const entries = inspectionReaderEntries();
   const read = new Set([...loaded, ...encryptionNumbers(file, root)]);
@@ -3652,7 +3797,8 @@ const countRebuild = (
     })
   );
   const { copies, unread } = readCopies(file, read, entries, kept);
-  const { pages, ...rebuilt } = rebuildCheck(file, COUNT_REASONS[count], skips, {
+  const lacksRoot = missing.includes(root.objectNumber);
+  const { pages, ...rebuilt } = rebuildCheck(file, lacksRoot ? 'missing-root' : COUNT_REASONS[count], skips, {
     before: {
       doubtful: unread,
       entry: entriesBefore(entries),
@@ -3661,10 +3807,16 @@ const countRebuild = (
       settled: true,
     },
     catalogue: root.objectNumber,
-    loaded: true,
+    loaded: !lacksRoot,
     unsure: ['nodes'],
   });
-  const check = withCatalogue(rebuilt, root);
+  const found = withCatalogue(rebuilt, root);
+  // PDFium keeps a catalogue it had read, whatever the rebuild finds.
+  const check = lacksRoot
+    ? unlessLacksCatalogue(file, root, found, (objectNumber) => {
+        return entries.entries.get(objectNumber)?.entry;
+      })
+    : found;
 
   // Nothing is said about a rebuild that leaves everything as it was.
   if (isQuiet(check) || !(pages || count === 'limit')) {
@@ -3756,6 +3908,15 @@ const rebuildOrKept = (file: RebuildFile, xrefStm: XRefStmFailure | undefined): 
     return undefined;
   }
 
+  const entries = inspectionReaderEntries();
+
+  // PDFium checks this entry as soon as it has read the oldest section, so none of the entry rules below apply either.
+  if (dropsEntries(file, entries)) {
+    return unlessLacksCatalogue(file, root, firstEntryCheck(file, root, skips, entries), (objectNumber) => {
+      return entries.oldest.get(objectNumber);
+    });
+  }
+
   const reason = hasEntry(parsed, root.objectNumber) && skipped.size ? rebuildReason(parsed, skips) : undefined;
 
   return reason
@@ -3805,6 +3966,14 @@ const hiddenBy = (file: RebuildFile, entries: ReaderEntries, missed: boolean) =>
   }
 
   return hidesEntries(file, entries) ? 'layout' : undefined;
+};
+
+/**
+ * Whether PDFium is known to drop its entries and rebuild because of the first one in the oldest table. When a section lists a number
+ * twice, that may not be the row PDFium checks.
+ */
+const dropsEntries = (file: RebuildFile, entries: ReaderEntries) => {
+  return !hiddenBy(file, entries, file.missed) && !entries.repeated && !keepsEntries(file, entries);
 };
 
 /**
@@ -4357,6 +4526,7 @@ const REBUILD_CAUSES: Partial<Record<RebuildReason, string>> = {
     "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it",
   'generation-pages': `${GENERATION_PAGES}, so it`,
   'generation-rebuild': `${GENERATION_REBUILD}, so it`,
+  'missing-root': "The catalogue's cross-reference entry doesn't lead to it, so PDFium",
   'no-pages': 'PDFium counts no pages, so it',
   'page-limit': `PDFium's own count of the pages reaches ${PDFIUM_PAGE_LIMIT.toLocaleString('en-US')}, which is too many for it, so it`,
   pages: "Without the /XRefStm entries it skips, PDFium can't find any page, so it",
@@ -4400,7 +4570,7 @@ const onlyPacked = (check: RebuildCheck, { copyReason, earlier, pdfium, read, st
 };
 
 /** The rebuilds before which PDFium had read an entry for the catalogue, which it keeps when the scan finds no copy. */
-const KEEPS_CATALOGUE: RebuildReason[] = ['first-entry', 'generation-pages', 'no-pages', 'page-limit'];
+const KEEPS_CATALOGUE: RebuildReason[] = ['first-entry', 'generation-pages', 'missing-root', 'no-pages', 'page-limit'];
 
 /** Whether PDFium may have no catalogue after the rebuild, because the copy the inspector uses is only in an encrypted object stream. */
 const withoutCatalogue = (check: RebuildCheck, difference: Difference): PdfiumRebuild['withoutCatalogue'] => {
