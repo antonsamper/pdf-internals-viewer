@@ -185,7 +185,7 @@ const PdfWorkspace = ({
     return void loader.sample(file);
   });
 
-  const resources = useResourceIndex(document, objectMap);
+  const resources = useResourceIndex(document, objectMap, resourceFilter.order);
   const showOverview = {
     label: 'Show overview',
     onClick: () => {
@@ -209,6 +209,7 @@ const PdfWorkspace = ({
         pageTreeState={pageTreeState}
         resourceCategory={resourceFilter.category}
         resourceFilter={resourceFilter.text}
+        largestFirst={resourceFilter.order.largestFirst}
         resources={resources.resourceEntries}
         revealedPage={revealedPage}
         section={section}

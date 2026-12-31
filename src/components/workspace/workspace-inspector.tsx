@@ -248,6 +248,7 @@ export const WorkspaceInspector = ({
       resourceCategory={resourceCategory}
       resourceEntries={resourceEntries}
       resourceFilter={resourceFilter}
+      resourceOrder={resources.order}
       scrollPositionRef={viewports.inspector}
       section={section}
       sectionSummary={summaries[section]}

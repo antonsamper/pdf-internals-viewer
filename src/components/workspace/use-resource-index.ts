@@ -5,9 +5,12 @@ import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
 import { attachmentScan } from '@/lib/pdf/downloads';
 import { resourceCatalog } from '@/lib/pdf/resource-catalog';
+import { largestFirst } from '@/lib/resource-list';
+
+import type { ResourceOrder } from './use-resource-filter';
 
 /** Embedded-file and resource indexes, preferring those the parser worker already built. */
-export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Map<string, PdfObjectRecord>) => {
+export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Map<string, PdfObjectRecord>, order: ResourceOrder) => {
   const {
     downloads: downloadIndex,
     gaps: attachmentGaps,
@@ -31,5 +34,9 @@ export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Ma
       : resourceCatalog(objectMap, downloadIndex);
   }, [document, objectMap, downloadIndex]);
 
-  return { attachmentGaps, downloadIndex, downloadsTruncated, resourceEntries };
+  const ordered = useMemo(() => {
+    return order.largestFirst ? largestFirst(resourceEntries, objectMap) : resourceEntries;
+  }, [order.largestFirst, resourceEntries, objectMap]);
+
+  return { attachmentGaps, downloadIndex, downloadsTruncated, order, resourceEntries: ordered };
 };

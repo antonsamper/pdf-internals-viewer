@@ -29,6 +29,7 @@ import { plural } from '@/lib/pdf/plural';
 import { recoveredTrailerNote } from '@/lib/pdf/recovered-catalog';
 import { startXrefPlace } from '@/lib/pdf/start-xref';
 import { triageSummary } from '@/lib/pdf/triage';
+import { storedTotals } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { asMinimums, mayMissObjects } from '@/lib/triage-view';
 import { cn } from '@/lib/utils';
@@ -406,7 +407,44 @@ const ExploreSection = ({ document, narrow, onNavigate, onOpenFile, onPreview }:
   );
 };
 
-const ResourceCounts = ({ document, objects, resourceEntries }: DocumentProps) => {
+const KINDS = ['Font', 'Image', 'Form', 'Attachment'] as const;
+
+/** What each kind of resource takes up, beside the size of the file. */
+const StoredSizes = ({ bytes, document, downloadsTruncated, objectMap, resourceEntries }: DocumentProps) => {
+  const { kinds, partial } = useMemo(() => {
+    return { ...storedTotals(resourceEntries, objectMap), partial: mayMissObjects(document, objectMap) };
+  }, [document, objectMap, resourceEntries]);
+
+  return (
+    <>
+      <dl data-stored-sizes>
+        {KINDS.map((kind) => {
+          const total = kinds.get(kind);
+          const unknown = total?.unknown || (downloadsTruncated && (kind === 'Font' || kind === 'Attachment'));
+          const none = unknown ? 'Not known' : 'No font files';
+
+          return (
+            total !== undefined && (
+              <Fact key={kind} label={`${kind}s`}>
+                {total.bytes === undefined
+                  ? none
+                  : `${unknown || partial ? 'At least ' : ''}${fileSize(total.bytes)} of ${fileSize(bytes.length)}`}
+              </Fact>
+            )
+          );
+        })}
+      </dl>
+      <Note className="mt-3">
+        Sizes are what the data takes up in the PDF, and shared data counts once. They leave out page content, fonts written in place,
+        objects packed in object streams, older versions of objects and the file’s own structure, so they don’t add up to the whole file.
+        {partial && ' Part of this file may be missing or unreadable, so there may be more.'}
+      </Note>
+    </>
+  );
+};
+
+const ResourceCounts = (props: DocumentProps) => {
+  const { document, objects, resourceEntries } = props;
   const count = (kind: ResourceEntry['kind']) => {
     return resourceEntries.filter((entry) => {
       return entry.kind === kind;
@@ -425,6 +463,7 @@ const ResourceCounts = ({ document, objects, resourceEntries }: DocumentProps) =
           ? 'Locked'
           : `${plural(count('Font'), 'font')} · ${plural(count('Image'), 'image')} · ${plural(streams.length, 'stream')}`}
       </OverviewText>
+      {resourceEntries.length > 0 && <StoredSizes {...props} />}
       <Note>
         Counts cover everything indexed, including objects nothing refers to. A font stored as two objects counts once. They are not a
         content inventory.
@@ -487,6 +526,7 @@ const DocumentOverview = (props: DocumentProps) => {
       )}
       <SectionHeading>File details</SectionHeading>
       <DocumentFacts {...props} />
+      <ResourceCounts {...props} />
       <TriageSummary
         emptyOpen={props.emptyChecksOpen}
         rows={rows}
@@ -498,7 +538,6 @@ const DocumentOverview = (props: DocumentProps) => {
         onShowActions={showActions}
         onShowAttachments={showAttachments}
       />
-      <ResourceCounts {...props} />
     </>
   );
 };
