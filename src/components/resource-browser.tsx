@@ -256,7 +256,7 @@ export const ResourceBrowser = function ResourceBrowser({
                 />
               )}
               {kind === 'Font' ? (
-                <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs narrow:mb-4">
                   <FontDetail label="Base font">{detail(object, 'BaseFont')}</FontDetail>
                   <FontDetail label="Subtype">{detail(object, 'Subtype')}</FontDetail>
                   <FontDetail label="Encoding">{detail(object, 'Encoding')}</FontDetail>

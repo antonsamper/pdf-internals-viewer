@@ -406,7 +406,7 @@ const ExploreSection = ({ document, narrow, onNavigate, onOpenFile, onPreview }:
   );
 };
 
-const ResourceCounts = ({ objects, resourceEntries }: DocumentProps) => {
+const ResourceCounts = ({ document, objects, resourceEntries }: DocumentProps) => {
   const count = (kind: ResourceEntry['kind']) => {
     return resourceEntries.filter((entry) => {
       return entry.kind === kind;
@@ -421,9 +421,14 @@ const ResourceCounts = ({ objects, resourceEntries }: DocumentProps) => {
     <>
       <SectionHeading>Resources</SectionHeading>
       <OverviewText>
-        {plural(count('Font'), 'font')} · {plural(count('Image'), 'image')} · {plural(streams.length, 'stream')}
+        {document.locked
+          ? 'Locked'
+          : `${plural(count('Font'), 'font')} · ${plural(count('Image'), 'image')} · ${plural(streams.length, 'stream')}`}
       </OverviewText>
-      <Note>Counts describe the indexed object set, including unreferenced objects. They are not a content inventory.</Note>
+      <Note>
+        Counts cover everything indexed, including objects nothing refers to. A font stored as two objects counts once. They are not a
+        content inventory.
+      </Note>
     </>
   );
 };

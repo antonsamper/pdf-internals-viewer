@@ -882,6 +882,7 @@ test('counts features to check in the overview and links each count to what it c
   ).toHaveText('—');
   await sections.getByRole('button', { name: /^Overview/ }).click();
   await expect(row('locked')).toHaveText('Locked');
+  await expect(page.getByRole('heading', { exact: true, name: 'Resources' }).locator('xpath=following-sibling::p[1]')).toHaveText('Locked');
 });
 
 const openBytes = async (page: Page, name: string, bytes: Uint8Array) => {
@@ -13621,6 +13622,23 @@ for (const width of [1440, 390]) {
     await expect(inner).toBeInViewport();
     await chooseSection(page, /^Overview/);
     await expect(page.getByText('2 fonts · 0 images · 1 stream', { exact: true })).toBeVisible();
+  });
+}
+
+for (const width of [320, 390, 900]) {
+  test(`gives a font's inner font and its only page 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+
+    const resources = await openResources(page, embeddedFilesPdf().bytes, /^Fonts 1$/);
+    const card = resources.getByRole('article', { name: 'ABCDEF+Example 8 0 obj' });
+
+    // The two links are on neighbouring lines, so either area could cover part of the other.
+    for (const name of ['9 0 obj', 'Page 1']) {
+      const link = card.getByRole('button', { exact: true, name });
+
+      await centre(link);
+      expect.soft((await tapArea(link)).side, name).toBeGreaterThanOrEqual(TAP_AREA);
+    }
   });
 }
 
