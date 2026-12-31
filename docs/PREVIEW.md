@@ -21,7 +21,7 @@ At zoom Z the preview asks for a render 1000 × Z pixels wide and fits it to the
 
 The image cards in Resources don't use PDFium. `imagePlan` in `src/lib/pdf/resource-tools.ts` decides from an image's dictionary whether it can be shown, and gives the reason in plain words when it can't.
 
-The browser decodes JPEGs, up to 64 megapixels (`MAX_JPEG_PIXELS`), and scales them to the card. A worker (`src/workers/image.worker.ts`) does this one image at a time, because WebKit decodes on the thread that asks: a 64-megapixel progressive JPEG would freeze the page for over 5 seconds. A card scrolled past before its turn is skipped until it is in view again.
+The browser decodes JPEGs, up to 64 megapixels (`MAX_JPEG_PIXELS`), and scales them to the card. A worker (`src/workers/image.worker.ts`) does this one image at a time, because WebKit decodes on the thread that asks: a 64-megapixel progressive JPEG would freeze the page for over 5 seconds. Firefox decodes on the page's thread even when a worker asks, so a very large image can still hold it up there. A card scrolled past before its turn is skipped until it is in view again.
 
 `previewJpeg` in `src/lib/pdf/jpeg.ts` reads the header before anything is decoded:
 
