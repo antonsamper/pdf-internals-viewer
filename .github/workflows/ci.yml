@@ -9,8 +9,8 @@ permissions:
 # build with the same Node as the artefact that ships.
 env:
   NODE_VERSION: '22.23.5'
-# A run on main is never cancelled once it starts, so production uploads never
-# overlap. A newer push replaces a pending one, whose commits ship with the
+# A newer push never cancels a run on main that has started, so production
+# uploads never overlap. It replaces a pending one, whose commits ship with the
 # newer run. A new push to a pull request cancels its older run.
 concurrency:
   group: checks-${{ github.event_name }}-${{ github.ref }}
@@ -328,7 +328,9 @@ jobs:
     # gives each shard the same number of tests in file order, the first shards
     # taking any remainder, so shard times differ with the tests they get.
     strategy:
-      fail-fast: false
+      # The first entry to fail stops the others, then stop-browsers stops the
+      # rest of the run.
+      fail-fast: true
       matrix:
         include:
           - { browser: chromium, shard: 1, shards: 2 }
@@ -367,9 +369,67 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           overwrite: true
+  # When a required job fails, its stop job cancels the rest of the run. There
+  # is one for each, because a job that needs several waits for all of them.
+  # Cancelling needs actions: write, which every step of a job can use, so only
+  # these jobs have it and they run no code from the repository. A pull request
+  # from a fork gets a read-only token, so its other jobs run to the end.
+  stop-secrets:
+    name: Stop if secrets fails
+    needs: secrets
+    if: ${{ !cancelled() && needs.secrets.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps: &stop-run
+      - name: Cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" \
+            || echo "::notice::The other jobs could not be stopped, so they run to the end."
+  stop-changes:
+    name: Stop if changes fails
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps: *stop-run
+  stop-format:
+    name: Stop if format fails
+    needs: format
+    if: ${{ !cancelled() && needs.format.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps: *stop-run
+  stop-check:
+    name: Stop if check fails
+    needs: check
+    if: ${{ !cancelled() && needs.check.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps: *stop-run
+  stop-browsers:
+    name: Stop if browsers fails
+    needs: browsers
+    if: ${{ !cancelled() && needs.browsers.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps: *stop-run
   # The one required status check: it passes when every job above passed, or
   # when check and browsers were skipped for a documentation-only change or,
   # on main, because the merged pull request's run already tested the tree.
+  # Cancelling a run checks the conditions of its jobs and their steps again, so
+  # both need always() for this check to end as failed and not as cancelled.
   passed:
     name: Checks passed
     needs: [secrets, changes, format, check, browsers]
@@ -377,15 +437,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check job results
+        if: always()
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           # check and browsers may skip only when changes reported code=false
           # or, on main, reuse=true. A missing or empty result counts as a code
-          # change that needs both.
+          # change that needs both. Failed jobs come first, because the jobs
+          # they stopped are listed as cancelled.
           failed=$(jq -r --arg event "$GITHUB_EVENT_NAME" '.changes.outputs as $out
             | ($out.code == "false" or ($event == "push" and $out.reuse == "true")) as $may_skip
-            | to_entries[]
+            | to_entries | sort_by(.value.result != "failure") | .[]
             | select(.value.result != "success")
             | select(.value.result != "skipped" or ($may_skip | not) or (.key != "check" and .key != "browsers"))
             | "\(.key): \(.value.result)"' <<< "$NEEDS")
