@@ -86,7 +86,7 @@ export const ReaderDifferencesPage = function ReaderDifferencesPage() {
       <p>
         An updated PDF can have several cross-reference sections. PDFium reads the oldest first, and each section’s <code>/XRefStm</code>{' '}
         stream before its table. It doesn’t let an in-use entry replace one with a higher generation, and it ignores a table’s free entry
-        with generation 0. The inspector uses the newer entry, so the two can read different copies.
+        with generation 0. The inspector uses the newer entry, so the two can read different copies, or PDFium none.
       </p>
       <p>
         If the entry PDFium keeps marks the catalogue free, PDFium rebuilds the cross-references and reads another copy. If the entry is in

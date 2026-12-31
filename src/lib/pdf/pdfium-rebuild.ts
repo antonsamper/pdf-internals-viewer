@@ -140,7 +140,7 @@ interface Difference {
   kept?: 'copy' | 'none';
   /** The generation of the entry PDFium keeps, when that marks the object free. `pdfium` is the inspector's entry then. */
   freed?: number;
-  /** For a copy of the catalogue PDFium reads without a rebuild, why it reads that copy. */
+  /** For a copy PDFium reads without a rebuild, of the catalogue or of an object the inspector takes as free, why it reads that copy. */
   copyReason?: KeptCopyReason;
   /** For an object packed in an object stream that has such an entry, how PDFium reads that stream. */
   stream?: Difference;
