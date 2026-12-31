@@ -218,6 +218,20 @@ it.each([
   expect(issues).toHaveLength(entry ? 0 : 1);
 });
 
+it.each(['AES-128', 'RC4-128'] as const)('gives no doubt for an object with nothing encrypted in it (%s)', async (algorithm) => {
+  const { bytes } = classicPdf(
+    [CATALOG, [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'], [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>']],
+    { trailer: TRAILERS[algorithm] }
+  );
+  const { issues } = await inspect(
+    new Uint8Array(Buffer.from(Buffer.from(bytes).toString('latin1').replace('\n3 0 obj', '\n3 1 obj'), 'latin1'))
+  );
+
+  expect(issues).toHaveLength(1);
+  expect(issues[0].evidence).toBe(`${MISMATCH}: the entry gives generation 0, and the object's header gives 1.`);
+  expect(issues[0].summary).not.toContain('garbled');
+});
+
 describe('an entry that leads to an object with another number', () => {
   const page = (number: number, algorithm?: Algorithm) => {
     const body = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /LastModified (page ${number}) >>`;
