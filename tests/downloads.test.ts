@@ -604,6 +604,7 @@ describe('stored attachment names', () => {
     expect(visibleStoredName('report\u202etxt.exe')).toBe('report⟨U+202E⟩txt.exe');
     expect(visibleStoredName('invoice\u{e0080}.pdf')).toBe('invoice⟨U+E0080⟩.pdf');
     expect(visibleStoredName('invoice.pdf   .exe')).toBe('invoice.pdf   .exe');
+    expect(visibleStoredName('a\u200eb\u200ec')).toBe('a⟨U+200E⟩b⟨U+200E⟩c');
   });
 });
 

@@ -160,12 +160,7 @@ const RowName = ({ id, name, type }: ObjectTitle & { id: string }) => {
     <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
       <ObjectName className="max-w-full truncate text-small font-medium whitespace-pre text-foreground">{name}</ObjectName>
       <span className="ml-auto flex max-w-full items-baseline text-caption whitespace-pre">
-        {type && (
-          <>
-            <span className="truncate">{type}</span>
-            <span className="shrink-0"> · </span>
-          </>
-        )}
+        {type && <span className="truncate whitespace-pre">{type} · </span>}
         {/* A number over ten characters, such as 8388607 65535, only fits a 180px pane in smaller text. */}
         <code className={cn('shrink-0 text-foreground', id.length > 10 ? 'text-caption' : 'text-small')}>{id} obj</code>
       </span>

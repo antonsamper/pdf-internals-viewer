@@ -103,11 +103,12 @@ const StructureSection = function StructureSection() {
         <dt>Page tree</dt>
         <dd>
           Scroll through every page of the PDF. A page opened another way, such as by its number, from the preview or from a link, is marked
-          in the list and scrolls into view. Expand a page to see its content streams, resources and annotations. Resources inherited from a
-          parent page node are labelled as inherited, and shared references are marked. A page the page tree lists more than once appears
-          under each of its page numbers. A page written directly in the page tree, without an object of its own, shows where it is written.
-          Issues says when a <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out or can’t load because of it. It
-          also names each <code>/Kids</code> entry that leads to no page, or to a page written as a stream.
+          in the list and scrolls into view. Expand a page to see its content streams, resources and annotations. Each font, image or other
+          object in it starts with what it is, followed by the name the page uses for it, such as <code>/F1</code>, and the object number.
+          Resources inherited from a parent page node are labelled as inherited, and shared references are marked. A page the page tree
+          lists more than once appears under each of its page numbers. A page written directly in the page tree, without an object of its
+          own, shows where it is written. Issues says when a <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out
+          or can’t load because of it. It also names each <code>/Kids</code> entry that leads to no page, or to a page written as a stream.
         </dd>
         <dt>File structure</dt>
         <dd>
@@ -154,7 +155,10 @@ const ObjectsSection = function ObjectsSection() {
           reference to open its object, or expand it inline to keep the surrounding dictionary in view.
         </dd>
         <dt>Effective page resources</dt>
-        <dd>The resources available to a page, including those inherited from the page tree, with where each one came from.</dd>
+        <dd>
+          The resources available to a page, including those inherited from the page tree, with where they came from and the size of each
+          image.
+        </dd>
         <dt>Source</dt>
         <dd>
           The object’s syntax, labelled by where it came from: the original file, a decoded object stream, or values reconstructed by the
@@ -241,7 +245,8 @@ const SearchSection = function SearchSection() {
       <dl>
         <dt>Objects</dt>
         <dd>
-          Object numbers, labels and types. <code>Page 12</code> finds page 12 by its number in Pages.
+          Object numbers, labels, types and the names shown in the lists, such as <code>Helvetica</code>. <code>Page 12</code> finds page 12
+          by its number in Pages.
         </dd>
         <dt>Keys</dt>
         <dd>

@@ -6,7 +6,7 @@ const MAX_KEYS_TO_SEARCH = 64;
 const keyIndexes = new WeakMap<PdfValue, Map<string, PdfValue>>();
 
 const entryName = (entry: { key: string }) => {
-  return entry.key.replace(/^\//, '');
+  return entry.key.startsWith('/') ? entry.key.slice(1) : entry.key;
 };
 
 const searchEntries = (entries: { key: string; value: PdfValue }[], key: string) => {

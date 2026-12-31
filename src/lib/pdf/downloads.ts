@@ -123,7 +123,11 @@ export const MAX_STORED_NAME_LENGTH = 200;
  * Windows-rejected characters, which are visible, and every whitespace character but the space. A no-break or ideographic space would
  * otherwise look like the space the cleaned name has.
  */
-const HIDDEN_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}\u2800]|(?! )\s/u;
+const HIDDEN_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}\u2800]|(?! )\s/gu;
+
+const codePointText = (char: string) => {
+  return `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`;
+};
 
 /**
  * A stored filename made safe to read beside its cleaned copy: hidden characters become code points such as ⟨U+202E⟩, so the stored name
@@ -131,19 +135,10 @@ const HIDDEN_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p
  * whitespace preserved.
  */
 export const visibleStoredName = (value: string): string => {
-  let length = 0;
-  let shown = '';
+  const splitsPair = value.codePointAt(MAX_STORED_NAME_LENGTH - 1)! > 0xffff;
+  const start = value.slice(0, splitsPair ? MAX_STORED_NAME_LENGTH - 1 : MAX_STORED_NAME_LENGTH);
 
-  for (const char of value) {
-    if (length + char.length > MAX_STORED_NAME_LENGTH) {
-      return `${shown}…`;
-    }
-
-    length += char.length;
-    shown += HIDDEN_NAME_CHARS.test(char) ? `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩` : char;
-  }
-
-  return shown;
+  return start.replace(HIDDEN_NAME_CHARS, codePointText) + (start.length < value.length ? '…' : '');
 };
 
 /** Ends one code point past `MAX_STORED_NAME_LENGTH`, so the row can still tell that the name was cut. Each row carries it to the main thread. */

@@ -5,14 +5,12 @@ import type { ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { PdfObjectRecord } from '@/lib/pdf/types';
 
 import { typeLabel } from '@/lib/object-types';
-import { resolveValue } from '@/lib/pdf/content-stream';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
-import { property } from '@/lib/pdf/navigation';
 import { referencedPage } from '@/lib/pdf/page-listing';
 import { plural } from '@/lib/pdf/plural';
 import { resourceKind } from '@/lib/pdf/resource-tools';
-import { nameText, resourceTitle, UNNAMED_FONT } from '@/lib/resource-list';
+import { nameText, resolved, resourceTitle, UNNAMED_FONT } from '@/lib/resource-list';
 
 type Objects = Map<string, PdfObjectRecord>;
 
@@ -24,13 +22,13 @@ export interface ObjectTitle {
 }
 
 const attachmentName = ({ value }: PdfObjectRecord, objects: Objects) => {
-  if (resolveValue(property(value, 'EF'), objects)?.type !== 'dictionary') {
+  if (resolved(value, 'EF', objects)?.type !== 'dictionary') {
     return undefined;
   }
 
   return ['UF', 'F']
     .map((key) => {
-      return nameText(resolveValue(property(value, key), objects));
+      return nameText(resolved(value, key, objects));
     })
     .find(Boolean);
 };

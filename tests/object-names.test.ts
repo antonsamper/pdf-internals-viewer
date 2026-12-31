@@ -37,6 +37,11 @@ describe('object names', () => {
   it.each([
     ['a font', '<< /Type /Font /BaseFont /ABCDEF+Georgia >>', { name: 'ABCDEF+Georgia', type: 'Font' }],
     ['a font named Font', '<< /Type /Font /BaseFont /Font >>', { name: 'Font' }],
+    [
+      'a font whose name starts with spaces for as long as a list shows',
+      `<< /Type /Font /BaseFont (${' '.repeat(200)}A) >>`,
+      { name: 'Unnamed font' },
+    ],
     ['a font without a name', '<< /Type /Font /Subtype /Type3 >>', { name: 'Unnamed font' }],
     ['an image', image, { name: '1200 × 800 image' }],
     ['a form', '<< /Type /XObject /Subtype /Form /Length 1 >>\nstream\nq\nendstream', { name: 'Form' }],
@@ -58,6 +63,20 @@ describe('object names', () => {
 
     expect(linkedName('3 0', lookup)).toEqual({ name: 'Page 1' });
     expect(linkedName('3 0', { ...lookup, trail: [{ id: '3 0', page: 2 }] })).toEqual({ name: 'Page 2' });
+  });
+
+  it('follows a name through references, but not through an endless chain', async () => {
+    const chain = (length: number) => {
+      return Array.from({ length }, (_, index) => {
+        return `${index + 6} 0 R`;
+      });
+    };
+
+    const font = '<< /Type /Font /BaseFont 5 0 R >>';
+
+    expect(linkedName('4 0', await openWith(font, ...chain(3), '/Georgia')).name).toBe('Georgia');
+    expect(linkedName('4 0', await openWith(font, ...chain(40), '/Georgia')).name).toBe('Unnamed font');
+    expect(linkedName('4 0', await openWith(font, '5 0 R')).name).toBe('Unnamed font');
   });
 
   it('says when an object is not available', async () => {

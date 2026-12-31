@@ -60,6 +60,10 @@ const name = (value: string): PdfValue => {
   return { text: `/${value}`, type: 'name', value };
 };
 
+const number = (value: number): PdfValue => {
+  return { text: `${value}`, type: 'number', value };
+};
+
 const dictionary = (entries: Record<string, PdfValue>, type: 'dictionary' | 'stream' = 'dictionary'): PdfValue => {
   return {
     entries: Object.entries(entries).map(([key, value]) => {
@@ -169,6 +173,71 @@ describe('object search', () => {
     const outcome = await runDocumentSearch(request('objects', { objects, term: 'annotation' }));
 
     expect(outcome).toEqual({ found: [], message: '' });
+  });
+});
+
+describe('object search by the name the lists show', () => {
+  const image = { Height: number(800), Subtype: name('Image'), Width: number(1200) };
+  const objects = [
+    record('3 0', dictionary({ Type: name('Page') }), { kind: 'Page', label: 'Page' }),
+    record('4 0', dictionary({ BaseFont: name('Font800'), Type: name('Font') }), { kind: 'Font', label: 'Font · TrueType' }),
+    record('5 0', dictionary(image, 'stream'), { kind: 'XObject', label: 'XObject · Image' }),
+    record('6 0', dictionary({ EF: dictionary({ F: name('x') }), F: name('Report 800.pdf') }), { kind: 'Filespec', label: 'Filespec' }),
+    record('7 0', dictionary({ BaseFont: name('Pixel7x9'), Type: name('Font') }), { kind: 'Font', label: 'Font · Type3' }),
+    record('8 0', dictionary({ Height: number(9), Subtype: name('Image'), Width: number(7) }, 'stream'), {
+      kind: 'XObject',
+      label: 'XObject · Image',
+    }),
+    record('800 0', dictionary({}), { kind: 'Metadata', label: 'Metadata · fonts and pages' }),
+  ];
+  const objectMap = new Map(
+    objects.map((object) => {
+      return [object.id, object];
+    })
+  );
+  const document = { pages: ['3 0'] } as PdfDocumentInfo;
+
+  it.each([
+    ["a font's name", 'font80', ['4 0']],
+    ["an image's size", '1200 × 800 IMAGE', ['5 0']],
+    ["an image's size with an x", '1200 x 800', ['5 0']],
+    ["an image's size without spaces", '1200X80', ['5 0']],
+    ["an attachment's filename", 'report', ['6 0']],
+    ['the type after a name', 'attachment', ['6 0']],
+    ['a number, which finds no names', '800', ['800 0']],
+    ['the start of an object number', '80', ['800 0']],
+    ['a name that has an x between digits', '7x9', ['7 0', '8 0']],
+    ['a type and names, each object once', 'font', ['4 0', '7 0', '800 0']],
+    ['a page number, which finds no other page', 'page 11', []],
+    ['the start of a page’s name, which finds no page', 'age 1', []],
+  ])('looks for %s', async (_, term, ids) => {
+    const outcome = await runDocumentSearch(request('objects', { document, objectMap, objects, term }));
+
+    expect(
+      outcome?.found.map(({ id }) => {
+        return id;
+      })
+    ).toEqual(ids);
+  });
+
+  it('looks for names in Objects only', async () => {
+    expect((await runDocumentSearch(request('keys', { document, objectMap, objects, term: 'report' })))?.found).toEqual([]);
+  });
+
+  it('puts names after the objects found by type, up to the result limit', async () => {
+    const named = record('1000 0', dictionary({ BaseFont: name('Metadata') }), { kind: 'Font', label: 'Font' });
+    const search = async (count: number) => {
+      const typed = Array.from({ length: count }, (_, index) => {
+        return record(`${index + 2000} 0`, dictionary({}), { kind: 'Metadata', label: 'Metadata' });
+      });
+
+      return runDocumentSearch(request('objects', { objects: [named, ...typed], term: 'metadata' }));
+    };
+
+    expect((await search(499))?.found.at(-1)?.id).toBe('1000 0');
+    expect((await search(499))?.message).toBe('');
+    expect((await search(500))?.found.at(-1)?.id).toBe('2499 0');
+    expect((await search(500))?.message).toBe(NOTICE);
   });
 });
 

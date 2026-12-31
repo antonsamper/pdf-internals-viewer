@@ -3,14 +3,19 @@ import type { ReactNode, Ref, RefObject } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffectEvent, useLayoutEffect, useRef } from 'react';
 
+import type { ObjectTitle } from '@/lib/object-names';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
+import { ObjectName } from '@/components/inspector/object-name';
+import { linkedName } from '@/lib/object-names';
+import { typeLabel } from '@/lib/object-types';
 import { drawnGroups, groupsHeight, PAGE_GROUP } from '@/lib/page-groups';
 import { directPageOwner } from '@/lib/pdf/direct-page';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { connectionLabel } from '@/lib/pdf/name-labels';
-import { effectiveResources, property } from '@/lib/pdf/navigation';
+import { effectiveResources } from '@/lib/pdf/navigation';
+import { resourceKind } from '@/lib/pdf/resource-tools';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { usePageWindow } from '@/lib/use-page-window';
 import { useTreeFocus } from '@/lib/use-tree-focus';
@@ -52,7 +57,7 @@ const NodeToggle = ({
 };
 
 /**
- * A node's label and object number, on one line when they fit: a button when the node opens an object. Other labels take focus
+ * A node's name, label and object number, on one line when they fit: a button when the node opens an object. Other labels take focus
  * too, so the arrow keys pass every row.
  */
 const NodeLabel = ({
@@ -137,6 +142,7 @@ interface NodeFocusProps {
 
 interface TreeContext {
   objects: Map<string, PdfObjectRecord>;
+  pages: string[];
   selectedId: string | null;
   /** The number the selected page was opened under. */
   selectedPage: number | undefined;
@@ -191,9 +197,10 @@ const dictionaryChildren = (
     })
     .map((entry) => {
       const name = entry.key.replace(/^\//, '');
+      const target = entry.value.type === 'reference' ? objects.get(entry.value.ref) : undefined;
 
       return {
-        label: connectionLabel(name),
+        label: connectionLabel(name, !!target && !!resourceKind(target)),
         segment: `/${name}`,
         value: entry.value,
       };
@@ -247,12 +254,12 @@ const nodeChildren = (
   return [];
 };
 
-/** The node's own description: the object kind (with a font's name), or a direct value's text. */
-const kindDetail = (object: PdfObjectRecord | undefined, ref: string | undefined, resolved: PdfValue | undefined) => {
+/** What an object's name leaves out, the object's kind when the row has no name, or a direct value's text. */
+const kindDetail = ({ object, ref, resolved }: ReturnType<typeof resolveNode>, title: ObjectTitle | undefined) => {
   if (object) {
-    const fontName = property(object.value, 'BaseFont');
+    const type = title ? title.type : object.kind;
 
-    return object.kind === 'Font' && fontName?.type === 'name' ? `${fontName.value} · ${object.label}` : object.kind;
+    return title && resourceKind(object) === 'Font' ? typeLabel(object.label) : type;
   }
 
   return !ref && resolved && !dictionary(resolved) && resolved.type !== 'array' ? resolved.text : '';
@@ -275,6 +282,21 @@ const MissingObjectId = ({ id }: { id: string }) => {
   return <code className="text-caption text-muted-foreground">{directPageOwner(id) ? id : `${id} R`}</code>;
 };
 
+/** What a resource is, then the name the page's content uses for it, or its place in an array. */
+const ResourceLabel = ({ label, name }: { label: string; name: string }) => {
+  return (
+    <>
+      {/* Stacked accents can be taller than the row. */}
+      <ObjectName className="overflow-clip">{name}</ObjectName>
+      <span className="overflow-clip font-mono">{label}</span>
+    </>
+  );
+};
+
+const toggleLabel = (expanded: boolean, title: ObjectTitle | undefined, label: string, refId: string | undefined) => {
+  return [expanded ? 'Collapse' : 'Expand', title?.name, label, refId].filter(Boolean).join(' ');
+};
+
 const NodeRow = ({
   expanded,
   label,
@@ -283,6 +305,7 @@ const NodeRow = ({
   page,
   refId,
   selectTrail,
+  title,
   tree,
   onToggle,
 }: {
@@ -293,6 +316,8 @@ const NodeRow = ({
   page: number | undefined;
   refId: string | undefined;
   selectTrail: ExplorationStep[];
+  /** What the row's object is, unless the label says it. */
+  title: ObjectTitle | undefined;
   tree: TreeContext;
   onToggle?: () => void;
 }) => {
@@ -307,12 +332,7 @@ const NodeRow = ({
         selected && 'bg-accent [outline:1px_solid_var(--border)] [outline-offset:-1px]'
       )}
     >
-      <NodeToggle
-        expanded={expanded}
-        label={`${expanded ? 'Collapse' : 'Expand'} ${label}${refId ? ` ${refId}` : ''}`}
-        tabStop={tabStop}
-        onToggle={onToggle}
-      />
+      <NodeToggle expanded={expanded} label={toggleLabel(expanded, title, label, refId)} tabStop={tabStop} onToggle={onToggle} />
       {refId && object ? (
         <NodeLabel
           current={selected}
@@ -321,7 +341,7 @@ const NodeRow = ({
             return tree.onNavigate(nodeKey, refId, selectTrail);
           }}
         >
-          <span>{label}</span>
+          {title ? <ResourceLabel label={label} name={title.name} /> : <span>{label}</span>}
           <code className="text-caption text-muted-foreground in-aria-[current=true]:text-accent-foreground">{refId} obj</code>
         </NodeLabel>
       ) : (
@@ -397,9 +417,11 @@ const pageDetail = (object: PdfObjectRecord | undefined) => {
   return object?.kind === 'Page' ? '' : (object?.kind ?? '');
 };
 
-const nodeDetails = ({ cycle, object, ref, resolved }: ReturnType<typeof resolveNode>, bounded: boolean, pageRoot: boolean) => {
+const nodeDetails = (node: ReturnType<typeof resolveNode>, title: ObjectTitle | undefined, bounded: boolean, pageRoot: boolean) => {
+  const { cycle, object, ref } = node;
+
   return [
-    pageRoot ? pageDetail(object) : kindDetail(object, ref, resolved),
+    pageRoot ? pageDetail(object) : kindDetail(node, title),
     cycle ? 'Already in this path' : '',
     ref && !object ? missingObject(ref) : '',
     bounded ? 'Expansion limit · inspect the containing object to continue' : '',
@@ -415,16 +437,19 @@ const nodeModel = (node: TreeNodeProps, tree: TreeContext) => {
   const branches = resolved.cycle ? [] : nodeChildren(resolved.resolved, resolved.object, tree.objects, pageRoot);
   const bounded = node.depth >= 6 && branches.length > 0;
   const expandable = branches.length > 0 && !bounded;
+  // A page's label and one such as "Fonts · /Font" say what the row is. A resource's own name or a place in an array doesn't.
+  const title = resolved.object && /^[/[]/.test(node.label) ? linkedName(resolved.ref!, { ...tree, trail: resolved.trail }) : undefined;
 
   return {
     // A page starts a fresh trail, so its branches lead back to the page rather than to the page tree.
     branchTrail: pageRoot ? [{ id: resolved.ref!, label: node.label, page: node.page }] : resolved.trail,
     branches,
-    details: nodeDetails(resolved, bounded, pageRoot),
+    details: nodeDetails(resolved, title, bounded, pageRoot),
     emptyPage: pageRoot && !!resolved.object && !branches.length,
     expandable,
     open: expandable && tree.state.expanded.has(node.nodeKey),
     resolved,
+    title,
   };
 };
 
@@ -436,7 +461,7 @@ const PageTreeNode = ({
   tree,
   ...node
 }: TreeNodeProps & NodeFocusProps & ListedPageProps & { tree: TreeContext }) => {
-  const { branches, branchTrail, details, emptyPage, expandable, open, resolved } = nodeModel(node, tree);
+  const { branches, branchTrail, details, emptyPage, expandable, open, resolved, title } = nodeModel(node, tree);
 
   return (
     <li
@@ -461,6 +486,7 @@ const PageTreeNode = ({
         page={node.page}
         refId={resolved.ref}
         selectTrail={branchTrail}
+        title={title}
         tree={tree}
         onToggle={
           expandable
@@ -577,6 +603,7 @@ export const PageTree = ({
       focus.holdPressedRow(key);
       onStateChange({ ...state, expanded });
     },
+    pages: document.pages,
     selectedId,
     selectedPage,
     state,

@@ -94,8 +94,9 @@ export const SearchGuide = function SearchGuide() {
       <dl>
         <dt>Objects</dt>
         <dd>
-          Find indexed objects by their number or description. Search for <code>Page 12</code> to find a page by its number in Pages. Page
-          labels, such as <code>iv</code>, and short forms, such as <code>p. 12</code>, don’t find pages.
+          Find indexed objects by their number, type or the name shown in the lists, such as a font’s name, an attachment’s filename or an
+          image’s size, <code>1200 x 800</code>. Digits alone aren’t looked for in names. Search for <code>Page 12</code> to find a page by
+          its number in Pages. Page labels, such as <code>iv</code>, and short forms, such as <code>p. 12</code>, don’t find pages.
         </dd>
         <dt>Keys</dt>
         <dd>

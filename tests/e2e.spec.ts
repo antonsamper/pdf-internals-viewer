@@ -10732,7 +10732,7 @@ test('explores a page tree with inherited resources, explanations and labelled c
     })
     .click();
   await tree.getByRole('button', { exact: true, name: 'Expand Fonts · /Font' }).click();
-  await tree.getByRole('button', { exact: true, name: '/F1 5 0 obj' }).click();
+  await tree.getByRole('button', { exact: true, name: 'Helvetica /F1 5 0 obj' }).click();
   await expect(page.locator('[data-object-explanation]')).toContainText('font dictionary for Helvetica');
   await expect(page.locator('[data-relationship-links]').last()).toContainText('via /Resources → /Font → /F1');
   await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toContainText('Inherited from 2 0 obj');
@@ -10747,16 +10747,16 @@ test('explores a page tree with inherited resources, explanations and labelled c
   await expect(page.getByRole('navigation', { name: 'Exploration trail' })).not.toContainText('/F1');
   await sections.getByRole('button', { exact: true, name: 'All objects' }).click();
   await sections.getByRole('button', { name: /^Pages/ }).click();
-  await expect(tree.getByRole('button', { exact: true, name: '/F1 5 0 obj' })).toBeVisible();
+  await expect(tree.getByRole('button', { exact: true, name: 'Helvetica /F1 5 0 obj' })).toBeVisible();
   // Lifted expansion state survives mobile pane unmounts.
   await page.setViewportSize({ height: 844, width: 390 });
   const panes = page.getByRole('navigation', { name: 'Workspace pane' });
 
   await panes.getByRole('button', { exact: true, name: 'Explorer' }).click();
-  await tree.getByRole('button', { exact: true, name: '/F1 5 0 obj' }).click();
+  await tree.getByRole('button', { exact: true, name: 'Helvetica /F1 5 0 obj' }).click();
   await expect(page.locator('[data-object-explanation]')).toContainText('font dictionary');
   await panes.getByRole('button', { exact: true, name: 'Explorer' }).click();
-  await expect(tree.getByRole('button', { exact: true, name: '/F1 5 0 obj' })).toBeVisible();
+  await expect(tree.getByRole('button', { exact: true, name: 'Helvetica /F1 5 0 obj' })).toBeVisible();
   expect(
     await page.evaluate(() => {
       return document.documentElement.scrollWidth <= innerWidth;
@@ -10799,9 +10799,10 @@ test('labels cyclic, shared and unavailable page connections', async ({ page }) 
   await tree.getByRole('button', { exact: true, name: 'Expand Resources · /Resources' }).click();
   await tree.getByRole('button', { exact: true, name: 'Expand Fonts · /Font' }).click();
   await expect(tree).toContainText('Shared reference');
-  await tree.getByRole('button', { exact: true, name: 'Expand /F1 5 0' }).click();
+  await tree.getByRole('button', { exact: true, name: 'Expand Example /F1 5 0' }).click();
   await expect(tree).toContainText('Already in this path');
-  await expect(tree.getByRole('button', { exact: true, name: 'Expand /Self 5 0' })).toHaveCount(0);
+  await expect(tree.getByRole('button', { exact: true, name: 'Example /Self 5 0 obj' })).toBeVisible();
+  await expect(tree.getByRole('button', { exact: true, name: 'Expand Example /Self 5 0' })).toHaveCount(0);
   await tree.getByRole('button', { exact: true, name: 'Expand Annotations · /Annots' }).click();
   await expect(tree).toContainText('99 0 R');
   await expect(tree).toContainText('Unavailable reference');
@@ -13060,6 +13061,140 @@ test('names a page listed twice by the number it is open under', async ({ page }
   await page.getByRole('button', { exact: true, name: 'Run search' }).click();
   await expect(page.locator('[data-search-result]').first()).toHaveAccessibleName('Page 1 3 0 obj');
   await expect(inspector).toContainText('Page 1 of 3.');
+});
+
+test('starts the rows of an expanded page with what each object is', async ({ page }) => {
+  const long = 'LongFontName'.repeat(50);
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [
+      3,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [1006 0 R]
+        /Resources << /Font << /F1 1001 0 R /#d7#90#d7#91 1002 0 R /F#e2#80#ae3 1003 0 R /F4 1004 0 R /Font 1001 0 R >> /XObject << /Im1 1005 0 R >> >> >>`,
+    ],
+    [1001, '<< /Type /Font /Subtype /TrueType /BaseFont /Georgia >>'],
+    [1002, `<< /Type /Font /Subtype /TrueType /BaseFont /${long} >>`],
+    // Hebrew letters, which would otherwise move the digits after them.
+    [1003, '<< /Type /Font /Subtype /TrueType /BaseFont /#d7#90#d7#91#d7#92 >>'],
+    [1004, '<< /Type /Font /Subtype /Type3 >>'],
+    [1005, imageObject('/Width 1200 /Height 800', 'abcdef')],
+    [1006, '<< /Type /Annot /Subtype /Link /Rect [0 0 1 1] /P 3 0 R >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'page.pdf' });
+  await expect(page.getByRole('contentinfo')).toContainText('9 objects indexed');
+  await chooseSection(page, /^Pages/);
+  const tree = page.getByRole('navigation', { name: 'Page relationships' });
+
+  for (const name of [
+    'Expand Page 1 3 0',
+    'Expand Annotations · /Annots',
+    'Expand Annot · Link [0] 1006 0',
+    'Expand Resources · /Resources',
+    'Expand Fonts · /Font',
+    'Expand Images & forms · /XObject',
+  ]) {
+    await tree.getByRole('button', { exact: true, name }).click();
+  }
+
+  await expect(tree.getByRole('button', { exact: true, name: 'Expand Georgia /F1 1001 0' })).toBeVisible();
+  await expect(tree.getByRole('listitem').filter({ hasText: 'Georgia' }).last()).toContainText('Font · TrueType');
+  await page.locator('[data-workspace="desktop"]').getByRole('separator').first().focus();
+  await page.keyboard.press('Home');
+  await expect
+    .poll(async () => {
+      return Math.round((await tree.boundingBox())!.width);
+    })
+    .toBe(180);
+
+  for (const name of [
+    'Page 1 /P 3 0 obj',
+    'Georgia /F1 1001 0 obj',
+    `${long.slice(0, 200)}… /אב 1002 0 obj`,
+    'אבג /F⟨U+202E⟩3 1003 0 obj',
+    'Unnamed font /F4 1004 0 obj',
+    'Georgia /Font 1001 0 obj',
+    '1200 × 800 image /Im1 1005 0 obj',
+  ]) {
+    const row = tree.getByRole('button', { exact: true, name });
+    const number = (await row.locator('code').boundingBox())!;
+    const box = (await row.boundingBox())!;
+
+    // The number is whole, on one line and inside its row.
+    expect(number.height).toBeLessThan(20);
+    expect(number.x + number.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(number.y + number.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+  }
+
+  await tree.getByRole('button', { exact: true, name: 'Page 1 3 0 obj' }).click();
+  await expect(page.locator('[data-slot="pdf-value"]').filter({ hasText: /^\/Im11005 0 R · 1200 × 800 image/ })).toBeVisible();
+  await tree.getByRole('button', { exact: true, name: 'Georgia /F1 1001 0 obj' }).click();
+  await expect(page.getByRole('heading', { name: /1001 0\s+obj/ })).toBeVisible();
+});
+
+test('shows the whole object number in the deepest rows of a narrow page tree', async ({ page }) => {
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Resources << /XObject << /Fm1 4 0 R >> >> >>'],
+    [
+      4,
+      '<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 1 /Resources << /Font << /F1 13 0 R /F2 8388607 65535 R >> >> >>\nstream\nq\nendstream',
+    ],
+    [13, '<< /Type /Font /Subtype /TrueType /BaseFont /Helvetica >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'form.pdf' });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await chooseSection(page, /^Pages/);
+  const tree = page.getByRole('navigation', { name: 'Page relationships' });
+
+  for (const name of [
+    'Expand Page 1 3 0',
+    'Expand Resources · /Resources',
+    'Expand Images & forms · /XObject',
+    'Expand Form /Fm1 4 0',
+    'Expand Resources · /Resources',
+    'Expand Fonts · /Font',
+  ]) {
+    await tree.getByRole('button', { exact: true, name }).click();
+  }
+
+  const number = tree.getByRole('button', { exact: true, name: 'Helvetica /F1 13 0 obj' }).locator('code');
+
+  // It keeps to one line where it fits.
+  expect((await number.boundingBox())!.height).toBeLessThan(20);
+  await page.locator('[data-workspace="desktop"]').getByRole('separator').first().focus();
+  await page.keyboard.press('Home');
+  await expect
+    .poll(async () => {
+      return Math.round((await tree.boundingBox())!.width);
+    })
+    .toBe(180);
+  await expect(number).toHaveText('13 0 obj');
+
+  const { cutOff, sideways } = await tree.evaluate((nav) => {
+    const edge = nav.getBoundingClientRect().left + nav.clientWidth;
+
+    return {
+      cutOff: [...nav.querySelectorAll('code')].filter((code) => {
+        return code.getBoundingClientRect().right > edge || code.scrollWidth > code.clientWidth;
+      }).length,
+      sideways: nav.scrollWidth - nav.clientWidth,
+    };
+  });
+
+  expect({ cutOff, sideways }).toEqual({ cutOff: 0, sideways: 0 });
+});
+
+test('finds an object by the name its row shows', async ({ page }) => {
+  await upload(page, 'resources.pdf');
+  await page.getByRole('textbox', { name: 'Search document' }).fill('helvetica');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(page.locator('[data-search-result]')).toHaveText(['HelveticaFont · Type1 · 5 0 obj']);
+  await page.locator('[data-search-result]').click();
+  await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
 });
 
 test('names what each object is before its number, whatever the name holds', async ({ page }) => {
@@ -15350,7 +15485,7 @@ for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'pa
         })
         .click();
       await tree.getByRole('button', { exact: true, name: 'Expand Fonts · /Font' }).click();
-      await tree.getByRole('button', { exact: true, name: '/F1 5 0 obj' }).click();
+      await tree.getByRole('button', { exact: true, name: 'Helvetica /F1 5 0 obj' }).click();
       await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toContainText('Inherited from 2 0 obj');
     } else {
       await ref('Document catalogue');
@@ -18142,7 +18277,7 @@ test('keeps keyboard focus in the page tree after its last Show more click', asy
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('page-tree-focus.png') });
   await tabToNextControl(page);
-  await expect(tree.getByRole('button', { exact: true, name: 'Expand [50] 55 0' })).toBeFocused();
+  await expect(tree.getByRole('button', { exact: true, name: 'Expand dict · Text [50] 55 0' })).toBeFocused();
 });
 
 test('pages long download lists in Resources and the object view and keeps keyboard focus in them', async ({ page }) => {
