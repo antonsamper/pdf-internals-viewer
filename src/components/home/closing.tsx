@@ -22,7 +22,7 @@ export const Privacy = () => {
             <span className="sr-only">0 </span>bytes uploaded.
           </SectionTitle>
           <p className="mt-5 max-w-150 text-heading leading-[1.7] text-muted-foreground">
-            The PDF is parsed and rendered on your device. Passwords are never saved, and bookmarks and notes stay in this browser.
+            The PDF is parsed and rendered on your device. Passwords are never saved, and saved places and notes stay in this browser.
           </p>
           <ArrowLink className="mt-6" href="/privacy">
             How storage works

@@ -10,6 +10,7 @@ import type { ScrollPosition } from '@/lib/scroll-restoration';
 import { FileNote } from '@/components/inspector/file-note';
 import { ListCoverage, PdfiumNote, RecoveredNote } from '@/components/inspector/list-coverage';
 import { IssueNote } from '@/components/inspector/notes';
+import { ObjectName } from '@/components/inspector/object-name';
 import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/inspector/pane';
 import { SeverityPill } from '@/components/inspector/severity-pill';
 import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
@@ -17,7 +18,7 @@ import { Warning } from '@/components/inspector/warning';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { orderActions } from '@/lib/action-order';
-import { ACTION_PAGE_SIZE, flattenActions, scriptText } from '@/lib/pdf/document-actions';
+import { ACTION_PAGE_SIZE, flattenActions, LINK_TRIGGER, scriptText } from '@/lib/pdf/document-actions';
 import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
@@ -223,6 +224,23 @@ const ActionType = ({ action }: { action: PdfAction }) => {
   );
 };
 
+/** What a link leads to or a bookmark's name, which tell it from the others in the list. Any other row is headed with its trigger. */
+const actionTitle = ({ bookmark, target, trigger }: PdfAction) => {
+  const when = `${trigger} · `;
+
+  if (bookmark !== undefined) {
+    return { kind: bookmark ? 'Bookmark' : 'Unnamed bookmark', name: bookmark, when };
+  }
+
+  if (trigger === LINK_TRIGGER && target?.page) {
+    return { kind: `Link to page ${target.page.number}`, when };
+  }
+
+  return trigger === LINK_TRIGGER && ['File', 'URI'].includes(target?.label ?? '')
+    ? { kind: 'Link to', name: target!.text, when }
+    : { kind: trigger, when: '' };
+};
+
 const ActionLinks = ({ action, onNavigate }: { action: PdfAction; onNavigate: Navigate }) => {
   return (
     <div className="mt-2.5 flex flex-wrap gap-2">
@@ -281,6 +299,7 @@ const ActionItem = ({
 }) => {
   // Destinations sit under their group's own h2.
   const Heading = chained || action.destination ? 'h3' : 'h2';
+  const { kind, name, when } = actionTitle(action);
 
   return (
     <li
@@ -295,9 +314,12 @@ const ActionItem = ({
     >
       <div className="flex flex-wrap items-center gap-2">
         <ActionType action={action} />
-        <Heading className="font-[550]">{action.trigger}</Heading>
+        <Heading className="min-w-0 font-[550] [overflow-wrap:anywhere]">
+          {kind} <ObjectName>{name}</ObjectName>
+        </Heading>
       </div>
       <p className="mt-1.5 [overflow-wrap:anywhere] text-muted-foreground">
+        {when}
         {action.context} · <code>{action.entry}</code>
       </p>
       {action.target && <ActionTarget target={action.target} readStream={readStream} onNavigate={onNavigate} />}
@@ -322,8 +344,8 @@ const ActionCoverage = ({ pdfiumShown }: { pdfiumShown: boolean }) => {
     <>
       <IssueNote>
         Read from the catalogue’s <code>/OpenAction</code> and <code>/AA</code>, its <code>/Names /JavaScript</code> tree, page{' '}
-        <code>/AA</code>, annotation <code>/A</code> and <code>/AA</code>, form field <code>/A</code> and <code>/AA</code> and outline item{' '}
-        <code>/A</code> entries, with their <code>/Next</code> chains. Link and outline item <code>/Dest</code> entries, which go to a
+        <code>/AA</code>, annotation <code>/A</code> and <code>/AA</code>, form field <code>/A</code> and <code>/AA</code> and bookmark{' '}
+        <code>/A</code> entries, with their <code>/Next</code> chains. Link and bookmark <code>/Dest</code> entries, which go to a
         destination without an action, are listed as destinations.
       </IssueNote>
       <IssueNote>

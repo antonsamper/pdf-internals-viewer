@@ -26,7 +26,7 @@ const NodeDetail = ({ children }: { children: ReactNode }) => {
 };
 
 /** The expand button, or a spacer of the same width when the node has no children. */
-const NodeToggle = ({
+export const NodeToggle = ({
   expanded,
   label,
   tabStop,
@@ -60,7 +60,7 @@ const NodeToggle = ({
  * A node's name, label and object number, on one line when they fit: a button when the node opens an object. Other labels take focus
  * too, so the arrow keys pass every row.
  */
-const NodeLabel = ({
+export const NodeLabel = ({
   children,
   current,
   tabStop,

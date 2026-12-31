@@ -189,11 +189,14 @@ export const WorkspaceInspector = ({
       <PagesSummary
         count={document?.pages.length ?? 0}
         locked={Boolean(document?.locked)}
+        report={actionReport}
         scrollPositionRef={viewports.inspector}
+        state={viewports.documentBookmarks}
         onOpenPage={(page) => {
           navigate(document!.pages[page - 1], 'properties', 'pages', page);
           onRevealPage(page);
         }}
+        onViewportsChange={exploration.updateViewports}
       />
     ),
   };

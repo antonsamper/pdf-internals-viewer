@@ -19,6 +19,7 @@ export const newViewports = () => {
     actionCoverageOpen: false,
     actionLimit: ACTION_PAGE_SIZE,
     bytes: {} as ScrollPosition,
+    documentBookmarks: emptyPageTree(),
     downloadNotices: newDownloadNotices(),
     emptyChecksOpen: false,
     inspector: {} as ScrollPosition,

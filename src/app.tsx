@@ -40,7 +40,7 @@ import { sitePage } from '@/lib/site-content';
 import { replaceSampleParam, useSiteRoute } from '@/lib/site-route';
 import { DownloadNoticesContext } from '@/lib/use-download-notices';
 
-const NO_ACTIONS = { actions: [], notes: [], total: 0 };
+const NO_ACTIONS = { actions: [], bookmarks: [], notes: [], total: 0 };
 
 const App = ({ initialPath = '/' }: { initialPath?: SitePath }) => {
   const [session, setSession] = useState({ id: 0, path: initialPath });

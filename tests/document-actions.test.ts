@@ -64,16 +64,16 @@ describe('documentActions', () => {
       ['When a keystroke or selection changes it', '/AA /K', '13 0', 'JavaScript'],
       ['When the field value is validated', '/AA /V', '13 0', 'ImportData'],
       ['When the link is clicked', '/Dest', '22 0', undefined],
-      ['When the outline item is selected', '/A', '17 0', 'GoTo'],
-      ['When the outline item is selected', '/A', '18 0', undefined],
-      ['When the outline item is selected', '/Dest', '23 0', undefined],
+      ['When the bookmark is selected', '/A', '17 0', 'GoTo'],
+      ['When the bookmark is selected', '/A', '18 0', undefined],
+      ['When the bookmark is selected', '/Dest', '23 0', undefined],
     ]);
     expect(report.actions[2].context).toBe('Document-level script (init)');
     expect(report.actions[3].context).toBe('Page 1');
     expect(report.actions[5].context).toBe('Link annotation on page 1');
     expect(report.actions[7].context).toBe('Widget annotation (total) on page 2');
     expect(report.actions[9].context).toBe('Link annotation on page 2');
-    expect(report.actions[10].context).toBe('Outline item (Chapter one)');
+    expect(report.actions[10]).toMatchObject({ bookmark: 'Chapter one', context: 'Outline item' });
   });
 
   it('summarises targets and keeps script text as a decoded string or a stream to read', async () => {
@@ -190,7 +190,7 @@ describe('documentActions', () => {
       report.actions.map((action) => {
         return action.context;
       })
-    ).toEqual(['Outline item (Loop)']);
+    ).toEqual(['Outline item']);
     expect(report.notes).toEqual([
       'Page 1 (3 0 obj): /Annots is not an array',
       'Outline: 6 0 obj is reached more than once, so the walk stops there.',
@@ -200,7 +200,7 @@ describe('documentActions', () => {
   it('reports no actions for a document without any', async () => {
     const report = await inspect(new Uint8Array(readFileSync('public/samples/minimal.pdf')));
 
-    expect(report).toEqual({ actions: [], notes: [], total: 0 });
+    expect(report).toEqual({ actions: [], bookmarks: [], notes: [], total: 0 });
   });
 
   it.each(['3 0', '3 1', '3 2'])('resolves a destination to a page whatever its generation: %s R', async (reference) => {
@@ -513,7 +513,7 @@ describe('documentActions', () => {
       ['Document-level script (good)', '8 0', 'Runs a script', []],
       ['Document-level script', '8 0', 'Runs a script', ["The script's name is a name, not a string."]],
       ['Document-level script (broken)', '8 0', 'Runs a script', ['98 0 R could not be resolved.']],
-      ['Outline item (Still read)', '20 0', undefined, []],
+      ['Outline item', '20 0', undefined, []],
     ]);
     // The unresolved item says part of the tree wasn't read, so it comes before the notes about malformed nodes.
     expect(report.notes).toEqual([
@@ -1042,7 +1042,7 @@ describe('go-to destination pages', () => {
   it('notes a destination that leads to no page', async () => {
     const report = await links(
       '/Dests << /Number 5 /Wrapped << /X 1 >> /Missing 99 0 R >>',
-      ['[4 /Fit]', '[99 0 R /Fit]', '[2 0 R /Fit]', '[]', '12', '/Number', '/Wrapped', '/Missing'],
+      ['[-1 /Fit]', '[99 0 R /Fit]', '[2 0 R /Fit]', '[]', '12', '/Number', '/Wrapped', '/Missing'],
       []
     );
 
@@ -1288,19 +1288,19 @@ describe('link and outline /Dest entries', () => {
 
     expect(
       report.actions.map((action) => {
-        return [action.trigger, action.entry, action.holderId, action.context, action.target?.page?.number, action.notes];
+        return [action.trigger, action.entry, action.holderId, action.bookmark, action.target?.page?.number, action.notes];
       })
     ).toEqual([
-      ['When the outline item is selected', '/Dest', '5 0', 'Outline item (Contents)', 1, []],
+      ['When the bookmark is selected', '/Dest', '5 0', 'Contents', 1, []],
       [
-        'When the outline item is selected',
+        'When the bookmark is selected',
         '/Dest',
         '6 0',
-        'Outline item (Missing)',
+        'Missing',
         undefined,
         ["The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved."],
       ],
-      ['When the outline item is selected', '/Dest', '7 0', 'Outline item (Explicit)', 1, []],
+      ['When the bookmark is selected', '/Dest', '7 0', 'Explicit', 1, []],
     ]);
   });
 
@@ -1398,5 +1398,173 @@ describe('link and outline /Dest entries', () => {
     ]);
     expect(report.notes).toEqual(['Named destinations: /Kids in 6 0 obj could not be read. 7 0 R could not be resolved.']);
     expect(report.partial).toBeUndefined();
+  });
+});
+
+describe('the bookmarks Pages lists', () => {
+  const outline = async (items: [number, string][], extra = '', pageExtra = '') => {
+    return inspect(minimal(`/Outlines 10 0 R ${extra}`, pageExtra, [[10, '<< /First 11 0 R >>'], ...items]));
+  };
+
+  it('keeps their names, order and nesting', async () => {
+    const { bookmarkNote, bookmarks } = await outline(
+      [
+        [11, '<< /Title (One) /First 12 0 R /Next 15 0 R /Dest (start) >>'],
+        [12, '<< /Title (One A) /First 13 0 R /Next 14 0 R /A << /S /GoTo /D [3 0 R /Fit] >> >>'],
+        [13, '<< /Title (One A i) >>'],
+        [14, '<< /Title (One B) /Dest (nowhere) >>'],
+        [15, '<< /Title (  ) /Dest [3 0 R /Fit] >>'],
+      ],
+      '/Names << /Dests << /Names [(start) [3 0 R /Fit]] >> >>'
+    );
+
+    expect(bookmarkNote).toBeUndefined();
+    expect(
+      bookmarks.map(({ detail, level, name, page: number }) => {
+        return [level, name, number, detail];
+      })
+    ).toEqual([
+      [0, 'One', 1, ''],
+      [1, 'One A', 1, ''],
+      [2, 'One A i', undefined, 'Leads to no page'],
+      [1, 'One B', undefined, "Its page can't be found"],
+      [0, '', 1, ''],
+    ]);
+  });
+
+  it.each([
+    ['/A << /S /URI /URI (https://example.com/\\u0000) >>', undefined, /^Opens a web address: https:\/\/example\.com\//],
+    ['/A << /S /JavaScript /JS (app.alert\\(1\\)) >>', undefined, /^Runs a script$/],
+    ['/A << /S /Launch /F (tool.exe) >>', undefined, /^Opens a file or app: tool\.exe$/],
+    ['/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>', undefined, /^Opens another file: other\.pdf$/],
+    ['/A << /S /Named /N /Print >>', undefined, /^Runs a viewer command: Print$/],
+    ['/A << /S /Movie >>', undefined, /^Has a \/Movie action$/],
+    ['/A 7', undefined, /^Has an action that can't be read$/],
+    ['/A << /S /GoTo /D [3 0 R /Fit] /Next << /S /JavaScript /JS (a) >> >>', 1, /^Starts more actions$/],
+    ['/A << /S /GoTo /D [0 /Fit] >> /Dest [2 0 R /Fit]', 1, /^$/],
+    ['/A 7 /Dest [3 0 R /Fit]', 1, /^$/],
+    ['/A << /S /URI /URI (https://example.com/) >> /Dest [3 0 R /Fit]', undefined, /^Opens a web address: https:\/\/example\.com\/$/],
+    ['/A << /S /GoTo /D [3 0 R /Fit] >> /Dest (nowhere)', 1, /^$/],
+    ['/A << /S /GoTo /D (nowhere) /Next << /S /Named /N /Print >> >>', undefined, /^Its page can't be found\. Starts more actions$/],
+    // PDFium counts a number from 0 and goes to that page.
+    ['/Dest [0 /Fit]', 1, /^$/],
+    ['/A << /S /GoTo /D [0 /Fit] >>', 1, /^$/],
+    ['/Dest [1 /Fit]', undefined, /^Its page can't be found$/],
+    ['/Dest [0.5 /Fit]', undefined, /^Its page can't be found$/],
+  ])('says what a bookmark with %s does', async (entries, number, detail) => {
+    const { bookmarks } = await outline([[11, `<< /Title (Item) ${entries} >>`]]);
+
+    expect(bookmarks).toHaveLength(1);
+    expect(bookmarks[0].page).toBe(number);
+    expect(bookmarks[0].detail).toMatch(detail);
+  });
+
+  it('takes null entries as absent', async () => {
+    const { actions, bookmarkNote, bookmarks, notes } = await outline([
+      [11, '<< /Title (One) /First null /Next 12 0 R /A null /Dest [3 0 R /Fit] >>'],
+      [12, '<< /Title null /First null /Next null /A null /Dest null >>'],
+    ]);
+
+    expect(bookmarks).toEqual([
+      { detail: '', level: 0, name: 'One', page: 1 },
+      { detail: 'Leads to no page', level: 0, name: '', page: undefined },
+    ]);
+    expect(bookmarkNote).toBeUndefined();
+    expect(notes).toEqual([]);
+    expect(actions).toHaveLength(1);
+  });
+
+  it('says that bookmarks may be missing when the catalogue cannot be read', async () => {
+    const document = await new PdfInspector().open(minimal('/Outlines 10 0 R'), 'actions.pdf');
+
+    expect(documentActions(document, new Map())).toMatchObject({ bookmarkNote: 'The catalogue could not be read.', bookmarks: [] });
+  });
+
+  it('says when a page may be in named destinations that were not read', async () => {
+    const { bookmarkNote, bookmarks } = await outline(
+      [[11, '<< /Title (One) /Dest (last) >>']],
+      `/Names << /Dests << /Kids [${'<< /Names [] >> '.repeat(10_001)}] >> >>`
+    );
+
+    expect(bookmarks[0].detail).toBe('Its page is not in the part of the named destinations that was read');
+    expect(bookmarkNote).toBeUndefined();
+  });
+
+  it('keeps problems in named destinations out of the note about missing bookmarks', async () => {
+    // The script chain fills the list of actions, so the bookmarks are the first to read the names.
+    const chain = `[${'<< /S /URI /URI (a) >> '.repeat(5000)}]`;
+    const { bookmarkNote, bookmarks } = await outline(
+      [[11, '<< /Title (One) /Dest (a) >>']],
+      `/OpenAction << /S /URI /URI (a) /Next ${chain} >> /Names << /Dests << /Names [${'(a) [3 0 R /Fit] '.repeat(300)}] >> >>`
+    );
+
+    expect(bookmarks).toEqual([{ detail: '', level: 0, name: 'One', page: 1 }]);
+    expect(bookmarkNote).toBeUndefined();
+  });
+
+  it('keeps wide spaces and emoji in scripts as written', async () => {
+    const { actions } = await outline([[11, '<< /A << /S /JavaScript /JS <FEFF3042300030422764FE0F00A0202E> >> >>']]);
+
+    expect(actions[0].target?.text).toBe('あ\u3000あ❤\uFE0F\u00A0⟨U+202E⟩');
+  });
+
+  it('shows hidden characters in names and addresses as code points, as resource cards do', async () => {
+    // A right-to-left override, a no-break space and a Hangul filler.
+    const { actions, bookmarks } = await outline([
+      [11, '<< /Title <FEFF0041202E00A031640042> /A << /S /URI /URI <FEFF0061202E0062> >> >>'],
+    ]);
+
+    expect(bookmarks[0].name).toBe('A⟨U+202E⟩⟨U+00A0⟩⟨U+3164⟩B');
+    expect(bookmarks[0].detail).toBe('Opens a web address: a⟨U+202E⟩b');
+    expect(actions[0].bookmark).toBe(bookmarks[0].name);
+  });
+
+  it('lists them when links fill the lists in Actions', async () => {
+    const link = '<< /Subtype /Link /Rect [0 0 9 9] /A << /S /Named /N /NextPage >> >>';
+    const { actions, bookmarkNote, bookmarks } = await outline(
+      [
+        [11, '<< /Title (Read) /Dest [3 0 R /Fit] >>'],
+        [20, `[${link.repeat(5000)}]`],
+      ],
+      '',
+      '/Annots 20 0 R'
+    );
+
+    expect(actions).toHaveLength(5000);
+    expect(bookmarks).toEqual([{ detail: '', level: 0, name: 'Read', page: 1 }]);
+    expect(bookmarkNote).toBeUndefined();
+  });
+
+  it.each([
+    ['a loop', '/Next 11 0 R', 'Outline: 11 0 obj is reached more than once, so the walk stops there.'],
+    ['a missing item', '/Next 99 0 R', 'Outline: 99 0 R could not be resolved.'],
+  ])('says that some may be missing after %s', async (_name, next, note) => {
+    const report = await outline([[11, `<< /Title (Only) /Dest [3 0 R /Fit] ${next} >>`]]);
+
+    expect(report.bookmarks).toHaveLength(1);
+    expect(report.bookmarkNote).toBe(note);
+  });
+
+  it('stops at the destination limit instead of listing bookmarks without their pages', async () => {
+    const count = 5001;
+    const report = await outline(
+      Array.from({ length: count }, (_, index) => {
+        return [11 + index, `<< /Title (${index}) /Dest [3 0 R /Fit] ${index + 1 < count ? `/Next ${12 + index} 0 R` : ''} >>`];
+      })
+    );
+
+    expect(report.bookmarks).toHaveLength(5000);
+    expect(report.bookmarkNote).toBe('The list stops at 5,000 destinations. Later /Dest entries are not listed.');
+  });
+
+  it('reads bookmarks nested thousands deep', async () => {
+    const { bookmarks } = await outline(
+      Array.from({ length: 4000 }, (_, index) => {
+        return [11 + index, `<< /Title (${index}) /First ${12 + index} 0 R >>`];
+      })
+    );
+
+    expect(bookmarks).toHaveLength(4000);
+    expect(bookmarks.at(-1)).toMatchObject({ level: 3999, name: '3999' });
   });
 });

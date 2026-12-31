@@ -129,6 +129,11 @@ const codePointText = (char: string) => {
   return `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`;
 };
 
+/** Text from the file with its hidden characters as code points, so it can't pass for other text. */
+export const visibleText = (value: string, hidden = HIDDEN_NAME_CHARS) => {
+  return value.replace(hidden, codePointText);
+};
+
 /**
  * A stored filename made safe to read beside its cleaned copy: hidden characters become code points such as ⟨U+202E⟩, so the stored name
  * can't look like the cleaned one, and a long name is cut between code points and ends in `…`. Runs of spaces stay, so show the result with
@@ -138,7 +143,7 @@ export const visibleStoredName = (value: string): string => {
   const splitsPair = value.codePointAt(MAX_STORED_NAME_LENGTH - 1)! > 0xffff;
   const start = value.slice(0, splitsPair ? MAX_STORED_NAME_LENGTH - 1 : MAX_STORED_NAME_LENGTH);
 
-  return start.replace(HIDDEN_NAME_CHARS, codePointText) + (start.length < value.length ? '…' : '');
+  return visibleText(start) + (start.length < value.length ? '…' : '');
 };
 
 /** Ends one code point past `MAX_STORED_NAME_LENGTH`, so the row can still tell that the name was cut. Each row carries it to the main thread. */

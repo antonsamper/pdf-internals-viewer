@@ -153,7 +153,7 @@ ${ICON_LINK}
 export const SITE_URL = 'https://pdfinternals.com';
 export const PROJECT_URL = 'https://github.com/antonsamper/pdf-internals-viewer';
 export const PRIVACY_SUMMARY =
-  'PDF processing and page rendering happen on your device. The app does not upload or save your PDF. Bookmarks and notes are saved in this browser and restored when you reopen the same PDF. Passwords are not saved.';
+  'PDF processing and page rendering happen on your device. The app does not upload or save your PDF. Saved places and notes are kept in this browser and restored when you reopen the same PDF. Passwords are not saved.';
 export const SITE_PAGES = [
   {
     description:
@@ -170,7 +170,7 @@ export const SITE_PAGES = [
   },
   {
     description:
-      'Everything PDF Internals can do: objects and references, decoded streams, original bytes, page text search, fonts, images, attachments, actions, bookmarks and comparison.',
+      'Everything PDF Internals can do: objects and references, decoded streams, original bytes, page text search, fonts, images, attachments, bookmarks, actions, saved places and comparison.',
     heading: 'What PDF Internals can do',
     path: '/features',
     title: 'PDF Inspector Features · PDF Internals',
@@ -226,9 +226,9 @@ export const SITE_PAGES = [
   },
   {
     description: 'Choose a search mode, save findings with notes, and compare dictionary values without changing your PDF.',
-    heading: 'Search, bookmark, and compare PDF objects',
+    heading: 'Search, save places, and compare PDF objects',
     path: '/guides/search-bookmark-compare',
-    title: 'Search, bookmark, and compare PDF objects · PDF Internals',
+    title: 'Search, save places, and compare PDF objects · PDF Internals',
   },
   {
     description:
@@ -311,7 +311,7 @@ export const SITE_PAGES = [
   },
   {
     description:
-      'PDFs are processed locally without uploads. Learn what PDF Internals stores in your browser, how bookmarks work, and how to delete saved notes.',
+      'PDFs are processed locally without uploads. Learn what PDF Internals stores in your browser, how saved places work, and how to delete saved notes.',
     heading: 'Your PDFs and browser storage',
     path: '/privacy',
     title: 'Privacy and Browser Storage · PDF Internals',

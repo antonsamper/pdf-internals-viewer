@@ -35,11 +35,11 @@ export const AudiencePage = function AudiencePage() {
       <h2>QA and support engineers investigating PDF issues</h2>
       <p>
         Turn a report such as “the logo appears on every page, but the file keeps growing” into a specific finding. Follow each page’s
-        resource references, compare dictionaries and bookmark objects with notes for your investigation.
+        resource references, compare dictionaries and save objects with notes for your investigation.
       </p>
       <p>
-        Read <a href="/guides/search-bookmark-compare">how to search, bookmark and compare objects</a>, then try it on the{' '}
-        <a href="/examples/repeated-logo">repeated-logo sample</a>. Bookmarks and notes are stored in your browser; see{' '}
+        Read <a href="/guides/search-bookmark-compare">how to search, save places and compare objects</a>, then try it on the{' '}
+        <a href="/examples/repeated-logo">repeated-logo sample</a>. Saved places and notes are stored in your browser; see{' '}
         <a href="/privacy">privacy and browser storage</a> before recording sensitive details.
       </p>
 
@@ -171,8 +171,8 @@ export const InspectorVsViewerPage = function InspectorVsViewerPage() {
 
       <h2>Do I need to upload my PDF?</h2>
       <p>
-        No. PDF processing and page rendering happen on your device. Bookmarks and notes are saved in this browser; the app does not upload
-        or save your PDF. Read <a href="/privacy">privacy and browser storage</a> for details.
+        No. PDF processing and page rendering happen on your device. Saved places and notes are kept in this browser; the app does not
+        upload or save your PDF. Read <a href="/privacy">privacy and browser storage</a> for details.
       </p>
       <ArticleActions>
         <ArticleActionLink href="/guide">Start with the inspection guide</ArticleActionLink>
