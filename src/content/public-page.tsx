@@ -9,6 +9,7 @@ import { SiteHeader } from '@/components/site-header';
 import { SiteLinks } from '@/components/site-links';
 import {
   ENGINE_LOAD_TIMEOUT_MS,
+  MAX_JPEG_PIXELS,
   MAX_INPUT_BYTES,
   MAX_DISPLAY_BYTES,
   MAX_OBJECTS,
@@ -513,9 +514,10 @@ const ResourcesGuide = function ResourcesGuide() {
         any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
       </p>
       <p>
-        PNG export does not support masks or custom colour spaces. JPEG extraction omits page masks and colour adjustments. PNG conversion
-        is limited to 4 megapixels and 4096 pixels per side; image payloads are limited to 32 MiB. An image export is not necessarily an
-        exact reproduction of its appearance on the page.
+        Colour profiles aren’t applied, so the card says when colours may differ slightly from the page. A JPEG is previewed and saved
+        without its transparency. Other images with transparency, 1-bit colour or a palette can’t be previewed or saved. A CMYK JPEG, made
+        for printing, can be saved, but has a preview only when the PDF marks its colours as inverted. JPEG previews are limited to{' '}
+        {MAX_JPEG_PIXELS / 1_000_000} megapixels, PNG conversion to 4 megapixels and 4096 pixels per side, and image data to 32 MiB.
       </p>
       <h2>Attachments are separate resources</h2>
       <p>
@@ -965,7 +967,7 @@ const Limitations = function Limitations() {
         Dictionary comparison checks keys and values. It does not compare stream bytes or the exact syntax used to write an object.
         Attachment and font downloads require supported decoding and complete data, up to 32 MiB per file. An embedded font may contain only
         the characters used by the PDF. <a href="/guides/find-pdf-fonts-images">Image exports</a> are limited by image size, encoding,
-        masks, and colour space. They do not apply the scaling, rotation, or positioning used on the page.
+        transparency, and colours. They do not apply the scaling, rotation, or positioning used on the page.
       </p>
       <h2>Unavailable operations</h2>
       <p>Editing, repair, saving modified PDFs, signature validation, historical object revisions, and OCR are not available.</p>

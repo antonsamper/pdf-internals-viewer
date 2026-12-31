@@ -324,7 +324,7 @@ const ResourcesSection = function ResourcesSection() {
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
         <dt>Download image</dt>
-        <dd>Save a JPEG image as stored, or save a supported RGB or greyscale image as PNG.</dd>
+        <dd>Save a JPEG as stored, or an 8-bit RGB or greyscale image, with or without a colour profile, as PNG.</dd>
         <dt>Download attachment</dt>
         <dd>
           Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so

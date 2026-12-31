@@ -130,3 +130,17 @@ export const hasSubtype = function hasSubtype(object: PdfObjectRecord, subtype: 
 
   return value?.type === 'name' && value.value === subtype;
 };
+
+/** An Objects search names every object, and all of them can lead to one long chain of references. */
+const MAX_REFERENCES = 16;
+
+/** A dictionary's value for a key, through references. */
+export const resolved = (value: PdfValue, key: string, objects: Map<string, PdfObjectRecord>) => {
+  let found = property(value, key);
+
+  for (let step = 0; found?.type === 'reference' && step < MAX_REFERENCES; step++) {
+    found = objects.get(found.ref)?.value;
+  }
+
+  return found?.type === 'reference' ? undefined : found;
+};
