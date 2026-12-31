@@ -96,7 +96,7 @@ const expectOracleObjects = (fixture: Fixture, result: ProbeResult) => {
   if (fixture.expectation === 'zero-offset-xref') {
     // Invalid entries are unavailable, never synthesized as source null objects.
     expect(result.fileObjects).toBe(fixture.oracle.objects);
-    expect(result.warnings.join(' ')).toContain('invalid cross-reference offset');
+    expect(result.warnings.join(' ')).toContain('Unused index entries, by object number: ');
   } else {
     expect(result.compressedObjects).toBe(fixture.oracle.compressedObjects);
   }
