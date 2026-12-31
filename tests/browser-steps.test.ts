@@ -1,0 +1,283 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+type Entry = { state: unknown; url: URL };
+
+/** A tab's history that lands each move in a later task, as browsers do. */
+const fakeBrowser = () => {
+  let entries: Entry[] = [{ state: null, url: new URL('https://example.test/') }];
+  let index = 0;
+  const listeners = new Map<string, (event: { persisted: boolean }) => void>();
+
+  const faults = { lostMoves: 0, throttled: false };
+  const first = {
+    listener: () => {
+      return undefined as void;
+    },
+  };
+  const go = (delta: number) => {
+    if (faults.lostMoves) {
+      faults.lostMoves--;
+
+      return;
+    }
+
+    setTimeout(() => {
+      if (entries[index + delta]) {
+        index += delta;
+        first.listener();
+        listeners.get('popstate')!({ persisted: false });
+      }
+    }, 1);
+  };
+
+  vi.stubGlobal('window', {
+    addEventListener: listeners.set.bind(listeners),
+    history: {
+      go,
+      get length() {
+        return entries.length;
+      },
+      pushState: (state: unknown, _: string, url?: string | URL) => {
+        if (faults.throttled) {
+          throw new Error('SecurityError');
+        }
+
+        entries = [...entries.slice(0, index + 1), { state, url: new URL(url ?? entries[index]!.url, entries[index]!.url) }].slice(-50);
+        index = entries.length - 1;
+      },
+      replaceState: (state: unknown) => {
+        entries[index] = { ...entries[index]!, state };
+      },
+      get state() {
+        return entries[index]!.state;
+      },
+    },
+    get location() {
+      return entries[index]!.url;
+    },
+  });
+
+  return {
+    /** Back from another page that took the place of the entries after this one, with the workspace kept in memory. */
+    comeBack: () => {
+      entries = [...entries.slice(0, index + 1), { state: null, url: new URL('https://other.test/') }];
+      listeners.get('pageshow')!({ persisted: true });
+    },
+    faults,
+    first,
+    go,
+    now: () => {
+      return { state: entries[index]!.state, url: entries[index]!.url.pathname };
+    },
+  };
+};
+
+const open = async () => {
+  const browser = fakeBrowser();
+  const steps = await import('../src/lib/browser-steps.ts');
+  const shown: number[] = [];
+
+  steps.connectBrowserSteps((step) => {
+    shown.push(step);
+  });
+
+  for (let step = 1; step <= 5; step++) {
+    steps.setStep(step, true);
+  }
+
+  return { browser, shown, steps };
+};
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+test('asks again for a move the browser dropped, and then for no other', async () => {
+  const { browser, shown, steps } = await open();
+
+  browser.faults.lostMoves = 1;
+  steps.setStep(4);
+  vi.advanceTimersByTime(500);
+  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  expect(shown).toEqual([]);
+});
+
+test('keeps both presses when the reader goes back while a move is on its way', async () => {
+  const { browser, shown, steps } = await open();
+
+  browser.go(-2);
+  steps.setStep(4);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 2 });
+  expect(shown).toEqual([2]);
+});
+
+test('adds the entries the browser refused once it takes them again', async () => {
+  const { browser, shown, steps } = await open();
+
+  browser.faults.throttled = true;
+  steps.setStep(6, true);
+  steps.setStep(7, true);
+  vi.advanceTimersByTime(3000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+  browser.faults.throttled = false;
+  vi.advanceTimersByTime(1000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 7 });
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(shown).toEqual([6]);
+});
+
+test('replaces the entries of steps that are gone', async () => {
+  const { browser, shown, steps } = await open();
+
+  steps.setStep(2);
+  steps.setStep(3, true);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 3 });
+  browser.go(1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 3 });
+  expect(shown).toEqual([]);
+});
+
+test('runs a change to the address on the entry the browser is heading for', async () => {
+  const { browser, steps } = await open();
+  const seen: unknown[] = [];
+
+  steps.setStep(0, true);
+
+  steps.onStepEntry(() => {
+    seen.push(browser.now().state);
+  });
+
+  expect(seen).toEqual([]);
+  vi.advanceTimersByTime(5000);
+  expect(seen).toEqual([{ away: 0, entry: 0 }]);
+});
+
+test('starts at the oldest entry left when a new PDF opens after more steps than the browser keeps', async () => {
+  const { browser, shown, steps } = await open();
+
+  for (let step = 6; step <= 60; step++) {
+    steps.setStep(step, true);
+  }
+
+  steps.setStep(0, true);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 11 });
+  browser.go(-1);
+  browser.go(1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 11 });
+  expect(shown).toEqual([]);
+  steps.setStep(1, true);
+  steps.setStep(2, true);
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(shown).toEqual([1, 0]);
+});
+
+test('returns to the workspace from more public pages than the browser keeps', async () => {
+  const { browser, shown, steps } = await open();
+
+  for (let page = 1; page <= 60; page++) {
+    steps.openPage(`/guides/${page}`);
+  }
+
+  steps.openPage('/');
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: null, url: '/' });
+  expect(shown).toEqual([0]);
+});
+
+test('goes on from a step whose entry the browser has dropped', async () => {
+  const { browser, shown, steps } = await open();
+
+  for (let step = 6; step <= 60; step++) {
+    steps.setStep(step, true);
+  }
+
+  for (let step = 59; step >= 5; step--) {
+    steps.setStep(step);
+    vi.advanceTimersByTime(10);
+  }
+
+  expect(browser.now().state).toEqual({ away: 0, entry: 11 });
+  browser.go(1);
+  vi.advanceTimersByTime(10);
+  expect(shown).toEqual([12]);
+  browser.go(-1);
+  vi.advanceTimersByTime(10);
+
+  steps.setStep(5);
+  steps.setStep(6, true);
+  vi.advanceTimersByTime(5000);
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(shown).toEqual([12, 11, 5]);
+});
+
+test('adds entries again after another page took their place', async () => {
+  const { browser, shown, steps } = await open();
+
+  steps.setStep(3);
+  vi.advanceTimersByTime(5000);
+  browser.comeBack();
+  steps.setStep(4);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: { away: 0, entry: 4 }, url: '/' });
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(shown).toEqual([3]);
+});
+
+test('goes on from the entry it is on when a move is lost twice', async () => {
+  const { browser, shown, steps } = await open();
+  let ran = false;
+
+  browser.faults.lostMoves = 2;
+  steps.setStep(0, true);
+
+  steps.onStepEntry(() => {
+    ran = true;
+  });
+
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+  expect(ran).toBe(true);
+  steps.setStep(1, true);
+  vi.advanceTimersByTime(5000);
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(shown).toEqual([0]);
+});
+
+test('makes no move from an entry it has yet to hear of', async () => {
+  const { browser, shown, steps } = await open();
+  const seen: unknown[] = [];
+
+  steps.openPage('/guide');
+  // The page's own listener comes first and names the sample.
+  browser.first.listener = () => {
+    steps.onStepEntry(() => {
+      seen.push(browser.now().state);
+    });
+  };
+
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: { away: 0, entry: 5 }, url: '/' });
+  expect(seen).toEqual([{ away: 0, entry: 5 }]);
+  expect(shown).toEqual([]);
+});

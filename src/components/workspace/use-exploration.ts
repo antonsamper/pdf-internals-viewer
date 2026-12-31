@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 
 import type { InspectorTab } from '@/components/object-inspector';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
+import { connectBrowserSteps, setStep } from '@/lib/browser-steps';
 import { directPageOwner } from '@/lib/pdf/direct-page';
 import { extendExplorationTrail, pageNumberOf, referencePathOwners } from '@/lib/pdf/exploration-trail';
 import { referencedPage } from '@/lib/pdf/page-listing';
 
 import type { Section, Selection } from './types';
 
+import { scrollOpenedView } from './focus-targets';
 import { newViewports } from './types';
 
 const initialHistory = (): Selection[] => {
@@ -112,6 +114,7 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     setViewportHistory(viewportHistory.slice(0, historyIndex + 1).concat(entry));
     setHistory(history.slice(0, historyIndex + 1).concat(next));
     setHistoryIndex(historyIndex + 1);
+    setStep(historyIndex + 1, true);
   };
 
   const followReference = (id: string, referencePath?: string[]) => {
@@ -170,14 +173,24 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     setMobilePane('bytes');
   };
 
-  const travel = (direction: number) => {
-    const index = Math.max(0, Math.min(history.length - 1, historyIndex + direction));
+  const travelTo = (index: number) => {
     const next = history[index];
 
     onArrive(next, section);
     setHistoryIndex(index);
     setMobilePane(next.range ? 'bytes' : 'inspector');
+    setStep(index);
   };
+
+  const onBrowserTravel = useEffectEvent(travelTo);
+
+  useEffect(() => {
+    connectBrowserSteps((index) => {
+      onBrowserTravel(index);
+      // The step can remove the control that had focus, and Page Down would then have nothing to scroll. React renders it first.
+      queueMicrotask(scrollOpenedView);
+    });
+  }, []);
 
   const selectByte = (offset: number) => {
     const object = objects.find((candidate) => {
@@ -229,6 +242,7 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
       setHistory(initialHistory());
       setHistoryIndex(0);
       setViewportHistory([newViewports()]);
+      setStep(0, true);
     },
     section,
     selectByte,
@@ -237,7 +251,9 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     selected,
     selectedRange,
     selection,
-    travel,
+    travel: (direction: number) => {
+      travelTo(Math.max(0, Math.min(history.length - 1, historyIndex + direction)));
+    },
     updateViewports: (patch: Partial<ReturnType<typeof newViewports>>) => {
       return setViewportHistory((entries) => {
         return entries.map((entry, index) => {

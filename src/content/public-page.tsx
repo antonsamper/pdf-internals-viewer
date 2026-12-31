@@ -121,7 +121,8 @@ const Guide = function Guide() {
         <strong>File structure</strong> opens the trailer and cross-reference entry point. <strong>Actions</strong> lists the actions in the
         catalogue, its document-level scripts, pages, annotations, form fields and outline, with the destinations of links and outline
         items, and <strong>Issues</strong> collects parser diagnostics. Visiting a guide or example keeps your open PDF and selection in
-        memory; choose <strong>Back to the workspace</strong> to continue.
+        memory; choose <strong>Back to the workspace</strong> to continue. The browser's Back and Forward buttons retrace the same steps,
+        and going back from the first one leaves the PDF.
       </p>
       <p>
         Expand <strong>Pages</strong> to browse each page's content streams, resources, and annotations. In the Inspector, follow{' '}
