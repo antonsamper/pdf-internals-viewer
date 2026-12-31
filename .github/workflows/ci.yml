@@ -255,6 +255,8 @@ jobs:
   # check and browsers wait for the three quick jobs above, so a failure there
   # skips them. That needs no runner, so it works when every runner is busy, and
   # no token, so it works on a pull request from a fork.
+  # Their conditions must not use always() or !cancelled(), which would run them
+  # after a failure.
   check:
     needs: [secrets, changes, format]
     if: needs.changes.outputs.code != 'false' && needs.changes.outputs.reuse != 'true'
@@ -401,9 +403,10 @@ jobs:
     permissions:
       actions: write
     steps: *stop-run
-  # The one required status check: it passes when every job above passed, or
-  # when check and browsers were skipped for a documentation-only change or,
-  # on main, because the merged pull request's run already tested the tree.
+  # The one required status check: it passes when every job in its needs list
+  # passed, or when check and browsers were skipped for a documentation-only
+  # change or, on main, because the merged pull request's run already tested the
+  # tree. The stop jobs aren't in the list, as they skip unless a job failed.
   # Cancelling a run checks the conditions of its jobs and their steps again, so
   # both need always() for this check to end as failed and not as cancelled.
   passed:
