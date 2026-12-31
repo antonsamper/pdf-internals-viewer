@@ -65,7 +65,7 @@ describe('objects PDFium reads after rebuilding the cross-references', () => {
       ]);
       expect(
         documentIssues(document).find((issue) => {
-          return issue.title === 'PDFium reads a different object';
+          return issue.title === 'Chrome reads some objects differently';
         })
       ).toMatchObject({ objectId: '1 0', severity: 'warning' });
     }
@@ -243,7 +243,7 @@ describe('objects PDFium reads after rebuilding the cross-references', () => {
     expect(actions.notes[0]).toContain('reads a different object for object number 9.');
     expect(
       documentIssues(document).find((issue) => {
-        return issue.title === 'PDFium reads a different object';
+        return issue.title === 'Chrome reads some objects differently';
       })
     ).toMatchObject({ objectId: undefined, severity: 'warning' });
   });
@@ -575,7 +575,10 @@ describe('pdfiumRebuildReport', () => {
 
     expect(report.warnings).toHaveLength(MAX_XREF_CONFLICT_WARNINGS + 1);
     expect(report.warnings.at(-1)).toBe('PDFium rebuild: 7 more object numbers that PDFium reads differently are not listed.');
-    expect(diagnosticIssue(report.warnings.at(-1) ?? '')).toMatchObject({ severity: 'warning', title: 'PDFium reads a different object' });
+    expect(diagnosticIssue(report.warnings.at(-1) ?? '')).toMatchObject({
+      severity: 'warning',
+      title: 'Chrome reads some objects differently',
+    });
     expect(report.summary).toMatchObject({ count: MAX_XREF_CONFLICT_WARNINGS + 7, reason: 'root' });
     expect(report.summary?.ids).toHaveLength(MAX_XREF_CONFLICT_WARNINGS);
   });
@@ -590,7 +593,7 @@ describe('pdfiumRebuildReport', () => {
     }).warnings.at(-1);
 
     expect(warning).toBe('PDFium rebuild: 1 more object number that PDFium reads differently is not listed.');
-    expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'PDFium reads a different object' });
+    expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'Chrome reads some objects differently' });
   });
 
   it('says when the check stopped at a limit, in Issues and in Actions', () => {

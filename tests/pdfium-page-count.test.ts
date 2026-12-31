@@ -219,16 +219,16 @@ describe('a rebuild that follows the page count', () => {
       NO_PAGES,
       EMPTY,
       [`PDFium rebuild: ${FINDS_NO_PAGE}. ${NO_PAGES}. The catalogue is object 1 0, but the page tree it leads to has no page.`],
-      'PDFium finds no page',
+      'Chrome finds no pages',
     ],
-    ['page-limit', TOO_MANY, HIGH, [`PDFium rebuild: ${STILL_TOO_MANY}. ${TOO_MANY}.`], 'Too many pages for PDFium'],
+    ['page-limit', TOO_MANY, HIGH, [`PDFium rebuild: ${STILL_TOO_MANY}. ${TOO_MANY}.`], 'Page count too high for Chrome'],
   ])('lists the objects PDFium reads differently: %s', async (reason, cause, objects, others, title) => {
     const { document, text } = await inspect([{ objects, unlisted: [LATER_INFO] }]);
     const evidence = `Object 5 0: PDFium reads a different object for this number. ${cause} and takes the last copy, at offset ${text.lastIndexOf('5 0 obj')}. The inspector uses the cross-reference entry, offset ${text.indexOf('5 0 obj')}.`;
 
     expect(document.pdfiumRebuild).toMatchObject({ reason });
     expect(rebuildReports(document.warnings)).toEqual([...others, evidence]);
-    expect(documentIssues(document)).toContainEqual(expect.objectContaining({ evidence, title: 'PDFium reads a different object' }));
+    expect(documentIssues(document)).toContainEqual(expect.objectContaining({ evidence, title: 'Chrome reads some objects differently' }));
     expect(documentIssues(document)).toContainEqual(expect.objectContaining({ evidence: others[0], title }));
   });
 

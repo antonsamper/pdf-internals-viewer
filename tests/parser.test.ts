@@ -1194,7 +1194,7 @@ describe('page tree', () => {
       documentIssues(document).map((issue) => {
         return issue.title;
       })
-    ).toContain('Pages PDFium does not load');
+    ).toContain('Page list too deep for Chrome');
   }, 30_000);
 
   it('warns once a /Pages node with /Kids is as deep as PDFium reads', async () => {

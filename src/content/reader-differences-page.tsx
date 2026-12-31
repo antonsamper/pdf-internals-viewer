@@ -16,7 +16,8 @@ export const ReaderDifferencesPage = function ReaderDifferencesPage() {
       <ol>
         <li>
           Open <strong>Issues</strong> and find the warning. It names the object and, when the inspector can tell, the offset of the copy
-          PDFium reads. Open <strong>How PDFium decides</strong> below it for the full explanation.
+          PDFium reads. Titles there say Chrome for PDFium, the main record for the catalogue and the index for the cross-references. The
+          technical name is below the evidence. Open <strong>How PDFium decides</strong> for the full explanation.
         </li>
         <li>
           Type that offset in <strong>Go to offset</strong>, above the hex view (on a phone, open <strong>Original bytes</strong> first),
@@ -37,7 +38,7 @@ export const ReaderDifferencesPage = function ReaderDifferencesPage() {
         object can start at the table offset.
       </p>
       <p>
-        Issues lists each conflict under <strong>Conflicting cross-reference entries</strong>, with the entry PDFium uses. That is usually
+        Issues lists each conflict under <strong>Two index entries for the same object</strong>, with the entry PDFium uses. That is usually
         the table’s, or the stream’s when that has a higher generation. A reader that uses the other entry may run different actions, and
         the object it would use isn’t listed.
       </p>
@@ -85,34 +86,34 @@ export const ReaderDifferencesPage = function ReaderDifferencesPage() {
       <p>
         If the entry PDFium keeps marks the catalogue free, PDFium rebuilds the cross-references and reads another copy. If the entry is in
         use, PDFium reads the copy it points to, or rebuilds when no object is there. Issues names that copy under{' '}
-        <strong>PDFium reads a different catalogue</strong>.
+        <strong>Chrome reads the main record differently</strong>.
       </p>
       <p>
         Any other object can be swapped the same way, such as the page tree or the action that <code>/OpenAction</code> names. PDFium may
         then run a different action from the one listed. Issues gives the copy’s offset under{' '}
-        <strong>PDFium reads a different object</strong>.
+        <strong>Chrome reads some objects differently</strong>.
       </p>
       <p>
         An <code>/XRefStm</code> stream the inspector can’t parse, such as one without <code>/Size</code>, can do the same to the catalogue.
         Issues lists the parse error, but PDFium still reads the stream. If the stream frees the catalogue or points it at another copy,
-        Issues names the copy under <strong>PDFium reads a different catalogue</strong> and Actions notes it.
+        Issues names the copy under <strong>Chrome reads the main record differently</strong> and Actions notes it.
       </p>
       <h2>PDFium can’t use the catalogue</h2>
       <p>These warnings in Issues mean PDFium may not open the file, or may open it without pages.</p>
       <dl>
-        <dt>PDFium can’t use the catalogue it keeps</dt>
+        <dt>Chrome reads an unusable copy of the main record</dt>
         <dd>
           The copy isn’t a dictionary, or a reference to one. Unless the last trailer names another catalogue, PDFium can’t open the file,
           so it runs none of the actions listed.
         </dd>
-        <dt>PDFium finds no usable catalogue</dt>
+        <dt>Chrome finds no usable main record</dt>
         <dd>
           PDFium rebuilds the cross-references and still finds no such catalogue. The title says <strong>may find</strong> when the
           inspector can’t be certain.
         </dd>
-        <dt>PDFium finds no page</dt>
+        <dt>Chrome finds no pages</dt>
         <dd>
-          The catalogue leads to no page, or <strong>may find no page</strong> when the inspector can’t be certain. The evidence says
+          The catalogue leads to no page, or <strong>may find no pages</strong> when the inspector can’t be certain. The evidence says
           whether PDFium can’t open the file or opens it without pages.
         </dd>
       </dl>

@@ -76,7 +76,7 @@ const inspectBytes = async (bytes: Uint8Array) => {
         return title;
       })
       .filter((title) => {
-        return title.startsWith('PDFium');
+        return title.startsWith('Chrome');
       }),
     notes: documentActions(document, objects).notes.join(' '),
     rebuild: document.pdfiumRebuild,
@@ -128,7 +128,7 @@ describe.each(WHILE_LOADING)('a file PDFium rebuilds while it loads it (%s)', (r
 
     expect(rebuild).toMatchObject({ noPage: 'unopened', reason });
     expect(rebuild).not.toHaveProperty('limited');
-    expect(issues).toContain('PDFium finds no page');
+    expect(issues).toContain('Chrome finds no pages');
     expect(warnings).toContain(`PDFium rebuild: ${CANNOT_OPEN}`);
     expect(warnings).toContain(why);
     expect(warnings).not.toContain('after the rebuild, PDFium reads object');
@@ -141,7 +141,7 @@ describe.each(WITHOUT_CATALOGUE)('a file PDFium rebuilds because it finds no cat
     const { issues, notes, rebuild, warnings } = await inspect(sections, tail);
 
     expect(rebuild).toMatchObject({ noPage: 'empty', reason });
-    expect(issues).toContain('PDFium finds no page');
+    expect(issues).toContain('Chrome finds no pages');
     expect(warnings).toContain(`PDFium rebuild: ${OPENS_EMPTY}`);
     expect(warnings).toContain(why);
     expect(warnings).not.toContain("can't open the file");
@@ -163,7 +163,7 @@ describe.each([...WHILE_LOADING, ...WITHOUT_CATALOGUE])('a page PDFium finds aft
     const { issues, rebuild } = await inspect(sections, tail);
 
     expect(['empty', 'unopened']).not.toContain(rebuild?.noPage);
-    expect(issues).not.toContain('PDFium finds no page');
+    expect(issues).not.toContain('Chrome finds no pages');
   });
 });
 
@@ -641,7 +641,7 @@ describe('a file PDFium may find no page in', () => {
     const { issues, notes, rebuild, warnings } = await inspect(sections, object(2, '42', 5), true);
 
     expect(rebuild).toMatchObject({ limited: true, noPage: 'possible' });
-    expect(issues).toContain('PDFium may find no page');
+    expect(issues).toContain('Chrome may find no pages');
     expect(warnings).toContain(`PDFium rebuild: ${MAY_FIND_NONE}`);
     expect(notes).toContain('It may then find no page, and open the file without pages or not at all.');
   });

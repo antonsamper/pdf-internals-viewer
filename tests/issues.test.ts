@@ -52,7 +52,7 @@ describe('PDF diagnostics', () => {
     expect(documentIssues(document)).toContainEqual(
       expect.objectContaining({
         severity: 'warning',
-        title: 'Damaged cross-references recovered',
+        title: 'Damaged index rebuilt',
       })
     );
   });
@@ -69,7 +69,7 @@ describe('PDF diagnostics', () => {
       expect.objectContaining({
         evidence: 'Dangling or unresolved reference: 99 0 R',
         objectId: '1 0',
-        title: 'Unresolved object reference',
+        title: "Refers to an object the inspector can't read",
       })
     );
     document.objects[0].warnings.push(...document.objects[0].warnings);
@@ -103,7 +103,7 @@ describe('PDF diagnostics', () => {
       `Dangling or unresolved references not listed: ${unlisted.toLocaleString('en-US')}. Warnings list the first 1,000 of each object and 10,000 in all.`
     );
     expect(documentIssues(document)).toContainEqual(
-      expect.objectContaining({ objectId: '1 0', severity: 'warning', title: 'More unresolved object references' })
+      expect.objectContaining({ objectId: '1 0', severity: 'warning', title: "Refers to more objects the inspector can't read" })
     );
   });
 
@@ -210,100 +210,100 @@ describe('diagnostic classification', () => {
     [
       "Encrypted stream data truncated: the AES ciphertext isn't a whole number of 16-byte blocks, so its last 3 bytes were left out and not decrypted. The decrypted stream is empty.",
       'warning',
-      'Encrypted stream data truncated',
+      'Encrypted data may be cut off',
       "The stream's encrypted data doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them. If the whole blocks end in valid padding, those bytes are usually extra data, such as an end-of-line that /Length counts. If not, the stream was probably cut off, so its end is missing, and a compressed stream decodes only as far as its data goes. A stream that was never encrypted gives the same warning. The evidence says which applies.",
     ],
     [
       "The stream's Flate data ends before its end marker, so it was probably cut off and some of its decoded data may be missing.",
       'warning',
-      'Stream decoded only in part',
+      'Data cut off or damaged',
     ],
     [
       "PDFium can't read this object stream because of its /Crypt filter, so it reads none of the objects packed in it and may use other copies of them.",
       'warning',
-      "PDFium can't read this object stream",
+      "Chrome can't read this block of objects",
       "The PDF specification lets a /Crypt filter leave a stream unencrypted, and the inspector reads the objects packed in this one. PDFium ignores that filter in an encrypted file, and doesn't decode a stream that lists it before another filter. If the catalogue or a page is packed here, PDFium may show another copy of it or not open the file.",
     ],
     [
       'Packed object may be cut off or damaged: it reaches the last 32 bytes of object stream 3 0, whose encrypted data is cut off or damaged.',
       'warning',
-      'Packed object may be cut off or damaged',
+      'Object from the end of a damaged block',
       "This object is at the end of what the inspector could read from an object stream whose encrypted or compressed data is cut off or damaged. The data there is the most likely to be wrong, so this object's value may be wrong or shorter than it should be.",
     ],
     [
       'Packed object may be damaged: it is in object stream 3 0, whose encrypted data is cut off or damaged.',
       'warning',
-      'Packed object may be damaged',
+      'Object from a damaged block',
       "This object is in an object stream whose encrypted or compressed data is cut off or damaged. The damage is usually at the end, after this object. But changed bytes spoil the data around them, and if bytes were added or lost, everything after that point is wrong. Nothing shows where that is, so this object's value may be wrong.",
     ],
     [
       "Encrypted stream padding invalid: the AES ciphertext doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are kept.",
       'warning',
-      'Encrypted stream padding invalid',
+      'Encrypted data may be damaged',
       "The stream's encrypted data fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector keeps all the decrypted blocks, so the end of the stream may be wrong or missing, and a compressed stream may decode only in part. If bytes were added or lost earlier in the data, everything after that point is wrong too, including any objects packed there. PDFium may leave out up to the whole last block.",
     ],
     [
       "Encrypted string data truncated: the AES ciphertext of 1 string in this object isn't a whole number of 16-byte blocks, so its last 3 bytes were left out and not decrypted.",
       'warning',
-      'Encrypted string data truncated',
+      'Encrypted text may be cut off',
       "The encrypted data of a string in this object doesn't end on a 16-byte AES block, or has nothing after its initialisation vector. The inspector decrypts the whole blocks and leaves out the bytes after them, so a string with no whole block is empty. The evidence gives how many strings this affects.",
     ],
     [
       "Encrypted string padding invalid: the AES ciphertext of 1 string in this object doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are shown.",
       'warning',
-      'Encrypted string padding invalid',
+      'Encrypted text may be damaged',
       "The encrypted data of a string in this object fills its 16-byte AES blocks, but the last one doesn't end in valid padding. The data may have been cut off at the end of a block, damaged or never encrypted. The inspector shows all the decrypted blocks, so the end of the string may be wrong or missing. PDFium may show less of it. The evidence gives how many strings this affects.",
     ],
     [
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
       'warning',
-      'Damaged cross-references recovered',
+      'Damaged index rebuilt',
     ],
-    ['Object 4 0 is unavailable: invalid cross-reference offset 0.', 'error', 'Invalid cross-reference target'],
-    ['Object 4 0: Cross-reference target has a different object identity.', 'error', 'Invalid cross-reference target'],
+    ['Object 4 0 is unavailable: invalid cross-reference offset 0.', 'error', "Index entry doesn't match the file"],
+    ['Object 4 0: Cross-reference target has a different object identity.', 'error', "Index entry doesn't match the file"],
     [
       'Dangling or unresolved references not listed: 12. Warnings list the first 1,000 of each object and 10,000 in all.',
       'warning',
-      'More unresolved object references',
+      "Refers to more objects the inspector can't read",
     ],
-    ['Dangling or unresolved reference: 9 0 R', 'warning', 'Unresolved object reference'],
+    ['Dangling or unresolved reference: 9 0 R', 'warning', "Refers to an object the inspector can't read"],
     [
       "Object 3002 0: PDFium stops reading the page tree at a /Pages node 1,024 levels below the root, so it doesn't load page 1.",
       'warning',
-      'Pages PDFium does not load',
+      'Page list too deep for Chrome',
       "PDFium reads the page tree in page order and stops when it reaches a /Pages node with /Kids 1,024 levels below the root. It doesn't load the pages from that point on, even ones higher in the tree. The inspector lists every page, but readers built on PDFium may show fewer pages or none. The page preview and page text search use PDFium too.",
     ],
     [
       "Object 1 0: PDFium can't open the file. An /XRefStm stream the inspector couldn't parse gives the catalogue another entry, which PDFium keeps, at offset 556.",
       'warning',
-      "PDFium can't use the catalogue it keeps",
+      'Chrome reads an unusable copy of the main record',
       expect.stringContaining('opens the file only when the last trailer names another object that is a dictionary'),
     ],
     [
       "Object 1 0: PDFium can't open the file after it rebuilds the cross-references. That copy isn't a dictionary.",
       'warning',
-      'PDFium finds no usable catalogue',
+      'Chrome finds no usable main record',
       expect.stringContaining('takes the catalogue from the /Root of the last trailer in the file'),
     ],
     [
       'PDFium rebuild: PDFium may not open the file after it rebuilds the cross-references. The last trailer names object 88 0.',
       'warning',
-      'PDFium may find no usable catalogue',
+      'Chrome may find no usable main record',
       expect.stringContaining("the inspector can't tell for certain"),
     ],
-    ['Page tree: /Kids is not an array.', 'warning', 'Page tree could not be read'],
+    ['Page tree: /Kids is not an array.', 'warning', 'Page list could not be read'],
     // Parser errors that mention a worker or module keep the class their form gives them.
-    ['Page tree: Expected modules in /Kids.', 'warning', 'Page tree could not be read'],
-    ['Object 4 0: Cross-reference target has a different object identity in WORKERS.', 'error', 'Invalid cross-reference target'],
-    ['Object 7 0: Module container is unavailable.', 'warning', 'Object unavailable'],
+    ['Page tree: Expected modules in /Kids.', 'warning', 'Page list could not be read'],
+    ['Object 4 0: Cross-reference target has a different object identity in WORKERS.', 'error', "Index entry doesn't match the file"],
+    ['Object 7 0: Module container is unavailable.', 'warning', 'Object could not be read'],
     // Parser errors that quote a name containing a limit word keep the class their form gives them.
-    ['Page tree: /Limit is not an array.', 'warning', 'Page tree could not be read'],
-    ['Object 7 0: Budget container is unavailable.', 'warning', 'Object unavailable'],
-    ['Object 7 0 could not be resolved.', 'warning', 'Object unavailable'],
-    ['Object 7 0: Compressed object container is unavailable.', 'warning', 'Object unavailable'],
-    ['Something unexpected', 'warning', 'Parser warning'],
+    ['Page tree: /Limit is not an array.', 'warning', 'Page list could not be read'],
+    ['Object 7 0: Budget container is unavailable.', 'warning', 'Object could not be read'],
+    ['Object 7 0 could not be resolved.', 'warning', 'Object could not be read'],
+    ['Object 7 0: Compressed object container is unavailable.', 'warning', 'Object could not be read'],
+    ['Something unexpected', 'warning', 'Something unexpected in the file'],
   ])('shows %j as %s "%s"', (evidence, severity, title, explanation) => {
-    const { effect, ...issue } = diagnosticIssue(evidence, '3 0');
+    const { effect, technicalName, ...issue } = diagnosticIssue(evidence, '3 0');
 
     expect(issue).toEqual({
       evidence,
@@ -339,7 +339,7 @@ describe('diagnostic classification', () => {
     'Unknown /Budget entry.',
     'Unknown /UnsupportedFeature entry.',
   ])('keeps %j as a parser warning', (evidence) => {
-    expect(diagnosticIssue(evidence)).toEqual(expect.objectContaining({ severity: 'warning', title: 'Parser warning' }));
+    expect(diagnosticIssue(evidence)).toEqual(expect.objectContaining({ severity: 'warning', title: 'Something unexpected in the file' }));
   });
 
   it('keeps the unlock note informational even when it mentions a limitation', () => {
@@ -347,7 +347,7 @@ describe('diagnostic classification', () => {
   });
 
   it('names a recovered structure even when it mentions an unreadable object', () => {
-    expect(diagnosticIssue('Recovered structure: Object 3 0 could not be resolved.').title).toBe('Damaged cross-references recovered');
+    expect(diagnosticIssue('Recovered structure: Object 3 0 could not be resolved.').title).toBe('Damaged index rebuilt');
   });
 
   it('names object streams and a catalogue that recovery read by decrypting them', () => {
@@ -355,12 +355,12 @@ describe('diagnostic classification', () => {
       diagnosticIssue(
         'Recovered structure: the objects stored in object stream 7 0 obj were read by decrypting it. PDFium rebuilds the cross-references before it decrypts the file, so it does not read them.'
       ).title
-    ).toBe('Object streams decrypted during recovery');
+    ).toBe('Some objects found by decrypting');
     expect(
       diagnosticIssue(
         'Recovered catalogue: The catalogue or its page tree is in an encrypted object stream. The inspector reads 8 0 obj after decrypting the stream. PDFium rebuilds the cross-references before it decrypts the file, so it does not open such a file.'
       ).title
-    ).toBe('Catalogue in an encrypted object stream');
+    ).toBe('Main record or page list found by decrypting');
   });
 });
 
@@ -409,10 +409,10 @@ describe('document issue list', () => {
         return [item.objectId, item.severity, item.title];
       })
     ).toEqual([
-      [undefined, 'warning', 'Damaged cross-references recovered'],
-      ['1 0', 'warning', 'Unresolved object reference'],
+      [undefined, 'warning', 'Damaged index rebuilt'],
+      ['1 0', 'warning', "Refers to an object the inspector can't read"],
       ['2 0', 'limitation', 'Inspection limited'],
-      ['2 0', 'warning', 'Unresolved object reference'],
+      ['2 0', 'warning', "Refers to an object the inspector can't read"],
     ]);
   });
 
@@ -431,9 +431,9 @@ describe('document issue list', () => {
         return [item.objectId, item.severity, item.title];
       })
     ).toEqual([
-      [undefined, 'warning', 'Page tree could not be read'],
-      ['4 0', 'error', 'Invalid cross-reference target'],
-      ['4 0', 'warning', 'Parser warning'],
+      [undefined, 'warning', 'Page list could not be read'],
+      ['4 0', 'error', "Index entry doesn't match the file"],
+      ['4 0', 'warning', 'Something unexpected in the file'],
       ['4 0', 'limitation', 'Inspection limited'],
     ]);
   });

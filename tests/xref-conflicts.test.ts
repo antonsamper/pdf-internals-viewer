@@ -124,7 +124,7 @@ describe('hybrid-reference xref precedence', () => {
       return item.evidence.includes('/XRefStm');
     });
 
-    expect(issue).toMatchObject({ objectId: '1 0', severity: 'warning', title: 'Conflicting cross-reference entries' });
+    expect(issue).toMatchObject({ objectId: '1 0', severity: 'warning', title: 'Two index entries for the same object' });
   });
 
   it.each([
@@ -217,7 +217,7 @@ describe('a cross-reference stream that carries /XRefStm', () => {
       documentIssues(document).find((issue) => {
         return issue.evidence.includes('/XRefStm');
       })
-    ).toMatchObject({ objectId: '1 0', title: 'Conflicting cross-reference entries' });
+    ).toMatchObject({ objectId: '1 0', title: 'Two index entries for the same object' });
     expect(actions.notes).toEqual([
       'The main cross-reference stream and the /XRefStm cross-reference stream give different objects for object number 1. Actions are read from the objects in the main stream, as PDFium does. A reader that uses the /XRefStm stream may run different actions.',
     ]);
@@ -787,7 +787,7 @@ describe('xrefConflictReport', () => {
     expect(warning).toBe(
       'Cross-reference conflicts not listed: 1 more object number has different objects in the main cross-reference entries and the /XRefStm cross-reference stream. The main entries are used unless no object can start at their offset.'
     );
-    expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'Conflicting cross-reference entries' });
+    expect(diagnosticIssue(warning ?? '')).toMatchObject({ severity: 'warning', title: 'Two index entries for the same object' });
   });
 
   it('says when some conflicts use the table and others the stream', () => {
@@ -892,7 +892,7 @@ describe('xrefConflictReport', () => {
       return { because, type: 'unknown' };
     }).warnings;
 
-    expect(diagnosticIssue(warning)).toMatchObject({ severity: 'warning', title: 'Conflicting cross-reference entries' });
+    expect(diagnosticIssue(warning)).toMatchObject({ severity: 'warning', title: 'Two index entries for the same object' });
   });
 
   it('does not work out the entries PDFium uses when there are no conflicts', () => {

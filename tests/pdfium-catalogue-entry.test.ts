@@ -56,7 +56,7 @@ const rebuildWarning = (offset: number, generation = 0) => {
 
 const catalogueIssue = (document: Awaited<ReturnType<typeof inspect>>['document']) => {
   return documentIssues(document).find((issue) => {
-    return issue.title === 'Catalogue without a cross-reference entry';
+    return issue.title === 'Main record missing from the index';
   });
 };
 
@@ -296,7 +296,7 @@ describe('an in-use catalogue entry that PDFium keeps free', () => {
     expect(actions.notes[0]).toBe(FREED_NOTE);
     expect(
       documentIssues(document).find((issue) => {
-        return issue.title === 'PDFium reads a different catalogue';
+        return issue.title === 'Chrome reads the main record differently';
       })
     ).toMatchObject({ severity: 'warning' });
   });
@@ -460,7 +460,7 @@ describe('an in-use catalogue entry that PDFium keeps over a lower-generation on
     expect(actions.notes[0]).toBe(GENERATION_NOTE);
     expect(
       documentIssues(document).find((issue) => {
-        return issue.title === 'PDFium reads a different catalogue';
+        return issue.title === 'Chrome reads the main record differently';
       })
     ).toMatchObject({ severity: 'warning' });
   });
@@ -676,7 +676,7 @@ describe("an /XRefStm stream the inspector can't parse but PDFium reads", () => 
     expect(actions.notes[0]).toBe(UNPARSED_REBUILD_NOTE);
     expect(
       documentIssues(document).find((issue) => {
-        return issue.title === 'PDFium reads a different catalogue';
+        return issue.title === 'Chrome reads the main record differently';
       })
     ).toMatchObject({ severity: 'warning' });
   });

@@ -379,10 +379,10 @@ const ActionsSection = function ActionsSection() {
         <dd>Read a script as text. Nothing is run.</dd>
         <dt>Issues</dt>
         <dd>
-          Parser errors, warnings and inspection limits, each with a short explanation and a link to the affected object or to the file
-          structure. Labels mark the issues that may affect what you see and those where readers may differ. Many issues have a section to
-          open for the full account, such as how PDFium decides what to read. “What this list covers” says what the inspector does not
-          check.
+          Parser errors, warnings and inspection limits, each with a plain title, a short explanation, its technical name and a link to the
+          affected object or to the file structure. Labels mark the issues that may affect what you see and those where readers may differ.
+          Many issues have a section to open for the full account, such as how PDFium decides what to read. “What this list covers” says
+          what the inspector does not check.
         </dd>
       </dl>
       <p>

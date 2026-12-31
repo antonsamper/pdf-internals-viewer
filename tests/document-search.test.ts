@@ -372,7 +372,7 @@ describe('decoded stream search', () => {
         }),
         listed: documentIssues(document)
           .filter(({ title }) => {
-            return title === 'Damaged stream keyword';
+            return title === 'Start of data not marked properly';
           })
           .map(({ objectId }) => {
             return objectId;

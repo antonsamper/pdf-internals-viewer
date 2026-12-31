@@ -137,14 +137,14 @@ describe('an /XRefStm stream PDFium fails to load', () => {
     expect(
       documentIssues(document)
         .filter((issue) => {
-          return issue.title.startsWith('PDFium reads');
+          return issue.title.startsWith('Chrome');
         })
         .map(({ objectId, severity, title }) => {
           return { objectId, severity, title };
         })
     ).toEqual([
-      { objectId: undefined, severity: 'warning', title: 'PDFium reads a different object' },
-      { objectId: '1 0', severity: 'warning', title: 'PDFium reads a different catalogue' },
+      { objectId: undefined, severity: 'warning', title: "Chrome can't read part of the index" },
+      { objectId: '1 0', severity: 'warning', title: 'Chrome reads the main record differently' },
     ]);
   });
 
@@ -691,7 +691,7 @@ describe('a catalogue packed in an encrypted object stream when PDFium fails to 
     );
     expect(
       documentIssues(document).some(({ title }) => {
-        return title === 'PDFium reads a different catalogue';
+        return title === 'Chrome reads the main record differently';
       })
     ).toBe(true);
   });

@@ -9,10 +9,10 @@ import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
 import { shownNote } from '../src/lib/use-download-notices';
 
-const XREF_TITLE = 'Cross-reference stream ends partway through a row';
-const OBJECT_TITLE = 'Object stream ends partway through a row';
-const DAMAGED_TITLE = 'Object stream cut off or damaged';
-const MORE_TITLE = 'More streams end partway through a row';
+const XREF_TITLE = 'Bytes left over at the end of the index';
+const OBJECT_TITLE = 'Bytes left over in a block of objects';
+const DAMAGED_TITLE = 'Block of objects cut off or damaged';
+const MORE_TITLE = 'More blocks with bytes left over';
 
 const shortRow = (bytes: number, row: number) => {
   return (
