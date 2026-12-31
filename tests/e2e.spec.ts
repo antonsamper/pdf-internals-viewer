@@ -11253,8 +11253,8 @@ for (const width of [1440, 390]) {
 
       await takeThreeSteps(page);
       await page.goto('/slow');
+      // Loads the page again, as Playwright turns the back/forward cache off.
       await page.goBack();
-      await page.reload();
       await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
       await expect
         .poll(() => {
