@@ -47,9 +47,11 @@ import type {
   XRefConflicts,
 } from './types';
 
+import { cutOffFile, lastObject } from './cut-off-file.ts';
 import { warnCutOffRows } from './cut-off-rows.ts';
 import { documentDetails } from './document-details.ts';
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
+import { INCOMPLETE_FILE, MAYBE_INCOMPLETE_FILE, NOT_A_PDF } from './failure.ts';
 import {
   MAX_INPUT_BYTES,
   MAX_DISPLAY_BYTES,
@@ -75,6 +77,7 @@ import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
 import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
+import { findHeader } from './start-xref.ts';
 import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
@@ -281,6 +284,36 @@ const parseCounted = (bytes: Uint8Array, password: string | undefined): ParsedFi
   const result = parseFromStart(bytes, password);
 
   return use ? { ...result, unused: { cause: 'header', use } } : result;
+};
+
+/** What the parser says about a file without an object it can start from. */
+const NO_OBJECTS = 'Could not recover PDF structure: no objects found';
+
+/** Why a file the parser found nothing in can't be opened, when its bytes say more than the parser does. */
+const emptyFileError = (bytes: Uint8Array, error: unknown) => {
+  if (!errorMessage(error).includes(NO_OBJECTS)) {
+    return error;
+  }
+
+  const trailing = trailingData(bytes);
+  const cut = cutOffFile(bytes, trailing);
+
+  if (cut) {
+    return new Error(`${cut.certain ? INCOMPLETE_FILE : MAYBE_INCOMPLETE_FILE} ${cut.warning}`, { cause: error });
+  }
+
+  // The last part of a real PDF can have an end marker without a header or an object.
+  return findHeader(bytes) === -1 && trailing.eof === undefined && !lastObject(bytes, 0)
+    ? new Error(`${NOT_A_PDF} It has no %PDF header and no objects.`, { cause: error })
+    : error;
+};
+
+const parseFile = (bytes: Uint8Array, password: string | undefined) => {
+  try {
+    return parseCounted(bytes, password);
+  } catch (error) {
+    throw emptyFileError(bytes, error);
+  }
 };
 
 const findStartXref = (bytes: Uint8Array) => {
@@ -857,6 +890,16 @@ const headerCountField = (parsed: ParsedDocument) => {
   return !parsed.recoveredViaBruteForce && inspectionCountsFromHeader() ? { xrefFromHeader: true as const } : {};
 };
 
+/** A missing end can explain the other warnings, so its own comes first. */
+const endFields = (bytes: Uint8Array, warnings: string[]): Pick<PdfDocumentInfo, 'cutOff' | 'trailingData' | 'warnings'> => {
+  const trailing = trailingData(bytes);
+  const cut = cutOffFile(bytes, trailing);
+
+  return cut
+    ? { cutOff: { certain: cut.certain }, trailingData: trailing, warnings: [cut.warning, ...warnings] }
+    : { trailingData: trailing, warnings };
+};
+
 const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   const { bytes, parsed } = opened;
   const root = parsed.trailer.getRef('Root');
@@ -888,10 +931,9 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     size: bytes.length,
     startXref: opened.startXref,
     trailer,
-    trailingData: trailingData(bytes),
     uncountedPage: opened.uncountedPage,
     version: parsed.version,
-    warnings: [...new Set([...opened.warnings, ...parsed.warnings])],
+    ...endFields(bytes, [...new Set([...opened.warnings, ...parsed.warnings])]),
     ...(opened.xrefConflicts ? { xrefConflicts: opened.xrefConflicts } : {}),
     ...headerCountField(parsed),
     xrefFormat: opened.xrefFormat,
@@ -1129,7 +1171,7 @@ export class PdfInspector {
     this.streams.clear();
     this.rawStreams.clear();
     resetParserState();
-    const { parsed, preparedPassword, unused } = parseCounted(bytes, password);
+    const { parsed, preparedPassword, unused } = parseFile(bytes, password);
 
     this.encrypted = parsed.isEncrypted;
     const startXref = findStartXref(bytes);

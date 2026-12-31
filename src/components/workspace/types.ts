@@ -26,6 +26,8 @@ export const newViewports = () => {
     issueCoverageOpen: false,
     issueDetailsOpen: new Set() as ReadonlySet<string>,
     issueLimit: 50,
+    /** How many issues of each group are listed, by group id. */
+    issueListLimits: new Map() as ReadonlyMap<string, number>,
     objectTypeLimit: 30,
     resourceLimit: 50,
     resourceLists: newListExpansion(),

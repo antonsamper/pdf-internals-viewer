@@ -41,6 +41,8 @@ interface TitleVariant {
 interface IssueText extends Opening {
   /** The full account, shown on request. Left out when the opening and the evidence already say it all. */
   explanation?: string;
+  /** Set for the issue that can explain the others, which comes before them whatever its severity. */
+  leads?: true;
   severity: IssueSeverity;
   /** What someone who knows PDFs calls the issue, in the specification's terms. Left out when the title already says it. */
   technicalName?: string;
@@ -63,6 +65,28 @@ const PACKED_DAMAGE = 'Packed object may be damaged: ';
 
 /** Checked in order; the first match classifies the diagnostic. */
 const DIAGNOSTIC_RULES: DiagnosticRule[] = [
+  {
+    effect: 'visible',
+    explanation:
+      'A PDF ends with %%EOF. This file stops before that, inside an object or short of the size it gives for itself. A download that was cut short leaves a file like this. The cross-references usually come last, so they are often missing too, and the inspector then rebuilds them by scanning what is here.',
+    leads: true,
+    matches: matching(/^File end missing: /),
+    severity: 'warning',
+    summary:
+      'Try downloading it again if you trust where it came from. The end of the file is missing, so pages, text or images may be too. Other issues found in it may have the same cause.',
+    title: 'This file looks incomplete',
+  },
+  {
+    effect: 'visible',
+    explanation:
+      'A PDF ends with %%EOF. This file has none after its last object, but nothing shows that it stops partway through something. A download that was cut short can look like this. So can a complete file from a tool that leaves the end out, or one that was damaged or edited by hand.',
+    leads: true,
+    matches: matching(/^File end unclear: /),
+    severity: 'warning',
+    summary:
+      "The file doesn't end the way a complete PDF does. If you trust where it came from, try downloading it again. If the end is missing, pages, text or images may be too, and other readers may not open it.",
+    title: 'This file may be incomplete',
+  },
   {
     matches: matching(/Encrypted document unlocked locally/),
     severity: 'info',
@@ -1064,6 +1088,7 @@ const issueFrom = (text: IssueText, evidence: string, objectId?: string): PdfIss
     evidence,
     explanation: text.explanation,
     id: JSON.stringify([objectId ?? null, evidence]),
+    ...(text.leads ? { leads: true } : {}),
     objectId,
     severity: text.severity,
   };
@@ -1197,11 +1222,18 @@ export interface PdfIssue {
   evidence: string;
   /** The full account, when there is more to say than the summary and the evidence. */
   explanation?: string;
+  /** Set for the issue that can explain the others, which comes before them whatever its severity. */
+  leads?: true;
   /** Whether the issue is about what PDFium does. */
   pdfium: boolean;
   /** What someone who knows PDFs calls the issue, when the title is in plain words. */
   technicalName?: string;
   objectId?: string;
+}
+/** Issues that say the same about different evidence, so a list can say it once. */
+export interface IssueGroup {
+  id: string;
+  issues: [PdfIssue, ...PdfIssue[]];
 }
 export const issueOrder: IssueSeverity[] = ['error', 'warning', 'limitation', 'info'];
 export const issueLabels: Record<IssueSeverity, string> = {
@@ -1209,4 +1241,47 @@ export const issueLabels: Record<IssueSeverity, string> = {
   info: 'Information',
   limitation: 'Inspection limitations',
   warning: 'Warnings',
+};
+
+/** The issue that can explain the others, if there is one. */
+export const leadingIssue = (issues: PdfIssue[]): PdfIssue | undefined => {
+  return issues.find(({ leads }) => {
+    return leads;
+  });
+};
+
+const rank = ({ issues: [{ leads, severity }] }: IssueGroup) => {
+  return leads ? -1 : issueOrder.indexOf(severity);
+};
+
+/** Openings that send the reader to the evidence. */
+const POINTS_BELOW = /\b(?:message|offset) below\b/;
+const MAX_COMPARED_TEXT = 1000;
+
+/**
+ * Groups issues that read the same apart from their evidence and object, the most severe first. A title alone isn't enough, as its
+ * variants can say different things.
+ */
+export const issueGroups = (issues: PdfIssue[]): IssueGroup[] => {
+  const groups = new Map<string, IssueGroup>();
+
+  for (const issue of issues) {
+    const { effect, evidence, explanation, id, severity, summary, technicalName, title } = issue;
+    // An opening that points to the evidence needs it in view, so those with other evidence get a row of their own. So does any with
+    // long evidence, which is slow to compare.
+    const shown = POINTS_BELOW.test(summary) ? evidence : '';
+    const text = [severity, effect, title, technicalName, summary, explanation, shown];
+    const key = shown.length > MAX_COMPARED_TEXT ? id : JSON.stringify(text);
+    const group = groups.get(key);
+
+    if (group) {
+      group.issues.push(issue);
+    } else {
+      groups.set(key, { id, issues: [issue] });
+    }
+  }
+
+  return [...groups.values()].toSorted((a, b) => {
+    return rank(a) - rank(b);
+  });
 };

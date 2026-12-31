@@ -341,6 +341,13 @@ const freedCatalogTable = (writer, { catalogs, index, others, section, size, tra
     return at;
 };
 
+/** Appends text after the last section, with an end marker of its own, so the file doesn't look cut off. */
+const appendTail = (writer, tail) => {
+    if (tail) {
+        writer.append(`${tail}%%EOF\n`);
+    }
+};
+
 /**
  * A file whose cross-reference sections can each mark the catalogue, object 1, free, leave it out or point to a copy. By default it holds
  * the plain catalogue (612 by 792 page) and then the scripted one (300 by 300 page, JavaScript /OpenAction), so a reader that
@@ -392,7 +399,7 @@ export const freedCatalogPdf = ({ sections = [{ catalogue: 'freed', format: 'tab
         previous = at;
     });
 
-    writer.append(tail);
+    appendTail(writer, tail);
 
     return { bytes: new Uint8Array(writer.bytes), catalogs: Object.fromEntries(Object.entries(catalogs).map(([key, { offset }]) => { return [key, offset]; })) };
 };
@@ -747,7 +754,7 @@ export const hybridLayoutPdf = ({ objects, table, stream: entries, update, tail 
         writer.append(`trailer\n<< /Size 13 /Root 1 0 R /Prev ${xref} /XRefStm ${updateStm}${encryption} >>\nstartxref\n${updateXref}\n%%EOF\n`);
     }
 
-    writer.append(tail);
+    appendTail(writer, tail);
 
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };
@@ -850,7 +857,7 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
         previous = start;
     });
 
-    writer.append(tail);
+    appendTail(writer, tail);
 
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };
@@ -911,7 +918,7 @@ export const xrefSectionsPdf = ({ sections, encrypt = false, tail = '' }) => {
         previous = xref;
     });
 
-    writer.append(tail);
+    appendTail(writer, tail);
 
     return { bytes: new Uint8Array(writer.bytes), offsets: Object.fromEntries([...at].map(([key, { offset }]) => { return [key, offset]; })) };
 };

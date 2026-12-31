@@ -3587,7 +3587,7 @@ for (const { fails, width } of [
       const workspace = page.locator('[data-workspace]');
       const before = await workspace.boundingBox();
 
-      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await expect(page.getByRole('alert')).toContainText('doesn’t look like a PDF');
       await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
       await expect(page.getByRole('alert')).toHaveCount(0);
       expect(await workspace.boundingBox()).toEqual(before);
@@ -3737,7 +3737,7 @@ for (const width of [390, 320]) {
     await expectTapAreas([...travel, button('Cancel')], [button('Cancel opening PDF'), ...searchRow]);
 
     await releaseParser(page);
-    await expect(page.getByRole('alert')).toContainText('no objects found');
+    await expect(page.getByRole('alert')).toContainText('doesn’t look like a PDF');
     expect((await toolbar.boundingBox())!.height).toBe(height);
     await expectTapAreas([...travel, button('Dismiss error')], [button('Close PDF'), ...searchRow]);
 
@@ -4219,7 +4219,7 @@ test('keeps the parser message when a downloaded sample is not a PDF', async ({ 
   });
 
   await page.getByRole('button', { name: /^A simple page/ }).click();
-  await expect(page.getByRole('alert')).toContainText('Could not recover PDF structure: no objects found');
+  await expect(page.getByRole('alert')).toContainText('This file doesn’t look like a PDF. It has no %PDF header and no objects.');
 });
 
 /**
@@ -4337,8 +4337,8 @@ test('announces an opening error once while moving between the workspace and pub
   const dismiss = page.getByRole('button', { exact: true, name: 'Dismiss error' });
 
   await page.getByLabel('Open local PDF').setInputFiles(notPdf);
-  await expect(documentToolbar(page)).toContainText('no objects found');
-  expect(await announced('no objects found')).toBe(1);
+  await expect(documentToolbar(page)).toContainText('doesn’t look like a PDF');
+  expect(await announced('doesn’t look like a PDF')).toBe(1);
 
   for (const { name, path } of [
     { name: 'Limitations', path: '/limitations' },
@@ -4348,16 +4348,16 @@ test('announces an opening error once while moving between the workspace and pub
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(dismiss).toBeVisible();
     await page.goBack();
-    await expect(documentToolbar(page)).toContainText('no objects found');
+    await expect(documentToolbar(page)).toContainText('doesn’t look like a PDF');
   }
 
-  expect(await announced('no objects found')).toBe(1);
+  expect(await announced('doesn’t look like a PDF')).toBe(1);
   expect(await announced('Opening PDF')).toBe(1);
 });
 
 for (const { error, file, shownIn } of [
   { error: 'That file is empty.', file: { ...notPdf, buffer: Buffer.alloc(0) }, shownIn: 'on the home page' },
-  { error: 'no objects found', file: notPdf, shownIn: 'in the workspace' },
+  { error: 'doesn’t look like a PDF', file: notPdf, shownIn: 'in the workspace' },
 ]) {
   test(`announces a new error with the same text as the last ${shownIn}`, async ({ page }) => {
     const announced = await recordAnnouncements(page);
@@ -4531,7 +4531,7 @@ for (const width of [1440, 390]) {
 
     test('is one Tab from the error when a local file is not a PDF', async ({ page }) => {
       await chooseFile(page.getByRole('button', { exact: true, name: 'Open a PDF' }).first(), notPdf);
-      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await expect(page.getByRole('alert')).toContainText('doesn’t look like a PDF');
       await expect(documentToolbar(page)).toBeFocused();
       await tabToNextControl(page);
       await expect(page.getByRole('button', { exact: true, name: 'Dismiss error' })).toBeFocused();
@@ -4971,7 +4971,7 @@ for (const width of [1440, 390]) {
 
     test('moves to the toolbar in the workspace', async ({ page }) => {
       await chooseFile(page.getByRole('button', { exact: true, name: 'Open a PDF' }).first(), notPdf);
-      await expect(page.getByRole('alert')).toContainText('no objects found');
+      await expect(page.getByRole('alert')).toContainText('doesn’t look like a PDF');
       await dismissError(page);
       await expect(documentToolbar(page)).toBeFocused();
     });
@@ -4987,7 +4987,7 @@ for (const width of [1440, 390]) {
         behind: 'the workspace',
         fail: async (page: Page) => {
           await chooseFile(page.getByRole('button', { exact: true, name: 'Open PDF' }), notPdf);
-          await expect(page.getByRole('alert')).toContainText('no objects found');
+          await expect(page.getByRole('alert')).toContainText('doesn’t look like a PDF');
         },
       },
       { behind: 'the home page', fail: failSample },
@@ -6276,11 +6276,13 @@ test('explains parsing failures and retains the reason after dismissing the bann
   });
 
   await expect(explanation).toBeVisible();
-  await expect(explanation).toContainText('could not determine whether it is encrypted');
-  await expect(explanation).toContainText('export a fresh copy');
+  await expect(explanation.getByRole('heading')).toHaveText('This file doesn’t look like a PDF');
+  await expect(explanation).toContainText(
+    'Check that you chose the right file. If you trust where it came from, try downloading it again.'
+  );
   await page.getByRole('button', { exact: true, name: 'Dismiss error' }).click();
   await explanation.getByText('Technical details', { exact: true }).click();
-  await expect(explanation.locator('pre')).toContainText('Could not recover PDF structure: no objects found');
+  await expect(explanation.locator('pre')).toContainText('It has no %PDF header and no objects.');
   await page.screenshot({
     animations: 'disabled',
     fullPage: true,
@@ -15150,6 +15152,103 @@ test('records unsupported stream inspection as a limitation and deduplicates ret
   }
 });
 
+const cutTo = async (name: string, share: number) => {
+  const bytes = await readFile(samplePath(name));
+
+  return { buffer: bytes.subarray(0, Math.floor(bytes.length * share)), mimeType: 'application/pdf', name: `cut-${name}` };
+};
+
+for (const width of [390, 1440]) {
+  test(`says first, and announces once, that a cut-off PDF looks incomplete at ${width}px`, async ({ page }) => {
+    const says =
+      'This file looks incomplete. Try downloading it again if you trust where it came from. The end of the file is missing, so pages, text or images may be too.';
+    const isPhone = width === 390;
+    const showSection = async (name: RegExp) => {
+      if (isPhone) {
+        await showPhonePane(page, 'Explorer');
+      }
+
+      await page.getByRole('navigation', { name: 'Document sections' }).getByRole('button', { name }).click();
+    };
+
+    await page.setViewportSize({ height: 844, width });
+    const announced = await recordAnnouncements(page);
+
+    await page.getByLabel('Open local PDF').setInputFiles(await cutTo('page-rotation.pdf', 0.6));
+    const notice = page.locator('[data-cut-off]');
+
+    await expect(notice).toContainText(says);
+    await expect(notice).toContainText(/You can still explore what is here: .+ objects?\./);
+    expect(
+      await notice.evaluate((element) => {
+        const findings = document.querySelector('#findings-heading')!;
+
+        return Boolean(element.compareDocumentPosition(findings) & Node.DOCUMENT_POSITION_FOLLOWING);
+      })
+    ).toBe(true);
+    // Something the inspector didn't find may be in the missing part.
+    await expect(page.locator('[data-finding="attachments"]')).toContainText('None found, check incomplete');
+
+    if (!isPhone) {
+      await expect(page.getByRole('contentinfo').locator('.lucide-triangle-alert')).toBeVisible();
+      await expect(page.getByRole('contentinfo').locator('.lucide-check')).toHaveCount(0);
+    }
+
+    await showSection(/^Issues/);
+    const panel = page.getByRole('region', { name: 'PDF issues' });
+    const first = panel.getByRole('listitem').first();
+
+    await expect(first.getByRole('heading')).toHaveText('This file looks incomplete');
+    await expect(first).toContainText('File end missing: the file stops inside ');
+    await expect(first.getByText('Technical details', { exact: true })).toBeVisible();
+    expect(await panel.getByRole('listitem').count()).toBeGreaterThan(1);
+    await showSection(/^Overview/);
+    await expect(notice).toBeVisible();
+    // The PDF stays open when another file is turned away, and its message isn't about that file.
+    await page.getByLabel('Open local PDF').setInputFiles({ ...notPdf, buffer: Buffer.alloc(0) });
+    await expect(page.getByRole('alert')).toContainText('That file is empty.');
+    expect(await announced('This file looks incomplete')).toBe(1);
+    await page.getByLabel('Open local PDF').setInputFiles(await cutTo('resources.pdf', 0.6));
+    await expect(notice).toContainText(says);
+    await expect
+      .poll(() => {
+        return announced('This file looks incomplete');
+      })
+      .toBe(2);
+  });
+}
+
+test('says nothing about the end of a complete PDF with data after it', async ({ page }) => {
+  const bytes = await readFile(samplePath('minimal.pdf'));
+
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.concat([bytes, Buffer.from('<html>Sent through a mail gateway</html>')]),
+    mimeType: 'application/pdf',
+    name: 'data-after-end.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await expect(page.getByRole('contentinfo').locator('.lucide-check')).toBeVisible();
+  await expect(page.locator('[data-cut-off]')).toHaveCount(0);
+});
+
+// The inspector opens the first of these, and finds too little in the second.
+for (const name of ['page-rotation.pdf', 'compressed.pdf']) {
+  test(`says in plain words that the preview cannot open a cut-off ${name}`, async ({ page }) => {
+    await page.getByLabel('Open local PDF').setInputFiles(await cutTo(name, 0.6));
+    await expect(page.getByText('This file looks incomplete').filter({ visible: true }).first()).toBeVisible();
+    await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+    const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
+    const details = failure.locator('pre');
+
+    await expect(failure).toContainText(
+      'The preview couldn’t open this PDF. Chrome uses the same engine, so it probably can’t open the file either.'
+    );
+    await expect(details).toBeHidden();
+    await failure.getByText('Technical details', { exact: true }).click();
+    await expect(details).toHaveText('failed to open base document');
+  });
+}
+
 test('preserves later issues and scroll position when returning from evidence', async ({ page }) => {
   const objects = [
     [1, '<< /Type /Catalog /Pages 2 0 R >>'],
@@ -15168,9 +15267,17 @@ test('preserves later issues and scroll position when returning from evidence', 
   await overviewFinding(page, 'issues').click();
   const panel = page.getByRole('region', { name: 'PDF issues' });
 
-  await expect(panel.getByRole('listitem')).toHaveCount(50);
-  await panel.getByRole('button', { name: /Show more/ }).click();
-  await expect(panel.getByRole('listitem')).toHaveCount(55);
+  const rows = panel.getByRole('listitem');
+
+  // One row says what all of them have in common.
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('55 issues');
+  await expect(rows.getByRole('heading')).toHaveText("Refers to an object the inspector can't read");
+  await expect(rows.getByText('Technical name: Unresolved object reference', { exact: true })).toBeVisible();
+  await rows.getByText('Show all 55', { exact: true }).click();
+  await expect(rows).toHaveCount(51);
+  await panel.getByRole('button', { name: 'Show more (5 remaining)' }).click();
+  await expect(rows).toHaveCount(56);
   const target = panel.getByRole('button', { name: 'Inspect 57 0 obj' });
 
   await target.scrollIntoViewIfNeeded();
@@ -17342,6 +17449,8 @@ test('writes counts over 999 with a comma, and object numbers and page labels wi
   const issues = page.getByRole('region', { name: 'PDF issues' });
 
   await expect(issues.getByRole('status')).toHaveText('1,200 warnings');
+  await expect(issues.getByText('1,200 issues', { exact: true })).toBeVisible();
+  await issues.getByText('Show all 1,200', { exact: true }).click();
   await expect(issues.getByRole('button', { name: 'Show more (1,150 remaining)' })).toBeVisible();
 
   await explorer.getByRole('button', { name: /^Actions/ }).click();
@@ -17436,8 +17545,13 @@ test('keeps keyboard focus in Resources, Issues and Actions after their last Sho
 
   await sections.getByRole('button', { name: /^Issues/ }).click();
   const issues = page.getByRole('region', { name: 'PDF issues' });
-  const issueRows = issues.locator('ol > li');
+  const issueRows = issues.locator('details ol > li');
 
+  // Each row of the panel stands for all the issues that read the same, so the long list is inside one.
+  await expect(issues.locator('ol > li')).toHaveCount(1);
+  await issues.getByText('Show all 120', { exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(issueRows).toHaveCount(50);
   await issues.getByRole('button', { name: 'Show more (70 remaining)' }).focus();
   await page.keyboard.press('Enter');
   await expect(issues.getByRole('button', { name: 'Show more (20 remaining)' })).toBeFocused();

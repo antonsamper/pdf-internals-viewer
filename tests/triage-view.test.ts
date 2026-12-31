@@ -80,6 +80,12 @@ describe('mayMissObjects', () => {
     expect(misses(await open(compressedPdf().bytes))).toBe(false);
   });
 
+  it('does not trust a file that may be cut off, even when its index was read', async () => {
+    const document = await open(minimalPdf().bytes);
+
+    expect(misses({ ...document, cutOff: { certain: false } })).toBe(true);
+  });
+
   /** The packed objects are 1, 2, 3 and 5, and the entry for object 5 gives the place of object 3. */
   const wrongPackedIndex = () => {
     const bytes = Buffer.from(compressedPdf().bytes);

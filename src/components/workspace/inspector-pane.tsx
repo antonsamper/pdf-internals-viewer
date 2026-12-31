@@ -61,6 +61,7 @@ export interface InspectorPaneProps {
     issueCoverageOpen: boolean;
     issueDetailsOpen: ReadonlySet<string>;
     issueLimit: number;
+    issueListLimits: ReadonlyMap<string, number>;
     resourceLimit: number;
     resourceLists: ListExpansion;
   };
@@ -99,6 +100,7 @@ export interface InspectorPaneProps {
   onIssueCoverageOpenChange: (open: boolean) => void;
   onIssueDetailsOpenChange: (id: string, open: boolean) => void;
   onIssueLimitChange: (limit: number) => void;
+  onIssueListLimitChange: (id: string, limit: number) => void;
   onNavigate: (id: string, page?: number) => void;
   onOverview: (event: MouseEvent) => void;
   onPageChange: (page: number) => void;
@@ -322,6 +324,8 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         onDetailsOpenChange={props.onIssueDetailsOpenChange}
         limit={limits.issueLimit}
         onLimitChange={props.onIssueLimitChange}
+        listLimits={limits.issueListLimits}
+        onListLimitChange={props.onIssueListLimitChange}
         scrollPositionRef={scrollPositionRef}
         locked={document.locked}
         recovered={document.recovered}

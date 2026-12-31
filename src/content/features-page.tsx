@@ -62,9 +62,11 @@ const OpenSection = function OpenSection() {
         <dd>
           When the parser has to recover a damaged cross-reference table, the status bar says Recovered structure and Issues reports it. A
           damaged encrypted file is decrypted as an intact one is, object streams included. When a file can’t be parsed at all, its original
-          bytes can still be inspected. Issues lists an object whose <code>stream</code> keyword is damaged. In a recovered file, it also
-          lists objects that are broken or cut off. If one view fails on part of a file, it says so in place with Try again, and the other
-          panels keep working. If PDF Internals was updated after you opened the page, it asks you to reload instead.
+          bytes can still be inspected. A download that was cut short is named as such: the overview and Issues start with “This file looks
+          incomplete”, or “may be incomplete” when the inspector can’t be sure, and say what you can still explore. A file that isn’t a PDF
+          at all gets an error that says so. Issues lists an object whose <code>stream</code> keyword is damaged. In a recovered file, it
+          also lists objects that are broken or cut off. If one view fails on part of a file, it says so in place with Try again, and the
+          other panels keep working. If PDF Internals was updated after you opened the page, it asks you to reload instead.
         </dd>
         <dt>Document overview</dt>
         <dd>
@@ -285,7 +287,8 @@ const PreviewSection = function PreviewSection() {
           which opens the page you are looking at in the inspector. A page written directly in the page tree has no object to open, and the
           preview says so. A very long or very large page renders at a lower resolution, or shows a message if it’s too large to preview. If
           you select a page that PDFium doesn’t load, the preview says so. It also stops with a message if PDFium takes too long to open the
-          file or draw a page. After a slow page, you can still preview the others. See the <a href="/limitations">preview limits</a>.
+          file or draw a page. After a slow page, you can still preview the others. When PDFium can’t open the file at all, the preview says
+          so. See the <a href="/limitations">preview limits</a>.
         </dd>
         <dt>Search highlights</dt>
         <dd>Open page preview from a page-text result to see its matches highlighted on the rendered page.</dd>
@@ -368,8 +371,8 @@ const ActionsSection = function ActionsSection() {
           <code>/AA</code> entries, scripts, launch actions, form data actions, web links, links to other files, embedded files, an XFA
           form, object streams and bytes after the last <code>%%EOF</code>. Each count links to Actions, the attachments in Resources, the
           object or the byte range. Checks that ran in full and found nothing are under “Show checks that found nothing”. When a source was
-          only partly read, the structure was recovered or an object couldn’t be read, a count is shown as a minimum, and a zero reads “None
-          found, check incomplete” and stays in view. The counts give no verdict.
+          only partly read, the structure was recovered, the end of the file may be missing or an object couldn’t be read, a count is shown
+          as a minimum, and a zero reads “None found, check incomplete” and stays in view. The counts give no verdict.
         </dd>
         <dt>Go-to targets</dt>
         <dd>
@@ -382,8 +385,8 @@ const ActionsSection = function ActionsSection() {
         <dd>
           Parser errors, warnings and inspection limits, each with a plain title, a short explanation, its technical name and a link to the
           affected object or to the file structure. Labels mark the issues that may affect what you see and those where readers may differ.
-          Many issues have a section to open for the full account, such as how PDFium decides what to read. “What this list covers” says
-          what the inspector does not check.
+          Many issues have a section to open for the full account, such as how PDFium decides what to read. Issues that say the same about
+          several objects share one row, which opens to list each object. “What this list covers” says what the inspector does not check.
         </dd>
       </dl>
       <p>

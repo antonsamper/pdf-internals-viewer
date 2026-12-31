@@ -761,6 +761,12 @@ const Limitations = function Limitations() {
         container; they have no separate offset in the original file. Recovery from damaged files may be incomplete.
       </p>
       <p>
+        The inspector says a file looks incomplete when it has no end marker and stops partway through an object, or is shorter than the
+        size it gives for itself. When it only lacks an end marker, the inspector says it may be incomplete, because some tools write
+        complete files that way. It can’t tell how much is missing, and it doesn’t notice a file whose middle is missing but whose end is
+        there. A file cut off before the list of its pages may not open at all. You can still look at its bytes.
+      </p>
+      <p>
         Document details in the overview come from the document information dictionary that the newest trailer names in <code>/Info</code>.
         The overview doesn’t read XMP metadata, so a title or date stored only there isn’t shown, and one that differs isn’t mentioned. When
         an update leaves <code>/Info</code> out of its trailer, they come from the newest older trailer that has one, and the overview says
@@ -920,9 +926,9 @@ const Limitations = function Limitations() {
       <p>
         The findings and triage counts in the document overview come from the Actions list and the attachment list, so they have the same
         limits. They show as a minimum when part of what they count wasn’t read, such as an action chain cut short or an{' '}
-        <code>/AcroForm</code> that can’t be parsed. Every count of objects or actions shows as a minimum when the structure was recovered
-        or an object couldn’t be read, because the missing part could hold more. A zero then reads “None found, check incomplete”. While a
-        document is locked, only the bytes after the last <code>%%EOF</code> are counted.
+        <code>/AcroForm</code> that can’t be parsed. Every count of objects or actions shows as a minimum when the structure was recovered,
+        the end of the file may be missing or an object couldn’t be read, because the missing part could hold more. A zero then reads “None
+        found, check incomplete”. While a document is locked, only the bytes after the last <code>%%EOF</code> are counted.
       </p>
       <p>
         The list shows up to 200 notes about problems in the file, such as annotations that aren’t dictionaries, and counts the rest. A note

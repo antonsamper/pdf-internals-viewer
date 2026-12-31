@@ -268,7 +268,7 @@ const scriptedTail = (generation: number) => {
 };
 
 const tailOffset = (bytes: Uint8Array, tail: string) => {
-  return bytes.length - tail.length;
+  return Buffer.from(bytes).lastIndexOf(tail, undefined, 'latin1');
 };
 
 // Each case was opened with PDFium (@embedpdf/engine): where the warning names the scripted copy, PDFium reports its 300 by
@@ -549,7 +549,10 @@ describe('an in-use catalogue entry that PDFium keeps over a lower-generation on
     const { document } = await inspect(bytes);
 
     expect(document.warnings).toEqual([
-      generationRebuildWarning({ inspector: fixture.catalogs.plain, read: `offset ${bytes.length - PLAIN_TAIL.length}, generation 5` }),
+      generationRebuildWarning({
+        inspector: fixture.catalogs.plain,
+        read: `offset ${Buffer.from(bytes).lastIndexOf(PLAIN_TAIL, undefined, 'latin1')}, generation 5`,
+      }),
     ]);
   });
 

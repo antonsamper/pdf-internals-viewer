@@ -2,8 +2,9 @@ import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, ComponentType } from 'react';
 
 import { FileWarning, CircleAlert, Eye, Split, TriangleAlert, Info, ScanLine } from 'lucide-react';
+import { useMemo } from 'react';
 
-import type { PdfIssue, IssueEffect, IssueSeverity } from '@/lib/pdf/issues';
+import type { IssueEffect, IssueGroup, IssueSeverity, PdfIssue } from '@/lib/pdf/issues';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { Disclosure } from '@/components/inspector/disclosure';
@@ -14,11 +15,14 @@ import { SeverityPill } from '@/components/inspector/severity-pill';
 import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { issueOrder, issueSummary } from '@/lib/pdf/issues';
+import { issueGroups, issueOrder, issueSummary } from '@/lib/pdf/issues';
 import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
+
+/** How many issues or rows show at first, and how many "Show more" adds. */
+const ISSUE_PAGE_SIZE = 50;
 
 /** Severity counts, or `empty` with a sentence when there are no issues. */
 export const IssueSummary = ({ empty: Empty, issues }: { empty: ComponentType<ComponentProps<'p'>>; issues: PdfIssue[] }) => {
@@ -101,39 +105,202 @@ const CoverageNotes = ({ locked, pdfiumShown }: { locked: boolean; pdfiumShown: 
   );
 };
 
+const InspectIssue = ({ objectId, onNavigate, onStructure }: Pick<PdfIssue, 'objectId'> & IssueActions) => {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="text-small leading-[1.7]"
+      onClick={() => {
+        return objectId ? onNavigate(objectId) : onStructure();
+      }}
+    >
+      {objectId ? `Inspect ${objectId} obj` : 'Inspect file structure'}
+    </Button>
+  );
+};
+
+const ShowMore = ({ limit, total, onShowMore }: { limit: number; total: number; onShowMore: (limit: number) => void }) => {
+  return (
+    total > limit && (
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          onShowMore(limit + ISSUE_PAGE_SIZE);
+        }}
+      >
+        Show more ({(total - limit).toLocaleString('en-US')} remaining)
+      </Button>
+    )
+  );
+};
+
+const ListItem = ({ className, ...props }: ComponentProps<'li'>) => {
+  return (
+    <li
+      className={cn(
+        'border-t text-small leading-[1.7]',
+        'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        className
+      )}
+      {...props}
+    />
+  );
+};
+
+/** The evidence and object of each issue in a group. */
+const IssueList = ({
+  issues,
+  limit,
+  onLimitChange,
+  ...actions
+}: IssueActions & { issues: PdfIssue[]; limit: number; onLimitChange: (limit: number) => void }) => {
+  const focus = useRevealedItemFocus<HTMLLIElement>(limit, issues.length);
+
+  return (
+    <>
+      <ol>
+        {issues.slice(0, limit).map((issue, index) => {
+          return (
+            <ListItem key={issue.id} {...focus.itemProps(index)} className="py-3 first:border-t-0">
+              <Evidence className="mt-0">{issue.evidence}</Evidence>
+              <InspectIssue objectId={issue.objectId} {...actions} />
+            </ListItem>
+          );
+        })}
+      </ol>
+      <ShowMore
+        limit={limit}
+        total={issues.length}
+        onShowMore={(next) => {
+          focus.showMore(next);
+          onLimitChange(next);
+        }}
+      />
+    </>
+  );
+};
+
+/** The evidence, unless the issues have different ones, which only their list shows. */
+const SharedEvidence = ({ issues: [{ evidence }, ...others] }: Pick<IssueGroup, 'issues'>) => {
+  const isShared = others.every((other) => {
+    return other.evidence === evidence;
+  });
+
+  return isShared && <Evidence>{evidence}</Evidence>;
+};
+
+const TechnicalName = ({ children }: { children: string | undefined }) => {
+  return children && <IssueNote>Technical name: {children}</IssueNote>;
+};
+
+/** One issue, or one row for all the issues that read the same. */
+const IssueRow = ({
+  detailsOpen,
+  group: { id, issues },
+  listLimits,
+  onDetailsOpenChange,
+  onListLimitChange,
+  onNavigate,
+  onStructure,
+  ...props
+}: ComponentProps<'li'> & IssueRowState & { group: IssueGroup }) => {
+  const [issue] = issues;
+  const Icon = severityIcons[issue.severity];
+  const isRepeated = issues.length > 1;
+  const actions = { onNavigate, onStructure };
+  const disclosure = (name: string) => {
+    const key = `${name} ${id}`;
+
+    return {
+      onOpenChange: (open: boolean) => {
+        return onDetailsOpenChange(key, open);
+      },
+      open: detailsOpen.has(key),
+    };
+  };
+
+  const list = disclosure('list');
+
+  return (
+    <ListItem
+      className={cn(SEVERITY_TONE[issue.severity], 'py-4', MARKED[issue.severity] && 'my-3 border-l-3 border-l-(--issue-ink) pl-3.5')}
+      {...props}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <SeverityPill render={<Badge variant="outline" />}>
+          <Icon size={13} aria-hidden="true" />
+          {severityNames[issue.severity]}
+        </SeverityPill>
+        {issue.effect && <EffectBadge effect={issue.effect} />}
+        {isRepeated && <Badge variant="outline">{plural(issues.length, 'issue')}</Badge>}
+        <h2 className="w-full font-[550]">{issue.title}</h2>
+      </div>
+      <p className="my-1.5">{issue.summary}</p>
+      <SharedEvidence issues={issues} />
+      <TechnicalName>{issue.technicalName}</TechnicalName>
+      {isRepeated && (
+        <Disclosure label={`Show all ${issues.length.toLocaleString('en-US')}`} {...list}>
+          {/* A closed list can hold thousands of issues. */}
+          {list.open && (
+            <IssueList
+              issues={issues}
+              limit={listLimits.get(id) ?? ISSUE_PAGE_SIZE}
+              onLimitChange={(limit) => {
+                return onListLimitChange(id, limit);
+              }}
+              {...actions}
+            />
+          )}
+        </Disclosure>
+      )}
+      {issue.explanation && (
+        <Disclosure label={issue.pdfium ? 'How PDFium decides' : 'Technical details'} {...disclosure('details')}>
+          <IssueNote>{issue.explanation}</IssueNote>
+        </Disclosure>
+      )}
+      {!isRepeated && <InspectIssue objectId={issue.objectId} {...actions} />}
+    </ListItem>
+  );
+};
+
 export const IssuesPanel = ({
   coverageOpen,
-  detailsOpen,
   issues,
   limit,
   onCoverageOpenChange,
-  onDetailsOpenChange,
   onLimitChange,
   scrollPositionRef,
   locked,
   recovered,
-  onNavigate,
-  onStructure,
-}: {
+  ...row
+}: IssueRowState & {
   coverageOpen: boolean;
-  /** The ids of the issues whose full account is open. */
-  detailsOpen: ReadonlySet<string>;
   scrollPositionRef: ScrollPosition;
+  /** How many rows are shown. */
   limit: number;
   onCoverageOpenChange: (open: boolean) => void;
-  onDetailsOpenChange: (id: string, open: boolean) => void;
   onLimitChange: (limit: number) => void;
   issues: PdfIssue[];
   locked: boolean;
   recovered: boolean;
-  onNavigate: (id: string) => void;
-  onStructure: () => void;
 }) => {
   const scroll = useScrollRestoration(scrollPositionRef);
-  const sorted = issues.toSorted((a, b) => {
-    return issueOrder.indexOf(a.severity) - issueOrder.indexOf(b.severity);
-  });
-  const focus = useRevealedItemFocus<HTMLLIElement>(limit, sorted.length);
+  const { leading, others } = useMemo(() => {
+    const groups = issueGroups(issues);
+    const isLeading = (group: IssueGroup) => {
+      return Boolean(group.issues[0].leads);
+    };
+
+    return {
+      leading: groups.filter(isLeading),
+      others: groups.filter((group) => {
+        return !isLeading(group);
+      }),
+    };
+  }, [issues]);
+  const focus = useRevealedItemFocus<HTMLLIElement>(limit, others.length);
   const pdfiumShown = issues.some(({ explanation, pdfium }) => {
     return pdfium || explanation?.includes('PDFium');
   });
@@ -149,6 +316,13 @@ export const IssuesPanel = ({
           <IssueSummary issues={issues} empty={NoIssues} />
         )}
       </PaneIntro>
+      {leading.length > 0 && (
+        <ol>
+          {leading.map((group) => {
+            return <IssueRow key={group.id} group={group} {...row} />;
+          })}
+        </ol>
+      )}
       <div className="text-small leading-[1.7]">
         {locked && <IssueNote>Unlock the PDF from Overview to check its structure.</IssueNote>}
         <IssueNote>A clean result only means no issues were detected by these checks.</IssueNote>
@@ -159,72 +333,35 @@ export const IssuesPanel = ({
       {pdfiumShown && <PdfiumNote />}
       {recovered && <RecoveredNote />}
       <ol>
-        {sorted.slice(0, limit).map((issue, index) => {
-          const Icon = severityIcons[issue.severity];
-
-          return (
-            <li
-              key={issue.id}
-              {...focus.itemProps(index)}
-              className={cn(
-                SEVERITY_TONE[issue.severity],
-                'border-t py-4 text-small leading-[1.7]',
-                'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                MARKED[issue.severity] && 'my-3 border-l-3 border-l-(--issue-ink) pl-3.5'
-              )}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <SeverityPill render={<Badge variant="outline" />}>
-                  <Icon size={13} aria-hidden="true" />
-                  {severityNames[issue.severity]}
-                </SeverityPill>
-                {issue.effect && <EffectBadge effect={issue.effect} />}
-                <h2 className="w-full font-[550]">{issue.title}</h2>
-              </div>
-              <p className="my-1.5">{issue.summary}</p>
-              <Evidence>{issue.evidence}</Evidence>
-              {issue.technicalName && <IssueNote>Technical name: {issue.technicalName}</IssueNote>}
-              {issue.explanation && (
-                <Disclosure
-                  label={issue.pdfium ? 'How PDFium decides' : 'Technical details'}
-                  open={detailsOpen.has(issue.id)}
-                  onOpenChange={(open) => {
-                    return onDetailsOpenChange(issue.id, open);
-                  }}
-                >
-                  <IssueNote>{issue.explanation}</IssueNote>
-                </Disclosure>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-small leading-[1.7]"
-                onClick={() => {
-                  return issue.objectId ? onNavigate(issue.objectId) : onStructure();
-                }}
-              >
-                {issue.objectId ? `Inspect ${issue.objectId} obj` : 'Inspect file structure'}
-              </Button>
-            </li>
-          );
+        {others.slice(0, limit).map((group, index) => {
+          return <IssueRow key={group.id} group={group} {...row} {...focus.itemProps(index)} />;
         })}
       </ol>
-      {sorted.length > limit && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            focus.showMore(limit + 50);
-
-            onLimitChange(limit + 50);
-          }}
-        >
-          Show more ({(sorted.length - limit).toLocaleString('en-US')} remaining)
-        </Button>
-      )}
+      <ShowMore
+        limit={limit}
+        total={others.length}
+        onShowMore={(next) => {
+          focus.showMore(next);
+          onLimitChange(next);
+        }}
+      />
     </PaneBody>
   );
 };
+
+interface IssueActions {
+  onNavigate: (id: string) => void;
+  onStructure: () => void;
+}
+
+interface IssueRowState extends IssueActions {
+  /** Which lists and full accounts are open. */
+  detailsOpen: ReadonlySet<string>;
+  /** How many issues of each group are listed, by group id. */
+  listLimits: ReadonlyMap<string, number>;
+  onDetailsOpenChange: (id: string, open: boolean) => void;
+  onListLimitChange: (id: string, limit: number) => void;
+}
 
 /** Errors and warnings get a coloured rule down the left edge. */
 const MARKED: Record<IssueSeverity, boolean> = { error: true, info: false, limitation: false, warning: true };

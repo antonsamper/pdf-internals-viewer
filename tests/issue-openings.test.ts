@@ -55,6 +55,18 @@ describe('issue openings', () => {
   // One row for each opening, with evidence that leads to it. An opening that may point to an offset has a row with and without one.
   const ROWS: [title: string, effect: IssueEffect | undefined, says: string, evidence: string][] = [
     [
+      'This file looks incomplete',
+      'visible',
+      'The end of the file is missing, so pages, text or images may be too.',
+      'File end missing: the file stops inside object 7 0, which starts at offset 1200.',
+    ],
+    [
+      'This file may be incomplete',
+      'visible',
+      "The file doesn't end the way a complete PDF does.",
+      'File end unclear: no %%EOF follows object 7 0, which starts at offset 1200.',
+    ],
+    [
       'Document unlocked locally',
       undefined,
       'The file was unlocked on your device.',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { WORKER_FAILED, inspectionFailure, workerFailure } from '../src/lib/pdf/failure';
+import { INCOMPLETE_FILE, MAYBE_INCOMPLETE_FILE, NOT_A_PDF, WORKER_FAILED, inspectionFailure, workerFailure } from '../src/lib/pdf/failure';
 
 describe('inspection failure hints', () => {
   it('explains timeouts and gives the actual processing limit', () => {
@@ -85,6 +85,22 @@ describe('inspection failure hints', () => {
   it('only reports an encryption limitation when the parser reported one', () => {
     expect(inspectionFailure('Unsupported encryption algorithm').title).toBe('Encryption could not be opened');
     expect(inspectionFailure('Password required').suggestion).toContain('This encryption could not be processed');
+  });
+
+  it('says when a file is not a PDF, or has too little of one', () => {
+    expect(inspectionFailure(`${NOT_A_PDF} It has no %PDF header and no objects.`)).toMatchObject({
+      suggestion: expect.stringContaining('Check that you chose the right file.'),
+      title: 'This file doesn’t look like a PDF',
+    });
+    expect(inspectionFailure(`${INCOMPLETE_FILE} File end missing: `)).toMatchObject({
+      explanation: expect.stringContaining('The end of the file is missing'),
+      suggestion: 'If you trust where it came from, try downloading it again.',
+      title: 'This file looks incomplete',
+    });
+    expect(inspectionFailure(`${MAYBE_INCOMPLETE_FILE} File end unclear: `)).toMatchObject({
+      explanation: expect.stringContaining('The end of the file may be missing'),
+      title: 'This file may be incomplete',
+    });
   });
 
   it('preserves uncertainty for unknown, malformed, or dismissed errors', () => {
