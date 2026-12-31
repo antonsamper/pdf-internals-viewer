@@ -3,6 +3,7 @@ import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { ArrowUpRight, Braces, FileCode2, LoaderCircle } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
+import type { ObjectTitle } from '@/lib/object-names';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep, PageListing } from '@/lib/pdf/exploration-trail';
 import type { ByteRange, ExtractStream, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
@@ -16,6 +17,7 @@ import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
 import { LoadingMessage } from '@/components/inspector/loading-message';
 import { Note } from '@/components/inspector/notes';
+import { ObjectName } from '@/components/inspector/object-name';
 import { PaneBody, SectionHeading } from '@/components/inspector/pane';
 import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { ReferenceButton } from '@/components/inspector/reference-button';
@@ -26,11 +28,12 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ValueView } from '@/components/value-view';
 import { byteLabel } from '@/lib/file-size';
+import { linkedName, referencedName } from '@/lib/object-names';
 import { attachmentScan } from '@/lib/pdf/downloads';
 import { trailPage } from '@/lib/pdf/exploration-trail';
 import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
-import { INCOMPLETE_RELATIONSHIPS_NOTE, objectName, objectRelationships, objectSummary, referenceName } from '@/lib/pdf/object-context';
+import { INCOMPLETE_RELATIONSHIPS_NOTE, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useListExpansion } from '@/lib/use-list-expansion';
@@ -58,6 +61,16 @@ const RelationshipPart = ({ className, ...props }: ComponentProps<'span'>) => {
 
 const RelationshipPath = ({ children }: { children: ReactNode }) => {
   return <RelationshipPart className="font-mono text-muted-foreground">{children}</RelationshipPart>;
+};
+
+const RelatedObject = ({ id, name, type }: ObjectTitle & { id: string }) => {
+  return (
+    <RelationshipPart>
+      <ObjectName>{name}</ObjectName>
+      {type && ` · ${type}`} · <code className="whitespace-nowrap text-reference">{id}</code>
+      <ArrowUpRight size={12} />
+    </RelationshipPart>
+  );
 };
 
 const RelationshipLink = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => {
@@ -309,11 +322,7 @@ const OutgoingReferences = ({
             }}
           >
             <RelationshipPath>{link.path.join(' → ') || 'Direct reference'}</RelationshipPath>
-            <RelationshipPart>
-              {referenceName(link, object, { objects, pages, repeatedKids, trail })} ·{' '}
-              <code className="text-reference">{link.targetId} R</code>
-              <ArrowUpRight size={12} />
-            </RelationshipPart>
+            <RelatedObject id={`${link.targetId} R`} {...referencedName(link, object, { objects, pages, repeatedKids, trail })} />
           </RelationshipLink>
         );
       })}
@@ -348,10 +357,7 @@ const IncomingReferences = ({
               return onInspect(link.sourceId);
             }}
           >
-            <RelationshipPart>
-              {objectName(link.sourceId, objects, pages, trail)} · <code className="text-reference">{link.sourceId} obj</code>
-              <ArrowUpRight size={12} />
-            </RelationshipPart>
+            <RelatedObject id={`${link.sourceId} obj`} {...linkedName(link.sourceId, { objects, pages, trail })} />
             <RelationshipPath>via {link.path.join(' → ') || 'a direct reference'}</RelationshipPath>
           </RelationshipLink>
         );

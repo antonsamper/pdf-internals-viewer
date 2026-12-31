@@ -4,9 +4,12 @@ import type { PageTextHit } from '@/lib/pdf/page-text-search';
 import type { SearchSnippet } from '@/lib/pdf/search-snippet';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 
+import { objectTitle } from '@/lib/object-names';
+import { typeLabel } from '@/lib/object-types';
 import { startAwakeTimer } from '@/lib/pdf/awake-timer';
 import { directPageOwner } from '@/lib/pdf/direct-page';
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from '@/lib/pdf/engine-load';
+import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { ENGINE_LOAD_TIMEOUT_MS, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
 import { property } from '@/lib/pdf/navigation';
 import { checkPageStreams } from '@/lib/pdf/page-stream-check';
@@ -17,6 +20,8 @@ import { byteSearchSnippet } from '@/lib/pdf/search-snippet';
 export type SearchResult = {
   label: string;
   detail: string;
+  /** What the object is, by name where the file gives one. */
+  name?: string;
   snippet?: SearchSnippet;
   id?: string;
   /** The number to open a page under, for one the page tree lists more than once. */
@@ -396,12 +401,32 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
   return isCurrent() ? outcome(check) : null;
 };
 
-/** The page a term such as `Page 12` names, by its number in Pages. A page written directly in the page tree has no object to open. */
-const namedPage = (term: string, { document, objectMap }: SearchRequest): SearchResult | undefined => {
-  const number = Number(/^page\s+(\d+)$/i.exec(term)?.[1]);
-  const id = document?.pages[number - 1];
+/** A page opens under the number its result shows: the first in Pages, unless the term gives another. */
+const objectResult = (
+  object: PdfObjectRecord,
+  { document, objectMap }: SearchRequest,
+  page = pageNumberOf(object.id, document?.pages ?? [])
+): SearchResult => {
+  const { name } = objectTitle(object, objectMap, page);
+  const type = typeLabel(object.label);
 
-  return id !== undefined && objectMap.has(id) ? { detail: `Page ${number}`, id, label: `${id} obj`, page: number } : undefined;
+  return {
+    // The type the search looked in, unless the name already says it.
+    detail: type === name || (page !== undefined && type === 'Page') ? '' : type,
+    id: object.id,
+    label: `${object.id} obj`,
+    name,
+    ...(page === undefined ? {} : { page }),
+  };
+};
+
+/** The page a term such as `Page 12` names, by its number in Pages. A page written directly in the page tree has no object to open. */
+const namedPage = (term: string, request: SearchRequest): SearchResult | undefined => {
+  const number = Number(/^page\s+(\d+)$/i.exec(term)?.[1]);
+  const id = request.document?.pages[number - 1];
+  const object = id === undefined ? undefined : request.objectMap.get(id);
+
+  return object && objectResult(object, request, number);
 };
 
 const searchObjects = (request: SearchRequest): SearchOutcome => {
@@ -452,11 +477,7 @@ const searchObjects = (request: SearchRequest): SearchOutcome => {
       continue;
     }
 
-    found.push({
-      detail: object.label,
-      id: object.id,
-      label: `${object.id} obj`,
-    });
+    found.push(objectResult(object, request));
     if (found.length > MAX_RESULTS) {
       break;
     }

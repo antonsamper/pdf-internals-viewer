@@ -9,13 +9,13 @@ const hexOffset = (offset: number) => {
   return `0x${offset.toString(16).toUpperCase()}`;
 };
 
-/** What a bookmark on a page is called, or undefined for one on another object or on bytes. */
-export const pageBookmarkLabel = ({ id, range, tab, trail }: BookmarkSelection, pages: string[]) => {
+const pageBookmarkLabel = ({ id, range, tab, trail }: BookmarkSelection, pages: string[]) => {
   const page = range ? undefined : pageNumberOf(id, pages, trail);
 
   return page ? [`Page ${page}`, `${id} obj`, ...(tab === 'properties' ? [] : [tab])].join(' · ') : undefined;
 };
 
+/** The label saved with a bookmark. The explorer names the object itself, and shows this when it can't. */
 export const bookmarkLabel = (selection: BookmarkSelection, pages: string[]) => {
   const { id, range, tab } = selection;
 

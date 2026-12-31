@@ -1,11 +1,28 @@
 import { Bookmark, Trash2 } from 'lucide-react';
 
+import { ObjectName } from '@/components/inspector/object-name';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const savedText = (saved: boolean) => {
   return saved ? 'Saved in this browser for this PDF.' : 'Browser storage unavailable. Bookmarks are kept only while this file is open.';
+};
+
+const BookmarkTitle = ({ label, title }: Pick<NamedBookmark<unknown>, 'label' | 'title'>) => {
+  return (
+    <span className="min-w-0 [overflow-wrap:anywhere]">
+      {title ? (
+        <>
+          <ObjectName>{title.name}</ObjectName>
+          {title.type && ` · ${title.type}`} · <span className="whitespace-nowrap">{title.number}</span>
+          {title.tab && ` · ${title.tab}`}
+        </>
+      ) : (
+        label
+      )}
+    </span>
+  );
 };
 
 export const SessionBookmarks = function SessionBookmarks<T>({
@@ -16,7 +33,7 @@ export const SessionBookmarks = function SessionBookmarks<T>({
   onRemove,
 }: {
   saved: boolean;
-  bookmarks: SessionBookmark<T>[];
+  bookmarks: NamedBookmark<T>[];
   onVisit: (selection: T) => void;
   onNote: (key: number, note: string) => void;
   onRemove: (key: number) => void;
@@ -42,7 +59,7 @@ export const SessionBookmarks = function SessionBookmarks<T>({
                     return onVisit(bookmark.selection);
                   }}
                 >
-                  {bookmark.label}
+                  <BookmarkTitle label={bookmark.label} title={bookmark.title} />
                 </ReferenceButton>
                 <Button
                   variant="ghost"
@@ -56,7 +73,7 @@ export const SessionBookmarks = function SessionBookmarks<T>({
                 </Button>
               </div>
               <label className="mt-1 block text-xs text-muted-foreground" htmlFor={`bookmark-note-${bookmark.key}`}>
-                Note for {bookmark.label}
+                Note for <BookmarkTitle label={bookmark.label} title={bookmark.title} />
               </label>
               <textarea
                 id={`bookmark-note-${bookmark.key}`}
@@ -87,4 +104,9 @@ export interface SessionBookmark<T> {
   label: string;
   selection: T;
   note: string;
+}
+
+interface NamedBookmark<T> extends SessionBookmark<T> {
+  /** What the bookmarked object is and its number, when the open document has it. */
+  title?: { name: string; number: string; tab?: string; type?: string };
 }

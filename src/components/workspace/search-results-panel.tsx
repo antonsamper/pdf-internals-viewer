@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, ChevronUp, Eye, FileCode2, Search } from 'lu
 
 import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 
+import { ObjectName } from '@/components/inspector/object-name';
 import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { SearchResultsPopover } from '@/components/search-results-popover';
 import { Button } from '@/components/ui/button';
@@ -336,14 +337,45 @@ const PageTextLinks = ({
   );
 };
 
+/** What a result's object is, then the object number. */
+const ResultObject = ({ className, detail, label, ...props }: ComponentProps<'span'> & Pick<SearchResult, 'detail' | 'label'>) => {
+  return (
+    <span
+      className={cn('col-start-1 [overflow-wrap:anywhere] text-muted-foreground in-aria-[current=true]:text-accent-foreground', className)}
+      {...props}
+    >
+      {detail && (
+        <>
+          <ObjectName>{detail}</ObjectName>
+          {' · '}
+        </>
+      )}
+      <code className="text-[length:inherit] whitespace-nowrap">{label}</code>
+    </span>
+  );
+};
+
+/** Where a match on the file's bytes starts, then its length. */
+const ResultBytes = ({ detail, label }: Pick<SearchResult, 'detail' | 'label'>) => {
+  return (
+    <code
+      className="col-start-1 text-detail font-normal text-muted-foreground in-aria-[current=true]:text-accent-foreground"
+      data-search-result-meta=""
+    >
+      {label}
+      <span className="font-sans"> · {detail}</span>
+    </code>
+  );
+};
+
 const ResultSummary = ({ result, resultsScope }: { result: SearchResult; resultsScope: string }) => {
   const { snippet } = result;
 
   if (!snippet) {
     return (
       <>
-        <code className="col-start-1 text-small font-semibold text-foreground">{result.label}</code>
-        <span className="col-start-1 text-small [overflow-wrap:anywhere] text-muted-foreground">{result.detail}</span>
+        <ObjectName className="col-start-1 text-small font-semibold [overflow-wrap:anywhere] text-foreground">{result.name}</ObjectName>
+        <ResultObject className="text-small" detail={result.detail} label={result.label} />
       </>
     );
   }
@@ -358,11 +390,10 @@ const ResultSummary = ({ result, resultsScope }: { result: SearchResult; results
         <mark className="rounded-xs bg-byte-selection px-px text-byte-selection-foreground">{snippet.match}</mark>
         {snippet.after}
       </span>
-      {!result.pageText && (
-        <code className="col-start-1 text-detail font-normal text-muted-foreground" data-search-result-meta="">
-          {result.label}
-          <span className="font-sans"> · {result.detail}</span>
-        </code>
+      {result.range ? (
+        <ResultBytes detail={result.detail} label={result.label} />
+      ) : (
+        !result.pageText && <ResultObject className="text-detail" data-search-result-meta="" detail={result.detail} label={result.label} />
       )}
     </>
   );
@@ -419,7 +450,9 @@ const ResultItem = ({
             className={cn('col-start-1 flex items-baseline justify-between gap-3', 'text-small [overflow-wrap:anywhere] text-foreground')}
           >
             <strong className="text-small font-semibold">{result.label}</strong>
-            <span className="text-detail whitespace-nowrap text-muted-foreground">{result.detail}</span>
+            <span className="text-detail whitespace-nowrap text-muted-foreground in-aria-[current=true]:text-accent-foreground">
+              {result.detail}
+            </span>
           </span>
         )}
         <ResultSummary result={result} resultsScope={resultsScope} />

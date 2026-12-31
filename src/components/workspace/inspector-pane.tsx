@@ -219,7 +219,16 @@ const PaneActions = (props: InspectorPaneProps) => {
   );
 };
 
-const SelectedObjectView = ({ inspectorContent, objectMap, pageOf, pin, selected, onNavigate, onPin }: InspectorPaneProps) => {
+const SelectedObjectView = ({
+  inspectorContent,
+  objectMap,
+  pageOf,
+  pin,
+  selected,
+  selectedPage,
+  onNavigate,
+  onPin,
+}: InspectorPaneProps) => {
   const pinned = pin ? objectMap.get(pin.id) : undefined;
   const unpin = () => {
     return onPin(null);
@@ -236,6 +245,8 @@ const SelectedObjectView = ({ inspectorContent, objectMap, pageOf, pin, selected
                 pinned={pinned}
                 pinnedPage={pin?.page}
                 current={selected!}
+                currentPage={selectedPage}
+                objects={objectMap}
                 pageOf={pageOf}
                 onUnpin={unpin}
                 onNavigate={onNavigate}

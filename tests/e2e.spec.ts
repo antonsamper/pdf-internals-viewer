@@ -977,7 +977,7 @@ test('gives the same counts in the findings, the explorer and each panel', async
   await overviewFinding(page, 'attachments').click();
   await expect(page.getByLabel('Filter resources')).toHaveValue('');
   await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(2);
-  await expect(page.getByRole('complementary', { name: 'Structure explorer' }).locator('code')).toHaveText(['5 0', '6 0']);
+  await expect(page.getByRole('complementary', { name: 'Structure explorer' }).locator('code')).toHaveText(['5 0 obj', '6 0 obj']);
 });
 
 const embeddedFile = '<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream';
@@ -2927,7 +2927,7 @@ test('lists the resources of 6,000 pages that inherit them through one 6,000-nod
 
   // The chain is read once for all pages. A walk per page would hold the main thread past this timeout.
   await expect(browser.getByRole('status').first()).toHaveText('1 resource', { timeout: 3000 });
-  await expect(browser.getByRole('article', { name: 'Font 6003 0' })).toContainText('and 5,970 more pages');
+  await expect(browser.getByRole('article', { name: /\b6003 0 obj$/ })).toContainText('and 5,970 more pages');
 });
 
 test('lists the instructions of a content stream that 6,000 pages under one long /Parent chain draw', async ({ page }) => {
@@ -3040,7 +3040,7 @@ test('keeps the rest of the workspace working when one panel fails', async ({ pa
     .getByRole('button', { name: /^All objects/ })
     .click();
   await page
-    .getByRole('button', { name: /^\W*5\s+0\b/ })
+    .getByRole('button', { name: /\b5 0 obj/ })
     .first()
     .click();
   await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
@@ -5380,7 +5380,9 @@ const inspectorOpeners: {
   },
   {
     control: (page) => {
-      return documentInspection(page).getByRole('button', { name: /^3 0 obj · Page/ });
+      return page
+        .getByRole('region', { exact: true, name: 'Object comparison' })
+        .getByRole('button', { exact: true, name: 'Page 1 · 3 0 obj' });
     },
     heading: '3 0 obj',
     kind: 'a pinned object',
@@ -5579,9 +5581,7 @@ for (const width of [1440, 390]) {
       await openFirstPage(page).click();
       await documentInspection(page).getByRole('button', { exact: true, name: 'Pin to compare' }).click();
       await openReference(page, '2 0').click();
-      await documentInspection(page)
-        .getByRole('button', { name: /^3 0 obj · Page/ })
-        .click();
+      await comparison.getByRole('button', { exact: true, name: 'Page 1 · 3 0 obj' }).click();
       await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
       const before = await scrollTopOf(comparison);
 
@@ -5898,7 +5898,7 @@ const phonePaneOpeners: {
   },
   {
     control: (page) => {
-      return page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ });
+      return page.locator('[data-object-list]').getByRole('button', { name: /\b3 0 obj/ });
     },
     kind: 'an object in the Explorer',
     opens: 'inspector',
@@ -6251,7 +6251,10 @@ test.describe('Page Down after a mouse click opens another pane', () => {
   test('leaves focus alone at 1440px, where the clicked object stays', async ({ page }) => {
     await page.setViewportSize({ height: 600, width: 1440 });
     await openMinimal(page);
-    await page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ }).click();
+    await page
+      .locator('[data-object-list]')
+      .getByRole('button', { name: /\b3 0 obj/ })
+      .click();
     await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
     await expect(documentInspection(page).locator(':focus')).toHaveCount(0);
   });
@@ -6820,7 +6823,7 @@ for (const { action, offset, select } of [
     action: 'a click inside the selected object',
     offset: 400,
     select: async (page: Page, { hex, status }: StatusFixture) => {
-      await page.getByRole('button', { name: '4 0 Stream' }).click();
+      await page.getByRole('button', { name: 'Stream 4 0 obj' }).click();
       await expect(status).toContainText('Object 4 0');
       await hex.getByRole('button', { name: 'Offset 400,' }).click();
     },
@@ -7378,7 +7381,10 @@ test('clears the selected byte for another object after the bytes per row change
   await page.setViewportSize({ height: 700, width: 2000 });
   await expectKeptByte(fixture, inObject, 16);
 
-  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await page
+    .getByRole('complementary', { name: 'Structure explorer' })
+    .getByRole('button', { name: /\b3 0 obj/ })
+    .click();
   await expect(status).toContainText('Object 3 0');
   await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
   await expect(status).not.toContainText('end of transmission block');
@@ -7416,7 +7422,10 @@ for (const { columns, width } of [
     }
 
     await phonePane(page, 'Explorer').click();
-    await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+    await page
+      .getByRole('complementary', { name: 'Structure explorer' })
+      .getByRole('button', { name: /\b3 0 obj/ })
+      .click();
     await expect(heading).toContainText('3 0 obj');
     await phonePane(page, 'Original bytes').click();
     await expect(status).toContainText('Object 3 0');
@@ -7503,7 +7512,10 @@ test('clears the selected byte for another object after a resize across 900px', 
   await (await scrollToBottomRow(outsideObjects)).click();
   await page.setViewportSize({ height: 700, width: 1440 });
   await expectKeptByte(fixture, outsideObjects, 8);
-  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await page
+    .getByRole('complementary', { name: 'Structure explorer' })
+    .getByRole('button', { name: /\b3 0 obj/ })
+    .click();
   await expect(status).toContainText('Object 3 0');
   await expect(hex.locator('button[data-cursor]')).toHaveCount(0);
 
@@ -7553,7 +7565,10 @@ test('keeps the selected byte and the scroll position when another tab of the sa
   await expect(inspection.getByRole('tabpanel', { exact: true, name: 'Raw stream' })).toBeVisible();
   await expectKept();
 
-  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await page
+    .getByRole('complementary', { name: 'Structure explorer' })
+    .getByRole('button', { name: /\b3 0 obj/ })
+    .click();
   await expect(status).toContainText('Object 3 0');
   await expect(cursor).toHaveCount(0);
   await expect(status).not.toContainText('at 0x');
@@ -7576,7 +7591,10 @@ test('keeps a selected byte outside every object when another tab of the open ob
   const { outsideObjects, scrollToBottomRow, viewport } = fixture;
   const inspection = documentInspection(page);
 
-  await page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /^3 0/ }).click();
+  await page
+    .getByRole('complementary', { name: 'Structure explorer' })
+    .getByRole('button', { name: /\b3 0 obj/ })
+    .click();
   await (await scrollToBottomRow(outsideObjects)).click();
   await expect(inspection.getByRole('heading', { level: 1 })).toContainText('3 0 obj');
   await expectKeptByte(fixture, outsideObjects, 8);
@@ -7597,7 +7615,7 @@ test('clears the selected byte for another object in the same object stream', as
   const explorer = page.getByRole('complementary', { name: 'Structure explorer' });
   const inspection = documentInspection(page);
 
-  await explorer.getByRole('button', { name: /^1 0/ }).click();
+  await explorer.getByRole('button', { name: /\b1 0 obj/ }).click();
   await expect(status).toContainText('Object ');
   // Both objects select the bytes of the stream that holds them, so the ranges are the same.
   const container = /Object \d+ 0/.exec(await status.innerText())![0];
@@ -7608,7 +7626,7 @@ test('clears the selected byte for another object in the same object stream', as
   await expect(cursor).toHaveCount(1);
   await inspection.getByRole('tab', { exact: true, name: 'Source' }).click();
   await expect(cursor).toHaveCount(1);
-  await explorer.getByRole('button', { name: /^2 0/ }).click();
+  await explorer.getByRole('button', { name: /\b2 0 obj/ }).click();
   await expect(inspection.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
   await expect(status).toContainText(container);
   await expect(cursor).toHaveCount(0);
@@ -9453,7 +9471,7 @@ test('finds a page by its number in Objects search', async ({ page }) => {
   const results = page.getByRole('region', { exact: true, name: 'Search results' });
 
   await expect(results).toContainText('1 match');
-  await expect(results.locator('[data-search-result]')).toHaveText('875 0 objPage 437');
+  await expect(results.locator('[data-search-result]')).toHaveText('Page 437875 0 obj');
   await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 437 of 1,016.');
 });
 
@@ -9519,7 +9537,7 @@ test('does not preview another page when PDFium has one under the number of a pa
 const openObjectRow = async (page: Page, id: string) => {
   await page
     .getByRole('complementary', { exact: true, name: 'Structure explorer' })
-    .getByRole('button', { name: new RegExp(`^${id} `) })
+    .getByRole('button', { name: new RegExp(`\\b${id} obj`) })
     .click();
   await expect(page.getByRole('heading', { name: new RegExp(`^${id}\\s+obj`) })).toBeVisible();
 };
@@ -9798,7 +9816,7 @@ test('opens a repeated page under the number of the pin or the /Kids entry that 
 
   await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
   await rows.nth(3).click();
-  await comparison.getByRole('button', { name: /^3 0 obj/ }).click();
+  await comparison.getByRole('button', { name: /· 3 0 obj$/ }).click();
   await expect(inspector).toContainText('Page 3 of 4.');
   await page.getByRole('button', { exact: true, name: 'Unpin object' }).click();
 
@@ -10345,9 +10363,9 @@ test('keeps the explorer object list visible on a short mobile screen', async ({
       return list.clientHeight;
     })
   ).toBeGreaterThanOrEqual(200);
-  await explorer.getByRole('button', { name: /^1 0/ }).scrollIntoViewIfNeeded();
-  await expect(explorer.getByRole('button', { name: /^1 0/ })).toBeInViewport();
-  await explorer.getByRole('button', { name: /^Pages/ }).click();
+  await explorer.getByRole('button', { name: /\b1 0 obj/ }).scrollIntoViewIfNeeded();
+  await expect(explorer.getByRole('button', { name: /\b1 0 obj/ })).toBeInViewport();
+  await chooseSection(page, /^Pages/);
   await expect(explorer.getByRole('navigation', { name: 'Page relationships' }).getByText('Page 1')).toBeVisible();
   await explorer.getByRole('region', { name: 'Bookmarks' }).scrollIntoViewIfNeeded();
   await expect(explorer.getByRole('region', { name: 'Bookmarks' })).toBeInViewport();
@@ -10380,7 +10398,7 @@ test('draws the explorer object rows in view after returning from the inspector 
     element.scrollTop = 8000;
   });
 
-  await explorer.getByRole('button', { name: /^193 0/ }).click();
+  await explorer.getByRole('button', { name: /\b193 0 obj/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: /193 0\s+obj/ })).toBeVisible();
   await panes.getByRole('button', { exact: true, name: 'Explorer' }).click();
   // Checks the rows against the list's own box: rows outside it are still visible to Playwright, and
@@ -10401,7 +10419,7 @@ test('draws the explorer object rows in view after returning from the inspector 
           });
       });
     })
-    .toContain('193 0');
+    .toContain('193 0 obj');
 });
 
 test('links to the static limitations page without a modal and retains the document', async ({ page }) => {
@@ -11624,7 +11642,7 @@ const objectList = (page: Page) => {
 };
 
 const objectRow = (page: Page, number: number) => {
-  return objectList(page).getByRole('button', { name: new RegExp(`^${number} 0`) });
+  return objectList(page).getByRole('button', { name: new RegExp(`\\b${number} 0 obj`) });
 };
 
 /** Goes to the list from the last control before it. */
@@ -11681,7 +11699,7 @@ for (const width of [1440, 768, 390]) {
       await expect(objectList(page).locator('[aria-current]')).toHaveCount(0);
       await page.keyboard.press('Enter');
       await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('2 0 obj');
-      await expect(page.locator('[data-object-list] [aria-current="true"]')).toHaveText(/^2 0/);
+      await expect(page.locator('[data-object-list] [aria-current="true"]')).toHaveText(/2 0 obj$/);
       // The rows passed on the way aren't in the history.
       await back.click();
       await expect(documentInspection(page).getByRole('heading', { level: 1 })).toHaveText('All objects');
@@ -11763,7 +11781,7 @@ test('keeps focus in the explorer when the list it was in is replaced', async ({
   await page.keyboard.press('End');
   await expect(objectRow(page, 70)).toBeFocused();
   await pressWithoutFocus(resources.getByRole('button', { name: /^Images 1$/ }));
-  await expect(objectList(page).getByRole('button')).toHaveText(['64 0Image']);
+  await expect(objectList(page).getByRole('button')).toHaveText(['2 × 1 image64 0 obj']);
   await expect(objectRow(page, 64)).toBeFocused();
 
   // Pages has a tree in place of the list.
@@ -12024,7 +12042,7 @@ for (const width of [1440, 390]) {
       await expect(summary.getByRole('button', { exact: true, name: 'Show the list' })).toHaveCount(0);
     }
 
-    await expect(objectList(page).getByRole('button')).toHaveText(['4 0Font']);
+    await expect(objectList(page).getByRole('button')).toHaveText(['HelveticaFont · 4 0 obj']);
     await expect(objectRow(page, 4)).toBeInViewport({ ratio: 1 });
     await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTSFont · 1 of 64');
 
@@ -12751,6 +12769,150 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('names a page listed twice by the number it is open under', async ({ page }) => {
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 3 0 R] /Count 3 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Marker 1 >>'],
+    [4, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'twice.pdf' });
+  await chooseSection(page, /^All objects/);
+  const inspector = documentInspection(page);
+  const row = objectList(page).getByRole('button', { name: /\b3 0 obj/ });
+
+  await expect(row).toHaveAccessibleName('Page 1 3 0 obj');
+  await objectRow(page, 2).click();
+  await inspector.locator('[data-relationship-links]').first().getByRole('button', { name: /\[2\]/ }).click();
+  await expect(inspector).toContainText('Page 3 of 3.');
+  await expect(row).toHaveAccessibleName('Page 3 3 0 obj');
+
+  // Once another object is open, the row opens the page under its first number.
+  await inspector.locator('[data-relationship-links]').first().getByRole('button', { name: /2 0 R/ }).click();
+  await expect(inspector.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
+  await expect(row).toHaveAccessibleName('Page 1 3 0 obj');
+  await row.click();
+  await expect(inspector).toContainText('Page 1 of 3.');
+
+  // A result opens the page under the number it shows, even while the page is open under another.
+  await objectRow(page, 2).click();
+  await inspector.locator('[data-relationship-links]').first().getByRole('button', { name: /\[2\]/ }).click();
+  await expect(inspector).toContainText('Page 3 of 3.');
+  await page.getByRole('textbox', { name: 'Search document' }).fill('3 0');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(page.locator('[data-search-result]').first()).toHaveAccessibleName('Page 1 3 0 obj');
+  await expect(inspector).toContainText('Page 1 of 3.');
+});
+
+test('names what each object is before its number, whatever the name holds', async ({ page }) => {
+  const long = 'LongFontName'.repeat(50);
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [
+      3,
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 1004 0 R /F2 1005 0 R /F3 1006 0 R /F4 1007 0 R >> >> >>',
+    ],
+    [1004, '<< /Type /Font /Subtype /TrueType /BaseFont /Georgia >>'],
+    [1005, `<< /Type /Font /Subtype /TrueType /BaseFont /${long} >>`],
+    [1006, '<< /Type /Font /Subtype /Type3 >>'],
+    // Hebrew letters, which would otherwise move the digits after them.
+    [1007, '<< /Type /Font /Subtype /TrueType /BaseFont /#d7#90#d7#91#d7#92 >>'],
+    [1008, '<< /Type /Font /Subtype /TrueType /BaseFont /A#e2#80#aeB >>'],
+    [1009, imageObject('/Width 1200 /Height 800', 'abcdef')],
+    [1010, '<< /Type /Annot /Subtype /Link /Rect [0 0 1 1] >>'],
+    [1011, '<< /Type /Filespec /F (quarterly_financial_statement_for_review.pdf) /EF << /F 1012 0 R >> >>'],
+    [1012, '<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'names.pdf' });
+  await expect(page.getByRole('contentinfo')).toContainText('12 objects indexed');
+  await chooseSection(page, /^All objects/);
+  const rows = objectList(page).getByRole('button');
+
+  await page.locator('[data-workspace="desktop"]').getByRole('separator').first().focus();
+
+  // The widest pane, then the narrowest, which is 180px.
+  for (const [key, least, most] of [
+    ['End', 400, 600],
+    ['Home', 180, 180],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect
+      .poll(async () => {
+        const width = Math.round((await objectList(page).boundingBox())!.width);
+
+        return width >= least && width <= most;
+      })
+      .toBe(true);
+
+    for (const [index, name] of [
+      'Catalog 1 0 obj',
+      'Pages 2 0 obj',
+      'Page 1 3 0 obj',
+      'Georgia Font · 1004 0 obj',
+      `${long.slice(0, 200)}… Font · 1005 0 obj`,
+      'Unnamed font 1006 0 obj',
+      'אבג Font · 1007 0 obj',
+      'A⟨U+202E⟩B Font · 1008 0 obj',
+      '1200 × 800 image 1009 0 obj',
+      'Annot · Link 1010 0 obj',
+      'quarterly_financial_statement_for_review.pdf Attachment · 1011 0 obj',
+      'EmbeddedFile 1012 0 obj',
+    ].entries()) {
+      await expect(rows.nth(index)).toHaveAccessibleName(name);
+    }
+
+    // Every number is whole, on one line and inside its row, and they end at the same edge.
+    const numbers = await rows.evaluateAll((elements) => {
+      return elements.map((element) => {
+        const row = element.getBoundingClientRect();
+        const number = element.querySelector('code')!;
+        const box = number.getBoundingClientRect();
+
+        return {
+          inside: box.top >= row.top && box.bottom <= row.bottom && box.left >= row.left && box.right <= row.right,
+          oneLine: box.height < 20,
+          right: Math.round(box.right),
+        };
+      });
+    });
+
+    for (const { inside, oneLine, right } of numbers) {
+      expect({ inside, oneLine, right }).toEqual({ inside: true, oneLine: true, right: numbers[0].right });
+    }
+  }
+
+  // The number still finds the object, and opens it.
+  await page.getByRole('textbox', { name: 'Search document' }).fill('1007 0');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  await expect(results.locator('[data-search-result]')).toHaveAccessibleName('אבג Font · TrueType · 1007 0 obj');
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('1007 0 obj');
+  await page.keyboard.press('Escape');
+
+  // Bookmarks and references give the name first too.
+  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await expect(page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first()).toHaveText(
+    'אבג · Font · 1007 0 obj'
+  );
+  await rows.nth(10).click();
+  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  // The filename wraps beside the button that removes the bookmark, in the 180px pane.
+  expect(
+    await page.getByRole('region', { exact: true, name: 'Bookmarks' }).evaluate((element) => {
+      return element.scrollWidth - element.clientWidth;
+    })
+  ).toBe(0);
+  await rows.nth(2).click();
+  const links = documentInspection(page).locator('[data-relationship-links]').first();
+
+  await expect(links.getByRole('button', { name: /1004 0 R/ })).toHaveText(/Georgia · Font · 1004 0 R$/);
+  await expect(links.getByRole('button', { name: /1006 0 R/ })).toHaveText(/Unnamed font · 1006 0 R$/);
+});
+
 test('keeps the object list where it is when All objects is chosen again for its summary', async ({ page }) => {
   await openListedPages(page, 200);
   await chooseSection(page, /^All objects/);
@@ -12804,7 +12966,7 @@ test('names bookmarks on a page after the page, including ones saved under the o
   await page.getByRole('tab', { exact: true, name: 'Properties' }).click();
   await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
   await bookmark.click();
-  await expect(names).toHaveText(['Page 1 · 3 0 obj', 'Page 1 · 3 0 obj · source', '4 0 obj · properties']);
+  await expect(names).toHaveText(['Page 1 · 3 0 obj', 'Page 1 · 3 0 obj · source', 'Stream · 4 0 obj']);
 
   await page.evaluate(() => {
     for (const [key, value] of Object.entries(localStorage)) {
@@ -12934,14 +13096,14 @@ for (const width of [1440, 390]) {
       element.scrollTop = element.scrollHeight;
     });
 
-    // Images and forms are both XObjects, so the rows name the resource type.
-    await expect(rows.filter({ hasText: '64 0' })).toHaveText('64 0Image');
-    await expect(rows.filter({ hasText: '65 0' })).toHaveText('65 0Form');
-    await expect(rows.filter({ hasText: '70 0' })).toHaveText('70 0Attachment');
+    // Images and forms are both XObjects, so the rows tell them apart.
+    await expect(rows.filter({ hasText: '64 0' })).toHaveText('2 × 1 image64 0 obj');
+    await expect(rows.filter({ hasText: '65 0' })).toHaveText('Form65 0 obj');
+    await expect(rows.filter({ hasText: '70 0' })).toHaveText('notes.txtAttachment · 70 0 obj');
 
     // The list was scrolled past the end of the one the filter leaves.
     await choose(/^Images 1$/);
-    await expect(rows).toHaveText(['64 0Image']);
+    await expect(rows).toHaveText(['2 × 1 image64 0 obj']);
     await expect(rows).toBeInViewport();
     await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS1 of 63');
     await expect(explorer.getByRole('button', { name: /^Resources/ })).toHaveText('Resources63');
@@ -12953,12 +13115,12 @@ for (const width of [1440, 390]) {
     await expect(heading).toBeVisible();
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
     await choose(/^Fonts 60$/);
-    await expect(rows.first()).toHaveText('4 0Font');
+    await expect(rows.first()).toHaveText('Font0Font · 4 0 obj');
     await expect(rows.first()).toBeInViewport();
     await page.getByRole('button', { exact: true, name: 'Forward' }).click();
     await expect(heading).toBeVisible();
     await showPane('Explorer');
-    await expect(rows.first()).toHaveText('4 0Font');
+    await expect(rows.first()).toHaveText('Font0Font · 4 0 obj');
     await expect(rows.filter({ hasText: '64 0' })).toHaveCount(0);
     await expect(explorer.getByText(/^RESOURCE OBJECTS/)).toHaveText('RESOURCE OBJECTS60 of 63');
 
@@ -12971,7 +13133,7 @@ for (const width of [1440, 390]) {
     await search.pressSequentially('font59');
     await expect(search).toBeFocused();
     await showPane('Explorer');
-    await expect(rows).toHaveText(['63 0Font']);
+    await expect(rows).toHaveText(['Font59Font · 63 0 obj']);
     await showPane('Inspector');
     await search.fill('no such font');
     await showPane('Explorer');
@@ -12998,26 +13160,27 @@ test('heads resource cards with font names and image sizes beside the object num
     [8, imageObject('/Width 40 /Height 30 /Filter [/ASCII85Decode /DCTDecode]', 's4IA0~>')],
   ]);
   const resources = await openResources(page, bytes, /^All 5$/);
-  const card = (name: string) => {
-    return resources.getByRole('article', { exact: true, name });
+  const card = (id: string) => {
+    return resources.getByRole('article', { name: new RegExp(`\\b${id} obj$`) });
   };
 
-  for (const [name, title] of [
-    ['Font 4 0', 'ABCDEF+Georgia'],
-    ['Font 5 0', `${long.slice(0, 200)}…`],
-    ['Font 6 0', 'Unnamed font'],
-    ['Font 7 0', 'A⟨U+202E⟩B'],
-    ['Image 8 0', '40 × 30 image'],
+  for (const [id, title, type] of [
+    ['4 0', 'ABCDEF+Georgia', 'Font · TrueType'],
+    ['5 0', `${long.slice(0, 200)}…`, 'Font · TrueType'],
+    ['6 0', 'Unnamed font', 'Font · Type3'],
+    ['7 0', 'A⟨U+202E⟩B', 'Font · TrueType'],
+    ['8 0', '40 × 30 image', 'XObject · Image'],
   ]) {
-    await expect(card(name).getByRole('heading', { level: 2 })).toHaveText(title);
-    await expect(card(name)).toHaveAccessibleDescription(title);
-    await expect(card(name).getByRole('button', { exact: true, name: `${name.replace(/^\w+ /, '')} obj` })).toBeVisible();
+    await expect(card(id).getByRole('heading', { level: 2 })).toHaveText(title);
+    await expect(card(id)).toHaveAccessibleName(`${title} ${id} obj`);
+    await expect(card(id)).toHaveAccessibleDescription(type);
+    await expect(card(id).getByRole('button', { exact: true, name: `${id} obj` })).toBeVisible();
   }
 
   // An inline dictionary's text has line breaks, which aren't hidden characters.
-  await expect(card('Font 4 0')).toContainText('/Differences');
-  await expect(card('Font 4 0')).not.toContainText('⟨U+');
-  await expect(card('Image 8 0')).toContainText('the filter combination /ASCII85Decode, /DCTDecode is not supported for this image');
+  await expect(card('4 0')).toContainText('/Differences');
+  await expect(card('4 0')).not.toContainText('⟨U+');
+  await expect(card('8 0')).toContainText('the filter combination /ASCII85Decode, /DCTDecode is not supported for this image');
   expect(
     await resources.evaluate((element) => {
       return element.scrollWidth <= element.clientWidth;
@@ -13162,7 +13325,7 @@ for (const { fails, width } of [
     await chooseSection(page, /^Resources/);
 
     // Neither is the first image, so the button also moves if an earlier preview changes height or the pane scrolls to follow one.
-    const image = page.getByRole('article', { exact: true, name: fails ? 'Image 5 0' : 'Image 6 0' });
+    const image = page.getByRole('article', { name: fails ? /\b5 0 obj$/ : /\b6 0 obj$/ });
     const button = image.getByRole('button', { exact: true, name: 'Download image' });
 
     await expect(image.getByText('Loading image preview…')).toBeVisible();
@@ -13204,10 +13367,8 @@ for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ height: 2200, width });
 
     const resources = await openResources(page, imagePreviewsPdf(), /^Images 3$/);
-    const failing = resources.getByRole('article', { exact: true, name: 'Image 4 0' });
-    const button = resources
-      .getByRole('article', { exact: true, name: 'Image 5 0' })
-      .getByRole('button', { exact: true, name: 'Download image' });
+    const failing = resources.getByRole('article', { name: /\b4 0 obj$/ });
+    const button = resources.getByRole('article', { name: /\b5 0 obj$/ }).getByRole('button', { exact: true, name: 'Download image' });
 
     await expect(resources.getByRole('img')).toHaveCount(2);
     await expect(resources.getByText('Preview unavailable: custom decoding or image masks')).toBeVisible();
@@ -13237,9 +13398,9 @@ const crossTo = async (page: Page, width: number) => {
 };
 
 for (const { category, item, kind, object } of [
-  { category: /^Attachments 2$/, item: 'Attachment 5 0', kind: 'attachment', object: '5 0 obj' },
-  { category: /^Fonts 2$/, item: 'Font 9 0', kind: 'font', object: '9 0 obj' },
-  { category: /^Images 3$/, item: 'Image 4 0', kind: 'image', object: '4 0 obj' },
+  { category: /^Attachments 2$/, item: /\b5 0 obj$/, kind: 'attachment', object: '5 0 obj' },
+  { category: /^Fonts 2$/, item: /\b9 0 obj$/, kind: 'font', object: '9 0 obj' },
+  { category: /^Images 3$/, item: /\b4 0 obj$/, kind: 'image', object: '4 0 obj' },
 ]) {
   for (const view of ['Resources', 'the object inspector']) {
     test(`keeps ${kind === 'font' ? 'a' : 'an'} ${kind} download error in ${view} when a resize crosses 900px`, async ({ page }) => {
@@ -13247,7 +13408,7 @@ for (const { category, item, kind, object } of [
       await page.setViewportSize({ height: 2200, width: 1440 });
 
       const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
-      let row = resources.getByRole('article', { exact: true, name: item });
+      let row = resources.getByRole('article', { name: item });
 
       // Every background export is done, so only the click below meets the canvas that can't encode.
       if (kind === 'image') {
@@ -13382,33 +13543,33 @@ test('keeps an executable file warning open without taking focus when a resize c
 const runningDownloads: {
   category: RegExp;
   error: string;
-  failing: string;
+  failing: RegExp;
   filename: string;
   kind: 'attachment' | 'font' | 'image';
-  working: string;
+  working: RegExp;
 }[] = [
   {
     category: /^Attachments 2$/,
     error: UNSUPPORTED_FILTER,
-    failing: 'Attachment 5 0',
+    failing: /\b5 0 obj$/,
     filename: 'valid.txt',
     kind: 'attachment',
-    working: 'Attachment 6 0',
+    working: /\b6 0 obj$/,
   },
-  { category: /^Fonts 2$/, error: UNSUPPORTED_FILTER, failing: 'Font 9 0', filename: 'Valid.ttf', kind: 'font', working: 'Font 10 0' },
+  { category: /^Fonts 2$/, error: UNSUPPORTED_FILTER, failing: /\b9 0 obj$/, filename: 'Valid.ttf', kind: 'font', working: /\b10 0 obj$/ },
   {
     category: /^Images 3$/,
     error: 'The browser could not encode a PNG.',
-    failing: 'Image 4 0',
+    failing: /\b4 0 obj$/,
     filename: 'image-4-0.png',
     kind: 'image',
-    working: 'Image 4 0',
+    working: /\b4 0 obj$/,
   },
 ];
 
-const startHeldDownload = async (page: Page, { category, kind }: (typeof runningDownloads)[number], item: string) => {
+const startHeldDownload = async (page: Page, { category, kind }: (typeof runningDownloads)[number], item: RegExp) => {
   const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
-  const row = resources.getByRole('article', { exact: true, name: item });
+  const row = resources.getByRole('article', { name: item });
 
   // Every background export is done, so only the click below is held.
   if (kind === 'image') {
@@ -13746,7 +13907,10 @@ const openListedPage = async (page: Page) => {
     await phonePane(page, 'Explorer').click();
   }
 
-  await page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ }).click();
+  await page
+    .locator('[data-object-list]')
+    .getByRole('button', { name: /\b3 0 obj/ })
+    .click();
   await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
 
   return page.getByRole('region', { exact: true, name: 'Object inspector' });
@@ -13821,7 +13985,10 @@ test('starts each object at its heading in a short window, and keeps the place o
   await expect(view.getByRole('tabpanel', { exact: true, name: 'Source' })).toBeVisible();
   expect(await scrollTopOf(view)).toBe(150);
 
-  await page.locator('[data-object-list]').getByRole('button', { name: /^4 0/ }).click();
+  await page
+    .locator('[data-object-list]')
+    .getByRole('button', { name: /\b4 0 obj/ })
+    .click();
   await expect(view.getByRole('heading', { level: 1 })).toContainText('4 0 obj');
   expect(await scrollTopOf(view)).toBe(0);
 
@@ -13873,7 +14040,7 @@ test('keeps focus on the page when a resize to 390px hides the control that was 
 test('shows the object clicked in the Explorer when a resize crosses 900px', async ({ page }) => {
   await page.setViewportSize({ height: 500, width: 1440 });
   await openMinimal(page);
-  const row = page.locator('[data-object-list]').getByRole('button', { name: /^3 0/ });
+  const row = page.locator('[data-object-list]').getByRole('button', { name: /\b3 0 obj/ });
 
   await row.click();
   await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('3 0 obj');
@@ -17387,7 +17554,7 @@ test('keeps keyboard focus in a list after its last Show more click', async ({ p
 
   // Seven dangling references give seven warnings: one click shows them all.
   await page.getByRole('button', { name: 'All objects' }).click();
-  await page.getByRole('button', { name: /5 0\s+Font/ }).click();
+  await page.getByRole('button', { name: /Font · 5 0 obj$/ }).click();
   await inspector.getByRole('button', { name: 'Show more warnings (2 remaining)' }).focus();
   await page.keyboard.press('Enter');
   await expect(inspector.getByRole('group', { name: 'Object warnings' })).toBeFocused();
@@ -17490,7 +17657,7 @@ test('writes counts over 999 with a comma, and object numbers and page labels wi
   await expect(objects.getByRole('status')).toHaveText('The explorer lists 1,201 of 2,404 objects, of type Font.');
   await expect(explorer.getByText(/^INDIRECT OBJECTS/)).toHaveText('INDIRECT OBJECTSFont · 1,201 of 2,404');
   await types.first().click();
-  await explorer.getByRole('button', { name: /^2 0/ }).click();
+  await explorer.getByRole('button', { name: /\b2 0 obj/ }).click();
   await expect(page.getByRole('heading', { name: /^References/ })).toHaveText('References 2,401 objects');
 
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
@@ -17700,7 +17867,7 @@ test('pages long download lists in Resources and the object view and keeps keybo
 
   // A stream lists one download per file specification that names it.
   await page.getByRole('button', { name: 'All objects' }).click();
-  await page.getByRole('button', { name: /^10 0\s/ }).click();
+  await page.getByRole('button', { name: /\b10 0 obj/ }).click();
   await expect(downloads.getByRole('button', { exact: true, name: 'Download attachment' })).toHaveCount(20);
   // A click that leaves rows to load keeps focus on its button.
   await downloads.getByRole('button', { name: 'Show more downloads (130 remaining)' }).focus();
