@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "singleQuote": true,
+  "singleQuote": false,
   "trailingComma": "es5",
   "printWidth": 140,
   "sortTailwindcss": {
