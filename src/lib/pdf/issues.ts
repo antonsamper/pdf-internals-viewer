@@ -451,6 +451,22 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     ],
   },
   {
+    matches: matching(/^Unused index entries, /),
+    severity: 'info',
+    summary:
+      "The file's index lists objects that aren't in the file. Nothing in the file refers to them, so no pages, text or images depend on them. PDFs saved on a Mac often have entries like these.",
+    technicalName: 'Unreferenced cross-reference entries at byte 0',
+    title: 'Unused index entries',
+  },
+  {
+    matches: matching(/^Object \d+ \d+: the accessibility tags refer to /),
+    severity: 'info',
+    summary:
+      "The accessibility tags, which describe the file to screen readers, point to something that isn't in it. A screen reader may notice. Nothing else refers to it, so pages, text and images don't depend on it.",
+    technicalName: 'Structure tree reference to an object that was never written',
+    title: 'Accessibility tags refer to an absent object',
+  },
+  {
     effect: 'visible',
     matches: matching(/invalid cross-reference offset|different object identity/),
     severity: 'error',

@@ -50,6 +50,7 @@ import type {
 import { cutOffFile, lastObject } from './cut-off-file.ts';
 import { warnCutOffRows } from './cut-off-rows.ts';
 import { documentDetails } from './document-details.ts';
+import { noteEmptyEntries } from './empty-entries.ts';
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
 import { INCOMPLETE_FILE, MAYBE_INCOMPLETE_FILE, NOT_A_PDF } from './failure.ts';
 import {
@@ -1211,7 +1212,7 @@ export class PdfInspector {
     }
 
     warnings.push(...warnCutOffRows(index, records));
-    linkRecords(records);
+    linkRecords(records, noteEmptyEntries(index, records, entries.length));
     // A recovered file's index already comes from a scan, and a locked one has no objects to compare. Running after indexing
     // means the objects the check reads are already parsed.
     const { conflicts, keepsTree, rebuild, treeWarnings } = pdfiumReports({ bytes, conflictList, locked, parsed, records });
