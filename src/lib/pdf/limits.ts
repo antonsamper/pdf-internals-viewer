@@ -139,7 +139,7 @@ export const MAX_KEPT_STREAM_BYTES = 128 * 1024 * 1024;
  */
 export const MAX_REBUILD_COMPARISONS = 10_000;
 /**
- * Bytes of objects the PDFium check reads through older in-use entries with a higher generation, and to compare them with the
+ * Bytes of objects the PDFium check reads through older in-use entries it keeps, and to compare them with the
  * inspector's. Many entries can share one large object. Past this, it says the check is incomplete.
  */
 export const MAX_KEPT_OBJECT_BYTES = 32 * 1024 * 1024;
