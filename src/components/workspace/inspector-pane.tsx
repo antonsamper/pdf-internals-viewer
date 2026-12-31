@@ -205,7 +205,13 @@ const PaneActions = (props: InspectorPaneProps) => {
   const { hasRange, section, selected, onBookmark, onBrowseResources } = props;
 
   return (
-    <div className={cn('flex items-center gap-1 narrow:flex-wrap', props.preview && 'flex-wrap')}>
+    <div
+      className={cn(
+        'flex items-center gap-1 narrow:flex-wrap',
+        // Without their icons, the buttons fit beside the page controls at 640px.
+        props.preview && 'flex-wrap narrow:low:max-w760:[&_svg]:hidden'
+      )}
+    >
       {section === 'resources' && selected && <PaneAction onClick={onBrowseResources}>Browse resources</PaneAction>}
       {(selected || hasRange) && (
         <PaneAction onClick={onBookmark}>
@@ -428,21 +434,31 @@ export const InspectorPane = (props: InspectorPaneProps) => {
   const pressFocus = usePressFocus(`${props.section} ${props.selected?.id} ${props.selectedPage}`, focusInspectorTitle, scrollOpenedView);
 
   return (
-    <main className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Document inspection" aria-busy={props.busy} {...pressFocus}>
+    <main
+      className={cn(
+        'flex h-full min-h-0 flex-col overflow-hidden',
+        // The heading and the preview's toolbar share the first row.
+        'narrow:low:has-data-preview-toolbar:grid',
+        'narrow:low:grid-cols-[minmax(0,1fr)_auto] narrow:low:grid-rows-[auto_auto_minmax(0,1fr)]'
+      )}
+      aria-label="Document inspection"
+      aria-busy={props.busy}
+      {...pressFocus}
+    >
       <PaneHeading
         className={cn(
           'justify-between narrow:h-auto narrow:flex-wrap narrow:gap-1.5 narrow:py-1.5',
-          props.preview && 'h-auto flex-wrap gap-y-1.5 py-1.5'
+          props.preview && 'h-auto flex-wrap gap-y-1.5 py-1.5 narrow:low:pr-0'
         )}
       >
         {/* The title takes focus, not the pane: clicking text in a focusable pane would focus it and stop Page Down scrolling the view. */}
-        <span className="focus:outline-none" data-inspector-title="" tabIndex={-1}>
+        <span className={cn('focus:outline-none', props.preview && 'narrow:low:sr-only')} data-inspector-title="" tabIndex={-1}>
           {paneTitle(props)}
         </span>
         <PaneActions {...props} />
       </PaneHeading>
       {props.notice && (
-        <Notice role="status">
+        <Notice role="status" className="col-span-full row-start-2">
           <span>{props.notice}</span>
           <button
             className="ml-auto bg-transparent"

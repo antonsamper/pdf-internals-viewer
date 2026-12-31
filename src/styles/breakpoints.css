@@ -26,5 +26,9 @@
 
 /* Wider than 900px and shorter than 1100px, as on most laptops. The home page tightens its first screen
    here so the section below the byte ticker starts above the fold. Heights have no tokens, because
-   nothing else in the app depends on the viewport height. */
+   each one is used only in the variant that names it. */
 @custom-variant short (@media (width >= theme(--breakpoint-w900)) and (height < 1100px));
+
+/* 500px high and below, as when a laptop's browser is zoomed to 200% or a phone is held sideways. The app's bars shrink,
+   share rows or hide here. The width keeps out upright phones, whose on-screen keyboard can make the window as short. */
+@custom-variant low (@media (width >= theme(--breakpoint-w480)) and (height <= 500px));

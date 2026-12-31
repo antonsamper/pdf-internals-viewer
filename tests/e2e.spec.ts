@@ -14411,6 +14411,139 @@ for (const [from, to] of [
   });
 }
 
+/** The minimal sample with a wrong startxref, so its structure is recovered, and a name that doesn't fit the header. */
+const openShortPreview = async (page: Page) => {
+  const minimal = await readFile(samplePath('minimal.pdf'), 'latin1');
+
+  await page.goto('/');
+  await openBytes(page, `${'quarterly-report-'.repeat(8)}.pdf`, Buffer.from(minimal.replace(/startxref\s+\d+/, 'startxref\n7'), 'latin1'));
+  await openFirstPage(page).click();
+  await previewButton(page).click();
+  await expect(page.getByRole('group', { exact: true, name: 'Rendered page' }).getByRole('img')).toBeVisible();
+};
+
+for (const { height, width } of [
+  { height: 360, width: 640 },
+  { height: 450, width: 720 },
+  { height: 390, width: 844 },
+]) {
+  test(`gives the page at least half of a ${width} × ${height} window, with every control in reach`, async ({ page }) => {
+    await page.setViewportSize({ height: 1000, width });
+    await openShortPreview(page);
+    await page.setViewportSize({ height, width });
+    const inspector = documentInspection(page);
+    const area = page.getByRole('group', { exact: true, name: 'Rendered page' });
+    const statusBar = page.getByRole('contentinfo');
+    const controls = [
+      toolbarButton(page, 'Back'),
+      toolbarButton(page, 'Forward'),
+      page.getByRole('textbox', { exact: true, name: 'Search document' }),
+      ...['Explorer', 'Inspector', 'Original bytes'].map((name) => {
+        return phonePane(page, name);
+      }),
+      ...['Bookmark', 'Pin to compare', 'Inspect', 'Previous preview page', 'Next preview page', 'Zoom out preview', 'Zoom in preview'].map(
+        (name) => {
+          return inspector.getByRole('button', { exact: true, name });
+        }
+      ),
+      inspector.getByRole('textbox', { exact: true, name: 'Preview page number' }),
+    ];
+    const check = async () => {
+      await expect
+        .poll(async () => {
+          return (await area.boundingBox())!.height;
+        })
+        .toBeGreaterThanOrEqual(height / 2);
+      const { y: top } = (await area.boundingBox())!;
+
+      for (const control of controls) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+        const box = (await control.boundingBox())!;
+
+        expect(box.y + box.height).toBeLessThanOrEqual(top);
+      }
+    };
+
+    await expect(statusBar).toBeHidden();
+    await check();
+    await page
+      .getByLabel('Open local PDF')
+      .setInputFiles({ buffer: Buffer.from('Not a PDF'), mimeType: 'application/pdf', name: 'notes.pdf' });
+    await expect(documentToolbar(page).getByRole('button', { exact: true, name: 'Dismiss error' })).toBeInViewport({ ratio: 1 });
+    await check();
+
+    // What the status bar says is one press away.
+    await phonePane(page, 'Explorer').click();
+    await expect(statusBar).toContainText('Recovered structure');
+    await expect(statusBar).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test('keeps the page, zoom, place and focus when the window gets short and tall again', async ({ page }) => {
+  const tall = { height: 700, width: 640 };
+  const short = { height: 360, width: 640 };
+
+  await page.setViewportSize(tall);
+  await openShortPreview(page);
+  const inspector = documentInspection(page);
+  const area = page.getByRole('group', { exact: true, name: 'Rendered page' });
+  const zoomIn = inspector.getByRole('button', { exact: true, name: 'Zoom in preview' });
+  const limitations = page.getByRole('contentinfo').getByRole('link', { exact: true, name: 'Limitations' });
+
+  await zoomIn.click();
+  await expect(area.getByRole('img')).toBeVisible();
+  await setScrollTop(area, 120);
+  await zoomIn.focus();
+  const before = await area.boundingBox();
+
+  for (const size of [short, tall]) {
+    await page.setViewportSize(size);
+    await waitFrames(page);
+    await expect(zoomIn).toBeFocused();
+    await expect(inspector).toContainText('125%');
+    await expect(inspector.getByRole('textbox', { exact: true, name: 'Preview page number' })).toHaveValue('1');
+    expect(await scrollTopOf(area)).toBe(120);
+  }
+
+  expect(await area.boundingBox()).toEqual(before);
+
+  // The status bar stays while its link has focus, so focus isn't lost.
+  await limitations.focus();
+  await page.setViewportSize(short);
+  await waitFrames(page);
+  await expect(limitations).toBeFocused();
+  await area.focus();
+  await expect(limitations).toBeHidden();
+});
+
+test('moves nothing above the page when the keyboard of an upright phone makes the window short', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await openShortPreview(page);
+  const inspector = documentInspection(page);
+  const parts = [
+    page.getByRole('textbox', { exact: true, name: 'Search document' }),
+    phonePane(page, 'Explorer'),
+    inspector.getByRole('button', { exact: true, name: 'Inspect' }),
+    inspector.getByRole('textbox', { exact: true, name: 'Preview page number' }),
+  ];
+  const places = () => {
+    return Promise.all(
+      parts.map((part) => {
+        return part.boundingBox();
+      })
+    );
+  };
+
+  await parts[3].focus();
+  const before = await places();
+
+  await page.setViewportSize({ height: 400, width: 390 });
+  await waitFrames(page);
+  expect(await places()).toEqual(before);
+  await expect(parts[3]).toBeFocused();
+  await expect(page.getByRole('contentinfo')).toBeVisible();
+});
+
 test('keeps focus on the page when a resize to 390px hides the control that was clicked', async ({ page }) => {
   await page.setViewportSize({ height: 1000, width: 390 });
   await openMinimal(page);

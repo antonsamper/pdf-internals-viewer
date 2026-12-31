@@ -147,7 +147,8 @@ export const WorkspaceToolbar = ({
         'flex min-h-11.25 items-center justify-between',
         'gap-5 border-b px-3 py-1.5',
         'focus:outline-none',
-        'narrow:flex-wrap narrow:gap-0 narrow:px-2.5 narrow:pt-0 narrow:pb-2'
+        'narrow:flex-wrap narrow:gap-0 narrow:px-2.5 narrow:pt-0 narrow:pb-2',
+        'narrow:low:pb-0.75'
       )}
       data-document-toolbar=""
       // Takes focus when opening a PDF or dismissing an error removes the focused control, or the last step back or forward

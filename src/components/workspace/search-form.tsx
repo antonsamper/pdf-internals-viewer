@@ -17,6 +17,8 @@ const formClass = (hasResults: boolean) => {
     'rounded-sm border',
     'has-[input:focus]:border-ring has-[input:focus]:shadow-[0_0_0_2px_color-mix(in_oklch,var(--ring)_20%,transparent)]',
     'narrow:grid narrow:h-auto narrow:w-full narrow:max-w-none narrow:gap-x-1.5 narrow:gap-y-2 narrow:py-1 narrow:pr-1 narrow:pl-2.5',
+    // Leaves room for the pane buttons, which move up beside it.
+    'narrow:low:mt-0.75 narrow:low:py-0 narrow:low:min-w600:w-[calc(100%---spacing(65))]',
     'max-w360:grid-cols-[18px_minmax(0,1.3fr)_minmax(0,1fr)_auto]',
     "w360-w900:grid-cols-[18px_minmax(0,1fr)_auto_auto] w360-w900:[grid-template-areas:'icon_query_mode_submit']",
     hasResults
