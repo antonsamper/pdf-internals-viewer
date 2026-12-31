@@ -229,7 +229,7 @@ function inspectionObjectLocation(objectNumber, generation) {
 /**
  * What went wrong with the AES data decrypted last. An RC4 or AES-128 key depends on the object's number and generation, and
  * with the wrong key the padding is invalid too. So blocks that don't end in valid padding are kept, as PDFium keeps them, only
- * when the key must be right. Otherwise they fail to decrypt, and the page tree walk then tries the generation in the header.
+ * when the key must be right. Otherwise they fail to decrypt, which can tell which of two generations is wrong.
  * - dropped: bytes left out because they don't fill a 16-byte block, or are too few for the initialisation vector;
  * - bare: whether there is an initialisation vector and nothing after it;
  * - invalid: whether the whole blocks don't end in valid padding.
@@ -3189,6 +3189,41 @@ function inspectionDecryptShared(shared, copied, ref, decrypt) {
   shared.differs = decrypted !== value;
   return decrypted;
 }
+/** The generation used for each object whose header and entry give different ones, and whether nothing shows that it's the right one. */
+const inspectionKeyGenerations = new WeakMap();
+function inspectionKeyGeneration(object) {
+  return inspectionKeyGenerations.get(object);
+}
+/** Whether a stream starts as Flate data does. With a wrong key, about one in a thousand would. */
+function inspectionStartsAsFlate(object) {
+  if (!(object instanceof PdfStream) || !['FlateDecode', 'Fl'].includes(inspectionFilterNames(object)[0])) return false;
+  const [first, second] = object.data;
+  return (first & 15) === 8 && first < 128 && (first * 256 + second) % 31 === 0;
+}
+/**
+ * Decrypts an object, with the generation in its header or the one asked for when they differ and the key depends on it. With AES the
+ * wrong one normally fails. When that and the start of Flate data don't settle it, the header's is used, as PDFium does.
+ */
+function inspectionDecryptObject(shared, copied, ref, handlers, decrypt) {
+  const { genNum, objNum, value } = shared.result;
+  const read = (generation) => inspectionDecryptShared(shared, copied, ref, () => decrypt(value, generation));
+  const isKeyed = [handlers.streamHandler, handlers.stringHandler].some(({ algorithm }) => algorithm !== 'AES-256' && algorithm !== 'NONE');
+  if (!isKeyed || objNum !== ref.objectNumber || genNum === ref.generation) return read(ref.generation);
+  let failure;
+  const reads = [genNum, ref.generation].flatMap((generation) => {
+    try {
+      return [{ generation, object: read(generation) }];
+    } catch (error) {
+      failure = error;
+      return [];
+    }
+  });
+  if (!reads.length) throw failure;
+  const flate = reads.filter(({ object }) => inspectionStartsAsFlate(object));
+  const [{ generation, object }, other] = flate.length ? flate : reads;
+  if (object !== value) inspectionKeyGenerations.set(object, { generation, inDoubt: other !== undefined });
+  return object;
+}
 /**
  * Parse a verified xref target using the engine, capturing original endobj. Pass progress to count the bytes the parser
  * goes over, also when it throws, and to read malformed syntax as leniently as the document parser does. The parser's two
@@ -3400,7 +3435,7 @@ function inspectionViewLocation(stream, index, objectNumber) {
   return inspectionReadForView(() => inspectionCompressedLocation(stream, index, objectNumber));
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionDescribeDecoded, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionOlderTrailers, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionEncryptedStrings, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionDescribeDecoded, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionKeyGeneration, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionOlderTrailers, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionEncryptedStrings, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk, inspectionTakePageTreeSources,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel, INSPECTION_PDFIUM_SAFE_PAGE_LEVELS as inspectionPdfiumSafePageLevels, INSPECTION_PDFIUM_PAGE_LIMIT as inspectionPdfiumPageLimit,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries, INSPECTION_MAX_DIRECT_PAGES as inspectionMaxDirectPages };
@@ -3544,7 +3579,7 @@ for (const [shape, replacement] of [
   ['obj = streamParser.getObject(entry.indexInStream);', 'const inspectionPacked = inspectionReadForView(() => inspectionPackedObject(streamParser, entry.indexInStream));\n\t\t\t\t\t\tobj = inspectionPacked?.object ?? null;\n\t\t\t\t\t\tif (obj instanceof PdfNumber && inspectionReads.isUncertain(streamParser.stream)) inspectionViewNumbers.add(key);\n\t\t\t\t\t\tinspectionObjectReads.set(key, inspectionPacked);'],
   [
     'if (securityHandler?.isAuthenticated) obj = decryptObject(obj, ref.objectNumber, ref.generation);',
-    'if (securityHandler?.isAuthenticated) {\n\t\t\t\t\t\t\tconst inspectionEarly = inspectionReads.decrypted(ref, obj);\n\t\t\t\t\t\t\tif (inspectionEarly) shared.differs = true;\n\t\t\t\t\t\t\tobj = inspectionEarly ?? inspectionDecryptShared(shared, inspectionCopied, ref, (value) => decryptObject(value, ref.objectNumber, ref.generation));\n\t\t\t\t\t\t}',
+    'if (securityHandler?.isAuthenticated) {\n\t\t\t\t\t\t\tconst inspectionEarly = inspectionReads.decrypted(ref, obj);\n\t\t\t\t\t\t\tif (inspectionEarly) shared.differs = true;\n\t\t\t\t\t\t\tobj = inspectionEarly ?? inspectionDecryptObject(shared, inspectionCopied, ref, securityHandler.handlers, (value, generation) => decryptObject(value, ref.objectNumber, generation));\n\t\t\t\t\t\t}',
   ],
   // The Identity crypt filter gives the same bytes back.
   [
@@ -4482,7 +4517,7 @@ await writeFile(new URL('libpdf-inspection.mjs', out), relocated.replace(/\/\/# 
 await writeFile(new URL('libpdf-inspection.d.mts', out), `
 import type { PdfDict, PdfObject, PdfRef, PdfStream } from '@libpdf/core';
 export type XRefEntry = { type:'free'; generation:number; nextFree:number } | { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
-export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryptEntry:EncryptEntry; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):{ result?:{ objNum:number; end?:number; stop?:number; dictEnd?:number } }|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
+export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryptEntry:EncryptEntry; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):{ result?:{ genNum:number; objNum:number; end?:number; stop?:number; dictEnd?:number } }|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
 export interface EncryptEntry { value?:PdfObject; hasLaterStream:boolean; source?:{ offset:number; place:'section'|'stream'|'trailer'; end:number }; stored:(number|undefined)[] }
 export class InspectionScanner { constructor(bytes:Uint8Array); position:number }
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
@@ -4550,6 +4585,7 @@ export function inspectionStreamCiphertextFaults(stream:PdfStream):{ bare:boolea
 export function inspectionStreamFlateFault(stream:PdfStream):{ reason?:string }|undefined;
 export function inspectionOtherCryptFilter(stream:PdfStream):boolean;
 export function inspectionCryptUnread(stream:PdfStream):boolean;
+export function inspectionKeyGeneration(object:PdfObject):{ generation:number; inDoubt:boolean }|undefined;
 export function inspectionStringCiphertextFaults(object:PdfObject):{ bare:number; bytes:number; cut:number; empty:number; strings:number; unpadded:number }|undefined;
 export { PdfRef } from '@libpdf/core';
 `);

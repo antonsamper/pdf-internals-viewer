@@ -748,11 +748,12 @@ const Limitations = function Limitations() {
         keeps its whole blocks and warns about it, and a compressed stream that was cut short decodes as far as its data goes. The Decoded
         view says so, and an attachment, font or image like that can’t be downloaded. An AES-encrypted stream or string of 16 bytes or fewer
         is shown as empty, with a warning unless it has no data. A stream like that can’t be downloaded either, because nothing shows
-        whether it was cut short. In RC4 and AES-128 files, an object whose cross-reference entry gives another generation than its header
-        can still be missing. A <code>/Contents</code> string written in a signature dictionary isn’t encrypted, so it’s shown as stored. So
-        is a stream with an <code>/Identity</code> crypt filter. PDFium decrypts that stream anyway, so the preview and page text search
-        can’t read it, and Issues warns when objects are packed in one. A stream that names a crypt filter other than <code>/Identity</code>{' '}
-        and the file’s own stream filter can’t be decoded, and neither can one whose crypt filter the inspector can’t work out for certain.
+        whether it was cut short. In RC4 and AES-128 files, an object’s cross-reference entry can give another generation than its header.
+        The inspector uses the one that decrypts the object. If it can’t tell, it uses the header’s, as PDFium does, and warns that the text
+        may be garbled. A <code>/Contents</code> string written in a signature dictionary isn’t encrypted, so it’s shown as stored. So is a
+        stream with an <code>/Identity</code> crypt filter. PDFium decrypts that stream anyway, so the preview and page text search can’t
+        read it, and Issues warns when objects are packed in one. A stream that names a crypt filter other than <code>/Identity</code> and
+        the file’s own stream filter can’t be decoded, and neither can one whose crypt filter the inspector can’t work out for certain.
       </p>
       <h2>Fidelity and incomplete results</h2>
       <p>

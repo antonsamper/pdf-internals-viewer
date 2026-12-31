@@ -477,9 +477,30 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     variants: [
       {
         effect: 'visible',
+        matches: /different object identity: the entry leads to object/,
+        pdfium: true,
+        summary:
+          "What you see here may be wrong or missing, because the file's index leads to a different object. Chrome can't load this one from there, so it may leave it out.",
+      },
+      {
+        effect: 'visible',
+        matches: /different object identity: .* nothing shows that this is the right one/,
+        pdfium: true,
+        summary:
+          "Text or images in this object may be garbled. The file gives two versions for it, and the inspector can't tell which one it was encrypted with. It uses the one Chrome uses.",
+      },
+      {
+        effect: 'readers',
+        matches: /different object identity: .* which doesn't decrypt it/,
+        pdfium: true,
+        summary:
+          'Chrome may show garbled text or nothing for this object, but the inspector can read it. The file gives two versions for it, and Chrome decrypts it with the wrong one.',
+      },
+      {
+        effect: 'visible',
         matches: /different object identity/,
         summary:
-          "The file's index leads to an object with another number or version. The inspector shows that one here, so what you see may be wrong. Other readers may show something else or leave it out.",
+          "Other readers may show this object differently or leave it out, because the file's index gives another version for it than the object itself does. The inspector shows the object it found.",
       },
     ],
   },

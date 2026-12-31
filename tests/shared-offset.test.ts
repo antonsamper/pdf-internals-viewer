@@ -287,7 +287,9 @@ describe('object numbers that share an offset', () => {
         objectNumber: Number.parseInt(id, 10),
         provenance: { reason: 'The parser could not verify an exact source range.', type: 'unknown' },
         source: own.value.text,
-        warnings: ['Cross-reference target has a different object identity.'],
+        warnings: [
+          "Cross-reference target has a different object identity: the entry leads to object 10 0, so PDFium can't load this one from it.",
+        ],
       });
     }
   });
@@ -497,7 +499,8 @@ describe('object numbers that share an offset', () => {
     const texts = document.indexes!.longWarnings!;
 
     expect(texts.size).toBe(33);
-    expect(new Set([...texts.values()].flat())).toEqual(new Set([0, 1, 2]));
+    // A number that isn't in the object's header has a short warning before the long one.
+    expect(new Set([...texts.values()].flat().filter(Number.isInteger))).toEqual(new Set([0, 1, 2]));
     expect(documentIssues(document)).toEqual(documentIssues({ ...document, indexes: undefined }));
   });
 

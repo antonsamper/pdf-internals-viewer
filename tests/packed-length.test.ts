@@ -1700,12 +1700,11 @@ describe('a /Length packed in an object stream', () => {
   });
 
   it('decrypts an object stream for each generation that is asked for', () => {
-    const rc4 = { algorithm: 'RC4-128' };
-    const packed = '8 0 6 5 0000 3   ';
-    const content = packed.replace('0000', String(packed.length).padStart(4, '0'));
-    const container = withLengthAt(8, encryptBody(5, 1, streamOf(content, '/Type /ObjStm /N 2 /First 8'), rc4)).body;
-    const stream = withLengthAt(6, encryptBody(3, 0, streamOf('abc'), rc4)).body;
-    const { bytes } = xrefStreamPdf([...base, [3, stream], [5, container]], [[5, [8, 6]]], ENCRYPT_TRAILER_RC4);
+    // The lengths of the object stream and of object 3, once encrypted. The padding shows that generation 1 is the right one.
+    const content = '8 0 6 5 0048 32  ';
+    const container = withLengthAt(8, encryptBody(5, 1, streamOf(content, '/Type /ObjStm /N 2 /First 8'))).body;
+    const stream = withLengthAt(6, encryptBody(3, 0, streamOf('abc'))).body;
+    const { bytes } = xrefStreamPdf([...base, [3, stream], [5, container]], [[5, [8, 6]]], ENCRYPT_TRAILER);
     const parsed = new InspectionDocumentParser(new InspectionScanner(bytes), { lenient: true }).parse();
 
     // This reads the object stream for its number and generation 0.
