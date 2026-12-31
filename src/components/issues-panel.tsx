@@ -222,6 +222,7 @@ const IssueRow = ({
   };
 
   const list = disclosure('list');
+  const listLabel = `Show all ${issues.length.toLocaleString('en-US')}`;
 
   return (
     <ListItem
@@ -241,7 +242,7 @@ const IssueRow = ({
       <SharedEvidence issues={issues} />
       <TechnicalName>{issue.technicalName}</TechnicalName>
       {isRepeated && (
-        <Disclosure label={`Show all ${issues.length.toLocaleString('en-US')}`} {...list}>
+        <Disclosure label={listLabel} name={`${listLabel}: ${issue.title}`} {...list}>
           {/* A closed list can hold thousands of issues. */}
           {list.open && (
             <IssueList
