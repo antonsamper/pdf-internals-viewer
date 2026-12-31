@@ -1800,11 +1800,32 @@ function inspectionRecoveryReset() {
 function inspectionRecover(parser, credentials) {
   inspectionRecoveryCredentials = credentials;
   try {
-    return parser.recover();
+    // The document parser counts the object streams, whether it takes what recovery read or decodes them again.
+    return inspectionUncounted(() => parser.recover());
   } finally {
     inspectionRecoveryCredentials = undefined;
     inspectionRecoveryCandidates = null;
   }
+}
+/**
+ * The parsers of the object streams that recovery read in an unencrypted file, by where their data starts. They are kept by the scanner
+ * that recovery shares with the document parser, so they go when that parse does.
+ */
+const inspectionRecoveredStreams = new WeakMap();
+/** The document parser's parser of an object stream. It takes what recovery decoded and parsed from the same data, but not the errors of recovery's strict reads. */
+function inspectionDocumentStreamParser(scanner, stream, options) {
+  const parser = new ObjectStreamParser(stream, options);
+  const recovered = inspectionRecoveredStreams.get(scanner)?.get(stream.data.byteOffset);
+  // Once taken or passed over, it's no longer needed, and its decoded data can be freed.
+  inspectionRecoveredStreams.get(scanner)?.delete(stream.data.byteOffset);
+  // The two can end the data in different places, as recovery doesn't follow a /Length reference.
+  if (recovered?.stream.data.length !== stream.data.length || inspectionDecodedCache.has(stream)) return parser;
+  const { length } = recovered.decodedData;
+  if (inspectionDecodedBytes + length > INSPECTION_MAX_DECODED_TOTAL) return parser;
+  inspectionShareDecoded(recovered.stream, stream);
+  inspectionDecodedBytes += length;
+  parser.inspectionObjects = new Map([...recovered.inspectionObjects ?? []].filter(([, read]) => read.value));
+  return parser;
 }
 /** Adds an object stream to a count of streams and the first of them. */
 function inspectionCountStream(count, objectNumber, generation) {
@@ -2051,6 +2072,8 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
   const unlocked = security?.isAuthenticated === true;
   inspectionRecoveryLocked = streams.length > 0 && inspectionRecoveryTrailer.has("Encrypt") && !unlocked;
   const compressed = [];
+  const recovered = new Map();
+  inspectionRecoveredStreams.set(parser.scanner, recovered);
   for (const { entry, stream } of streams) {
     try {
       // Data that is cut off or damaged fails here, though the document parser keeps it: its objects would replace whole earlier copies.
@@ -2071,7 +2094,7 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
       const count = objectStreamParser.objectCount;
       for (let i = 0; i < count; i++) try {
         const objNum = objectStreamParser.getObjectNumber(i);
-        const obj = objectStreamParser.getObject(i);
+        const obj = inspectionPackedObject(objectStreamParser, i)?.object ?? null;
         if (objNum === null) continue;
         // The document parser looks /Encrypt up by number in the rebuilt cross-references, so an entry here would leave
         // the file locked whatever the password.
@@ -2084,6 +2107,7 @@ function inspectionExtractObjectStreams(parser, xref, entries) {
         const message = error instanceof Error ? error.message : String(error);
         parser.warnings.push("Failed to extract object at index " + i + " from stream " + entry.objNum + ": " + message);
       }
+      if (!security) recovered.set(stream.data.byteOffset, objectStreamParser);
     } catch {
       inspectionRecoveryUnread = inspectionCountStream(inspectionRecoveryUnread, entry.objNum, entry.genNum);
     }
@@ -3300,6 +3324,17 @@ function inspectionLenientReach(data, start) {
   return objectParser.buf1?.position ?? scanner.position;
 }
 /**
+ * Where the parser stopped after each packed object it read without a warning, by the object stream's decoded data and the object's
+ * start. The search for the object's source range uses it, so a large object isn't parsed again.
+ */
+const inspectionPackedStops = new WeakMap();
+function inspectionNotePackedStop({ decodedData, first }, offset, stop) {
+  // Any other offset is clamped or counts from the end of the data.
+  if (!Number.isInteger(first) || !Number.isInteger(offset) || first < 0 || offset < 0) return;
+  if (!inspectionPackedStops.has(decodedData)) inspectionPackedStops.set(decodedData, new Map());
+  inspectionPackedStops.get(decodedData).set(first + offset, { isNumber: stop.isNumber, end: first + stop.end, position: first + stop.position });
+}
+/**
  * Where an object packed in an object stream is, and its bytes. With maxBytes, throws when it takes more than that to parse,
  * unless it has been parsed before, or when its object stream is too long.
  *
@@ -3320,26 +3355,31 @@ function inspectionCompressedLocation(stream, index, objectNumber, maxBytes = In
   const limited = limit < parser.decodedData.length && !parser.inspectionLocations.has(start);
   // What a limited read gives isn't kept, as a read without the limit may give more.
   const location = inspectionReadOnce(limited ? new Map() : parser.inspectionLocations, start, () => {
-    const scanner = new Scanner(limited ? parser.decodedData.subarray(0, limit) : parser.decodedData);
-    scanner.moveTo(start);
-    const reader = limited ? inspectionCutReader(scanner, limit) : new TokenReader(scanner);
-    const objectParser = new ObjectParser(reader);
     const flateFault = inspectionStreamFlateFault(stream) !== undefined;
     const lost = flateFault || inspectionStreamCiphertextFaults(stream)?.lost === true;
     const doubtful = parser.decodedData.length - (flateFault ? 0 : 32);
-    let object;
-    try {
-      object = objectParser.parseObject()?.object;
-    } catch (error) {
-      if (lost && !limited && inspectionLenientReach(parser.decodedData, start) >= doubtful) inspectionInDoubtErrors.add(error);
-      throw error;
-    }
-    if (limited && (!object || (object instanceof PdfNumber && reader.mayContinue()))) {
-      throw new Error('The packed object is longer than this read allows');
-    }
-    let end = objectParser.buf1?.position ?? scanner.position;
+    const parse = () => {
+      const scanner = new Scanner(limited ? parser.decodedData.subarray(0, limit) : parser.decodedData);
+      scanner.moveTo(start);
+      const reader = limited ? inspectionCutReader(scanner, limit) : new TokenReader(scanner);
+      const objectParser = new ObjectParser(reader);
+      let object;
+      try {
+        object = objectParser.parseObject()?.object;
+      } catch (error) {
+        if (lost && !limited && inspectionLenientReach(parser.decodedData, start) >= doubtful) inspectionInDoubtErrors.add(error);
+        throw error;
+      }
+      if (limited && (!object || (object instanceof PdfNumber && reader.mayContinue()))) {
+        throw new Error('The packed object is longer than this read allows');
+      }
+      return { isNumber: object instanceof PdfNumber, end: objectParser.buf1?.position ?? scanner.position, position: scanner.position };
+    };
+    const noted = limited ? undefined : inspectionPackedStops.get(parser.decodedData)?.get(start);
+    const { isNumber, position, end: stop } = noted ?? parse();
+    let end = stop;
     let reach = end;
-    if (lost && object instanceof PdfNumber) {
+    if (lost && isNumber) {
       while (parser.decodedData[reach] >= 48 && parser.decodedData[reach] <= 57) reach++;
       while ([0, 9, 10, 12, 13, 32].includes(parser.decodedData[reach])) reach++;
       // An R with a damaged byte joined to it doesn't end a reference.
@@ -3347,8 +3387,8 @@ function inspectionCompressedLocation(stream, index, objectNumber, maxBytes = In
     }
     // Exclude trailing whitespace from the object's byte interval. At the end of the data it may be inside a string that was cut off.
     while (end > start && [0, 9, 10, 12, 13, 32].includes(parser.decodedData[end - 1])) end--;
-    if (!(object instanceof PdfNumber) && reach < parser.decodedData.length) reach = end;
-    return { start, end, bytes: parser.decodedData.subarray(start, end), inDoubt: lost && reach >= doubtful, read: scanner.position - start };
+    if (!isNumber && reach < parser.decodedData.length) reach = end;
+    return { start, end, bytes: parser.decodedData.subarray(start, end), inDoubt: lost && reach >= doubtful, read: position - start };
   });
   // PDFium leaves object number 0 out of the index, so it finds every object after one at a lower index.
   parser.inspectionZero ??= parser.index.findIndex((item) => item.objNum === 0);
@@ -3429,7 +3469,7 @@ for (const [shape, replacement] of [
   [
     '\t\t\t\t\t\tif (!objStreamParser) {\n\t\t\t\t\t\t\tconst streamResult = new IndirectObjectParser(this.scanner).parseObjectAt(streamEntry.offset);\n\t\t\t\t\t\t\tif (streamResult.value instanceof PdfStream) {\n\t\t\t\t\t\t\t\tobjStreamParser = new ObjectStreamParser(streamResult.value);\n\t\t\t\t\t\t\t\tobjectStreamCache.set(entry.streamObjNum, objStreamParser);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (objStreamParser) lengthObj = objStreamParser.getObject(entry.indexInStream);',
     // What reading the length warns about isn't about the object that names it.
-    '\t\t\t\t\t\tconst inspectionWarnings = this.warnings.length - inspectionOtherWarnings;\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tif (!objStreamParser || inspectionReads.isUncertain(objStreamParser.stream)) {\n\t\t\t\t\t\t\t\tconst container = inspectionReads.container(entry.streamObjNum, streamEntry.offset, { cache, decryptObject, getObject, offsets: inspectionOffsets, readShared: inspectionReadShared });\n\t\t\t\t\t\t\t\tif (container?.stream instanceof PdfStream) objStreamParser = inspectionReadOnce(inspectionParsers, container.stream, () => new ObjectStreamParser(container.stream, recoveryOptions));\n\t\t\t\t\t\t\t\tif (objStreamParser && container.isWhole) objectStreamCache.set(entry.streamObjNum, objStreamParser);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (objStreamParser) lengthObj = inspectionReads.packed(objStreamParser, entry.indexInStream);\n\t\t\t\t\t\t} finally {\n\t\t\t\t\t\t\tinspectionOtherWarnings = this.warnings.length - inspectionWarnings;\n\t\t\t\t\t\t}',
+    '\t\t\t\t\t\tconst inspectionWarnings = this.warnings.length - inspectionOtherWarnings;\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tif (!objStreamParser || inspectionReads.isUncertain(objStreamParser.stream)) {\n\t\t\t\t\t\t\t\tconst container = inspectionReads.container(entry.streamObjNum, streamEntry.offset, { cache, decryptObject, getObject, offsets: inspectionOffsets, readShared: inspectionReadShared });\n\t\t\t\t\t\t\t\tif (container?.stream instanceof PdfStream) objStreamParser = inspectionReadOnce(inspectionParsers, container.stream, () => inspectionDocumentStreamParser(this.scanner, container.stream, recoveryOptions));\n\t\t\t\t\t\t\t\tif (objStreamParser && container.isWhole) objectStreamCache.set(entry.streamObjNum, objStreamParser);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (objStreamParser) lengthObj = inspectionReads.packed(objStreamParser, entry.indexInStream);\n\t\t\t\t\t\t} finally {\n\t\t\t\t\t\t\tinspectionOtherWarnings = this.warnings.length - inspectionWarnings;\n\t\t\t\t\t\t}',
   ],
   // Which object is read first doesn't change a length, so one from a stream that only a read for view decodes doesn't count.
   ['if (cached instanceof PdfNumber) return cached.value;', 'if (cached instanceof PdfNumber && !inspectionViewNumbers.has(cacheKey)) return cached.value;'],
@@ -3440,7 +3480,7 @@ for (const [shape, replacement] of [
     'const streamObj = getObject(PdfRef.of(entry.streamObjNum, 0));',
     'const inspectionObject = getObject(PdfRef.of(entry.streamObjNum, 0));\n\t\t\t\t\t\t\tconst streamObj = xref.get(entry.streamObjNum)?.type === "uncompressed" ? inspectionReads.source(entry.streamObjNum, inspectionObject, inspectionOffsets) : inspectionObject;',
   ],
-  ['streamParser = new ObjectStreamParser(streamObj, recoveryOptions);', 'streamParser = inspectionReadOnce(inspectionParsers, streamObj, () => new ObjectStreamParser(streamObj, recoveryOptions));'],
+  ['streamParser = new ObjectStreamParser(streamObj, recoveryOptions);', 'streamParser = inspectionReadOnce(inspectionParsers, streamObj, () => inspectionDocumentStreamParser(this.scanner, streamObj, recoveryOptions));'],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected length resolver shape: ${shape.trim().slice(0, 40)}`); }
 
@@ -3497,6 +3537,10 @@ for (const [shape, replacement] of [
 // Object numbers that share an offset share the object read there, in the file and in an object stream. The engine read it again
 // for each number, and copied every array and dictionary it decrypted, so a small file could need more memory than there is.
 for (const [shape, replacement] of [
+  [
+    '\t\tparser.onWarning = this.options.onWarning ?? null;\n\t\treturn parser.parseObject()?.object ?? null;',
+    '\t\tlet inspectionWarned = false;\n\t\tparser.onWarning = (...details) => {\n\t\t\tinspectionWarned = true;\n\t\t\tthis.options.onWarning?.(...details);\n\t\t};\n\t\tconst object = parser.parseObject()?.object ?? null;\n\t\tif (object && !inspectionWarned) inspectionNotePackedStop(this, entry.offset, { isNumber: object instanceof PdfNumber, end: parser.buf1?.position ?? scanner.position, position: scanner.position });\n\t\treturn object;',
+  ],
   ['obj = streamParser.getObject(entry.indexInStream);', 'const inspectionPacked = inspectionReadForView(() => inspectionPackedObject(streamParser, entry.indexInStream));\n\t\t\t\t\t\tobj = inspectionPacked?.object ?? null;\n\t\t\t\t\t\tif (obj instanceof PdfNumber && inspectionReads.isUncertain(streamParser.stream)) inspectionViewNumbers.add(key);\n\t\t\t\t\t\tinspectionObjectReads.set(key, inspectionPacked);'],
   [
     'if (securityHandler?.isAuthenticated) obj = decryptObject(obj, ref.objectNumber, ref.generation);',
