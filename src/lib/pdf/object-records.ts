@@ -1,4 +1,4 @@
-import type { PdfDict, PdfObject, PdfRef as EngineRef, PdfStream } from '@libpdf/core';
+import type { PdfDict, PdfObject, PdfStream } from '@libpdf/core';
 import type { ParsedDocument, XRefEntry } from 'pdf-internals-viewer/inspection';
 
 import {
@@ -43,7 +43,6 @@ export interface ObjectIndex {
   bytes: Uint8Array;
   /** By what `contentKey` gives. */
   contents: Map<object, ObjectContent>;
-  encryptRef: EngineRef | undefined;
   objects: Map<string, PdfObject>;
   /** Source text by the bytes of the packed object. */
   packedText: Map<Uint8Array, string>;
@@ -101,8 +100,9 @@ const invalidOffsetWarning = (entry: InUseEntry, id: string, length: number) => 
 };
 
 const resolveObject = (index: ObjectIndex, number: number, entry: InUseEntry) => {
-  // The encryption dictionary itself is never encrypted. The engine finds it by number, whatever generation /Encrypt gives.
-  if (entry.type === 'uncompressed' && index.encryptRef?.objectNumber === number) {
+  // The encryption dictionary and the file identifier are never encrypted. The engine finds them by number, whatever generation a
+  // reference gives.
+  if (entry.type === 'uncompressed' && index.parsed.encryptEntry.stored.includes(number)) {
     return inspectionReadIndirect(index.bytes, entry.offset).value;
   }
 

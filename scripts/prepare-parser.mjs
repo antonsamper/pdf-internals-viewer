@@ -1026,8 +1026,10 @@ function inspectionReadAsPdfium(xrefParser, offset, section, message) {
   const decodedBefore = message === 'XRef stream data truncated' ? inspectionDecodedBytes : undefined;
   inspectionPdfiumXRefStm = true;
   try {
-    inspectionSectionEntries[section].xrefStm = xrefParser.parseAt(offset).entries;
+    const { entries, trailer } = xrefParser.parseAt(offset);
+    inspectionSectionEntries[section].xrefStm = entries;
     inspectionSectionEntries[section].xrefStmAt = offset;
+    inspectionSectionEntries[section].xrefStmTrailer = trailer;
     inspectionSectionEntries[section].unparsed = true;
     return true;
   } catch {
@@ -1247,7 +1249,7 @@ function inspectionReferenceReader(sections, bytes, { objectStream, decodedBytes
  */
 function inspectionReaderSections() {
   const shared = new Map();
-  for (const { xrefStm, xrefStmAt, unparsed } of inspectionSectionEntries) if (xrefStm) shared.set(xrefStmAt, { xrefStm, unparsed });
+  for (const { xrefStm, xrefStmAt, xrefStmTrailer, unparsed } of inspectionSectionEntries) if (xrefStm) shared.set(xrefStmAt, { xrefStm, xrefStmAt, xrefStmTrailer, unparsed });
   return inspectionSectionEntries.map((section) => section.xrefStm || !(section.stmOffset > 0) ? section : { ...section, ...shared.get(section.stmOffset) }).reverse();
 }
 /**
@@ -1258,6 +1260,86 @@ function inspectionReaderSections() {
 function inspectionOlderTrailers(newestTrailer) {
   const [newest, ...older] = inspectionSectionEntries;
   return newest?.trailer === newestTrailer ? older.map(({ at, trailer }) => ({ before: at < newest.at, trailer })) : [];
+}
+/**
+ * The dictionaries PDFium merges the trailer keys of a file from, in the order it prefers them: the trailers, newest first, and then those of
+ * the /XRefStm streams it loads, oldest first. It loads no stream for the oldest section. Only the trailer given when it isn't the newest in
+ * the latest chain, as in a file read by scanning.
+ */
+function inspectionMergedTrailers(newestTrailer) {
+  if (inspectionSectionEntries[0]?.trailer !== newestTrailer) return [{ trailer: newestTrailer }];
+  const streams = inspectionReaderSections().slice(1).filter(({ stmOffset, xrefStmTrailer }) => stmOffset > 0 && xrefStmTrailer);
+  return [
+    ...inspectionSectionEntries.map(({ at, trailer }) => ({ offset: at, place: "section", trailer })),
+    ...streams.map(({ xrefStmAt, xrefStmTrailer }) => ({ offset: xrefStmAt, place: "stream", trailer: xrefStmTrailer })),
+  ];
+}
+/** Whether every /Encrypt in the bytes is null, wherever it is. One with a comment before its null doesn't count as null. */
+function inspectionOnlyNullEncrypt(bytes) {
+  const name = Array.from("Encrypt", (character) => character.charCodeAt(0));
+  const hex = (at) => Number.parseInt(String.fromCharCode(bytes[at], bytes[at + 1]), 16);
+  for (let start = 0; start < bytes.length; start++) {
+    // Most slashes start another name.
+    if (bytes[start] !== 47 || (bytes[start + 1] !== name[0] && bytes[start + 1] !== 35)) continue;
+    let at = start + 1;
+    let read = 0;
+    while (read < name.length) {
+      const isEscaped = bytes[at] === 35;
+      if ((isEscaped ? hex(at + 1) : bytes[at]) !== name[read]) break;
+      at += isEscaped ? 3 : 1;
+      read++;
+    }
+    // A longer name, such as /EncryptMetadata.
+    if (read < name.length || at < bytes.length && !inspectionIsDelimiter(bytes[at])) continue;
+    while (isWhitespace$3(bytes[at])) at++;
+    if (!inspectionWordIs(bytes, at, at + 4, "null")) return false;
+  }
+  return true;
+}
+/** Where the latest chain has /Encrypt. A linearised file's older section comes after its newest one, so end is the last of them. */
+function inspectionEncryptSource({ offset, place }) {
+  const from = inspectionSectionEntries.findLastIndex(({ at, stmOffset }) => (place === "stream" ? stmOffset : at) === offset);
+  return { offset, place, end: inspectionSectionEntries.slice(from).reduce((end, { at }) => Math.max(end, at), offset) };
+}
+/**
+ * The file's encryption settings. The first trailer with /Encrypt decides, and the first with /ID gives the file identifier, as in PDFium.
+ * merged has both. The file counts as not encrypted only when none of the trailers read has /Encrypt, or when it's null and so is every
+ * other /Encrypt in the file. Otherwise it stays locked unless the settings decrypt it. An /Encrypt in a section that can't be read goes
+ * unnoticed when no other trailer has one. source says where /Encrypt comes from when the newest trailer has none, and where the last
+ * section of the version that has it is, so that an object after end comes from an update without it. hasLaterStream says that a rebuild
+ * may take the settings or the identifier from an /XRefStm stream instead. stored has the numbers of the objects that hold them, which
+ * are never encrypted.
+ */
+function inspectionEncryption(newestTrailer, xref, scanner) {
+  const trailers = inspectionMergedTrailers(newestTrailer);
+  const inChain = trailers[0].offset !== undefined;
+  const merged = new PdfDict();
+  for (const key of ["Encrypt", "ID"]) {
+    const value = trailers.find(({ trailer }) => trailer.has(key))?.trailer.get(key);
+    if (value) merged.set(key, value);
+  }
+  // The engine doesn't follow a reference to the identifier. PDFium does, unless it rebuilds the cross-references.
+  const stored = ["Encrypt", "ID"].map((key) => merged.getRef(key)?.objectNumber);
+  const identifier = inChain ? xref.get(stored[1]) : undefined;
+  if (identifier?.type === "uncompressed") {
+    try {
+      merged.set("ID", new IndirectObjectParser(scanner).parseObjectAt(identifier.offset).value);
+    } catch {}
+  }
+  const value = merged.get("Encrypt");
+  const isEncrypted = value !== undefined && !(value.type === "null" && inspectionOnlyNullEncrypt(scanner.bytes));
+  const from = trailers.findIndex(({ trailer }) => trailer.has("Encrypt"));
+  // In a linearised file, the section after the newest one can belong to the same version, and then it comes later in the file.
+  const isOlder = from > 0 && !(trailers[from].place === "section" && trailers[from].offset > trailers[0].offset);
+  const source = isOlder ? inspectionEncryptSource(trailers[from]) : inChain ? undefined : inspectionRecoveryEncryptSource;
+  // A rebuild reads the dictionaries in file order, so one of an /XRefStm stream can come after the trailer with the key.
+  const hasLaterStream = trailers.some(({ place, trailer }) => place === "stream" && ["Encrypt", "ID"].some((key) => trailer.has(key) && !trailers[0].trailer.has(key)));
+  return { inChain, isEncrypted, merged, report: {
+    hasLaterStream,
+    source: isEncrypted ? source : undefined,
+    stored: isEncrypted ? stored : [],
+    value,
+  } };
 }
 /**
  * The latest chain's sections for inspectionEntryReplay, oldest first. When sections share a stream, the newest xref table
@@ -1684,13 +1766,15 @@ let inspectionRecoveryStreams = [];
 let inspectionRecoveryTrailer = null;
 /** Object streams the latest recovery found but couldn't read: how many, and the first. */
 let inspectionRecoveryUnread = null;
+/** Where the latest recovery found /Encrypt when the last trailer has none, as inspectionEncryption gives it. */
+let inspectionRecoveryEncryptSource;
 /** The trailer each copied key came from, by key, so the inspector can say where the rebuilt trailer's values come from. */
 let inspectionRecoveryTrailerSources = new Map();
 /** Object streams the latest recovery read only by decrypting them: how many, and the first. */
 let inspectionRecoveryDecrypted = null;
 /** Whether the latest recovery found an encrypted file it couldn't decrypt, as without its password. */
 let inspectionRecoveryLocked = false;
-/** The trailer candidates of the file the latest recovery scans, in file order, and their dictionaries parsed so far. */
+/** The trailer candidates of the file the latest recovery scans, in file order, their dictionaries parsed so far, and which of those are cut off. */
 let inspectionRecoveryCandidates = null;
 /** The password the document parser was given, while it recovers the file. */
 let inspectionRecoveryCredentials;
@@ -1706,6 +1790,7 @@ function inspectionRecoveryReset() {
   inspectionRecoveryTrailer = null;
   inspectionRecoveryUnread = null;
   inspectionRecoveryTrailerSources = new Map();
+  inspectionRecoveryEncryptSource = undefined;
   inspectionRecoveryDecrypted = null;
   inspectionRecoveryLocked = false;
   inspectionRecoveryCandidates = null;
@@ -1744,18 +1829,21 @@ function inspectionRecoveryCandidateList(bytes) {
     ...structure.trailers.map((offset) => ({ offset, kind: "trailer" })),
     ...structure.streams.map(({ offset, end }) => ({ offset, end, kind: "stream" })),
   ].sort((a, b) => a.offset - b.offset);
-  inspectionRecoveryCandidates = { candidates, bounds: structure.bounds, objects: structure.objects, suspects: structure.suspects, parsed: new Map() };
+  inspectionRecoveryCandidates = { candidates, bounds: structure.bounds, objects: structure.objects, suspects: structure.suspects, parsed: new Map(), cutOff: new Set() };
   return inspectionRecoveryCandidates;
 }
 /** The dictionary of candidate i in the list, parsed once. */
 function inspectionCandidateAt(bytes, list, i) {
-  if (!list.parsed.has(i)) list.parsed.set(i, inspectionCandidateDict(bytes, list.candidates[i]));
+  if (!list.parsed.has(i)) list.parsed.set(i, inspectionCandidateDict(bytes, list.candidates[i], undefined, (message) => {
+    if (message.startsWith("Unterminated")) list.cutOff.add(i);
+  }));
   return list.parsed.get(i);
 }
 /**
  * The /Encrypt, /ID and /Info values for a recovered file, worked out before its root is chosen so that its object streams
  * can be decrypted: those of the last trailer with a /Root, or of the last trailer that parses when none has one, and each
- * one that trailer lacks from the newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds.
+ * one that trailer lacks from the newest trailer that has it, as PDFium merges every trailer's keys when it rebuilds. A trailer
+ * that is cut off gives /Encrypt or /ID only when no complete one that was read has it.
  * Records which trailer each key came from.
  */
 function inspectionRecoveredTrailerKeys(bytes, list) {
@@ -1771,24 +1859,54 @@ function inspectionRecoveredTrailerKeys(bytes, list) {
     }
     if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
   }
-  const keys = new Map();
-  inspectionRecoveryTrailerSources = new Map();
-  const take = (i) => {
-    const dict = inspectionCandidateAt(bytes, list, i);
-    for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) {
-      if (keys.has(key) || !dict?.has(key)) continue;
-      keys.set(key, dict.get(key));
-      inspectionRecoveryTrailerSources.set(key, { offset: list.candidates[i].offset, kind: list.candidates[i].kind });
+  const pick = (defers) => {
+    const keys = new Map();
+    inspectionRecoveryTrailerSources = new Map();
+    const cutOff = [];
+    const take = (i, isLast = false) => {
+      const dict = inspectionCandidateAt(bytes, list, i);
+      for (const key of INSPECTION_RECOVERED_TRAILER_KEYS) {
+        if (keys.has(key) || !dict?.has(key)) continue;
+        if (defers && !isLast && key !== "Info" && list.cutOff.has(i)) {
+          cutOff.push(i);
+          continue;
+        }
+        keys.set(key, dict.get(key));
+        inspectionRecoveryTrailerSources.set(key, { offset: list.candidates[i].offset, kind: list.candidates[i].kind });
+      }
+    };
+    if (preferred !== null) take(preferred);
+    read = 0;
+    for (let i = list.candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
+      if (!inspectionCandidateAt(bytes, list, i)) continue;
+      if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
+      take(i);
     }
+    for (const i of cutOff) take(i, true);
+    return keys;
   };
-  if (preferred !== null) take(preferred);
-  read = 0;
-  for (let i = list.candidates.length - 1; i >= 0 && keys.size < INSPECTION_RECOVERED_TRAILER_KEYS.length; i--) {
-    if (!inspectionCandidateAt(bytes, list, i)) continue;
-    if (++read > INSPECTION_MAX_RECOVERY_TRAILERS) break;
-    take(i);
+  let keys = pick(false);
+  // A trailer that is cut off gives /Encrypt and /ID only when no complete one has them.
+  if (keys.has("Encrypt") && list.cutOff.size > 0) keys = pick(true);
+  if (keys.has("Encrypt")) {
+    const { offset } = inspectionRecoveryTrailerSources.get("Encrypt");
+    const from = list.candidates.findIndex((candidate) => candidate.offset === offset);
+    // In a linearised file, the first trailer's /Prev leads forward to the section at the end of the same version.
+    const previous = inspectionCandidateAt(bytes, list, from).getNumber("Prev")?.value;
+    let last = from;
+    // With bytes before the header, /Prev can lead to a stream before the section.
+    const isBefore = (i) => list.candidates[i].offset < previous || !inspectionCandidateAt(bytes, list, i);
+    if (previous > offset) while (last < list.candidates.length - 1 && isBefore(last)) last++;
+    const newest = list.candidates.findLastIndex((_, i) => inspectionCandidateAt(bytes, list, i));
+    // A trailer that is cut off may have had it.
+    const isLeftOut = newest > last && !list.cutOff.has(newest) && !inspectionCandidateAt(bytes, list, newest).has("Encrypt");
+    if (isLeftOut) inspectionRecoveryEncryptSource = { offset, place: "trailer", end: list.candidates[last].offset };
   }
   return keys;
+}
+/** The file identifier for decrypting the file, or null when it needs one and has none. AES-256 keys don't depend on it. */
+function inspectionFileId(trailer, { revision }) {
+  return DocumentParser.prototype.getFileId(trailer) ?? (revision >= 5 ? new Uint8Array() : null);
 }
 /**
  * The security handler the recovered trailer keys give, authenticated as the document parser authenticates the file, and
@@ -1807,9 +1925,11 @@ function inspectionRecoverySecurity(parser, xref, keys) {
       const value = offset === undefined ? null : new IndirectObjectParser(parser.scanner).parseObjectAt(offset).value;
       dict = value instanceof PdfDict ? value : null;
     }
-    const fileId = DocumentParser.prototype.getFileId(trailer);
-    if (!dict || !fileId) return null;
-    const handler = new StandardSecurityHandler(parseEncryptionDict(dict), fileId);
+    if (!dict) return null;
+    const settings = parseEncryptionDict(dict);
+    const fileId = inspectionFileId(trailer, settings);
+    if (!fileId) return null;
+    const handler = new StandardSecurityHandler(settings, fileId);
     if (inspectionRecoveryCredentials !== undefined) handler.authenticateWithCredential(normalizeCredential(inspectionRecoveryCredentials));
     else tryEmptyPassword(handler);
     return { handler, encryptNumber: ref?.objectNumber };
@@ -2223,9 +2343,9 @@ function inspectionLenientParse(bytes, start, end, skip, onWarning = () => {}, o
   }
 }
 /** The dictionary a bounded parser reads at start, after skipping tokens, read leniently. */
-function inspectionDictAt(bytes, start, end, skip, onRead) {
+function inspectionDictAt(bytes, start, end, skip, onRead, onWarning) {
   try {
-    const result = inspectionLenientParse(bytes, start, end, skip, undefined, onRead);
+    const result = inspectionLenientParse(bytes, start, end, skip, onWarning, onRead);
     return result?.object instanceof PdfDict ? result.object : null;
   } catch {
     return null;
@@ -2298,9 +2418,9 @@ function inspectionBrokenObjectWarnings(parser, entries, failed, { bounds, suspe
   if (left > 0) parser.warnings.push("Corrupted or truncated objects not listed: " + left.toLocaleString("en-US") + " more " + (left === 1 ? "object runs" : "objects run") + " into the next one.");
 }
 /** A trailer candidate's dictionary, or null: a trailer dictionary, or a cross-reference stream's dictionary. */
-function inspectionCandidateDict(bytes, candidate, onRead) {
-  if (candidate.kind === "trailer") return inspectionDictAt(bytes, candidate.offset + 7, Math.min(bytes.length, candidate.offset + 7 + INSPECTION_MAX_TRAILER_BYTES), 0, onRead);
-  const dict = inspectionDictAt(bytes, candidate.offset, candidate.end, 3, onRead);
+function inspectionCandidateDict(bytes, candidate, onRead, onWarning) {
+  if (candidate.kind === "trailer") return inspectionDictAt(bytes, candidate.offset + 7, Math.min(bytes.length, candidate.offset + 7 + INSPECTION_MAX_TRAILER_BYTES), 0, onRead, onWarning);
+  const dict = inspectionDictAt(bytes, candidate.offset, candidate.end, 3, onRead, onWarning);
   return dict?.getName("Type")?.value === "XRef" ? dict : null;
 }
 /**
@@ -2682,6 +2802,10 @@ function inspectionScannedEntries(found, tracked) {
  */
 function inspectionEncryptedObjectStreams(security) {
   return security?.isAuthenticated === true && security.shouldEncryptStream("ObjStm") && security.streamHandler?.algorithm !== "NONE";
+}
+/** Whether an unlocked file's strings are encrypted, unless they are packed in an object stream. */
+function inspectionEncryptedStrings(security) {
+  return security?.isAuthenticated === true && security.stringHandler?.algorithm !== "NONE";
 }
 /** The filters that skip line ends, under both their names. */
 const INSPECTION_ASCII_FILTERS = ['ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85'];
@@ -3235,7 +3359,7 @@ function inspectionViewLocation(stream, index, objectNumber) {
   return inspectionReadForView(() => inspectionCompressedLocation(stream, index, objectNumber));
 }
 export { Scanner as InspectionScanner, DocumentParser as InspectionDocumentParser,
-  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionDescribeDecoded, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionOlderTrailers, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
+  XRefParser as InspectionXRefParser, inspectionObjectStart, inspectionReadIndirect, inspectionReadOnce, inspectionUncounted, inspectionDecodeWithin, inspectionDescribeDecoded, inspectionStreamMemory, inspectionCompressedLocation, inspectionViewLocation, inspectionErrorInDoubt, inspectionObjectLocation, inspectionClearObjectLocations, inspectionResetDecodedCache, inspectionResolveDecodeParms, inspectionShortRowMessage, inspectionReadDecoded, inspectionXRefConflictList, inspectionRecoveryReport, inspectionReaderSkippedNumbers, inspectionReaderEntry, inspectionReaderEntries, inspectionOlderTrailers, inspectionListedInStream, inspectionPackedData, inspectionPackedNumbers, inspectionReaderXRefStmFailure, INSPECTION_PDFIUM_MAX_XREF_SIZE as inspectionPdfiumMaxXRefSize, inspectionRebuildScan, inspectionEncryptedObjectStreams, inspectionEncryptedStrings, inspectionStreamCiphertextFaults, inspectionStreamFlateFault, inspectionOtherCryptFilter, inspectionCryptUnread, inspectionStringCiphertextFaults,
   INSPECTION_MAX_RECOVERY_TRAILERS as inspectionMaxRecoveryTrailers, INSPECTION_MAX_FILTERS as inspectionMaxFilters, inspectionDecodeAttemptCount, inspectionPageWalk, inspectionTakePageTreeSources,
   INSPECTION_MAX_PAGE_TREE_ENTRIES as inspectionMaxPageTreeEntries, INSPECTION_PDFIUM_MAX_PAGE_LEVEL as inspectionPdfiumMaxPageLevel, INSPECTION_PDFIUM_SAFE_PAGE_LEVELS as inspectionPdfiumSafePageLevels, INSPECTION_PDFIUM_PAGE_LIMIT as inspectionPdfiumPageLimit,
   INSPECTION_MAX_REPEATED_PAGE_TREE_ENTRIES as inspectionMaxRepeatedPageTreeEntries, INSPECTION_MAX_DIRECT_PAGES as inspectionMaxDirectPages };
@@ -3410,7 +3534,7 @@ for (const [shape, replacement] of [
   ['\t\t\t\tconst xrefData = xrefParser.parseAt(offset);', '\t\t\t\tconst xrefData = xrefParser.parseAt(offset);\n\t\t\t\tconst inspectionSection = inspectionXRefSections++;\n\t\t\t\tinspectionSectionEntries.push({ kind: xrefData.trailer.type === "stream" ? "stream" : "table", at: offset, entries: xrefData.entries, stmOffset: inspectionStmOffset(this.scanner.bytes, xrefData.trailer), trailer: xrefData.trailer });'],
   [
     '\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) if (!combinedXRef.has(objNum)) combinedXRef.set(objNum, entry);',
-    '\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStm = stmData.entries;\n\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStmAt = xrefStmOffset;\n\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
+    '\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStm = stmData.entries;\n\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStmAt = xrefStmOffset;\n\t\t\t\t\t\tinspectionSectionEntries[inspectionSection].xrefStmTrailer = stmData.trailer;\n\t\t\t\t\t\tfor (const [objNum, entry] of stmData.entries) inspectionMergeStreamEntry(combinedXRef, xrefData.entries, objNum, entry, this.scanner.bytes, xrefData.trailer.type === "stream" ? "stream" : "table", inspectionSection);',
   ],
   [
     '\t\t\t\t\t\tthis.warnings.push(`Error parsing /XRefStm at ${xrefStmOffset}: ${message}`);',
@@ -3448,6 +3572,21 @@ for (const [shape, replacement] of [
   ['\t\t\t\t\t\toffset: field2,\n', '\t\t\t\t\t\toffset: inspectionEntryOffset(field2),\n'],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref offset shape: ${shape.trim().slice(0, 40)}`); }
+
+  browserSource = browserSource.replace(shape, replacement);
+}
+
+// The engine took the encryption settings and the file identifier from the newest trailer only, so a file whose last update left them out
+// opened as if it weren't encrypted. PDFium merges the trailers, and so does the adapter.
+for (const [shape, replacement] of [
+  ['\t\tconst isEncrypted = isEncryptedTrailer(trailer);', '\t\tconst inspectionEncrypt = inspectionEncryption(trailer, xref, this.scanner);\n\t\tconst { isEncrypted } = inspectionEncrypt;'],
+  ['const encryptRef = trailer.getRef("Encrypt");', 'const encryptRef = inspectionEncrypt.merged.getRef("Encrypt");'],
+  ['encryptDictObj = trailer.getDict("Encrypt") ?? null;', 'encryptDictObj = inspectionEncrypt.merged.getDict("Encrypt") ?? null;'],
+  ['const fileId = this.getFileId(trailer);', 'const fileId = inspectionFileId(inspectionEncrypt.merged, encryptionDict);'],
+  ['\t\t\telse throw error;\n\t\t}\n\t\tconst inspectionReads', '\t\t\telse if (error instanceof ObjectParseError && !inspectionEncrypt.inChain) this.warnings.push(`Encryption error: the encryption dictionary can\'t be read. ${error.message}`);\n\t\t\telse throw error;\n\t\t}\n\t\tconst inspectionReads'],
+  ['\t\t\tisEncrypted,\n', '\t\t\tisEncrypted,\n\t\t\tencryptEntry: inspectionEncrypt.report,\n'],
+]) {
+  if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected encryption settings shape: ${shape.trim().slice(0, 40)}`); }
 
   browserSource = browserSource.replace(shape, replacement);
 }
@@ -4298,7 +4437,8 @@ await writeFile(new URL('libpdf-inspection.mjs', out), relocated.replace(/\/\/# 
 await writeFile(new URL('libpdf-inspection.d.mts', out), `
 import type { PdfDict, PdfObject, PdfRef, PdfStream } from '@libpdf/core';
 export type XRefEntry = { type:'free'; generation:number; nextFree:number } | { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
-export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):{ result?:{ objNum:number; end?:number; stop?:number; dictEnd?:number } }|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
+export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryptEntry:EncryptEntry; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):{ result?:{ objNum:number; end?:number; stop?:number; dictEnd?:number } }|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
+export interface EncryptEntry { value?:PdfObject; hasLaterStream:boolean; source?:{ offset:number; place:'section'|'stream'|'trailer'; end:number }; stored:(number|undefined)[] }
 export class InspectionScanner { constructor(bytes:Uint8Array); position:number }
 export class InspectionDocumentParser { constructor(scanner:InspectionScanner, options?:{lenient?:boolean;credentials?:string}); parse():ParsedDocument }
 export class InspectionXRefParser { constructor(scanner:InspectionScanner); findStartXRef():number }
@@ -4335,6 +4475,7 @@ export function inspectionRebuildScan(bytes:Uint8Array, ranges:{start:number;end
 export const inspectionMaxRecoveryTrailers:number;
 export const inspectionMaxFilters:number;
 export function inspectionEncryptedObjectStreams(securityHandler:object|null):boolean;
+export function inspectionEncryptedStrings(securityHandler:object|null):boolean;
 export function inspectionDecodeAttemptCount():number;
 export interface PageTreeFaults<T> { count:number; first:T[] }
 export interface EmptyPageTreeEntry { certain:boolean; fault:'array'|'bool'|'free'|'loop'|'missing'|'name'|'null'|'number'|'stream'|'string'|'unread'; page:number|null; past:boolean; place:string; target:string|null; through:string|null }

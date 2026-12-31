@@ -205,6 +205,12 @@ describe('diagnostic classification', () => {
       'limitation',
       'Inspection limited',
     ],
+    [
+      'Encryption settings: the newest trailer has no /Encrypt, so the inspector uses the one from the cross-reference section at offset 900. It decrypts the whole file with that one, so anything that an update saved unencrypted may be unreadable.',
+      'warning',
+      'Newest part leaves out encryption settings',
+      expect.stringMatching(/^An update should repeat \/Encrypt/),
+    ],
     ['Encryption error: Unsupported security handler: Limit', 'limitation', 'Inspection limited'],
     ['Encryption error: Unsupported encryption version: 7', 'limitation', 'Inspection limited'],
     [

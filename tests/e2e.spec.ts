@@ -10642,6 +10642,29 @@ test('unlocks and previews an AES-128 PDF with a password whose accent is decomp
   await expect(page.getByRole('img', { name: /AES-128-latin1.pdf, page 1/ })).toBeVisible();
 });
 
+test('asks for the password of an encrypted PDF whose last update left out its encryption settings', async ({ page }) => {
+  await cacheEngineAssets(page);
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-password-updated.pdf'));
+  const password = page.getByLabel('PDF password', { exact: true });
+  const details = page.locator('[data-document-details]');
+
+  await expect(page.getByText('This PDF is encrypted')).toBeVisible();
+  await expect(details).toContainText('Locked. Unlock the PDF');
+  await expect(page.getByRole('button', { exact: true, name: 'First page' })).toBeDisabled();
+  await password.fill('secret');
+  await password.press('Enter');
+  await expect(password).toHaveCount(0);
+  await expect(details).toContainText('Encrypted fixture title');
+  await page.screenshot({ fullPage: true, path: screenshotPath('encrypted-updated-overview.png') });
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('Hello');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await expect(page.getByRole('region', { exact: true, name: 'Search results' })).toContainText('1 page');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+  await expect(page.getByRole('img', { name: /AES-128-password-updated.pdf, page 1/ })).toBeVisible();
+});
+
 test('automatically inspects encrypted PDFs with an empty opening password', async ({ page }) => {
   await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-empty.pdf'));
   await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();

@@ -11,6 +11,8 @@ Then regenerate from the repository root with `python3 scripts/fixtures/generate
   `/Message (Compressed secret)`. pypdf independently reads it back during generation.
 - `AES-128-compressed-catalog.pdf`: built the same way, with the catalogue (8 0), the page tree (9 0)
   and the `/Message` dictionary (10 0) in the object stream, and the xref stream's `/Root` pointing at 8 0.
+- `AES-128-password-updated.pdf`: `AES-128-password.pdf` with its page rotated by an incremental save. pypdf
+  leaves `/Encrypt` out of the new trailer and writes the page unencrypted.
 - `AES-256-saslprep.pdf` (revision 6) and `AES-256-R5-saslprep.pdf` (revision 5): opening password
   `pass\u00a0word` (with a non-breaking space), owner password `owner\u00adsecret` (with a soft hyphen).
   pypdf applies SASLprep, so the files are keyed on `pass word` and `ownersecret`.

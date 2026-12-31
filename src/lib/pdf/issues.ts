@@ -73,6 +73,18 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   {
     effect: 'visible',
     explanation:
+      'An update should repeat /Encrypt in its own trailer. When the newest trailer has none, the inspector takes /Encrypt from an older trailer or an /XRefStm stream and decrypts the whole file with it, including anything the update saved unencrypted. PDFium normally does the same, but it takes settings stored under another object number as no encryption. If the file is damaged, PDFium may find other settings when it rebuilds the cross-references. Original bytes show what the update saved.',
+    matches: matching(/^Encryption settings:/),
+    pdfium: true,
+    severity: 'warning',
+    summary:
+      'The newest part of this file leaves out its encryption settings, so anything saved there may look garbled or empty. If something does, go back to the version before it and save the changes again with another program.',
+    technicalName: 'Encryption settings left out of the newest trailer',
+    title: 'Newest part leaves out encryption settings',
+  },
+  {
+    effect: 'visible',
+    explanation:
       "The cross-references are broken, so the inspector rebuilt them by scanning the file. The catalogue or its page tree is in an object stream, which is encrypted, and the inspector decrypted it with the file's encryption details. PDFium rebuilds the cross-references before it decrypts the file, so it can't read that stream. The evidence says whether PDFium opens the file at all.",
     matches: matching(/^Recovered catalogue: The catalogue or its page tree is in an encrypted object stream/),
     pdfium: true,
