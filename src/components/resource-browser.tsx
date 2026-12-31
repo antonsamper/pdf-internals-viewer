@@ -226,8 +226,8 @@ export const ResourceBrowser = function ResourceBrowser({
               // An image or form with associated files is listed as an attachment too.
               key={`${kind} ${object.id}`}
               {...focus.itemProps(index)}
-              aria-label={`${kind} ${object.id}`}
-              aria-describedby={heading}
+              aria-labelledby={`${heading} ${heading}-number`}
+              aria-describedby={`${heading}-label`}
               className={cn(
                 'min-w-0 py-4',
                 'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
@@ -236,6 +236,7 @@ export const ResourceBrowser = function ResourceBrowser({
               <div className="flex flex-wrap items-center gap-2">
                 <ResourceTitle id={heading} title={resourceTitle(entry, objectMap)} />
                 <ReferenceButton
+                  id={`${heading}-number`}
                   onClick={() => {
                     return onNavigate(object.id);
                   }}
@@ -243,7 +244,9 @@ export const ResourceBrowser = function ResourceBrowser({
                   {object.id} obj
                 </ReferenceButton>
               </div>
-              <p className="mt-1 text-xs break-words text-muted-foreground">{visibleStoredName(object.label)}</p>
+              <p id={`${heading}-label`} className="mt-1 text-xs break-words text-muted-foreground">
+                {visibleStoredName(object.label)}
+              </p>
               {downloads.length > 0 && (
                 <EmbeddedDownloads
                   className="mx-0 my-3"

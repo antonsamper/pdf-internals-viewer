@@ -11,7 +11,7 @@ const resolved = (value: PdfValue, key: string, objects: Objects) => {
   return resolveValue(property(value, key), objects);
 };
 
-const nameText = (value: PdfValue | undefined) => {
+export const nameText = (value: PdfValue | undefined) => {
   return (value?.type === 'name' || value?.type === 'string') && value.value.trim() ? value.value : undefined;
 };
 
@@ -80,10 +80,12 @@ const imageTitle = (object: PdfObjectRecord, objects: Objects) => {
   return text ? `${text} ${noun}` : `${noun[0].toUpperCase()}${noun.slice(1)}, ${problem}`;
 };
 
+export const UNNAMED_FONT = 'Unnamed font';
+
 /** What a resource card is headed with: a font's name, an image's size, or the kind of resource. */
-export const resourceTitle = ({ kind, object }: ResourceEntry, objects: Objects) => {
+export const resourceTitle = ({ kind, object }: Pick<ResourceEntry, 'kind' | 'object'>, objects: Objects) => {
   if (kind === 'Font') {
-    return visibleStoredName(fontName(object, objects) ?? 'Unnamed font');
+    return visibleStoredName(fontName(object, objects) ?? UNNAMED_FONT);
   }
 
   return kind === 'Image' ? imageTitle(object, objects) : kind;

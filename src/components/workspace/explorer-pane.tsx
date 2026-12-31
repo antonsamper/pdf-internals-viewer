@@ -5,18 +5,20 @@ import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'reac
 
 import type { PageTreeState, RevealedPage } from '@/components/page-tree';
 import type { SessionBookmark } from '@/components/session-bookmarks';
+import type { ObjectTitle } from '@/lib/object-names';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
+import { ObjectName } from '@/components/inspector/object-name';
 import { PaneHeading } from '@/components/inspector/pane';
 import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { PageTree } from '@/components/page-tree';
 import { SessionBookmarks } from '@/components/session-bookmarks';
 import { Badge } from '@/components/ui/badge';
+import { bookmarkName, linkedName, resourceName } from '@/lib/object-names';
 import { objectsOfType, typeLabel } from '@/lib/object-types';
-import { pageBookmarkLabel } from '@/lib/pdf/bookmark-storage';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { matchingResources } from '@/lib/resource-list';
 import { cn } from '@/lib/utils';
@@ -149,8 +151,30 @@ const SectionButton = ({
   );
 };
 
+/**
+ * A row's name, then its object's number, on one line when they fit and two when they don't. The numbers end at the same edge, so a list
+ * in number order can still be read down by number.
+ */
+const RowName = ({ id, name, type }: ObjectTitle & { id: string }) => {
+  return (
+    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
+      <ObjectName className="max-w-full truncate text-small font-medium whitespace-pre text-foreground">{name}</ObjectName>
+      <span className="ml-auto flex max-w-full items-baseline text-caption whitespace-pre">
+        {type && (
+          <>
+            <span className="truncate">{type}</span>
+            <span className="shrink-0"> · </span>
+          </>
+        )}
+        {/* A number over ten characters, such as 8388607 65535, only fits a 180px pane in smaller text. */}
+        <code className={cn('shrink-0 text-foreground', id.length > 10 ? 'text-caption' : 'text-small')}>{id} obj</code>
+      </span>
+    </span>
+  );
+};
+
 const ObjectRow = ({
-  kind,
+  name,
   object,
   ref,
   selected,
@@ -159,7 +183,7 @@ const ObjectRow = ({
   onFocus,
   onNavigate,
 }: {
-  kind: string;
+  name: ObjectTitle;
   object: PdfObjectRecord;
   ref: Ref<HTMLButtonElement> | undefined;
   selected: boolean;
@@ -194,10 +218,7 @@ const ObjectRow = ({
       }}
     >
       <Braces size={14} />
-      <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
-        <code className="min-w-8 text-foreground">{object.id}</code>
-        <span className="overflow-hidden text-caption text-ellipsis whitespace-nowrap">{kind}</span>
-      </span>
+      <RowName id={object.id} {...name} />
       {object.provenance.type === 'decoded' ? <Layers size={12} aria-label="Inside object stream" /> : <ChevronRight size={12} />}
     </button>
   );
@@ -375,14 +396,30 @@ interface ObjectListProps {
   /** Set while a row has focus. */
   focusedRef: RefObject<boolean>;
   label: string;
+  objects: Map<string, PdfObjectRecord>;
+  pages: string[];
   rows: ExplorerRow[];
   scrollTop: number;
   selectedId: string | null;
+  /** The open object's trail, which has the number a page was opened under. */
+  trail: ExplorationStep[] | undefined;
   onNavigate: (id: string) => void;
   onScroll: (top: number) => void;
 }
 
-const ObjectList = ({ empty, focusedRef, label, rows, scrollTop, selectedId, onNavigate, onScroll }: ObjectListProps) => {
+const ObjectList = ({
+  empty,
+  focusedRef,
+  label,
+  objects,
+  pages,
+  rows,
+  scrollTop,
+  selectedId,
+  trail,
+  onNavigate,
+  onScroll,
+}: ObjectListProps) => {
   const listRef = useRef<HTMLDivElement>(null);
   const { listProps, rowProps, tabStop } = useRowFocus({ focusedRef, onScroll, rows, scrollTop, selectedId });
   // The rows drawn follow the stored offset, but a remounted list starts at the top, for example when the workspace
@@ -425,7 +462,12 @@ const ObjectList = ({ empty, focusedRef, label, rows, scrollTop, selectedId, onN
             <ObjectRow
               // An image or form with associated files is listed as an attachment too.
               key={`${row.kind} ${object.id}`}
-              kind={row.kind}
+              name={
+                'object' in row
+                  ? resourceName(row, objects)
+                  : // Another row opens its page under the first number, whatever the trail says.
+                    linkedName(row.id, { objects, pages, trail: row.id === selectedId ? trail : undefined })
+              }
               object={object}
               selected={selectedId === object.id}
               top={index * OBJECT_ROW_HEIGHT}
@@ -589,12 +631,12 @@ export const ExplorerPane = ({
   const totals = sectionTotals(document, actionTotal, resources);
   const pages = document?.pages ?? NO_PAGES;
   const { focusedRef, paneRef } = useListReplacedFocus(key, document);
-  // Bookmarks saved before pages were named have only the object number in their label.
+  // A saved label has only the object's number, so names from the file aren't kept in the browser's storage.
   const namedBookmarks = useMemo(() => {
     return bookmarks.map((bookmark) => {
-      return { ...bookmark, label: pageBookmarkLabel(bookmark.selection, pages) ?? bookmark.label };
+      return { ...bookmark, ...bookmarkName(bookmark.selection, objectMap, pages) };
     });
-  }, [bookmarks, pages]);
+  }, [bookmarks, objectMap, pages]);
 
   return (
     <aside ref={paneRef} className="flex h-full min-h-0 flex-col overflow-y-auto bg-sidebar" aria-label="Structure explorer">
@@ -641,9 +683,12 @@ export const ExplorerPane = ({
           empty={emptyListText(document?.locked, rows.length < total)}
           focusedRef={focusedRef}
           label={section === 'resources' ? 'Resource objects' : 'Indirect objects'}
+          objects={objectMap}
+          pages={pages}
           rows={rows}
           scrollTop={objectScroll}
           selectedId={selection.id}
+          trail={selection.trail}
           onNavigate={onNavigate}
           onScroll={onScroll}
         />

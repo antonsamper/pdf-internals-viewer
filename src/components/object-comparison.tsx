@@ -5,10 +5,12 @@ import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { PdfObjectRecord } from '@/lib/pdf/types';
 
+import { ObjectName } from '@/components/inspector/object-name';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
 import { ValueView } from '@/components/value-view';
 import { byteLabel } from '@/lib/file-size';
+import { objectTitle } from '@/lib/object-names';
 import { compareObjects } from '@/lib/pdf/resource-tools';
 import { cn } from '@/lib/utils';
 
@@ -26,6 +28,17 @@ const Location = function Location({ object }: { object: PdfObjectRecord }) {
   );
 };
 
+const ComparedObject = ({ object, objects, page }: { object: PdfObjectRecord; objects: Map<string, PdfObjectRecord>; page?: number }) => {
+  const { name, type } = objectTitle(object, objects, page);
+
+  return (
+    <span className="[overflow-wrap:anywhere] whitespace-normal">
+      <ObjectName>{name}</ObjectName>
+      {type && ` · ${type}`} · <span className="whitespace-nowrap">{object.id} obj</span>
+    </span>
+  );
+};
+
 /** The object pinned for comparison, with the number it was opened under if it's a page. */
 export type Pin = Pick<ExplorationStep, 'page'> & { id: string };
 
@@ -33,6 +46,8 @@ export const ObjectComparison = function ObjectComparison({
   pinned,
   pinnedPage,
   current,
+  currentPage,
+  objects,
   pageOf,
   onUnpin,
   onNavigate,
@@ -40,6 +55,8 @@ export const ObjectComparison = function ObjectComparison({
   pinned: PdfObjectRecord;
   pinnedPage: number | undefined;
   current?: PdfObjectRecord;
+  currentPage: number | undefined;
+  objects: Map<string, PdfObjectRecord>;
   pageOf: (id: string, source: ReferenceSource, path: string[]) => number | undefined;
   onUnpin: () => void;
   onNavigate: (id: string, page?: number) => void;
@@ -70,7 +87,7 @@ export const ObjectComparison = function ObjectComparison({
               return onNavigate(pinned.id, pinnedPage);
             }}
           >
-            {pinned.id} obj · {pinned.kind}
+            <ComparedObject object={pinned} objects={objects} page={pinnedPage} />
           </ReferenceButton>
           <Location object={pinned} />
         </div>
@@ -79,7 +96,7 @@ export const ObjectComparison = function ObjectComparison({
           {current ? (
             <>
               <p className="font-mono text-xs">
-                {current.id} obj · {current.kind}
+                <ComparedObject object={current} objects={objects} page={currentPage} />
               </p>
               <Location object={current} />
             </>

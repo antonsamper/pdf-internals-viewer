@@ -52,7 +52,7 @@ const request = (scope: string, overrides: Partial<SearchRequest>): SearchReques
 
 const fonts = (count: number) => {
   return Array.from({ length: count }, (_, index) => {
-    return { id: `${index + 1} 0`, kind: 'Font', label: 'Font', objectNumber: index + 1 } as PdfObjectRecord;
+    return record(`${index + 1} 0`, dictionary({}), { kind: 'Font', label: 'Font' });
   });
 };
 
@@ -159,10 +159,10 @@ describe('object search', () => {
     expect(outcome?.message).toBe('');
   });
 
-  it('labels each result with its object and describes it with the object label', async () => {
+  it('names each result and gives its object number', async () => {
     const outcome = await runDocumentSearch(request('objects', { objects, term: 'page' }));
 
-    expect(outcome).toEqual({ found: [{ detail: 'Page 1', id: '3 0', label: '3 0 obj' }], message: '' });
+    expect(outcome).toEqual({ found: [{ detail: '', id: '3 0', label: '3 0 obj', name: 'Page 1' }], message: '' });
   });
 
   it('returns nothing when no object matches', async () => {
@@ -189,17 +189,17 @@ describe('object search for a page by its number', () => {
   };
 
   it.each([
-    ['Page 1', { detail: 'Page 1', id: '4 0', label: '4 0 obj', page: 1 }],
-    ['page 04', { detail: 'Page 4', id: '4 0', label: '4 0 obj', page: 4 }],
-    ['PAGE  4', { detail: 'Page 4', id: '4 0', label: '4 0 obj', page: 4 }],
+    ['Page 1', { detail: '', id: '4 0', label: '4 0 obj', name: 'Page 1', page: 1 }],
+    ['page 04', { detail: '', id: '4 0', label: '4 0 obj', name: 'Page 4', page: 4 }],
+    ['PAGE  4', { detail: '', id: '4 0', label: '4 0 obj', name: 'Page 4', page: 4 }],
   ])('finds the page Pages lists under the number in %s', async (term, result) => {
     expect(await search(term)).toEqual({ found: [result], message: '' });
   });
 
   it('puts the page before the objects that match the words', async () => {
     expect((await search('page 2'))?.found).toEqual([
-      { detail: 'Page 2', id: '3 0', label: '3 0 obj', page: 2 },
-      { detail: 'Contents of page 2', id: '5 0', label: '5 0 obj' },
+      { detail: '', id: '3 0', label: '3 0 obj', name: 'Page 2', page: 2 },
+      { detail: '', id: '5 0', label: '5 0 obj', name: 'Contents of page 2' },
     ]);
   });
 
@@ -212,9 +212,9 @@ describe('object search for a page by its number', () => {
 
   it('leaves other object searches and key search alone', async () => {
     expect((await search('page'))?.found).toEqual([
-      { detail: 'Page', id: '3 0', label: '3 0 obj' },
-      { detail: 'Page', id: '4 0', label: '4 0 obj' },
-      { detail: 'Contents of page 2', id: '5 0', label: '5 0 obj' },
+      { detail: '', id: '3 0', label: '3 0 obj', name: 'Page 2', page: 2 },
+      { detail: '', id: '4 0', label: '4 0 obj', name: 'Page 1', page: 1 },
+      { detail: '', id: '5 0', label: '5 0 obj', name: 'Contents of page 2' },
     ]);
     expect((await search('page 1', 'keys'))?.found).toEqual([]);
   });
@@ -271,7 +271,7 @@ describe('dictionary key search', () => {
   it('labels results like object search', async () => {
     const outcome = await runDocumentSearch(request('keys', { objects, term: 'length' }));
 
-    expect(outcome).toEqual({ found: [{ detail: 'Stream', id: '3 0', label: '3 0 obj' }], message: '' });
+    expect(outcome).toEqual({ found: [{ detail: '', id: '3 0', label: '3 0 obj', name: 'Stream' }], message: '' });
   });
 });
 
