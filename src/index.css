@@ -110,7 +110,7 @@
   /* The site header's height, shared with what has to clear it on pages that scroll with the document. */
   --header-height: 58px;
   @variant low {
-    --header-height: 44px;
+    --header-height: 45px;
   }
   /* The logo's ink, goggle red, layered violet, and warm orange. */
   --brand-ink: #281a3c;

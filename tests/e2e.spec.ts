@@ -14479,6 +14479,99 @@ for (const { height, width } of [
   });
 }
 
+test('leaves room for the search text in a short window with a larger browser font', async ({ browserName, page }) => {
+  test.skip(browserName !== 'chromium', 'Playwright can change the browser font size only through the Chromium protocol');
+  const session = await page.context().newCDPSession(page);
+
+  await session.send('Page.setFontSizes', { fontSizes: { standard: 20 } });
+  await page.setViewportSize({ height: 1000, width: 640 });
+  await openShortPreview(page);
+  expect(
+    await page.evaluate(() => {
+      return getComputedStyle(document.documentElement).fontSize;
+    })
+  ).toBe('20px');
+
+  const field = page.getByRole('textbox', { exact: true, name: 'Search document' });
+
+  await field.fill('FlateDecode');
+  await field.press('Enter');
+  await expect(page.getByRole('button', { exact: true, name: 'Show search results' })).toBeVisible();
+
+  const textWidth = async (height: number, width: number) => {
+    await page.setViewportSize({ height, width });
+    await waitFrames(page);
+
+    return field.evaluate((input) => {
+      const style = getComputedStyle(input);
+
+      return input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    });
+  };
+
+  for (const { height, width } of [
+    { height: 360, width: 640 },
+    { height: 450, width: 720 },
+  ]) {
+    const tall = await textWidth(1000, width);
+
+    expect(tall).toBeGreaterThan(150);
+    expect(await textWidth(height, width)).toBe(tall);
+  }
+});
+
+test('keeps the preview buttons on one row at 640 × 360 for an object opened from Resources', async ({ page }) => {
+  await page.setViewportSize({ height: 1000, width: 640 });
+  await page.goto('/?sample=embedded-font');
+  await phonePane(page, 'Explorer').click();
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const inspector = documentInspection(page);
+
+  await inspector
+    .getByRole('button', { name: /\b\d+ 0 obj/ })
+    .first()
+    .click();
+  const browse = inspector.getByRole('button', { exact: true, name: 'Browse resources' });
+
+  await expect(browse).toBeVisible();
+  await previewButton(page).click();
+  const area = page.getByRole('group', { exact: true, name: 'Rendered page' });
+
+  await expect(area.getByRole('img')).toBeVisible();
+  await page.setViewportSize({ height: 360, width: 640 });
+  await expect(browse).toBeHidden();
+  expect((await area.boundingBox())!.height).toBeGreaterThanOrEqual(180);
+  await inspector.getByRole('button', { exact: true, name: 'Inspect' }).click();
+  await expect(browse).toBeVisible();
+});
+
+for (const width of [500, 640]) {
+  test(`keeps the header's controls centred with a full tap area at ${width} × 360`, async ({ page }) => {
+    await page.setViewportSize({ height: 360, width });
+    await page.goto('/');
+    const header = (await page.getByRole('banner').boundingBox())!;
+
+    for (const name of ['Open PDF', /^Switch to/]) {
+      const control = page.getByRole('banner').getByRole('button', { name });
+      const box = (await control.boundingBox())!;
+
+      expect(Math.abs(box.y + box.height / 2 - (header.y + 22))).toBeLessThanOrEqual(1);
+      expect(
+        await control.evaluate((button) => {
+          const { left, width: across } = button.getBoundingClientRect();
+
+          return Array.from({ length: 44 }, (_, row) => {
+            return button.contains(document.elementFromPoint(left + across / 2, row + 0.5));
+          }).filter(Boolean).length;
+        })
+      ).toBeGreaterThanOrEqual(43);
+    }
+  });
+}
+
 test('keeps the page, zoom, place and focus when the window gets short and tall again', async ({ page }) => {
   const tall = { height: 700, width: 640 };
   const short = { height: 360, width: 640 };

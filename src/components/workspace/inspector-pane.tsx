@@ -212,7 +212,15 @@ const PaneActions = (props: InspectorPaneProps) => {
         props.preview && 'flex-wrap narrow:low:max-w760:[&_svg]:hidden'
       )}
     >
-      {section === 'resources' && selected && <PaneAction onClick={onBrowseResources}>Browse resources</PaneAction>}
+      {section === 'resources' && selected && (
+        <PaneAction
+          // The row has no room for it, and Inspect leads back to it. It stays while it has focus, which hiding it would drop.
+          className={cn(props.preview && 'narrow:low:max-w760:not-focus:hidden')}
+          onClick={onBrowseResources}
+        >
+          Browse resources
+        </PaneAction>
+      )}
       {(selected || hasRange) && (
         <PaneAction onClick={onBookmark}>
           <BookmarkPlus size={14} />

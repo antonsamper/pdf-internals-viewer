@@ -32,3 +32,7 @@
 /* 500px high and below, as when a laptop's browser is zoomed to 200% or a phone is held sideways. The app's bars shrink,
    share rows or hide here. The width keeps out upright phones, whose on-screen keyboard can make the window as short. */
 @custom-variant low (@media (width >= theme(--breakpoint-w480)) and (height <= 500px));
+
+/* A `low:` window with room for the search and the pane buttons on one row: 601px at the browser's normal font size. In rem,
+   because both grow with that font. */
+@custom-variant low-row (@media (width >= theme(--breakpoint-w480)) and (width >= 37.5625rem) and (height <= 500px));

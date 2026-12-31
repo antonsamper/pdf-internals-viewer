@@ -16,7 +16,7 @@ const PaneSwitcher = ({ shown, onShow }: { shown: string; onShow: (pane: string)
       className={cn(
         'flex gap-1.25 border-b px-3 py-1.25',
         // Beside the search, which comes just before these buttons in the toolbar.
-        'low:min-w600:-mt-11.25 low:min-w600:mb-px low:min-w600:h-11 low:min-w600:self-end low:min-w600:border-b-0 low:min-w600:py-1.5'
+        'low-row:-mt-11.25 low-row:mb-px low-row:h-11 low-row:self-end low-row:border-b-0 low-row:py-1.5'
       )}
       aria-label="Workspace pane"
     >
