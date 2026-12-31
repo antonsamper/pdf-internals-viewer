@@ -62,6 +62,11 @@ export const ReaderDifferencesPage = function ReaderDifferencesPage() {
           stream. Issues names the stream and the fault.
         </li>
         <li>
+          The first in-use entry of the oldest xref table doesn’t lead to its object. PDFium checks that entry even when a newer section
+          gives the right offset.
+        </li>
+        <li>The catalogue’s entry leads to no object.</li>
+        <li>
           PDFium counts no pages, or {PDFIUM_PAGE_LIMIT.toLocaleString('en-US')} or more. Issues lists what changes when the inspector can
           tell what PDFium counts.
         </li>

@@ -1863,6 +1863,7 @@ const REBUILD_CAUSE: Record<PdfiumRebuild['reason'], string> = {
   'generation-rebuild':
     "PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file",
   'generation-root': 'PDFium keeps an in-use catalogue entry with a higher generation than the one the inspector uses',
+  'missing-root': "The catalogue's cross-reference entry doesn't lead to it, so PDFium rebuilds the cross-references by scanning the file",
   'no-pages': 'PDFium counts no pages, so it rebuilds the cross-references by scanning the file',
   'older-root': "The cross-references give the catalogue no in-use entry, but PDFium doesn't apply the entry that marks it free",
   'page-limit': "PDFium's own count of the pages is too high for it to open them, so it rebuilds the cross-references by scanning the file",

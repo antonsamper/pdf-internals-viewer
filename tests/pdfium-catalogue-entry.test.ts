@@ -528,7 +528,8 @@ describe('an in-use catalogue entry that PDFium keeps over a lower-generation on
     ['holds another object', -1],
     ['lies past the end of the file', 999_999],
   ])('rebuilds and names the copy PDFium reads when the kept entry %s', async (_, offset) => {
-    const fixture = freedCatalogPdf({ copies: SCRIPTED_FIRST, sections: [table('scripted'), table('plain')] });
+    // The oldest section gives the right entry, as PDFium checks the first one there before anything else.
+    const fixture = freedCatalogPdf({ copies: SCRIPTED_FIRST, sections: [table('plain'), table('scripted'), table('plain')] });
     const pages = Buffer.from(fixture.bytes).toString('latin1').indexOf('2 0 obj');
     const bytes = patchFirst(fixture.bytes, row(fixture.catalogs.scripted, 1), row(offset < 0 ? pages : offset, 1));
     const { actions, document } = await inspect(bytes);
@@ -544,7 +545,11 @@ describe('an in-use catalogue entry that PDFium keeps over a lower-generation on
   });
 
   it('names a later copy with a higher generation when the kept entry holds no object', async () => {
-    const fixture = freedCatalogPdf({ copies: SCRIPTED_FIRST, sections: [table('scripted'), table('plain')], tail: PLAIN_TAIL });
+    const fixture = freedCatalogPdf({
+      copies: SCRIPTED_FIRST,
+      sections: [table('plain'), table('scripted'), table('plain')],
+      tail: PLAIN_TAIL,
+    });
     const bytes = patchFirst(fixture.bytes, row(fixture.catalogs.scripted, 1), row(3, 1));
     const { document } = await inspect(bytes);
 

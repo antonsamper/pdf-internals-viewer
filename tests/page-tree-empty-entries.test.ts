@@ -566,7 +566,6 @@ describe('a page tree in a file PDFium may read by scanning it for objects', () 
 
   it.each<[string, Section[], { end?: string; rowEnd?: string; size?: number }?]>([
     ['has a packed object as the first one in use', [{ objects: { 2: THREE, ...pages } }, { free: [4], packed: { 1: CATALOGUE } }]],
-    ['has a wrong offset for the first object', [{ objects: { 1: CATALOGUE, 2: THREE, ...pages }, shift: 3 }, update]],
     ['starts at the wrong number', [{ from: 1, objects: { 1: CATALOGUE, 2: THREE, ...pages } }, update]],
     ['has rows of 19 bytes', [{ objects: { 1: CATALOGUE, 2: THREE, ...pages } }, update], { rowEnd: '\n' }],
     ['is too far from the end of the file', [{ objects: { 1: CATALOGUE, 2: THREE, ...pages } }, update], { end: ' '.repeat(5000) }],
@@ -574,6 +573,16 @@ describe('a page tree in a file PDFium may read by scanning it for objects', () 
     const bytes = sectionsPdf(sections, options);
 
     expect(await claims(bytes)).toEqual([`${FREED} may not load a page here.`]);
+    expect(await pdfium(bytes)).toEqual({ pages: 3 });
+  });
+
+  it('says "may" about a freed page when a table has a wrong offset for the first object, and that PDFium reads the page', async () => {
+    const bytes = sectionsPdf([{ objects: { 1: CATALOGUE, 2: THREE, ...pages }, shift: 3 }, update]);
+
+    expect(await claims(bytes)).toEqual([
+      expect.stringMatching(/^Object 4 0: PDFium reads an object for this number, and the inspector has none\. The first in-use entry /),
+      `${FREED} may not load a page here.`,
+    ]);
     expect(await pdfium(bytes)).toEqual({ pages: 3 });
   });
 
@@ -666,7 +675,10 @@ describe('a page tree in a file PDFium may read by scanning it for objects', () 
     const scanned = sectionsPdf([{ hidden: { 6: PAGE }, objects, shift: 3 }, { objects: { 1: CATALOGUE } }]);
     const ordinary = sectionsPdf([{ hidden: { 6: PAGE }, objects }, { objects: { 1: CATALOGUE } }]);
 
-    expect(await claims(scanned)).toEqual([`${claim} may not load any page from this entry (page 2 in Pages).`]);
+    expect(await claims(scanned)).toEqual([
+      expect.stringMatching(/^Object 6 0: PDFium reads a different object for this number\. The first in-use entry /),
+      `${claim} may not load any page from this entry (page 2 in Pages).`,
+    ]);
     expect(await pdfium(scanned)).toEqual({ pages: 2 });
     expect(await claims(ordinary)).toEqual([`${claim} can't load any page from this entry (page 2 in Pages).`]);
     expect(await pdfium(ordinary)).toEqual({ fails: 2 });

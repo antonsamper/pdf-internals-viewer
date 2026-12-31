@@ -799,7 +799,8 @@ const Limitations = function Limitations() {
         copy it then finds, or the object the last trailer names, isn’t one either. When the catalogue it then has leads to no page, for
         example because the last copy of the page tree isn’t a dictionary, they say whether PDFium can’t open the file or opens it without
         pages. When the file is encrypted, has unusual syntax or takes too much work to check, they say that PDFium may not open it or may
-        find no page. PDFium also rebuilds the cross-references of any file when it counts no pages, or 1,048,575 or more. Issues and
+        find no page. PDFium also rebuilds the cross-references of any file when the first in-use entry of the oldest xref table doesn’t
+        lead to its object, when the catalogue’s entry leads to no object, or when it counts no pages, or 1,048,575 or more. Issues and
         Actions list the objects it then reads differently, unless the inspector can’t tell what PDFium counts, for example because an
         object stream that holds the page tree is damaged or has a reference as its <code>/Length</code>. PDFium keeps every object it read
         before a rebuild, so when it rebuilds because of its page count, Issues doesn’t list later copies of the catalogue or page tree

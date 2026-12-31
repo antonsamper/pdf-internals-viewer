@@ -155,6 +155,7 @@ export interface PdfiumRebuild {
    * last trailer names.
    * `first-entry`: there are such entries, but the first in-use entry of the oldest xref table doesn't lead to its object, so
    * PDFium drops them all and rebuilds the cross-references.
+   * `missing-root`: the entry for the catalogue leads to no object, so PDFium rebuilds them.
    * `xrefstm-rebuild`: PDFium fails to load the `/XRefStm` stream of a section other than the oldest, so it rebuilds them.
    * `no-pages`: PDFium reads the page tree through the entries it has and counts no pages, so it rebuilds them. `page-limit`: its
    * count reaches the number it can't open, so it does the same.
@@ -173,6 +174,7 @@ export interface PdfiumRebuild {
     | 'generation-pages'
     | 'unusable-root'
     | 'first-entry'
+    | 'missing-root'
     | 'xrefstm-rebuild'
     | 'no-pages'
     | 'page-limit';
