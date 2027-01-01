@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 
 import { Files } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
@@ -13,6 +13,8 @@ import { plural } from '@/lib/pdf/plural';
 import { typedPage } from '@/lib/pdf/preview-page';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { cn } from '@/lib/utils';
+
+import { DocumentBookmarks } from './document-bookmarks';
 
 const GoToPage = ({ count, onOpenPage }: { count: number; onOpenPage: (page: number) => void }) => {
   const id = useId();
@@ -95,11 +97,11 @@ export const PagesSummary = ({
   locked,
   scrollPositionRef,
   onOpenPage,
-}: {
+  ...bookmarks
+}: ComponentProps<typeof DocumentBookmarks> & {
   count: number;
   locked: boolean;
   scrollPositionRef: ScrollPosition;
-  onOpenPage: (page: number) => void;
 }) => {
   const scroll = useScrollRestoration(scrollPositionRef);
 
@@ -119,6 +121,7 @@ export const PagesSummary = ({
           </IssueNote>
         </>
       )}
+      <DocumentBookmarks {...bookmarks} onOpenPage={onOpenPage} />
     </PaneBody>
   );
 };

@@ -226,7 +226,7 @@ const PaneActions = (props: InspectorPaneProps) => {
       {(selected || hasRange) && (
         <PaneAction onClick={onBookmark}>
           <BookmarkPlus size={14} />
-          Bookmark
+          Save place
         </PaneAction>
       )}
       {selected && <PinAction pin={props.pin} selected={selected} selectedPage={props.selectedPage} onPin={props.onPin} />}

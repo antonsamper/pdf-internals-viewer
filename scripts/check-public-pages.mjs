@@ -86,6 +86,6 @@ const privacy = await readFile('dist/privacy.html', 'utf8')
 assert.ok(privacy.includes('Notes created while inspecting an encrypted PDF remain readable'))
 const about = await readFile('dist/about.html', 'utf8')
 
-assert.ok(about.includes('Bookmarks and notes are saved in this browser'))
+assert.ok(about.includes('Saved places and notes are kept in this browser'))
 assert.doesNotMatch(about, /Documents, bookmarks, and notes\s+stay in memory/)
 console.log(`Verified ${urls.length} readable public pages, canonical metadata, structured data, internal links, sitemap, robots policy and the 404 page.`)

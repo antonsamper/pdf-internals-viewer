@@ -110,6 +110,11 @@ const StructureSection = function StructureSection() {
           own, shows where it is written. Issues says when a <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out
           or can’t load because of it. It also names each <code>/Kids</code> entry that leads to no page, or to a page written as a stream.
         </dd>
+        <dt>Bookmarks in this PDF</dt>
+        <dd>
+          Pages lists the document’s own bookmarks below the page field, nested as in the file. Select one to open its page. One that leads
+          to no page, or that would open a website or run something, says so and does nothing. A note says when some may be missing.
+        </dd>
         <dt>File structure</dt>
         <dd>
           The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes. An offset that
@@ -272,7 +277,7 @@ const SearchSection = function SearchSection() {
       </dl>
       <p>
         Step through results with the previous and next buttons or the arrow keys. See{' '}
-        <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
+        <a href="/guides/search-bookmark-compare">how to search, save places and compare</a> and{' '}
         <a href="/examples/incorrect-text">why copied text can differ from the page</a>. The{' '}
         <a href="/limitations">page text search limits</a> explain when a match can’t be mapped to bytes.
       </p>
@@ -386,8 +391,9 @@ const ActionsSection = function ActionsSection() {
         </dd>
         <dt>Go-to targets</dt>
         <dd>
-          Go-to actions, and links and outline items (bookmarks) with a <code>/Dest</code> entry, show the page they lead to, including
-          named destinations, with a link to the page object. Use this to check that a table of contents goes where its labels say.
+          Go-to actions, and links and bookmarks with a <code>/Dest</code> entry, show the page they lead to, including named destinations,
+          with a link to the page object. Use this to check that a table of contents goes where its labels say. A link’s heading gives its
+          page or address, and a bookmark’s gives its name.
         </dd>
         <dt>Show decoded script</dt>
         <dd>Read a script as text. Nothing is run.</dd>
@@ -412,13 +418,12 @@ const ActionsSection = function ActionsSection() {
 const CompareSection = function CompareSection() {
   return (
     <>
-      <h2>Bookmark and compare</h2>
+      <h2>Save places and compare</h2>
       <dl>
-        <dt>Bookmarks and notes</dt>
+        <dt>Saved places and notes</dt>
         <dd>
-          Bookmark an object or a byte range and add a note. A bookmark is named after its page, font, image or other object. Selecting a
-          bookmark returns to the same object, tab and selection. Bookmarks are restored when you reopen the same PDF, even under another
-          name.
+          Save an object or a byte range and add a note. A saved place is named after its page, font, image or other object. Selecting it
+          returns to the same object, tab and selection. Saved places are restored when you reopen the same PDF, even under another name.
         </dd>
         <dt>Pin to compare</dt>
         <dd>
@@ -427,7 +432,7 @@ const CompareSection = function CompareSection() {
         </dd>
       </dl>
       <p>
-        See <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
+        See <a href="/guides/search-bookmark-compare">how to search, save places and compare</a> and{' '}
         <a href="/examples/repeated-logo">why the same logo is stored several times</a>. Comparison checks dictionary keys and values, not
         stream bytes; see the <a href="/limitations">comparison limits</a>.
       </p>

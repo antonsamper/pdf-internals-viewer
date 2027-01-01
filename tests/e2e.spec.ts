@@ -1384,10 +1384,10 @@ test('lists document actions without running them, with notes and an empty state
   await expect(panel).toContainText('The action dictionary has no /S action type.');
   await expect(panel).toContainText('annotation 3 30 0 R could not be resolved.');
   await expect(panel).toContainText('event.rc = true;');
-  await expect(panel.getByRole('listitem').filter({ hasText: 'Outline item (Chapter one)' })).toContainText(
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Bookmark Chapter one' })).toContainText(
     'Goes to page 1 (resolved) · destination chapter-one'
   );
-  const outlineDestination = panel.locator('[data-action-type="destination"]').filter({ hasText: 'Outline item (Chapter three)' });
+  const outlineDestination = panel.locator('[data-action-type="destination"]').filter({ hasText: 'Bookmark Chapter three' });
 
   await expect(outlineDestination).toContainText('Destination');
   await expect(outlineDestination).toContainText('Goes to page 2 (resolved) · destination [ 4 0 R /Fit ]');
@@ -1460,7 +1460,10 @@ test('lists flagged actions first, then other actions, then destinations in thei
   // The web link that runs a script next is flagged with it, so the script isn't listed after unflagged rows.
   await expect(actions.nth(0)).toContainText('chained script');
   await expect(actions.nth(1)).toHaveAttribute('data-action-type', 'SubmitForm');
-  await expect(actions.nth(2)).toContainText('https://example.com/');
+  // A link is headed with where it goes. What triggers it comes below.
+  await expect(actions.nth(2).getByRole('heading')).toHaveText('Link to https://example.com/');
+  await expect(actions.nth(2)).toContainText('When the link is clicked · Link annotation on page 1 · /A');
+  await expect(destinations.first().getByRole('heading')).toHaveText('Link to page 1');
   await expect(panel.getByRole('heading', { exact: true, level: 2, name: 'Destinations' })).toBeVisible();
   await expect(destinations).toHaveCount(60);
   await expect(rowHeadings(panel.getByRole('list', { exact: true, name: 'Destinations' })).first()).toHaveJSProperty('tagName', 'H3');
@@ -4746,14 +4749,11 @@ for (const width of [1440, 390]) {
   }
 }
 
-test('keeps the previewed page, its zoom and the bookmarks when a file dropped on the preview has no PDF in it', async ({ page }) => {
+test('keeps the previewed page, its zoom and the saved places when a file dropped on the preview has no PDF in it', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.goto('/?sample=page-rotation');
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await page
-    .getByRole('button', { name: /bookmark/i })
-    .first()
-    .click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).first().click();
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
   await page.getByRole('button', { exact: true, name: 'Next preview page' }).click();
   await page.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
@@ -5908,7 +5908,7 @@ const expectScrollTarget = async (page: Page, view: Locator) => {
 };
 
 const savedBookmark = (page: Page) => {
-  return page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first();
+  return page.getByRole('region', { exact: true, name: 'Saved places' }).getByRole('listitem').getByRole('button').first();
 };
 
 for (const width of [1440, 390]) {
@@ -6176,23 +6176,23 @@ const phonePaneOpeners: {
   },
   {
     control: savedBookmark,
-    kind: 'an object bookmark',
+    kind: 'a saved object',
     opens: 'inspector',
     show: async (page) => {
       await openFirstPage(page).click();
-      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Save place' }).click();
       await phonePane(page, 'Explorer').click();
     },
   },
   {
     control: savedBookmark,
-    kind: 'a byte range bookmark',
+    kind: 'a saved byte range',
     opens: 'bytes',
     show: async (page) => {
       await chooseSection(page, /^File structure/);
       await startXrefLink(page).click();
       await phonePane(page, 'Inspector').click();
-      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Save place' }).click();
       await phonePane(page, 'Explorer').click();
     },
   },
@@ -8098,11 +8098,11 @@ test('keeps exploration paths and expands cyclic references without leaving the 
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
 
-test('bookmarks objects and byte ranges with notes and restores them for the same PDF', async ({ page }) => {
+test('saves objects and byte ranges with notes and restores them for the same PDF', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  const bookmarks = page.getByRole('region', { name: 'Bookmarks' });
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  const bookmarks = page.getByRole('region', { name: 'Saved places' });
 
   await bookmarks.getByRole('textbox', { name: 'Note for Page 1 · 3 0 obj' }).fill('Check inherited fonts');
   await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
@@ -8112,7 +8112,7 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
   await page.getByRole('textbox', { exact: true, name: 'Go to offset' }).fill('0');
   await page.getByRole('button', { exact: true, name: 'Jump to offset' }).click();
   await page.getByRole('button', { exact: true, name: 'Offset 0, byte 25' }).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
   await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
   await bookmarks.getByRole('button', { name: /^Bytes 0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
@@ -8131,12 +8131,12 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   await bookmarks.getByRole('button', { name: /^Bytes 0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
-  await bookmarks.getByRole('button', { name: 'Remove bookmark Page 1 · 3 0 obj' }).click();
+  await bookmarks.getByRole('button', { name: 'Remove saved place Page 1 · 3 0 obj' }).click();
   await expect(bookmarks.getByRole('textbox')).toHaveCount(1);
   await page.reload();
   await upload(page, 'minimal.pdf');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(1);
-  // A different PDF with an identical filename must not inherit the bookmarks.
+  // A different PDF with an identical filename must not inherit the saved places.
   const other = await (await import('node:fs/promises')).readFile(samplePath('resources.pdf'));
 
   await page.getByLabel('Open local PDF').setInputFiles({
@@ -8144,7 +8144,7 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
     mimeType: 'application/pdf',
     name: 'minimal.pdf',
   });
-  // Bookmarks load before indexing ends, so a count of 0 earlier could pass before they load.
+  // Saved places load before indexing ends, so a count of 0 earlier could pass before they load.
   await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
 });
@@ -8878,7 +8878,7 @@ for (const { name, startXref, text } of [
 
     await expect(page.getByText('outside the file')).toHaveText(text);
     await expect(page.getByRole('button', { name: /startxref/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { exact: true, name: 'Bookmark' })).toHaveCount(0);
+    await expect(page.getByRole('button', { exact: true, name: 'Save place' })).toHaveCount(0);
   });
 }
 
@@ -9654,7 +9654,7 @@ test('keeps a half-typed preview page out of a press elsewhere and a change of w
   await previewButton(page).click();
   await expect(field).toHaveValue('5', { timeout: 60000 });
   await field.fill('2');
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
   await expect(field).toHaveValue('5');
   await field.fill('2');
   await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
@@ -9847,7 +9847,7 @@ for (const [name, target, options] of [
 
     await page.getByRole('button', { exact: true, name: 'Inspect page 2' }).click();
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
-    await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    await page.getByRole('button', { exact: true, name: 'Save place' }).click();
     await sections.getByRole('button', { name: /^Pages/ }).click();
     await rows.nth(0).click();
     await previewButton(page).click();
@@ -10027,7 +10027,7 @@ for (const [name, kids] of [
     await expect(inspector).toContainText('Page 3 of 4.');
     await expect(rows.nth(2)).toHaveAttribute('aria-current', 'true');
     await expect(rows.nth(1)).not.toHaveAttribute('aria-current');
-    await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    await page.getByRole('button', { exact: true, name: 'Save place' }).click();
     await page.getByRole('button', { exact: true, name: 'Preview' }).click();
     await expect(previewPageField(page)).toHaveValue('3', { timeout: 60000 });
     await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
@@ -10050,7 +10050,7 @@ for (const [name, kids] of [
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
     await expect(inspector).toContainText('Page 3 of 4.');
     await rows.nth(0).click();
-    await page.getByRole('region', { name: 'Bookmarks' }).getByRole('button', { exact: true, name: 'Page 3 · 3 0 obj' }).click();
+    await page.getByRole('region', { name: 'Saved places' }).getByRole('button', { exact: true, name: 'Page 3 · 3 0 obj' }).click();
     await expect(trail).toContainText('Page 3');
     await expect(inspector).toContainText('Page 3 of 4.');
 
@@ -10625,8 +10625,8 @@ test('keeps the explorer object list visible on a short mobile screen', async ({
   await expect(explorer.getByRole('button', { name: /\b1 0 obj/ })).toBeInViewport();
   await chooseSection(page, /^Pages/);
   await expect(explorer.getByRole('navigation', { name: 'Page relationships' }).getByText('Page 1')).toBeVisible();
-  await explorer.getByRole('region', { name: 'Bookmarks' }).scrollIntoViewIfNeeded();
-  await expect(explorer.getByRole('region', { name: 'Bookmarks' })).toBeInViewport();
+  await explorer.getByRole('region', { name: 'Saved places' }).scrollIntoViewIfNeeded();
+  await expect(explorer.getByRole('region', { name: 'Saved places' })).toBeInViewport();
 });
 
 test('draws the explorer object rows in view after returning from the inspector on mobile', async ({ page }) => {
@@ -11659,7 +11659,7 @@ test('opens task guides and returns to the selected PDF object', async ({ page }
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
 
-test('keeps bookmarks usable when browser storage is blocked', async ({ page }) => {
+test('keeps saved places usable when browser storage is blocked', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
       get() {
@@ -11671,15 +11671,15 @@ test('keeps bookmarks usable when browser storage is blocked', async ({ page }) 
   await page.reload();
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  const bookmarks = page.getByRole('region', { name: 'Bookmarks' });
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  const bookmarks = page.getByRole('region', { name: 'Saved places' });
 
   await expect(bookmarks).toContainText('Browser storage unavailable');
   await bookmarks.getByRole('textbox').fill('Temporary note');
   await expect(bookmarks.getByRole('textbox')).toHaveValue('Temporary note');
 });
 
-test('synchronizes bookmarks and notes across tabs without overwriting additions', async ({ browserName, page, context }) => {
+test('synchronizes saved places and notes across tabs without overwriting additions', async ({ browserName, page, context }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   const other = await context.newPage();
@@ -11687,14 +11687,14 @@ test('synchronizes bookmarks and notes across tabs without overwriting additions
   await other.goto('/');
   await openMinimal(other);
   await other.getByRole('button', { exact: true, name: 'First page' }).click();
-  const first = page.getByRole('region', { name: 'Bookmarks' });
-  const second = other.getByRole('region', { name: 'Bookmarks' });
+  const first = page.getByRole('region', { name: 'Saved places' });
+  const second = other.getByRole('region', { name: 'Saved places' });
   const addFirst = () => {
-    return page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    return page.getByRole('button', { exact: true, name: 'Save place' }).click();
   };
 
   const addSecond = () => {
-    return other.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    return other.getByRole('button', { exact: true, name: 'Save place' }).click();
   };
 
   if (browserName === 'webkit') {
@@ -11719,7 +11719,7 @@ test('synchronizes bookmarks and notes across tabs without overwriting additions
   await expect(second.getByRole('textbox').first()).toHaveValue('Shared finding');
   await expect(second.getByRole('textbox').last()).toHaveValue('Second finding');
   await second
-    .getByRole('button', { name: /^Remove bookmark/ })
+    .getByRole('button', { name: /^Remove saved place/ })
     .first()
     .click();
   await expect(first.getByRole('textbox')).toHaveCount(1);
@@ -12817,18 +12817,18 @@ const openListedPages = async (
   await chooseSection(page, /^Pages/);
 };
 
-test('shows six pages without scrolling at 1280 by 720, and an empty Bookmarks section on one line', async ({ page }) => {
+test('shows six pages without scrolling at 1280 by 720, and an empty Saved places section on one line', async ({ page }) => {
   await page.setViewportSize({ height: 720, width: 1280 });
   await openListedPages(page, 60);
   const rows = pageTree(page).getByRole('button', { name: /^Page \d/ });
-  const bookmarks = page.getByRole('region', { exact: true, name: 'Bookmarks' });
+  const bookmarks = page.getByRole('region', { exact: true, name: 'Saved places' });
 
   for (let index = 0; index < 6; index++) {
     await expect(rows.nth(index)).toBeInViewport({ ratio: 1 });
   }
 
   await expect(rows.first()).toHaveText('Page 15 0 obj');
-  await expect(bookmarks).toHaveText('Bookmarks 0');
+  await expect(bookmarks).toHaveText('Saved places 0');
   await expect(bookmarks).toBeInViewport({ ratio: 1 });
   expect((await bookmarks.boundingBox())!.height).toBeLessThan(45);
   expect(
@@ -12996,16 +12996,16 @@ test('marks and scrolls to a page far down the list, however it is opened', asyn
   await pageLabel(page, 1).click();
   await inspector.getByRole('button', { exact: true, name: '404 0 R' }).first().click();
   await expectShown('a link');
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
 
   await scrollPageTree(page, 0);
   await expect(row).not.toBeInViewport();
   await page
-    .getByRole('region', { exact: true, name: 'Bookmarks' })
+    .getByRole('region', { exact: true, name: 'Saved places' })
     .getByRole('button', { name: /^Page 400/ })
     .first()
     .click();
-  await expectShown('a bookmark on the open page');
+  await expectShown('a saved place on the open page');
 
   await back.click();
   await expect(inspector).toContainText('Page 1 of 420.');
@@ -13916,16 +13916,16 @@ test('names what each object is before its number, whatever the name holds', asy
   await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('1007 0 obj');
   await page.keyboard.press('Escape');
 
-  // Bookmarks and references give the name first too.
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  await expect(page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first()).toHaveText(
-    'אבג · Font · 1007 0 obj'
-  );
+  // Saved places and references give the name first too.
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  await expect(
+    page.getByRole('region', { exact: true, name: 'Saved places' }).getByRole('listitem').getByRole('button').first()
+  ).toHaveText('אבג · Font · 1007 0 obj');
   await rows.nth(10).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  // The filename wraps beside the button that removes the bookmark, in the 180px pane.
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  // The filename wraps beside the button that removes the saved place, in the 180px pane.
   expect(
-    await page.getByRole('region', { exact: true, name: 'Bookmarks' }).evaluate((element) => {
+    await page.getByRole('region', { exact: true, name: 'Saved places' }).evaluate((element) => {
       return element.scrollWidth - element.clientWidth;
     })
   ).toBe(0);
@@ -13976,11 +13976,177 @@ test('goes to a page by the number it is listed under, and says when it has no o
   await expect(pageTree(page).locator('[aria-current="true"]')).toHaveText('Page 33 0 obj');
 });
 
-test('names bookmarks on a page after the page, including ones saved under the object number', async ({ page }) => {
+/** Three pages and bookmarks two levels deep: some open a page, and the others open a website, run a script or lead nowhere. */
+const bookmarkedPdf = (more = 0): Uint8Array => {
+  const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>';
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>'],
+    [3, page],
+    [4, page],
+    [5, page],
+    [6, '<< /First 7 0 R >>'],
+    [7, '<< /Title (Chapter) /Dest [3 0 R /Fit] /First 8 0 R /Next 10 0 R >>'],
+    [8, '<< /Title (Section) /A << /S /GoTo /D [5 0 R /Fit] >> /Next 9 0 R >>'],
+    [9, '<< /Title (Heading only) >>'],
+    [10, '<< /Title <FEFF0057006500620020202E0073006900740065> /A << /S /URI /URI (https://example.com/) >> /Next 11 0 R >>'],
+    [11, `<< /Title (Script) /A << /S /JavaScript /JS (app.alert\\(1\\)) >> ${more ? '/Next 12 0 R' : ''} >>`],
+    ...Array.from({ length: more }, (_, index) => {
+      return [12 + index, `<< /Title (Item ${index + 1}) /Dest [4 0 R /Fit] ${index + 1 < more ? `/Next ${13 + index} 0 R` : ''} >>`];
+    }),
+  ]).bytes;
+};
+
+const documentBookmarks = (page: Page) => {
+  return page.getByRole('region', { exact: true, name: 'Bookmarks in this PDF' });
+};
+
+for (const width of [1440, 390]) {
+  test(`opens pages from the PDF's own bookmarks with the keyboard, and nothing else, at ${width}px`, async ({ context, page }) => {
+    const requests: string[] = [];
+
+    await page.setViewportSize({ height: 844, width });
+    await page.goto('/');
+    await openBytes(page, 'bookmarks.pdf', bookmarkedPdf());
+
+    if (width === 390) {
+      await phonePane(page, 'Explorer').click();
+    }
+
+    await chooseSection(page, /^Pages/);
+
+    if (width === 390) {
+      await phonePane(page, 'Inspector').click();
+    }
+
+    context.on('request', (request) => {
+      requests.push(request.url());
+    });
+
+    const bookmarks = documentBookmarks(page);
+
+    await expect(bookmarks.getByRole('heading')).toHaveText('Bookmarks in this PDF 5');
+    await expect(bookmarks.getByRole('listitem')).toHaveCount(3);
+    // Only one that opens a page is a button. The others say what they are.
+    await expect(bookmarks.getByRole('button')).toHaveText(['', 'ChapterPage 1']);
+    await expect(bookmarks.getByRole('link')).toHaveCount(0);
+    await bookmarks.getByText('Web ⟨U+202E⟩site').click();
+    await expect(bookmarks.getByRole('listitem').nth(1)).toContainText('Opens a web address: https://example.com/');
+    await bookmarks.getByText('Script', { exact: true }).click();
+    await expect(bookmarks.getByRole('listitem').nth(2)).toContainText('Runs a script');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Pages');
+
+    const toggle = bookmarks.getByRole('button', { name: /^(?:Expand|Collapse) Chapter$/ });
+
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(bookmarks.getByRole('listitem').filter({ hasText: /^Heading only/ })).toHaveText('Heading onlyLeads to no page');
+
+    const section = bookmarks.getByRole('button', { name: /^Section/ });
+    const left = async (name: string) => {
+      return (await bookmarks.getByText(name, { exact: true }).boundingBox())!.x;
+    };
+
+    expect(await left('Section')).toBeGreaterThan(await left('Chapter'));
+
+    if (width === 390) {
+      expect((await section.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    await section.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 3 of 3.');
+    await expect(page.locator('[data-inspector-title]')).toBeFocused();
+    // The browser's own Back makes the same step, and the list is as it was.
+    await page.goBack();
+    await expect(section).toBeVisible();
+    expect(context.pages()).toHaveLength(1);
+    // Everything the page asked for came from the app itself.
+    expect(
+      requests.filter((url) => {
+        return new URL(url).origin !== new URL(page.url()).origin;
+      })
+    ).toEqual([]);
+  });
+}
+
+test('keeps the page field above a long list of bookmarks, and focus on the first one Show more adds', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(page, 'many-bookmarks.pdf', bookmarkedPdf(97));
+  await chooseSection(page, /^Pages/);
+  const bookmarks = documentBookmarks(page);
+  const rows = bookmarks.getByRole('listitem');
+
+  await expect(page.getByRole('textbox', { exact: true, name: 'Go to page' })).toBeInViewport({ ratio: 1 });
+  await expect(rows).toHaveCount(50);
+  await bookmarks.getByRole('button', { exact: true, name: 'Show more (50 remaining)' }).click();
+  await expect(rows).toHaveCount(100);
+  await expect(rows.nth(50)).toBeFocused();
+  await rows
+    .nth(99)
+    .getByRole('button', { name: /^Item 97/ })
+    .click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 2 of 3.');
+  await page.goBack();
+  await expect(rows).toHaveCount(100);
+});
+
+test('heads a link with a blank address as any other action', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(
+    page,
+    'blank-link.pdf',
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R] >>'],
+      [6, '<< /First 7 0 R >>'],
+      [7, '<< /Title (  ) /A << /S /URI /URI (https://example.com/) >> >>'],
+      [8, '<< /Subtype /Link /Rect [0 0 9 9] /A << /S /URI /URI (   ) >> >>'],
+    ]).bytes
+  );
+  await chooseSection(page, /^Actions/);
+  await expect(page.locator('[data-action-type]').getByRole('heading')).toHaveText(['When the link is clicked', 'Unnamed bookmark']);
+});
+
+test('says in Pages when only part of the bookmarks could be read, and shows no section without any', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(page, 'cut-bookmarks.pdf', onePagePdf('/Outlines 6 0 R', [[6, '<< /First 99 0 R >>']]));
+  await chooseSection(page, /^Pages/);
+  await expect(documentBookmarks(page)).toContainText('Some bookmarks may be missing. Outline: 99 0 R could not be resolved.');
+  await openBytes(page, 'no-bookmarks.pdf', onePagePdf());
+  await chooseSection(page, /^Pages/);
+  await expect(page.getByRole('textbox', { exact: true, name: 'Go to page' })).toBeVisible();
+  await expect(documentBookmarks(page)).toHaveCount(0);
+});
+
+test('shows a place and note that were saved when the section was called Bookmarks', async ({ page }) => {
+  await page.goto('/');
+
+  // Written by the app before the section was renamed, for the bytes of minimal.pdf.
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'pdf-internals:bookmarks:v1:9bb6a426ef9730a041701f3014a43a69892a012f1942b9813aa516182bccc4af',
+      '[{"key":1,"label":"Page 1 · 3 0 obj","note":"Saved by an earlier version","selection":{"id":"3 0","section":"pages","tab":"properties","trail":[{"id":"3 0","label":"Page 1","page":1}]}}]'
+    );
+  });
+
+  await upload(page, 'minimal.pdf');
+  const places = page.getByRole('region', { exact: true, name: 'Saved places' });
+
+  await expect(places.getByRole('textbox', { name: 'Note for Page 1 · 3 0 obj' })).toHaveValue('Saved by an earlier version');
+  await places.getByRole('button', { exact: true, name: 'Page 1 · 3 0 obj' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 1 of 1.');
+});
+
+test('names saved places on a page after the page, including ones saved under the object number', async ({ page }) => {
   await openMinimal(page);
-  const bookmarks = page.getByRole('region', { exact: true, name: 'Bookmarks' });
+  const bookmarks = page.getByRole('region', { exact: true, name: 'Saved places' });
   const names = bookmarks.getByRole('listitem').getByRole('button', { name: /^(?!Remove)/ });
-  const bookmark = page.getByRole('button', { exact: true, name: 'Bookmark' });
+  const bookmark = page.getByRole('button', { exact: true, name: 'Save place' });
 
   await openFirstPage(page).click();
   await bookmark.click();
@@ -15437,11 +15603,17 @@ for (const { height, width } of [
       ...['Explorer', 'Inspector', 'Original bytes'].map((name) => {
         return phonePane(page, name);
       }),
-      ...['Bookmark', 'Pin to compare', 'Inspect', 'Previous preview page', 'Next preview page', 'Zoom out preview', 'Zoom in preview'].map(
-        (name) => {
-          return inspector.getByRole('button', { exact: true, name });
-        }
-      ),
+      ...[
+        'Save place',
+        'Pin to compare',
+        'Inspect',
+        'Previous preview page',
+        'Next preview page',
+        'Zoom out preview',
+        'Zoom in preview',
+      ].map((name) => {
+        return inspector.getByRole('button', { exact: true, name });
+      }),
       inspector.getByRole('textbox', { exact: true, name: 'Preview page number' }),
     ];
     const check = async () => {
@@ -16273,7 +16445,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
     ['/guides/decode-pdf-streams', 'How to inspect and decode PDF streams'],
     ['/guides/find-pdf-fonts-images', 'How to find fonts and images in a PDF'],
     ['/guides/find-pdf-attachments', 'Find and extract PDF attachments'],
-    ['/guides/search-bookmark-compare', 'Search, bookmark, and compare PDF objects'],
+    ['/guides/search-bookmark-compare', 'Search, save places, and compare PDF objects'],
     ['/guides/investigate-suspicious-features', 'Investigate suspicious PDF features'],
     ['/examples', 'PDF debugging examples'],
     ['/examples/large-pdf', 'Why is this one-page PDF so large?'],
@@ -16450,7 +16622,7 @@ test('prerenders home and About for readers without JavaScript', async ({ browse
   expect(await homeLoops(reader)).toEqual([]);
   await reader.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { exact: true, name: 'About' }).click();
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
-  await expect(reader.locator('main')).toContainText('Bookmarks and notes are saved in this browser');
+  await expect(reader.locator('main')).toContainText('Saved places and notes are kept in this browser');
   await reader.getByRole('link', { exact: true, name: 'workspace guide' }).click();
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
   await reader.screenshot({

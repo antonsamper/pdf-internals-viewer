@@ -104,7 +104,7 @@ const Guide = function Guide() {
         <LinkListItem href="/guides/decode-pdf-streams">Read and decode PDF streams</LinkListItem>
         <LinkListItem href="/guides/find-pdf-fonts-images">Find fonts and images</LinkListItem>
         <LinkListItem href="/guides/find-pdf-attachments">Find and extract attachments</LinkListItem>
-        <LinkListItem href="/guides/search-bookmark-compare">Search, bookmark, and compare objects</LinkListItem>
+        <LinkListItem href="/guides/search-bookmark-compare">Search, save places, and compare objects</LinkListItem>
         <LinkListItem href="/guides/investigate-suspicious-features">Investigate suspicious features</LinkListItem>
       </ul>
       <h2>Find your way around the workspace</h2>
@@ -131,6 +131,7 @@ const Guide = function Guide() {
         dictionary in view. The clickable exploration trail records your route through objects and dictionary keys. See the{' '}
         <a href="/guides/inspect-pdf-objects">objects and references guide</a> for a walkthrough.
       </p>
+      <p>If the PDF has bookmarks of its own, the Inspector lists them when you choose Pages. Choosing one opens its page.</p>
       <p>
         On a small screen, switch between the <strong>Explorer</strong>, <strong>Inspector</strong>, and <strong>Original bytes</strong>{' '}
         tabs. On desktop, drag the pane separators to resize them. Use the sun/moon button in the header to choose light or dark mode; your
@@ -553,19 +554,19 @@ const Privacy = function Privacy() {
       </p>
       <p>If you pause the home page animations, that choice is saved in this browser too, so they stay paused on your next visit.</p>
       <p>
-        Bookmarks, selected object or byte-range locations, labels, and notes are saved in local browser storage. The app calculates a
-        SHA-256 hash (a fingerprint of the PDF’s contents) to match saved bookmarks to the same file when you reopen it, even if its
-        filename changes. A changed file has separate bookmarks. The PDF and password are not saved.
+        Saved places, object or byte-range locations, labels, and notes are saved in local browser storage. The app calculates a SHA-256
+        hash (a fingerprint of the PDF’s contents) to match saved places to the same file when you reopen it, even if its filename changes.
+        A changed file has separate saved places. The PDF and password are not saved.
       </p>
       <p>
         Notes created while inspecting an encrypted PDF remain readable in browser storage. Only add information you want to keep on this
         device.
       </p>
-      <p>If browser storage is unavailable, bookmarks work for the current open file only, and the app explains that they are not saved.</p>
+      <p>If browser storage is unavailable, saved places last only while the file is open, and the app explains that they are not kept.</p>
       <h2>Delete saved information</h2>
       <p>
-        Use a bookmark’s trash button to remove that bookmark and its note. To remove all saved bookmarks, clear this site’s data in your
-        browser settings. Closing the tab alone does not delete saved bookmarks.
+        Use a saved place’s trash button to remove it and its note. To remove all saved places, clear this site’s data in your browser
+        settings. Closing the tab alone does not delete saved places.
       </p>
       <h2>Website requests</h2>
       <p>
@@ -599,7 +600,7 @@ const Privacy = function Privacy() {
         address is a random <code>blob:</code> address that works only in your browser and contains nothing from the file.
       </p>
       <ArticleSource>
-        Implementation: <a href={`${PROJECT_URL}/blob/main/src/lib/pdf/bookmark-storage.ts`}>bookmark storage</a> and{' '}
+        Implementation: <a href={`${PROJECT_URL}/blob/main/src/lib/pdf/bookmark-storage.ts`}>saved place storage</a> and{' '}
         <a href={`${PROJECT_URL}/blob/main/src/lib/pdf/client.ts`}>local parser worker client</a>.
       </ArticleSource>
     </>
@@ -928,6 +929,7 @@ const Limitations = function Limitations() {
         stored elsewhere need a search. Nothing is run, so the list cannot show what a reader would do with an action. Another reader may
         also run actions that aren’t listed, for the reasons in <a href="/reader-differences">why PDF readers can disagree</a>.
       </p>
+      <p>Pages reads the PDF’s own bookmarks separately, with the same limits, and says when some may be missing.</p>
       <p>
         The findings and triage counts in the document overview come from the Actions list and the attachment list, so they have the same
         limits. They show as a minimum when part of what they count wasn’t read, such as an action chain cut short or an{' '}

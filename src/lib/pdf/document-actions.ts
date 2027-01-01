@@ -2,6 +2,7 @@ import type { SeenValues } from './seen-values';
 import type { PdfDocumentInfo, PdfiumRebuild, PdfObjectRecord, PdfValue, StreamResult, XRefConflicts } from './types';
 
 import { directPageOwner, isDirectPage } from './direct-page';
+import { visibleStoredName, visibleText } from './downloads';
 import { property } from './navigation';
 import { plural } from './plural';
 import { recoveredCatalogFallback } from './recovered-catalog';
@@ -9,6 +10,9 @@ import { seenValues } from './seen-values';
 
 /** The mark on an action that runs a script, whatever its `/S` type. */
 export const RUNS_SCRIPT = 'Runs a script';
+
+/** What triggers a link's action or destination. */
+export const LINK_TRIGGER = 'When the link is clicked';
 
 /** Action types that run code, open files or move form data. The panel marks them so they stand out. */
 const SENSITIVE_ACTIONS: Record<string, string> = {
@@ -56,6 +60,8 @@ export interface PdfAction {
   type?: string;
   /** Why the action is marked, such as "Runs a script". Unset for the other types. */
   sensitive?: string;
+  /** The name of the bookmark that holds the action, safe to show. Empty when it has none. */
+  bookmark?: string;
   /** Set when the row is a destination instead of an action: an `/OpenAction` array, or a link's or outline item's `/Dest`. */
   destination?: boolean;
   target?: PdfActionTarget;
@@ -63,8 +69,23 @@ export interface PdfAction {
   next: PdfAction[];
 }
 
+/** One of the document's own bookmarks, in the order readers list them. */
+export interface PdfBookmark {
+  /** Safe to show. Empty when the bookmark has no name. */
+  name: string;
+  /** How many bookmarks it is nested in. */
+  level: number;
+  /** The number of the page it goes to. */
+  page?: number;
+  /** What it does other than go to that page, or why it has none. Empty when it only goes there. */
+  detail: string;
+}
+
 export interface PdfActionReport {
   actions: PdfAction[];
+  bookmarks: PdfBookmark[];
+  /** Why some bookmarks may be missing. */
+  bookmarkNote?: string;
   /** Problems met while walking the sources, outside any one action. */
   notes: string[];
   /** The number of actions, chained ones included. Destination rows aren't counted. */
@@ -87,6 +108,7 @@ interface Origin {
   context: string;
   holderId?: string;
   allowDestination?: boolean;
+  bookmark?: string;
 }
 /** The sources a partial-read note can be about. `pages` covers a page or its whole `/Annots` array; `annotations` covers one item in it, so many bad items can't stand in for a lost page. */
 type NoteSource = 'xref' | 'catalogue' | 'scripts' | 'form' | 'pages' | 'annotations' | 'fields' | 'outline' | 'destinations' | 'walk';
@@ -117,6 +139,9 @@ type NoteCause =
 type PartialKey = `${NoteSource}:${NoteCause}`;
 interface Walk {
   objects: Objects;
+  /** The listed pages in order. */
+  pages: string[];
+  bookmarks: PdfBookmark[];
   rows: Map<string, PdfAction>;
   /** The first note for each source and cause that says the source was only partly read. They don't count towards `MAX_NOTES`. */
   partial: string[];
@@ -206,43 +231,22 @@ const lookup = <T>(table: Record<string, T>, key: string): T | undefined => {
   return Object.hasOwn(table, key) ? table[key] : undefined;
 };
 
-// Control, zero-width and bidirectional characters can disguise a target, so they are shown as code points.
-const HIDDEN_RANGES: [number, number][] = [
-  [0x00, 0x08],
-  [0x0b, 0x0c],
-  [0x0e, 0x1f],
-  [0x7f, 0x9f],
-  [0xad, 0xad],
-  [0x61c, 0x61c],
-  [0x180e, 0x180e],
-  [0x200b, 0x200f],
-  [0x2028, 0x202e],
-  [0x2060, 0x206f],
-  [0xfeff, 0xfeff],
-  [0xfff9, 0xfffb],
-  [0xe0000, 0xe007f],
-];
-const LINE_BREAKS = new Set([0x09, 0x0a, 0x0d]);
-const isHidden = (code: number, multiline: boolean) => {
-  return (
-    (!multiline && LINE_BREAKS.has(code)) ||
-    HIDDEN_RANGES.some(([low, high]) => {
-      return code >= low && code <= high;
-    })
-  );
-};
-
-const showHidden = (raw: string, multiline: boolean) => {
-  return Array.from(raw, (character) => {
-    const code = character.codePointAt(0)!;
-
-    return isHidden(code, multiline) ? `⟨U+${code.toString(16).toUpperCase().padStart(4, '0')}⟩` : character;
-  }).join('');
+/**
+ * What names and targets hide. Wide and no-break spaces, and variation selectors that belong to a letter, emoji or keycap, stay as written.
+ * No text needs a selector after a Latin letter, where it could disguise an address.
+ */
+const HIDDEN_TEXT_CHARS =
+  /(?![\u00a0\u202f\u3000]|(?<=(?!\p{Script=Latin})[\p{L}\p{Extended_Pictographic}])\p{Variation_Selector}|(?<=[\d#*])\ufe0f\u20e3)(?:[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Cs}\u2800]|(?! )\s)/gu;
+/** What a script hides. Its tabs, line breaks, wide spaces and emoji stay as written, so that it can be read. */
+const HIDDEN_SCRIPT_CHARS = /(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2065\u{e0000}-\u{e007f}]/gu;
+const visibleScript = (raw: string) => {
+  return visibleText(raw, HIDDEN_SCRIPT_CHARS);
 };
 
 /** Decoded text made safe to read: hidden characters become visible, and long text is cut short. */
 const displayText = (raw: string, max: number, multiline = false) => {
-  const text = showHidden(raw.length > max * 2 ? raw.slice(0, max * 2) : raw, multiline);
+  const start = raw.length > max * 2 ? raw.slice(0, max * 2) : raw;
+  const text = multiline ? visibleScript(start) : visibleText(start, HIDDEN_TEXT_CHARS);
 
   return text.length > max ? { text: `${text.slice(0, max)}…`, truncated: true } : { text };
 };
@@ -452,6 +456,7 @@ const addValueNote = (walk: Walk, resolved: Resolved, source: NoteSource, note: 
 const blankAction = (origin: Origin, key: string, actionId?: string): PdfAction => {
   return {
     actionId,
+    ...(origin.bookmark !== undefined && { bookmark: origin.bookmark }),
     context: origin.context,
     entry: origin.entry,
     holderId: origin.holderId,
@@ -719,7 +724,7 @@ const subtypeOf = (value: PdfValue, objects: Objects) => {
 
 const activationTrigger = (subtype: string | undefined) => {
   if (subtype === 'Link') {
-    return 'When the link is clicked';
+    return LINK_TRIGGER;
   }
 
   if (subtype === 'Widget') {
@@ -956,7 +961,7 @@ const addPages = (walk: Walk, { pageNodes, uncountedPage: uncounted }: PdfDocume
 interface TreeItem {
   place: string;
   value: PdfValue;
-  /** How many levels below a root the item sits. */
+  /** How many levels below a root the item sits. An outline item's siblings are on its own level. */
   depth: number;
   /** The object the item is written in, which can be an indirect array. */
   owner?: string;
@@ -966,6 +971,8 @@ interface TreeItem {
 /** The items of an array, and the object they're written in. */
 interface Children {
   items: PdfValue[];
+  /** A sibling that follows the item and its children. */
+  next?: PdfValue;
   owner?: string;
 }
 type Visit = (value: PdfValue, id: string | undefined, place: string, item: TreeItem) => Children;
@@ -974,10 +981,10 @@ type Visit = (value: PdfValue, id: string | undefined, place: string, item: Tree
 const visitChildren = (value: PdfValue, id: string | undefined, item: TreeItem, visit: Visit): TreeItem[] => {
   const base = id ?? item.place;
   const holderId = id ?? item.holderId;
-  const { items, owner = id ?? item.owner } = visit(value, id, base, { ...item, holderId });
+  const { items, next, owner = id ?? item.owner } = visit(value, id, base, { ...item, holderId });
 
-  return items.map((child, index) => {
-    return { depth: item.depth + 1, holderId, owner, place: `${base}/${index}`, value: child };
+  return (next ? [...items, next] : items).map((child, index) => {
+    return { depth: index < items.length ? item.depth + 1 : item.depth, holderId, owner, place: `${base}/${index}`, value: child };
   });
 };
 
@@ -1084,6 +1091,98 @@ const addFields = (walk: Walk, catalog: PdfObjectRecord) => {
   walkTree(walk, fieldItems(walk, property(form.value, 'Fields'), 'Form fields: /Fields'), FIELDS_TREE, visit, form.id);
 };
 
+/** What an action a bookmark starts would do. The inspector never does it. */
+const EFFECTS: Record<string, string> = {
+  GoToE: 'Opens another file',
+  GoToR: 'Opens another file',
+  Named: 'Runs a viewer command',
+  URI: 'Opens a web address',
+};
+
+const effectText = ({ sensitive, target, type = '' }: PdfAction) => {
+  const effect = sensitive ?? lookup(EFFECTS, type) ?? (type ? `Has a /${type} action` : "Has an action that can't be read");
+
+  return target?.text && !target.decodedString ? `${effect}: ${target.text}` : effect;
+};
+
+const UNREAD_NAME =
+  "The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved.";
+
+const NO_PAGE_OBJECT = 'Its page is written directly in the page tree, so it has no object of its own to open';
+
+const pageNumber = (row?: PdfAction) => {
+  return row?.target?.page?.number;
+};
+
+/** Why a destination or go-to action gives no page. */
+const lostPage = (row: PdfAction) => {
+  if (pageNumber(row) || !(row.destination || row.type === 'GoTo')) {
+    return [];
+  }
+
+  if (row.notes.includes(`${NO_PAGE_OBJECT}.`)) {
+    return [NO_PAGE_OBJECT];
+  }
+
+  return [
+    row.notes.includes(UNREAD_NAME) ? 'Its page is not in the part of the named destinations that was read' : "Its page can't be found",
+  ];
+};
+
+/** What a bookmark's action would do, apart from going to the page the bookmark already gives. */
+const actionEffects = (action: PdfAction, page?: number) => {
+  const actionPage = pageNumber(action);
+  const effects = action.type === 'GoTo' ? [] : [effectText(action)];
+
+  if (actionPage && actionPage !== page) {
+    effects.push(`Its action goes to page ${actionPage.toLocaleString('en-US')}`);
+  }
+
+  return action.next.length ? [...effects, 'Starts more actions'] : effects;
+};
+
+/** A bookmark as the row PDFium follows gives it, and what its action would do in a reader that follows the action instead. */
+const readBookmark = (name: string, level: number, row?: PdfAction, action?: PdfAction): PdfBookmark => {
+  const page = pageNumber(row);
+  const details = [...(row ? lostPage(row) : ['Leads to no page']), ...(action ? actionEffects(action, page) : [])];
+
+  return { detail: details.join('. '), level, name, page };
+};
+
+/** An entry's value, unless it is null, which counts as absent. Some writers put null in every outline entry they don't use. */
+const present = (value: PdfValue, key: string) => {
+  const entry = property(value, key);
+
+  return entry?.type === 'null' ? undefined : entry;
+};
+
+/** Adds the rows of an outline item, and returns its action and the row PDFium follows, or nothing when the list is too full for them. */
+const addBookmarkRows = (walk: Walk, value: PdfValue, origin: Omit<Origin, 'entry'>, place: string) => {
+  const link = present(value, 'A');
+  const direct = present(value, 'Dest');
+  const added = addAction(walk, link, { ...origin, entry: '/A' }, place);
+  const destination = direct && addDirectDestination(walk, value, origin, place);
+
+  const isCut = [
+    [link, added],
+    [direct, destination],
+  ].some(([entry, row]) => {
+    return entry && !row;
+  });
+
+  // Without its rows, a bookmark would seem to lead nowhere.
+  if (isCut) {
+    return undefined;
+  }
+
+  // An /A that isn't a dictionary matters only when there is no /Dest.
+  const action = !destination || isDictionary(resolve(link, walk.objects).value) ? added : undefined;
+  // PDFium follows a /Dest that leads to an array, even one that gives no page. Otherwise it follows /A.
+  const followed = direct && destinationArray(walk, direct).items ? destination : (action ?? destination);
+
+  return { action, followed };
+};
+
 const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
   const outlines = sourceRoot(walk, catalog, 'Outlines', 'outline', OUTLINE_TREE.label);
 
@@ -1091,24 +1190,20 @@ const addOutline = (walk: Walk, catalog: PdfObjectRecord) => {
     return;
   }
 
-  const first = property(outlines.value, 'First');
-  const visit: Visit = (value, id, place) => {
-    const title = shortLabel(resolvedText(property(value, 'Title'), walk.objects));
-    const origin = {
-      context: title ? `Outline item (${title})` : 'Outline item',
-      holderId: id,
-      trigger: 'When the outline item is selected',
-    };
+  const first = present(outlines.value, 'First');
+  const visit: Visit = (value, id, place, { depth }) => {
+    const title = visibleStoredName(resolvedText(present(value, 'Title'), walk.objects) ?? '', HIDDEN_TEXT_CHARS);
+    const bookmark = title.trim() ? title : '';
+    const origin = { bookmark, context: 'Outline item', holderId: id, trigger: 'When the bookmark is selected' };
+    const rows = addBookmarkRows(walk, value, origin, place);
+    const child = present(value, 'First');
 
-    addAction(walk, property(value, 'A'), { ...origin, entry: '/A' }, place);
-    addDirectDestination(walk, value, origin, place);
+    if (rows) {
+      walk.bookmarks.push(readBookmark(bookmark, depth, rows.followed, rows.action));
+    }
 
     // An outline item's /Next is its next sibling, not an action chain.
-    return {
-      items: [property(value, 'First'), property(value, 'Next')].filter((child): child is PdfValue => {
-        return !!child;
-      }),
-    };
+    return { items: child ? [child] : [], next: present(value, 'Next') };
   };
 
   walkTree(walk, { items: first ? [first] : [] }, OUTLINE_TREE, visit, outlines.id);
@@ -1574,9 +1669,25 @@ const objectNumberOf = (id: string) => {
   return id.split(' ')[0];
 };
 
+/** The page at a place counted from 0. The format means it for destinations in other files, but PDFium takes it here too. */
+const pageAt = ({ pages }: Walk, place: number): DestinationResult | undefined => {
+  const id = pages[place];
+
+  if (!id) {
+    return undefined;
+  }
+
+  return isDirectPage(id) ? { note: `${NO_PAGE_OBJECT}.` } : { page: { id, number: place + 1 } };
+};
+
 /** The page an explicit destination array starts with. */
 const explicitPage = (walk: Walk, items: PdfValue[]): DestinationResult => {
   const [first] = items;
+  const placed = first?.type === 'number' ? pageAt(walk, first.value) : undefined;
+
+  if (placed) {
+    return placed;
+  }
 
   if (first?.type !== 'reference') {
     return {
@@ -1591,14 +1702,20 @@ const explicitPage = (walk: Walk, items: PdfValue[]): DestinationResult => {
   return page ? { page } : { note: `The destination's page ${first.ref} R is not one of the pages read from the page tree.` };
 };
 
-/** The page of a named destination's value: a destination array, or a dictionary whose `/D` holds one. */
-const namedValuePage = (walk: Walk, found: PdfValue): DestinationResult => {
+/** The array a destination leads to, or a note saying why there is none. */
+interface DestinationArray {
+  items?: PdfValue[];
+  note?: string;
+}
+
+/** The array of a named destination's value: a destination array, or a dictionary whose `/D` holds one. */
+const namedValueArray = (walk: Walk, found: PdfValue): DestinationArray => {
   const value = resolve(found, walk.objects);
   const wrapped = !!value.value && isDictionary(value.value);
   const destination = wrapped ? resolve(property(value.value!, 'D'), walk.objects) : value;
 
   if (destination.value?.type === 'array') {
-    return explicitPage(walk, destination.value.items);
+    return { items: destination.value.items };
   }
 
   const kind = destination.value?.type ?? 'missing value';
@@ -1637,8 +1754,7 @@ const lookupName = (index: DestinationIndex, name: NamedDestination) => {
   return index.dictionary.get(name.value) ?? (isAscii(name.value) ? index.tree.get(name.value) : undefined);
 };
 
-/** A named destination's page. */
-const namedPage = (walk: Walk, name: NamedDestination): DestinationResult => {
+const namedArray = (walk: Walk, name: NamedDestination): DestinationArray => {
   const unmatched = unmatchable(name);
 
   if (unmatched) {
@@ -1650,32 +1766,35 @@ const namedPage = (walk: Walk, name: NamedDestination): DestinationResult => {
 
   if (!found) {
     return {
-      note: index.complete
-        ? "The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved."
-        : "The name is not in the parts of /Names /Dests and the catalogue's /Dests that could be read, so its page is not resolved.",
+      note: index.complete ? "The name is not in /Names /Dests or the catalogue's /Dests, so its page is not resolved." : UNREAD_NAME,
     };
   }
 
-  return namedValuePage(walk, found);
+  return namedValueArray(walk, found);
+};
+
+const destinationArray = (walk: Walk, value: PdfValue | undefined): DestinationArray => {
+  const destination = resolve(value, walk.objects).value;
+
+  if (destination?.type === 'array') {
+    return { items: destination.items };
+  }
+
+  if (destination?.type === 'string' || destination?.type === 'name') {
+    return namedArray(walk, destination);
+  }
+
+  return destination ? { note: `The destination is a ${destination.type}, not an array, name or string.` } : {};
 };
 
 /** Adds the page a go-to destination leads to, or a note saying why it can't be found. */
 const addDestinationPage = (walk: Walk, action: PdfAction, value: PdfValue | undefined) => {
-  const destination = resolve(value, walk.objects).value;
-
-  if (!action.target || !destination) {
+  if (!action.target) {
     return;
   }
 
-  let result: DestinationResult;
-
-  if (destination.type === 'array') {
-    result = explicitPage(walk, destination.items);
-  } else if (destination.type === 'string' || destination.type === 'name') {
-    result = namedPage(walk, destination);
-  } else {
-    result = { note: `The destination is a ${destination.type}, not an array, name or string.` };
-  }
+  const { items, note } = destinationArray(walk, value);
+  const result: DestinationResult = items ? explicitPage(walk, items) : { note };
 
   if (result.page) {
     action.target.page = result.page;
@@ -1712,17 +1831,17 @@ const addDirectDestination = (walk: Walk, holder: PdfValue, origin: Omit<Origin,
   const key = `${place}|/Dest`;
 
   if (!value || walk.rows.has(key)) {
-    return;
+    return undefined;
   }
 
   if (walk.destinationRows >= MAX_DESTINATIONS) {
     walk.destinationsFull = true;
 
-    return;
+    return undefined;
   }
 
   if (!spend(walk)) {
-    return;
+    return undefined;
   }
 
   walk.destinationRows++;
@@ -1730,11 +1849,13 @@ const addDirectDestination = (walk: Walk, holder: PdfValue, origin: Omit<Origin,
 
   row.destination = true;
   walk.rows.set(key, row);
-  if (property(holder, 'A')) {
+  if (present(holder, 'A')) {
     row.notes.push("It also has an /A action, which the format doesn't allow alongside /Dest. Readers may follow either one.");
   }
 
   readDirectDestination(walk, row, value);
+
+  return row;
 };
 
 /** The catalogue as a dictionary, or a note saying why catalogue, form and outline actions can't be read. */
@@ -2088,12 +2209,10 @@ const pagesByObject = (pages: string[]) => {
   return listed;
 };
 
-/**
- * Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline,
- * and the `/Dest` destinations of links and outline items. Nothing is run.
- */
-export const documentActions = function documentActions(document: PdfDocumentInfo, objects: Objects): PdfActionReport {
-  const walk: Walk = {
+const newWalk = (file: Pick<Walk, 'objects' | 'pages' | 'pagesByObject'>): Walk => {
+  return {
+    ...file,
+    bookmarks: [],
     cut: false,
     destinationRows: 0,
     destinationsFull: false,
@@ -2101,8 +2220,6 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     hiddenPartial: 0,
     noted: new Set(),
     notes: [],
-    objects,
-    pagesByObject: pagesByObject(document.pages),
     partial: [],
     partialKeys: new Set(),
     rows: new Map(),
@@ -2110,6 +2227,40 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     total: 0,
     unread: [],
   };
+};
+
+const stoppedNote = (error: unknown) => {
+  return `The action walk stopped early: ${error instanceof Error ? error.message : String(error)}`;
+};
+
+/** Walks the outline again on its own, because a file with thousands of links reaches the limits before its bookmarks. */
+const documentBookmarks = (main: Walk): Pick<PdfActionReport, 'bookmarkNote' | 'bookmarks'> => {
+  const { catalog } = main;
+  const walk: Walk = { ...newWalk(main), catalog };
+
+  try {
+    if (!catalog) {
+      addPartialNote(walk, 'catalogue:unreadable', 'The catalogue could not be read.');
+    } else if (property(catalog.value, 'Outlines')) {
+      // Read apart from the outline, as a name that can't be read leaves the list of bookmarks whole.
+      walk.destinations = destinationIndex(main);
+      addOutline(walk, catalog);
+    }
+  } catch (error) {
+    addPartialNote(walk, 'walk:error', stoppedNote(error));
+  }
+
+  const [bookmarkNote] = reportNotes(walk);
+
+  return { bookmarks: walk.bookmarks, ...(bookmarkNote && { bookmarkNote }) };
+};
+
+/**
+ * Every action reachable from the catalogue and its document-level scripts, pages, annotations, form fields and outline,
+ * and the `/Dest` destinations of links and outline items. Nothing is run.
+ */
+export const documentActions = function documentActions(document: PdfDocumentInfo, objects: Objects): PdfActionReport {
+  const walk = newWalk({ objects, pages: document.pages, pagesByObject: pagesByObject(document.pages) });
 
   if (document.xrefConflicts) {
     addPartialNote(walk, 'xref:conflict', conflictNote(document.xrefConflicts));
@@ -2135,7 +2286,7 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     walkSources(walk, document);
   } catch (error) {
     // Keep what was read: a failure here must not hide the rest of the inspection.
-    addPartialNote(walk, 'walk:error', `The action walk stopped early: ${error instanceof Error ? error.message : String(error)}`);
+    addPartialNote(walk, 'walk:error', stoppedNote(error));
   }
 
   return {
@@ -2143,6 +2294,7 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     notes: reportNotes(walk),
     total: walk.total,
     ...(partlyRead(walk) ? { partial: true as const } : {}),
+    ...documentBookmarks(walk),
   };
 };
 
@@ -2172,10 +2324,10 @@ export const scriptText = function scriptText(result: StreamResult): { text: str
   });
 
   if (!mark) {
-    return { encoding: 'one character per byte', text: showHidden(result.text, true) };
+    return { encoding: 'one character per byte', text: visibleScript(result.text) };
   }
 
   const [prefix, label, name] = mark;
 
-  return { encoding: name, text: showHidden(new TextDecoder(label).decode(bytes.subarray(prefix.length)), true) };
+  return { encoding: name, text: visibleScript(new TextDecoder(label).decode(bytes.subarray(prefix.length))) };
 };
