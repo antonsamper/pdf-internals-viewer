@@ -46,6 +46,7 @@ It can't see:
 
 - code a package has bundled into its own files without declaring the dependency
 - code copied into this repository, such as the shadcn/ui components and styles, or files in `public/`
+- data a package took from another project. LibPDF's glyph names come from the Adobe Glyph List, and LibPDF doesn't publish that list's licence, so its section in the notices is kept by hand
 - the native libraries inside the WASM, which the native check covers
 - packages used only to prerender the static pages
 - code that Vite or Rolldown copied from another project into a helper. Vite's module preload polyfill is adapted from `es-module-shims`, and neither package publishes that licence, so its section in the notices is kept by hand

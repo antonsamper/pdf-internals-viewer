@@ -526,13 +526,13 @@ const pngUpRows = (pixels, rowLength) => {
     return Buffer.concat(rows);
 };
 
-/** Split-word source mapping, with optional compression or an unsupported simple encoding. */
+/** Split-word source mapping, with optional compression or an encoding that gives the H two names, so its bytes can't be mapped. */
 export const pageTextSearchPdf = (compressed = false, customEncoding = false) => {
     const objects = baseObjects();
 
     objects[3][1] = stream('BT /F1 24 Tf 72 700 Td [(Hel) -20 (lo)] TJ ( world) Tj ET', '', compressed);
     if (customEncoding) {
-        objects[4][1] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [32 /space] >> >>';
+        objects[4][1] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [72 /A 72 /H] >> >>';
     }
 
     return classicPdf(objects);

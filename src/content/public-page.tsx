@@ -697,6 +697,25 @@ const ProcessingLimits = function ProcessingLimits() {
   );
 };
 
+/** Which words page text search finds without their bytes, and why. */
+const UnmappedWords = function UnmappedWords() {
+  return (
+    <>
+      <p>
+        Some fonts don’t say enough. A code can have a name the app doesn’t know, such as <code>g12</code>, or two different names, or its
+        letter may be given only inside the embedded font file. Lists of letter names aren’t used for TrueType symbol fonts and for fonts
+        drawn by the PDF itself (Type 3), where the names may not match what is drawn. Words that use such codes are still found, and the
+        app doesn’t guess at their bytes.
+      </p>
+      <p>
+        Other words that are found but cannot be mapped: text inside Form XObjects, <code>/ActualText</code> replacement text, phrases that
+        span content streams, and inherited or variable-width character maps. These results link to a candidate stream and highlight no word
+        bytes. The <a href="/guides/search-bookmark-compare">search guide</a> explains the causes and byte representations.
+      </p>
+    </>
+  );
+};
+
 const Limitations = function Limitations() {
   return (
     <>
@@ -953,20 +972,17 @@ const Limitations = function Limitations() {
         Open page preview highlights the returned matches on the rendered page.
       </p>
       <p>
-        Mapping those words to source bytes works for common ASCII fonts and fixed-width ToUnicode maps in direct page content streams. In
-        compressed or encrypted streams the decoded bytes are exact, while the original file highlights only the containing stream. Mapped
-        locations are candidates for the page text and may differ from reading order. Each page lists at most 100 source locations; a page
-        that reaches the limit says so, and the matches and content streams after it are not listed. Mapping follows the first 10,000{' '}
-        <code>/Contents</code> references on a page and says so when a page has more. Mapping starts no new font or content stream once it
-        has run for {PAGE_TEXT_MAPPING_MS / 1000} seconds in a search. The pages it didn’t finish say their source locations may be
-        incomplete.
+        Mapping those words to source bytes works for text the page draws itself, when the font says which letter each character code stands
+        for. It can use a Unicode map with codes of one length (<code>/ToUnicode</code>), a standard encoding, or its own list of letter
+        names (<code>/Differences</code>), as papers made with LaTeX often do. Joined letters such as “fi” can share one code, so a match on
+        part of them highlights the whole code. In compressed or encrypted streams the decoded bytes are exact, while the original file
+        highlights only the containing stream. Mapped locations are candidates for the page text and may differ from reading order. Each
+        page lists at most 100 source locations; a page that reaches the limit says so, and the matches and content streams after it are not
+        listed. Mapping follows the first 10,000 <code>/Contents</code> references on a page and says so when a page has more. Mapping
+        starts no new font or content stream once it has run for {PAGE_TEXT_MAPPING_MS / 1000} seconds in a search. The pages it didn’t
+        finish say their source locations may be incomplete.
       </p>
-      <p>
-        Some words are found but cannot be mapped: text with unsupported font encodings or inside Form XObjects, <code>/ActualText</code>{' '}
-        replacement text, phrases that span content streams, and inherited or variable-width character maps. These results link to a
-        candidate stream and highlight no word bytes. The <a href="/guides/search-bookmark-compare">search guide</a> explains the causes and
-        byte representations.
-      </p>
+      <UnmappedWords />
       <p>
         OCR for scanned pages without text is not available, and neither is guaranteed mapping from a specific rendered text occurrence to
         its source bytes.
