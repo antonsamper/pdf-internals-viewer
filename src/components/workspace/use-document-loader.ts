@@ -4,6 +4,7 @@ import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ExtractStream, PdfDocumentInfo } from '@/lib/pdf/types';
 import type { SitePath } from '@/lib/site-content';
 
+import { fileSize } from '@/lib/file-size';
 import { PdfWorkerClient } from '@/lib/pdf/client';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { NOT_A_PDF } from '@/lib/pdf/failure';
@@ -32,13 +33,18 @@ const unlockingPassword = (document: PdfDocumentInfo, password: string) => {
   return document.preparedPassword ? (preparePassword(password, document.preparedPassword) ?? password) : password;
 };
 
-/** Why the size alone rules a file out, if it does. */
-const sizeProblem = (file: File) => {
-  if (file.size > MAX_INPUT_BYTES) {
-    return 'That file is over the 64 MiB limit. Choose a smaller PDF.';
+const LIMIT = `${MAX_INPUT_BYTES / 1024 / 1024} MiB`;
+
+/** Why the size alone rules a file out, if it does. On a phone, the two lines the toolbar has for a message hold about 80 letters. */
+const sizeProblem = ({ size }: File) => {
+  if (size > MAX_INPUT_BYTES) {
+    const isJustOver = fileSize(size) === fileSize(MAX_INPUT_BYTES);
+    const reason = isJustOver ? `This file is just over the ${LIMIT} limit.` : `This file is ${fileSize(size)}, and the limit is ${LIMIT}.`;
+
+    return `${reason} Export a few pages and open those.`;
   }
 
-  return file.size ? undefined : 'That file is empty. Choose a PDF with content.';
+  return size ? undefined : 'That file is empty. Choose a PDF with content.';
 };
 
 /** Covers every place `findHeader` looks. */

@@ -4,7 +4,6 @@ import { ArrowUpRight, FileCode2, FilePlus2, Files, FolderOpen, Image, LockKeyho
 import { useMemo } from 'react';
 
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
-import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { StartXrefPlace } from '@/lib/pdf/start-xref';
@@ -13,6 +12,7 @@ import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { InspectionUnavailable } from '@/components/inspection-unavailable';
 import { ActionButton, ActionRow } from '@/components/inspector/actions';
+import { CountLink, CountRow } from '@/components/inspector/count-row';
 import { IssueNote, Note } from '@/components/inspector/notes';
 import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/inspector/pane';
 import { Warning } from '@/components/inspector/warning';
@@ -35,18 +35,17 @@ import { asMinimums, mayMissObjects } from '@/lib/triage-view';
 import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
+import type { useResourceIndex } from './use-resource-index';
 
 import { OverviewDetails } from './overview-details';
 import { OverviewFindings } from './overview-findings';
 
+type Resources = ReturnType<typeof useResourceIndex>;
+
 export interface OverviewPaneProps {
   actionReport: PdfActionReport;
-  attachmentGaps: string[];
-  /** The download index stopped at its row limit, so the attachment count is a minimum. */
-  downloadsTruncated: boolean;
   bytes: Uint8Array;
   document: PdfDocumentInfo | null;
-  downloadIndex: Map<string, EmbeddedDownload[]>;
   /** Whether the checks that found nothing are showing. */
   emptyChecksOpen: boolean;
   filename: string;
@@ -56,7 +55,7 @@ export interface OverviewPaneProps {
   narrow: boolean;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
-  resourceEntries: ResourceEntry[];
+  resources: Resources;
   scrollPositionRef: ScrollPosition;
   section: Section;
   unlockError: string | null;
@@ -74,7 +73,7 @@ export interface OverviewPaneProps {
   onUnlock: (password: string) => void;
 }
 
-type DocumentProps = OverviewPaneProps & { document: PdfDocumentInfo };
+type DocumentProps = Omit<OverviewPaneProps, 'resources'> & Resources & { document: PdfDocumentInfo };
 
 const hexOffset = (offset: number) => {
   return `0x${offset.toString(16).toUpperCase()}`;
@@ -84,12 +83,29 @@ const OverviewText = ({ className, ...props }: ComponentProps<'p'>) => {
   return <p className={cn('text-detail leading-[1.8] text-muted-foreground', className)} {...props} />;
 };
 
-const Fact = ({ children, label }: { children: ReactNode; label: string }) => {
+const Fact = ({ children, className, label }: { children: ReactNode; className?: string; label: string }) => {
   return (
-    <div className="flex justify-between gap-3 border-b py-2.75 text-detail">
+    <div className={cn('flex justify-between gap-3 border-b py-2.75 text-detail', className)}>
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="tabular-nums">{children}</dd>
     </div>
+  );
+};
+
+/** The app shows and saves the contents whatever the file asks, and the owner password lifts it, so this never says what the reader may do. */
+const Restrictions = ({ asked }: { asked: string[] }) => {
+  return (
+    <CountRow
+      label="Asks readers not to allow"
+      detail="This is a request. Each reader app decides whether to follow it."
+      data-restrictions=""
+    >
+      <ul className="space-y-1.5">
+        {asked.map((action) => {
+          return <li key={action}>{action}</li>;
+        })}
+      </ul>
+    </CountRow>
   );
 };
 
@@ -110,6 +126,7 @@ const DocumentFacts = ({ bytes, document, objectMap, objects }: DocumentProps) =
       <Fact label="Indirect objects">{document.locked ? 'Locked' : objects.length.toLocaleString('en-US')}</Fact>
       <Fact label="Cross-references">{document.xrefFormat}</Fact>
       <Fact label="Encryption">{document.encrypted ? 'Encrypted' : 'None'}</Fact>
+      {document.restrictions && <Restrictions asked={document.restrictions} />}
     </dl>
   );
 };
@@ -417,7 +434,10 @@ export const StoredSizes = ({
   downloadsTruncated,
   objectMap,
   resourceEntries,
-}: Pick<DocumentProps, 'attachmentGaps' | 'bytes' | 'document' | 'downloadsTruncated' | 'objectMap' | 'resourceEntries'>) => {
+  onShow,
+}: Pick<DocumentProps, 'attachmentGaps' | 'bytes' | 'document' | 'downloadsTruncated' | 'objectMap' | 'resourceEntries'> & {
+  onShow: (kind: ResourceCategory) => void;
+}) => {
   const { kinds, partial } = useMemo(() => {
     return { ...storedTotals(resourceEntries, objectMap), partial: mayMissObjects(document, objectMap) };
   }, [document, objectMap, resourceEntries]);
@@ -431,14 +451,30 @@ export const StoredSizes = ({
           const unknown = total?.unknown || mayMiss[kind];
           const none = unknown ? 'Not known' : 'No font files';
 
+          if (!total) {
+            return null;
+          }
+
+          const size =
+            total.bytes !== undefined && `${unknown || partial ? 'At least ' : ''}${fileSize(total.bytes)} of ${fileSize(bytes.length)}`;
+
           return (
-            total !== undefined && (
-              <Fact key={kind} label={`${kind}s`}>
-                {total.bytes === undefined
-                  ? none
-                  : `${unknown || partial ? 'At least ' : ''}${fileSize(total.bytes)} of ${fileSize(bytes.length)}`}
-              </Fact>
-            )
+            // The row is as high as the link's tap area on a phone, so the areas of two rows don't overlap.
+            <Fact key={kind} className="items-center narrow:min-h-11 narrow:py-0" label={`${kind}s`}>
+              {size ? (
+                <CountLink
+                  className="narrow:tap-area narrow:min-h-0"
+                  aria-label={`${kind}s: ${size}, show the largest first in Resources`}
+                  onClick={() => {
+                    onShow(kind);
+                  }}
+                >
+                  {size}
+                </CountLink>
+              ) : (
+                none
+              )}
+            </Fact>
           );
         })}
       </dl>
@@ -452,8 +488,8 @@ export const StoredSizes = ({
   );
 };
 
-const ResourceCounts = (props: DocumentProps) => {
-  const { document, objects, resourceEntries } = props;
+const ResourceCounts = (props: DocumentProps & { onShowLargest: (kind: ResourceCategory) => void }) => {
+  const { document, objects, resourceEntries, onShowLargest } = props;
   const count = (kind: ResourceEntry['kind']) => {
     return resourceEntries.filter((entry) => {
       return entry.kind === kind;
@@ -472,7 +508,7 @@ const ResourceCounts = (props: DocumentProps) => {
           ? 'Locked'
           : `${plural(count('Font'), 'font')} · ${plural(count('Image'), 'image')} · ${plural(streams.length, 'stream')}`}
       </OverviewText>
-      {resourceEntries.length > 0 && <StoredSizes {...props} />}
+      {resourceEntries.length > 0 && <StoredSizes {...props} onShow={onShowLargest} />}
       <Note>
         Counts cover everything indexed, including objects nothing refers to. A font stored as two objects counts once. They are not a
         content inventory.
@@ -500,11 +536,15 @@ const DocumentOverview = (props: DocumentProps) => {
     return props.onChooseSection('actions');
   };
 
-  const showAttachments = () => {
-    // A filter typed earlier could hide every attachment the count links to.
+  const showResources = (kind: ResourceCategory) => {
+    // A filter typed earlier could hide everything the link counted.
     props.onFilterChange('');
-    props.onCategoryChange('Attachment');
+    props.onCategoryChange(kind);
     props.onChooseSection('resources');
+  };
+
+  const showAttachments = () => {
+    showResources('Attachment');
   };
 
   return (
@@ -535,7 +575,13 @@ const DocumentOverview = (props: DocumentProps) => {
       )}
       <SectionHeading>File details</SectionHeading>
       <DocumentFacts {...props} />
-      <ResourceCounts {...props} />
+      <ResourceCounts
+        {...props}
+        onShowLargest={(kind) => {
+          props.order.change(true);
+          showResources(kind);
+        }}
+      />
       <TriageSummary
         emptyOpen={props.emptyChecksOpen}
         rows={rows}
@@ -574,7 +620,8 @@ const IssuesOverview = ({ document, issues, onChooseSection }: DocumentProps) =>
   );
 };
 
-export const OverviewPane = (props: OverviewPaneProps) => {
+export const OverviewPane = ({ resources, ...pane }: OverviewPaneProps) => {
+  const props = { ...pane, ...resources };
   const { document, filename, inspectionError, scrollPositionRef, section, onOpenFile, onShowBytes } = props;
   const scroll = useScrollRestoration(scrollPositionRef);
 

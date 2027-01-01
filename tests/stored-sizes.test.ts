@@ -31,11 +31,12 @@ const sizes = async (attachmentGaps: string[]) => {
       document,
       downloadsTruncated: false,
       objectMap,
+      onShow: () => {},
       resourceEntries: resourceCatalog(objectMap),
     })
   );
 
-  return [...markup.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(([, kind, size]) => {
+  return [...markup.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>(?:<button[^>]*>)?([^<]*)</g)].map(([, kind, size]) => {
     return `${kind}: ${size.replace(/ of .*/, '')}`;
   });
 };
