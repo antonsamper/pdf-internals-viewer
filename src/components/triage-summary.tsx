@@ -25,20 +25,22 @@ const RowValue = ({ handlers, row }: { handlers: TriageHandlers; row: TriageRow 
 
   if (target.type === 'objects') {
     const more = (row.count ?? 0) - target.ids.length;
+    const single = row.counted && target.ids.length === 1;
 
     return (
       <span className="flex flex-wrap justify-end gap-x-2.5">
+        {row.counted && !single && <span className="w-full">{text}</span>}
         {target.ids.map((id) => {
           return (
             <CountLink
               key={id}
-              className="font-mono"
-              aria-label={`Open ${id} obj`}
+              className={single ? undefined : 'font-mono'}
+              aria-label={single ? `${row.label}: ${text}, open ${id} obj` : `Open ${id} obj`}
               onClick={() => {
                 return handlers.onNavigate(id);
               }}
             >
-              {id} obj
+              {single ? text : `${id} obj`}
             </CountLink>
           );
         })}
@@ -115,6 +117,15 @@ export const TriageSummary = ({
         Features to check in a file you don’t trust. The counts describe the file’s structure. A zero doesn’t prove a PDF is safe.
       </Note>
       {shown.length > 0 ? <TriageList handlers={handlers} rows={shown} /> : <Note>None of these checks found anything.</Note>}
+      {rows.some((row) => {
+        return row.counted && row.count;
+      }) && (
+        <Note className="mt-3">
+          PDF Internals doesn’t verify signatures, so it can’t tell who signed or whether the signed part was changed. “Nothing” only means
+          that nothing was added at the end. Bytes are added when someone changes a page, fills in a field, signs again, or adds a timestamp
+          or data for checking a signature later.
+        </Note>
+      )}
       {partial && (
         <Note className="mt-3">
           Part of the file may not have been read, so a count may be higher. Issues lists what couldn’t be read, and Actions and Resources

@@ -3,6 +3,7 @@ import type { PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
 import { fileSize } from '@/lib/file-size';
 import { diagnosticIssue } from '@/lib/pdf/issues';
+import { AFTER_SIGNATURE, CANNOT_TELL } from '@/lib/pdf/triage';
 
 const UNCLASSIFIED = diagnosticIssue('').title;
 
@@ -62,6 +63,12 @@ export const mayMissObjects = (document: PdfDocumentInfo, objects: Map<string, P
 /** Marks each count read from the object index as a minimum. The bytes after the last `%%EOF` are read from the file itself. */
 export const asMinimums = (rows: TriageRow[]): TriageRow[] => {
   return rows.map((row) => {
+    if (row.key === AFTER_SIGNATURE && row.count) {
+      const { key, label } = row;
+
+      return { detail: 'Part of the file couldn’t be read, so a later one may be missing', key, label, value: CANNOT_TELL };
+    }
+
     return row.count === undefined || row.bytes ? row : { ...row, minimum: true };
   });
 };

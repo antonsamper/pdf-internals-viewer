@@ -521,7 +521,7 @@ const ResourceCounts = (props: DocumentProps & { onShowLargest: (kind: ResourceC
 
 /** The findings come first, then what to do next, then the file's details and the longer lists. */
 const DocumentOverview = (props: DocumentProps) => {
-  const { actionReport, attachmentGaps, document, downloadsTruncated, objectMap, resourceEntries } = props;
+  const { actionReport, attachmentGaps, bytes, document, downloadsTruncated, objectMap, resourceEntries } = props;
   const rows = useMemo(() => {
     const counted = triageSummary({
       actions: actionReport,
@@ -529,12 +529,13 @@ const DocumentOverview = (props: DocumentProps) => {
         return kind === 'Attachment';
       }).length,
       attachmentsPartial: downloadsTruncated || attachmentGaps.length > 0,
+      bytes,
       document,
       objects: objectMap,
     });
 
     return !document.locked && mayMissObjects(document, objectMap) ? asMinimums(counted) : counted;
-  }, [actionReport, attachmentGaps, document, downloadsTruncated, objectMap, resourceEntries]);
+  }, [actionReport, attachmentGaps, bytes, document, downloadsTruncated, objectMap, resourceEntries]);
   const showResources = (kind: ResourceCategory) => {
     // A filter typed earlier could hide everything the link counted.
     props.onFilterChange('');

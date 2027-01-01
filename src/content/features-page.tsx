@@ -406,7 +406,9 @@ const ActionsSection = function ActionsSection() {
           object streams and bytes after the last <code>%%EOF</code>. Each count links to what it counted in Actions or Resources, the
           object or the byte range. Checks that ran in full and found nothing are under “Show checks that found nothing”. When a source was
           only partly read, the structure was recovered, the end of the file may be missing or an object couldn’t be read, a count is shown
-          as a minimum, and a zero reads “None found, check incomplete” and stays in view. The counts give no verdict.
+          as a minimum, and a zero reads “None found, check incomplete” and stays in view. The counts give no verdict. For a signed PDF,
+          Triage also counts the signatures and timestamps, and the bytes after the part the last signature covers, or the last timestamp
+          when nobody signed. It <a href="/limitations">doesn’t verify them</a>.
         </dd>
         <dt>Go-to targets</dt>
         <dd>

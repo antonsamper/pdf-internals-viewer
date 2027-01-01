@@ -1053,3 +1053,55 @@ export const sharedContainerPdf = (count) => {
 
     return withXrefStream(file, 2 * count, (i) => { return i < count ? [1, file.offsets.get(10), 0] : [2, 10 + i - count, i - count]; });
 };
+
+/** A file with an incremental update that adds or replaces `objects`. */
+export const updatedPdf = (bytes, objects) => {
+    const base = Buffer.from(bytes);
+    const previous = base.toString('latin1').match(/startxref\n(\d+)\n%%EOF\s*$/)[1];
+    let result = base;
+    let table = 'xref\n';
+
+    for (const [id, value] of objects) {
+        table += `${id} 1\n${String(result.length).padStart(10, '0')} 00000 n \n`;
+        result = Buffer.concat([result, ascii(`${id} 0 obj\n${value}\nendobj\n`)]);
+    }
+
+    return new Uint8Array(Buffer.concat([result, ascii(`${table}trailer\n<< /Size 20 /Root 1 0 R /Prev ${previous} >>\nstartxref\n${result.length}\n%%EOF\n`)]));
+};
+
+const UNSIGNED_RANGE = '/ByteRange [0 0000000000 0000000000 0000000000]';
+
+/** A signature dictionary that `signedPdf` fills in. The value is made up, so no reader takes it for a real signature. */
+export const signatureObject = (entries = '/Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached', value = '3082AB') => {
+    return `<< ${entries} ${UNSIGNED_RANGE} /Contents <${value.padEnd(64, '0')}> >>`;
+};
+
+/** An incremental update with a signature from `signatureObject` in it, whose /ByteRange covers the file up to the end of the update. */
+export const signedPdf = (bytes, objects) => {
+    const text = Buffer.from(updatedPdf(bytes, objects)).toString('latin1');
+    const at = text.lastIndexOf(UNSIGNED_RANGE);
+    const start = text.indexOf('<', at);
+    const end = text.indexOf('>', at) + 1;
+    const range = [start, end, text.length - end].map((number) => {
+        return String(number).padStart(10, '0');
+    });
+
+    return new Uint8Array(ascii(text.slice(0, at) + `/ByteRange [0 ${range.join(' ')}]` + text.slice(at + UNSIGNED_RANGE.length)));
+};
+
+/** One page with a form that has a text field (4) and two signature fields without a value (5 and 6). */
+export const signatureFormPdf = (catalog = '') => {
+    return classicPdf([
+        [1, `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] /SigFlags 3 >> ${catalog} >>`],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R] >>'],
+        [4, '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [72 700 300 720] >>'],
+        [5, '<< /Type /Annot /Subtype /Widget /FT /Sig /T (first) /Rect [72 600 300 650] >>'],
+        [6, '<< /FT /Sig /T (second) >>'],
+    ]).bytes;
+};
+
+/** The form with its first signature field signed by object 10. */
+export const signedOncePdf = () => {
+    return signedPdf(signatureFormPdf(), [[5, '<< /Type /Annot /Subtype /Widget /FT /Sig /T (first) /Rect [72 600 300 650] /V 10 0 R >>'], [10, signatureObject()]]);
+};
