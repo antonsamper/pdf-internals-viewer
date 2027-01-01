@@ -11,10 +11,10 @@ const text = (value: string) => {
   return [...Buffer.from(value, 'latin1')];
 };
 
-const frame = (width: number, height: number, channels = 3) => {
+const frame = (width: number, height: number, channels = 3, marker = 0xc0, bits = 8) => {
   return segment(
-    0xc0,
-    8,
+    marker,
+    bits,
     height >> 8,
     height & 255,
     width >> 8,
@@ -37,7 +37,7 @@ const DATA = [...segment(0xda, 1, 2, 3), 10, 20, 0xff, 0, 30];
 const END = [0xff, 0xd9];
 
 const plan = (width = 16, height = 8, channels = 3) => {
-  return { channels, height, note: '', width };
+  return { channels, height, width };
 };
 
 const preview = async (parts: number[][], wanted = plan()) => {
@@ -76,6 +76,20 @@ describe('the JPEG a preview decodes', () => {
     ['is empty', [START, END]],
   ])('refuses one that %s', async (_, parts) => {
     await expect(preview(parts, plan(8000, 8000))).rejects.toThrow('its data is cut off or damaged.');
+  });
+
+  it.each([0xc0, 0xc1, 0xc2])('shows one with the frame marker %i', async (marker) => {
+    const file = [START, frame(16, 8, 3, marker), DATA, END];
+
+    expect(await preview(file)).toEqual(file.flat());
+  });
+
+  it.each([
+    ['uses arithmetic coding', frame(16, 8, 3, 0xc9)],
+    ['is lossless', frame(16, 8, 3, 0xc3)],
+    ['has 12 bits per channel', frame(16, 8, 3, 0xc1, 12)],
+  ])('refuses one that %s, and does not call it damaged', async (_, header) => {
+    await expect(preview([START, header, DATA, END])).rejects.toThrow("it's a kind of JPEG that this app can't show as the page does.");
   });
 
   it.each([

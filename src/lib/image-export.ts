@@ -1,10 +1,15 @@
-import type { ImagePlan } from './pdf/resource-tools';
-import type { ExtractStream, PdfObjectRecord, StreamResult } from './pdf/types';
+import type { ImageRequest } from '../workers/image.worker';
+import type { imageDownloadPlan } from './pdf/image-download';
+import type { Picture, Samples } from './pdf/image-pixels';
+import type { ImagePlan, SamplePlan } from './pdf/resource-tools';
+import type { ExtractStream, StreamResult } from './pdf/types';
 
-import { exportPixels, imageDownloadPlan } from './pdf/image-download';
+import { colourTable, rowBytes } from './pdf/image-pixels';
 import { previewJpeg } from './pdf/jpeg';
 
-/** The browser's canvas or PNG encoder failed, not the image data, so a later attempt can succeed. */
+type ExtractImage = (id: string) => Promise<StreamResult>;
+
+/** The browser's canvas, PNG encoder or worker failed, not the image data, so a later attempt can succeed. */
 export class ImageCanvasError extends Error {}
 
 export const queueImageWork = function queueImageWork<T>(work: () => Promise<T>): Promise<T> {
@@ -16,7 +21,7 @@ export const queueImageWork = function queueImageWork<T>(work: () => Promise<T>)
 };
 
 /** A profile's header names its colours, which can be Lab. One that can't be read is ignored, as PDF readers do. */
-const checkProfile = async ({ channels, profile }: ImagePlan, extractStream: ExtractStream) => {
+const checkProfile = async ({ channels, profile }: SamplePlan, extractStream: ExtractStream) => {
   const space = profile ? String.fromCharCode(...(await extractStream(profile)).bytes.subarray(16, 20)) : '';
 
   if (space && space !== { 1: 'GRAY', 3: 'RGB ', 4: 'CMYK' }[channels]) {
@@ -24,14 +29,27 @@ const checkProfile = async ({ channels, profile }: ImagePlan, extractStream: Ext
   }
 };
 
-export const buildImageFile = async function buildImageFile(
-  object: PdfObjectRecord,
-  objects: Map<string, PdfObjectRecord>,
-  extractImage: (id: string) => Promise<StreamResult>,
-  extractStream: ExtractStream
-) {
-  const plan = imageDownloadPlan(object, objects);
-  const result = await extractImage(object.id);
+/** An image's or a mask's data and what it stands for. When the last predictor row was cut off, the error says so. */
+export const readSamples = async (plan: SamplePlan, { bytes, warning }: StreamResult, extractStream: ExtractStream): Promise<Samples> => {
+  const { bits, height, palette, swapped, width } = plan;
+  const channels = palette ? 1 : plan.channels;
+
+  if (bytes.length !== rowBytes({ bits, channels, width }) * height) {
+    throw new Error(`its data doesn't match its size.${warning ? ` ${warning}` : ''}`);
+  }
+
+  await checkProfile(plan, extractStream);
+  const colours = palette && (palette.bytes ?? (await extractStream(palette.id)).bytes).subarray(0, (palette.last + 1) * plan.channels);
+
+  if (colours?.length === 0) {
+    throw new Error("its list of colours couldn't be read.");
+  }
+
+  return { bits, bytes, channels, colours: colourTable(bits, swapped, plan.channels, colours), height, width };
+};
+
+const readImage = async (id: string, extractImage: ExtractImage) => {
+  const result = await extractImage(id);
 
   if (result.error) {
     throw new Error(`its data couldn't be read. ${result.error}`);
@@ -41,20 +59,52 @@ export const buildImageFile = async function buildImageFile(
     throw new Error('its data is incomplete.');
   }
 
-  if (plan.format === 'jpeg') {
-    if (result.encoding !== 'jpeg' || result.bytes[0] !== 0xff || result.bytes[1] !== 0xd8) {
-      throw new Error("its data isn't a JPEG file.");
-    }
+  return result;
+};
 
-    return {
-      blob: new Blob([new Uint8Array(result.bytes)], { type: 'image/jpeg' }),
-      filename: plan.filename,
-      note: undefined,
-    };
+const jpegFile = ({ bytes, encoding }: StreamResult) => {
+  if (encoding !== 'jpeg' || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    throw new Error("its data isn't a JPEG file.");
   }
 
-  await checkProfile(plan.pixels, extractStream);
-  const pixels = exportPixels(plan.pixels, result);
+  return new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' });
+};
+
+/** The pixels of a PNG. The browser decodes a JPEG's, and the worker adds the transparency. */
+const convert = async (
+  { height, image, key, mask, width }: ImagePlan,
+  result: StreamResult,
+  extractImage: ExtractImage,
+  extractStream: ExtractStream
+) => {
+  const jpeg = image?.jpeg && (await decodable(image, jpegFile(result), extractStream));
+  const picture: Picture = { height, key, width };
+
+  if (image && !jpeg) {
+    picture.image = await readSamples(image, result, extractStream);
+  }
+
+  if (mask) {
+    picture.mask = await readSamples(mask, image ? await readImage(mask.id, extractImage) : result, extractStream);
+  }
+
+  return inWorker<ImageData>({ blob: jpeg || undefined, height, picture, width });
+};
+
+/** The file to save: the JPEG as it is in the PDF, or a PNG. */
+export const buildImageFile = async function buildImageFile(
+  id: string,
+  plan: ReturnType<typeof imageDownloadPlan>,
+  extractImage: ExtractImage,
+  extractStream: ExtractStream
+) {
+  const result = await readImage(id, extractImage);
+
+  if (plan.format === 'jpeg') {
+    return { blob: jpegFile(result), filename: plan.filename, note: undefined };
+  }
+
+  const image = await convert(plan.pixels, result, extractImage, extractStream);
   const canvas = document.createElement('canvas');
 
   try {
@@ -66,10 +116,7 @@ export const buildImageFile = async function buildImageFile(
       throw new Error('The browser could not export this image.');
     }
 
-    const data = context.createImageData(canvas.width, canvas.height);
-
-    data.data.set(pixels);
-    context.putImageData(data, 0, 0);
+    context.putImageData(image, 0, 0);
     const blob = await new Promise<Blob>((resolve, reject) => {
       return canvas.toBlob((value) => {
         return value ? resolve(value) : reject(new Error('The browser could not encode a PNG.'));
@@ -85,36 +132,44 @@ export const buildImageFile = async function buildImageFile(
   }
 };
 
-const scaledBitmap = (blob: Blob, width: number, height: number) => {
+const inWorker = <T extends ImageBitmap | ImageData>(request: ImageRequest) => {
   const worker = new Worker(new URL('../workers/image.worker.ts', import.meta.url), { type: 'module' });
 
-  return new Promise<ImageBitmap>((resolve, reject) => {
-    worker.addEventListener('message', ({ data }: MessageEvent<ImageBitmap | undefined>) => {
-      return data ? resolve(data) : reject(new Error("the browser couldn't read it. Its data may be damaged."));
+  return new Promise<T>((resolve, reject) => {
+    worker.addEventListener('message', ({ data }: MessageEvent<T | null | undefined>) => {
+      const damaged = new Error("the browser couldn't read it. Its data may be damaged.");
+
+      return data ? resolve(data) : reject(data === null ? new ImageCanvasError('the browser could not convert it.') : damaged);
     });
 
     worker.addEventListener('error', () => {
-      return reject(new Error("the preview couldn't load. Reload the page and open the PDF again."));
+      return reject(new ImageCanvasError("part of the app couldn't load. Reload the page and open the PDF again."));
     });
 
     // Everything else waits for this image, and a phone short of memory can stop the worker without an error.
     AbortSignal.timeout(60_000).addEventListener('abort', () => {
-      return reject(new Error('the browser took too long to read it.'));
+      return reject(new ImageCanvasError('the browser took too long to read it.'));
     });
 
-    worker.postMessage({ blob, height, width });
+    worker.postMessage(request);
   }).finally(() => {
     return worker.terminate();
   });
 };
 
-export const imageThumbnail = async function imageThumbnail(plan: ImagePlan, file: Blob, extractStream: ExtractStream) {
+/** The JPEG for the browser to decode, once its colours are known to be right. */
+const decodable = async (plan: SamplePlan, file: Blob, extractStream: ExtractStream) => {
   await checkProfile(plan, extractStream);
-  const blob = file.type === 'image/jpeg' ? previewJpeg(new Uint8Array(await file.arrayBuffer()), plan) : file;
+
+  return previewJpeg(new Uint8Array(await file.arrayBuffer()), plan);
+};
+
+export const imageThumbnail = async function imageThumbnail(plan: ImagePlan, file: Blob, extractStream: ExtractStream) {
+  const blob = plan.image && file.type === 'image/jpeg' ? await decodable(plan.image, file, extractStream) : file;
   const scale = Math.min(1, 160 / Math.max(plan.width, plan.height));
   const width = Math.max(1, Math.round(plan.width * scale));
   const height = Math.max(1, Math.round(plan.height * scale));
-  const bitmap = await scaledBitmap(blob, width, height);
+  const bitmap = await inWorker<ImageBitmap>({ blob, height, width });
   const canvas = document.createElement('canvas');
 
   try {

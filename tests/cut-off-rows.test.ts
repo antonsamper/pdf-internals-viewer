@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { ENCRYPT_TRAILER, encryptBody } from '../scripts/fixtures/encrypt-fixture.mjs';
 import { classicPdf, imageExportPdf, predictedStreamsPdf, predictorPdf, xrefStreamPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { cutRowDownloadText } from '../src/lib/file-size';
-import { exportPixels, imageDownloadPlan } from '../src/lib/pdf/image-download';
+import { readSamples } from '../src/lib/image-export';
+import { imageDownloadPlan } from '../src/lib/pdf/image-download';
+import { picturePixels } from '../src/lib/pdf/image-pixels';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { documentIssues } from '../src/lib/pdf/issues';
 import { shownNote } from '../src/lib/use-download-notices';
@@ -362,7 +364,20 @@ const imageOf = async (data: number[]) => {
     throw new Error('Expected a PNG export.');
   }
 
-  return { pixels: plan.pixels, result: inspector.readStream('6 0', 'decoded', 'image') };
+  const { height, image, width } = plan.pixels;
+  const result = inspector.readStream('6 0', 'decoded', 'image');
+  const exported = async () => {
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    const samples = await readSamples(image!, result, async (id) => {
+      return inspector.readStream(id, 'decoded', 'download');
+    });
+
+    picturePixels({ height, image: samples, width }, pixels);
+
+    return pixels;
+  };
+
+  return { exported, result };
 };
 
 describe('downloads and image exports without a cut-off last row', () => {
@@ -378,27 +393,24 @@ describe('downloads and image exports without a cut-off last row', () => {
   });
 
   it('exports an image whose whole rows fill it, with the note', async () => {
-    const { pixels, result } = await imageOf([0, 1, 2, 3, 0, 4, 5, 6, 0, 7]);
+    const { exported, result } = await imageOf([0, 1, 2, 3, 0, 4, 5, 6, 0, 7]);
 
     expect(result.warning).toBe(shortRow(2, 4));
-    expect([...exportPixels(pixels, result)]).toEqual([1, 2, 3, 255, 4, 5, 6, 255]);
+    expect(await exported()).toEqual(new Uint8ClampedArray([1, 2, 3, 255, 4, 5, 6, 255]));
   });
 
   it('says why an image is short of pixels', async () => {
-    const { pixels, result } = await imageOf([0, 1, 2, 3, 0, 4, 5]);
+    const { exported, result } = await imageOf([0, 1, 2, 3, 0, 4, 5]);
 
-    expect(() => {
-      return exportPixels(pixels, result);
-    }).toThrow(`its data doesn't match its size. ${shortRow(3, 4)}`);
+    expect(result.warning).toBe(shortRow(3, 4));
+    await expect(exported()).rejects.toThrow(`its data doesn't match its size. ${shortRow(3, 4)}`);
   });
 
   it('keeps the error of an image that is short of whole rows as it is', async () => {
-    const { pixels, result } = await imageOf([0, 1, 2, 3]);
+    const { exported, result } = await imageOf([0, 1, 2, 3]);
 
     expect(result.warning).toBeUndefined();
-    expect(() => {
-      return exportPixels(pixels, result);
-    }).toThrow(/^its data doesn't match its size\.$/);
+    await expect(exported()).rejects.toThrow(/^its data doesn't match its size\.$/);
   });
 
   it('puts the size and what is missing first in the size line', () => {

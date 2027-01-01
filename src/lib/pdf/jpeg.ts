@@ -1,7 +1,12 @@
-import type { ImagePlan } from './resource-tools';
+import type { SamplePlan } from './resource-tools';
 
 const isFrame = ([, marker]: Uint8Array) => {
   return marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
+};
+
+/** Arithmetic coding, or more than 8 bits per channel. WebKit draws both, and PDFium leaves them black. */
+const isUnusual = ([, marker, , , bits]: Uint8Array) => {
+  return marker > 0xc2 || bits !== 8;
 };
 
 const hasEnd = (bytes: Uint8Array, start: number) => {
@@ -49,11 +54,15 @@ const readHeader = (bytes: Uint8Array) => {
  * WebKit draws a cut-off one with grey where data is missing, so both are found here. The rotation and colour profile in the header are
  * left out: PDF readers ignore them, and browsers can't be told to.
  */
-export const previewJpeg = (bytes: Uint8Array, plan: ImagePlan) => {
+export const previewJpeg = (bytes: Uint8Array, plan: Pick<SamplePlan, 'channels' | 'height' | 'width'>) => {
   const { named, start, tables } = readHeader(bytes);
   const frames = tables.filter(isFrame);
   const [, , , , , h1, h2, w1, w2, channels] = frames[0] ?? [];
   const [height, width] = [h1 * 256 + h2, w1 * 256 + w2];
+
+  if (frames.some(isUnusual)) {
+    throw new Error("it's a kind of JPEG that this app can't show as the page does.");
+  }
 
   // Every 8 × 8 block takes at least one bit.
   if (frames.length !== 1 || !hasEnd(bytes, start) || width * height > (bytes.length - start) * 512) {
