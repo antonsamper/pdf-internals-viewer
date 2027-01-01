@@ -230,11 +230,11 @@ const cacheEngineAssets = (page: Page) => {
 };
 
 /**
- * Records a trace of the first attempt in WebKit on CI and keeps it if the test fails. Opening a sample can stall there and then
- * work on the retry, and the retry's trace doesn't show the stall. Playwright's own `trace` option can't be set for only some of
- * a file's tests.
+ * Records a trace of the first attempt in WebKit on CI and keeps it if the test fails. Opening a sample can stall there, and
+ * a Back can collide with the app's own move, and then work on the retry, whose trace doesn't show the fault. Playwright's own
+ * `trace` option can't be set for only some of a file's tests.
  */
-const exampleTest = test.extend<{ firstFailureTrace: void }>({
+const tracedTest = test.extend<{ firstFailureTrace: void }>({
   firstFailureTrace: [
     async ({ browserName, context }, use, testInfo) => {
       // Playwright records the retry itself, and a context can't record two traces at once.
@@ -11058,7 +11058,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
     });
 
-    test('make the same moves as the buttons in the app, then leave the page', async ({ page }) => {
+    tracedTest('make the same moves as the buttons in the app, then leave the page', async ({ page }) => {
       const address = page.url();
 
       await takeThreeSteps(page);
@@ -11091,7 +11091,7 @@ for (const width of [1440, 390]) {
       await expect(openedTitle(page)).toContainText('Document overview');
     });
 
-    test('stay in step with the buttons in the app, also after going back and somewhere new', async ({ page }) => {
+    tracedTest('stay in step with the buttons in the app, also after going back and somewhere new', async ({ page }) => {
       await takeThreeSteps(page);
       await travelButton(page, 'Back').click();
       await expect(openedTitle(page)).toContainText('2 0 obj');
@@ -11133,7 +11133,7 @@ for (const width of [1440, 390]) {
       await expect(documentInspection(page).getByRole('tab', { exact: true, name: 'Source' })).toHaveAttribute('aria-selected', 'true');
     });
 
-    test('end on the same step as the app when both are pressed quickly', async ({ page }) => {
+    tracedTest('end on the same step as the app when both are pressed quickly', async ({ page }) => {
       await takeThreeSteps(page);
       const press = (moves: string[]) => {
         return page.evaluate((names) => {
@@ -11168,7 +11168,7 @@ for (const width of [1440, 390]) {
       }
     });
 
-    test('never lead to a step of the PDF that was open before', async ({ page }) => {
+    tracedTest('never lead to a step of the PDF that was open before', async ({ page }) => {
       await takeThreeSteps(page);
       await upload(page, 'resources.pdf');
       await expect
@@ -11199,7 +11199,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\/guide$/);
     });
 
-    test('leave at once after the PDF is closed or the page is reloaded', async ({ page }) => {
+    tracedTest('leave at once after the PDF is closed or the page is reloaded', async ({ page }) => {
       await takeThreeSteps(page);
       await page.reload();
       await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
@@ -11223,7 +11223,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\/guide$/);
     });
 
-    test('go forward to the page opened after the steps, also once the page is reloaded', async ({ page }) => {
+    tracedTest('go forward to the page opened after the steps, also once the page is reloaded', async ({ page }) => {
       await takeThreeSteps(page);
       await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
       await expect(page).toHaveURL(/\/guide$/);
@@ -11243,7 +11243,7 @@ for (const width of [1440, 390]) {
       await expect(openedTitle(page)).toContainText('Document overview');
     });
 
-    test('go forward past old steps to a page that is slow to answer', async ({ page }) => {
+    tracedTest('go forward past old steps to a page that is slow to answer', async ({ page }) => {
       await page.route('**/slow', async (route) => {
         await new Promise((resolve) => {
           setTimeout(resolve, 1500);
@@ -11268,7 +11268,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\/slow$/);
     });
 
-    test('leave the public pages and the address working after a burst of steps', async ({ page }) => {
+    tracedTest('leave the public pages and the address working after a burst of steps', async ({ page }) => {
       await openFirstPage(page).click();
       await expect(openedTitle(page)).toContainText('3 0 obj');
 
@@ -11290,7 +11290,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\/$/);
     });
 
-    test('leave the title of an object in view while another is pinned', async ({ page }) => {
+    tracedTest('leave the title of an object in view while another is pinned', async ({ page }) => {
       const top = () => {
         return page.evaluate(() => {
           return [...document.querySelectorAll('[data-pane="inspector"] *')].reduce((total, element) => {
@@ -11309,7 +11309,7 @@ for (const width of [1440, 390]) {
       expect(await top()).toBe(0);
     });
 
-    test('keep the steps on the way to a public page and back', async ({ page }) => {
+    tracedTest('keep the steps on the way to a public page and back', async ({ page }) => {
       await takeThreeSteps(page);
       const guide = page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' });
 
@@ -11345,7 +11345,7 @@ for (const width of [1440, 390]) {
       }
     });
 
-    test('keep only counts in the browser, and nothing of a rejected file', async ({ page }) => {
+    tracedTest('keep only counts in the browser, and nothing of a rejected file', async ({ page }) => {
       await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
       await expect(page).toHaveURL(/\/$/);
       await expect(openedTitle(page)).toContainText('Document overview');
@@ -11372,7 +11372,7 @@ for (const width of [1440, 390]) {
       await expect(openedTitle(page)).toContainText('2 0 obj');
     });
 
-    test('restore the tab and scroll position of each step', async ({ page }) => {
+    tracedTest('restore the tab and scroll position of each step', async ({ page }) => {
       const inspector = documentInspection(page);
       const tab = (name: string) => {
         return inspector.getByRole('tab', { exact: true, name });
@@ -11428,7 +11428,7 @@ for (const width of [1440, 390]) {
       await expect.poll(positions).toEqual(before);
     });
 
-    test('leave something to scroll when the control that was pressed goes', async ({ page }) => {
+    tracedTest('leave something to scroll when the control that was pressed goes', async ({ page }) => {
       const focusIsLost = () => {
         return page.evaluate(() => {
           return !document.activeElement || document.activeElement === document.body;
@@ -11450,7 +11450,7 @@ for (const width of [1440, 390]) {
       await expect.poll(focusIsLost).toBe(false);
     });
 
-    test('work around a password prompt', async ({ page }) => {
+    tracedTest('work around a password prompt', async ({ page }) => {
       await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
       const password = page.getByLabel('PDF password', { exact: true });
 
@@ -11471,7 +11471,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\/guide$/);
     });
 
-    test('work with a menu open and while another file is checked or opened', async ({ page }) => {
+    tracedTest('work with a menu open and while another file is checked or opened', async ({ page }) => {
       await takeThreeSteps(page);
       await page.getByRole('combobox', { exact: true, name: 'Search scope' }).click();
       await expect(page.getByRole('listbox')).toBeVisible();
@@ -16986,7 +16986,7 @@ for (const [route, sample, instruction] of [
   ['/examples/large-pdf', 'oversized-image', '/Im1 Do'],
   ['/examples/incorrect-text', 'incorrect-unicode', 'Invoice total:'],
 ]) {
-  exampleTest(`opens example ${sample} and follows its content evidence`, async ({ page }) => {
+  tracedTest(`opens example ${sample} and follows its content evidence`, async ({ page }) => {
     await page.goto(route!);
     await expect(page.getByRole('link', { exact: true, name: 'Download sample PDF' })).toHaveAttribute('href', `/samples/${sample}.pdf`);
     await expect(page.getByRole('figure').getByRole('img')).toBeVisible();
@@ -17025,7 +17025,7 @@ for (const [route, sample, instruction] of [
 }
 
 for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'page-rotation', 'inherited-resources', 'opening-action']) {
-  exampleTest(`opens example ${sample} and verifies its finding`, async ({ page }) => {
+  tracedTest(`opens example ${sample} and verifies its finding`, async ({ page }) => {
     await page.goto(`/examples/${sample}`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     const image = page.getByRole('figure').getByRole('img');
@@ -17165,7 +17165,7 @@ for (const sample of ['embedded-font', 'hidden-attachment', 'repeated-logo', 'pa
   });
 }
 
-exampleTest('opens example find-text-source and follows a page-text match to its source bytes', async ({ page }) => {
+tracedTest('opens example find-text-source and follows a page-text match to its source bytes', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.goto('/examples/find-text-source');
   await expect(page.getByRole('link', { exact: true, name: 'Download sample PDF' })).toHaveAttribute(
