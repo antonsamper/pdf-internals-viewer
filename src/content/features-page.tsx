@@ -268,7 +268,7 @@ const SearchSection = function SearchSection() {
           Words as they appear on the page, grouped by page. Where the font and stream allow it, each match maps back to the bytes that draw
           it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream. Matches appear before the
           search has checked the pages for content streams that are cut off or damaged. If it finds one, the results say they may be
-          partial, even when nothing matches. From the page preview, a search keeps the preview open and goes to the first match. Matches on
+          partial, even when nothing matches. From the page preview, a search keeps the preview open and its matches show there. Matches on
           a page written directly in the page tree, without an object of its own, are counted but not listed.
         </dd>
         <dt>When page text search finds nothing</dt>

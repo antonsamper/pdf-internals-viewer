@@ -120,13 +120,13 @@ export const SearchGuide = function SearchGuide() {
         select the matching page. Use Back and Forward in the workspace to retrace your inspection.
       </p>
       <p>
-        The first match opens automatically. If the page preview is open, a page text search shows its first match there. Use the result
-        counter and previous/next arrows to step through matches, wrapping at either end, or select a result directly. Results appear in a
-        popover below the search field. Choosing a result reveals it in the workspace. Press Enter during a search to replace it with the
-        words in the field. Escape or clicking outside hides the popover without clearing the query; click the Results button or use
-        Ctrl/Cmd+K to reopen it. Previous/next controls are in the results popover. Changing the search type immediately searches the
-        current query again. From the search field, Down Arrow focuses the list; Up/Down moves through results and Enter chooses one.
-        Results stop at 500; incomplete searches are labelled. File text treats the original bytes as Latin-1 text.
+        The first match opens automatically. If the page preview is open, page text matches show there, and the Bytes buttons on a result
+        lead to its bytes. Use the result counter and previous/next arrows to step through matches, wrapping at either end, or select a
+        result directly. Results appear in a popover below the search field. Choosing a result reveals it in the workspace. Press Enter
+        during a search to replace it with the words in the field. Escape or clicking outside hides the popover without clearing the query;
+        click the Results button or use Ctrl/Cmd+K to reopen it. Previous/next controls are in the results popover. Changing the search type
+        immediately searches the current query again. From the search field, Down Arrow focuses the list; Up/Down moves through results and
+        Enter chooses one. Results stop at 500; incomplete searches are labelled. File text treats the original bytes as Latin-1 text.
       </p>
       <p>
         Page text source mapping needs a font that says which letter each character code stands for: with a Unicode map (

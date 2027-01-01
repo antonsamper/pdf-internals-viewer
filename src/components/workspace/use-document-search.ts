@@ -206,20 +206,20 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     setMobilePane('inspector');
   };
 
-  /** Someone who searches page text from the preview stays in it. */
-  const selectFirst = (result: SearchResult, resultScope: string) => {
+  /** Someone who searches page text from the preview, or steps through its matches there, stays in it. */
+  const chooseResult = (result: SearchResult, index: number, resultScope = resultsScope) => {
     if (preview.open && deps.inspectorShown && result.pageText) {
-      openResultPreview(result, 0);
+      openResultPreview(result, index);
     } else {
-      selectResult(result, 0, resultScope);
+      selectResult(result, index, resultScope);
     }
   };
 
   // `search` completes asynchronously and must select with the latest closures.
-  const selectFirstLatest = useRef(selectFirst);
+  const chooseLatest = useRef(chooseResult);
 
   useLayoutEffect(() => {
-    selectFirstLatest.current = selectFirst;
+    chooseLatest.current = chooseResult;
   });
 
   const move = (direction: number) => {
@@ -229,7 +229,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
 
     const index = ((activeResult ?? (direction > 0 ? -1 : 0)) + direction + results.length) % results.length;
 
-    selectResult(results[index], index);
+    chooseResult(results[index], index);
   };
 
   /** Drops the results and any search still running, and keeps the query. */
@@ -306,7 +306,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     reveal.setTextSource(null);
     setActiveResult(null);
     if (found.length) {
-      selectFirstLatest.current(found[0], searchScope);
+      chooseLatest.current(found[0], 0, searchScope);
     }
 
     setMessage(note);
@@ -439,7 +439,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     searchedText,
     searching,
     searchingQuery,
-    selectResult,
+    selectResult: chooseResult,
     selectSource: (location: PageTextLocation, source: TextSource, index: number) => {
       setActiveResult(index);
       selectTextSource(location, source);

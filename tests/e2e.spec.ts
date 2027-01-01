@@ -3072,6 +3072,54 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test(`steps through page text matches in the page preview, and leaves it for a result's bytes, at ${width}px`, async ({ page }) => {
+    await cacheEngineAssets(page);
+    await page.setViewportSize({ height: 844, width });
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: pagesWith([textStream('First term'), textStream('Second term'), textStream('Third term')]),
+      mimeType: 'application/pdf',
+      name: 'pages.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+    const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+    const expectMatchOn = async (number: number) => {
+      await expect(preview.getByRole('img', { exact: true, name: `pages.pdf, page ${number}` })).toBeVisible();
+      await expect(preview.locator('[data-pdf-search-highlights] polygon')).toHaveCount(1);
+      await expect(preview.getByText('125%', { exact: true })).toBeVisible();
+    };
+
+    await expect(preview.getByRole('img')).toBeVisible();
+    await preview.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+    const results = await runPageTextSearch(page, 'term');
+    const matches = results.locator('[data-search-result]');
+    const next = results.getByRole('button', { exact: true, name: 'Next search result' });
+
+    await expect(matches).toHaveCount(3);
+    await expectMatchOn(1);
+    await next.click();
+    await expectMatchOn(2);
+    await next.click();
+    await expectMatchOn(3);
+    await results.getByRole('button', { exact: true, name: 'Previous search result' }).click();
+    await expectMatchOn(2);
+    await matches.nth(1).press('ArrowUp');
+    await expectMatchOn(1);
+    await expect(matches.nth(0)).toBeFocused();
+    await matches.nth(2).click();
+    await expect(results).toHaveCount(0);
+    await expectMatchOn(3);
+
+    await page.getByRole('button', { exact: true, name: 'Show search results' }).click();
+    await results.getByRole('button', { name: /^Show bytes · 13 0 obj/ }).click();
+    await expect(page.locator('[data-text-source-bytes]')).toContainText('term');
+    await expect(page.locator('[data-text-source-bytes] [data-hex-viewport]')).toBeFocused();
+    await expect(preview).toHaveCount(0);
+  });
+}
+
 test('says on a font card that the PDF has no record of its letters', async ({ page }) => {
   const note = 'No record of which letters it draws, so its text may copy or search wrongly';
   const composite =
