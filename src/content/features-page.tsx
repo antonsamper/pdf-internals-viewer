@@ -263,8 +263,8 @@ const SearchSection = function SearchSection() {
       <dl>
         <dt>Objects</dt>
         <dd>
-          Object numbers, labels, types and the names shown in the lists, such as <code>Helvetica</code> or <code>Figure</code>.{' '}
-          <code>Page 12</code> finds page 12 by its number in Pages.
+          Object numbers, such as <code>17 0 obj</code>, labels, types and the names shown in the lists, such as <code>Helvetica</code> or{' '}
+          <code>Figure</code>. <code>Page 12</code> finds page 12 by its number in Pages.
         </dd>
         <dt>Keys</dt>
         <dd>
@@ -275,13 +275,14 @@ const SearchSection = function SearchSection() {
           Words as they appear on the page, grouped by page. Where the font and stream allow it, each match maps back to the bytes that draw
           it, in the original file or in the decoded stream. Otherwise it points to a candidate content stream. Matches appear before the
           search has checked the pages for content streams that are cut off or damaged. If it finds one, the results say they may be
-          partial, even when nothing matches. Matches on a page written directly in the page tree, without an object of its own, are counted
-          but not listed.
+          partial, even when nothing matches. From the page preview, a search keeps the preview open and its matches show there. Matches on
+          a page written directly in the page tree, without an object of its own, are counted but not listed.
         </dd>
         <dt>When page text search finds nothing</dt>
         <dd>
           The results show the start of the PDF’s text as it copies, to compare with the page, because a font can give other letters than it
-          draws. They also say how many pages have no text to search or couldn’t be fully checked. Text in form fields isn’t searched.
+          draws. They also say how many pages have no text to search or couldn’t be fully checked. Text in form fields isn’t searched, and
+          the results say so when the PDF has any.
         </dd>
         <dt>File text</dt>
         <dd>The original file bytes, read as Latin-1 text.</dd>

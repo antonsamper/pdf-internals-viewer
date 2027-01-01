@@ -163,6 +163,31 @@ describe('object search', () => {
     expect(outcome?.message).toBe('');
   });
 
+  it.each([
+    ['17 0 obj', ['17 0']],
+    ['17  0\tOBJ', ['17 0']],
+    ['17 0obj', ['17 0']],
+    ['17 1 obj', ['17 1']],
+    ['9 0 obj', []],
+    ['17 0', ['17 0', '117 0']],
+    ['17 0 R', ['17 0', '117 0']],
+    ['obj', ['20 0']],
+  ])('finds the objects %j names', async (term, ids) => {
+    const objects = [
+      ...['17 0', '17 1', '117 0'].map((id) => {
+        return record(id, dictionary({}));
+      }),
+      record('20 0', dictionary({}, 'stream'), { kind: 'ObjStm', label: 'ObjStm' }),
+    ];
+    const outcome = await runDocumentSearch(request('objects', { objects, term }));
+
+    expect(
+      outcome?.found.map(({ id }) => {
+        return id;
+      })
+    ).toEqual(ids);
+  });
+
   it('names each result and gives its object number', async () => {
     const outcome = await runDocumentSearch(request('objects', { objects, term: 'page' }));
 
@@ -1433,6 +1458,7 @@ describe('page text search', () => {
 
         expect(outcome?.searchedText).toEqual({
           blank: 1,
+          formFields: false,
           pages: 2,
           partial: false,
           sample: { page: 2, text: 'Total: £9,250.00⟨U+0011⟩' },
@@ -1478,11 +1504,22 @@ describe('page text search', () => {
       it('counts only the pages whose text was read', async () => {
         expect((await textFor({ blank: [3], unread: 1 }))?.searchedText).toEqual({
           blank: 1,
+          formFields: false,
           pages: 1,
           partial: true,
           sample: undefined,
           unknown: 0,
         });
+      });
+
+      it.each([
+        ['a text field', '<< /FT /Tx /T (name) >>', true],
+        ['a list', '<< /FT /Ch /T (country) >>', true],
+        ['a signature', '<< /FT /Sig /T (signature) >>', false],
+        ['a tick box', '<< /FT /Btn /T (agree) >>', false],
+        ['a form XObject', '<< /Type /XObject /Subtype /Form >>', false],
+      ])('says whether the PDF has fields that hold text when it has %s', async (_, field, formFields) => {
+        expect((await textFor({ blank: [], unread: 0 }, { 8: field }))?.searchedText).toMatchObject({ formFields });
       });
 
       it('says nothing until the pages are checked', async () => {

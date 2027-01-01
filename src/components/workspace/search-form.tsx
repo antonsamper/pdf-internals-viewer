@@ -231,7 +231,7 @@ export const SearchForm = ({ busy, search }: { busy: boolean; search: ReturnType
           'max-w360:w-auto max-w360:px-2.5',
           'w360-w900:w-9 w360-w900:p-0'
         )}
-        disabled={searching || busy}
+        disabled={busy}
         aria-busy={searching}
       >
         <ArrowRight className="max-w360:hidden" size={14} />

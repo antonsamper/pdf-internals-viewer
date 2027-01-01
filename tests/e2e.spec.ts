@@ -2887,7 +2887,7 @@ test('shows how the text copies when a page text search finds nothing, without b
   await expect(results.getByRole('figure')).toContainText('Start of page 1, as it copies:');
   await expect(results.getByRole('figure')).toContainText('£9,250.00');
   await expect(message).toContainText('a font may be giving the wrong letters');
-  await expect(results).not.toContainText(/scan|OCR/i);
+  await expect(results).not.toContainText(/scan|OCR|form fields/i);
   await page.screenshot({ animations: 'disabled', path: screenshotPath('page-text-no-match.png') });
 
   await runPageTextSearch(page, '9,250');
@@ -2920,36 +2920,52 @@ test('fits a long sample of text with hidden characters on a phone', async ({ pa
   await page.screenshot({ animations: 'disabled', path: screenshotPath('page-text-no-match-mobile.png') });
 });
 
-test('says that text in form fields is not searched when it is all a page has', async ({ page }) => {
-  const content = '/Tx BMC BT /F1 12 Tf 0 g 2 5 Td (Surname) Tj ET EMC';
-  const appearance = `<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F1 5 0 R >> >> /Length ${content.length} >>\nstream\n${content}\nendstream`;
+const FIELDS_NOTE = 'This PDF has form fields. Page text search doesn’t read what is typed in them.';
 
-  await page.setViewportSize({ height: 844, width: 390 });
-  await page.goto('/');
-  await page.getByLabel('Open local PDF').setInputFiles({
-    buffer: Buffer.from(
-      classicPdf([
-        [1, '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DR << /Font << /F1 5 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>'],
-        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
-        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>'],
-        [
-          4,
-          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Surname) /F 4 /P 3 0 R /Rect [72 700 272 720] /DA (/F1 12 Tf 0 g) /AP << /N 6 0 R >> >>',
-        ],
-        [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
-        [6, appearance],
-      ]).bytes
-    ),
-    mimeType: 'application/pdf',
-    name: 'form.pdf',
+for (const printed of [true, false]) {
+  test(`says that page text search does not read form fields, on a page ${printed ? 'with' : 'without'} text of its own`, async ({
+    page,
+  }) => {
+    const content = '/Tx BMC BT /F1 12 Tf 0 g 2 5 Td (Surname) Tj ET EMC';
+    const appearance = `<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F1 5 0 R >> >> /Length ${content.length} >>\nstream\n${content}\nendstream`;
+
+    await page.setViewportSize({ height: 844, width: 390 });
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: Buffer.from(
+        classicPdf([
+          [1, '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DR << /Font << /F1 5 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>'],
+          [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+          [
+            3,
+            `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] ${printed ? '/Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >>' : ''} >>`,
+          ],
+          [
+            4,
+            '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Surname) /F 4 /P 3 0 R /Rect [72 700 272 720] /DA (/F1 12 Tf 0 g) /AP << /N 6 0 R >> >>',
+          ],
+          [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+          [6, appearance],
+          [7, textStream('Your name')],
+        ]).bytes
+      ),
+      mimeType: 'application/pdf',
+      name: 'form.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    const results = await runPageTextSearch(page, 'Surname');
+
+    await expect(results).toContainText('No results for “Surname”');
+    await expect(results).toContainText(
+      printed
+        ? /The PDF has text, but.*has form fields\..*Your name.*a font may be/
+        : `${FIELDS_NOTE}The page has no text to search. Scanned pages need OCR.`
+    );
+    await expect(results.getByText(FIELDS_NOTE)).toHaveCount(1);
+    expect(await sidewaysOverflow(results)).toBe(0);
+    await page.screenshot({ animations: 'disabled', path: screenshotPath(`page-text-form-fields-${printed ? 'printed' : 'blank'}.png`) });
   });
-  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
-  const results = await runPageTextSearch(page, 'Surname');
-
-  await expect(results).toContainText('No results for “Surname”');
-  await expect(results).toContainText('The page has no text to search. Scanned pages need OCR, and text in form fields isn’t searched.');
-  expect(await sidewaysOverflow(results)).toBe(0);
-});
+}
 
 const damagedStream = '<< /Length 16 /Filter /FlateDecode >>\nstream\nnot flate at all\nendstream';
 
@@ -2987,6 +3003,120 @@ for (const [name, contents, shown, hidden] of [
     }
 
     await expect(results).not.toContainText(hidden);
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`keeps the page preview open for a page text search made from it at ${width}px`, async ({ page }) => {
+    await cacheEngineAssets(page);
+    await page.setViewportSize({ height: 844, width });
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: pagesWith([textStream('First page'), textStream('Second page'), textStream('Third needle')]),
+      mimeType: 'application/pdf',
+      name: 'pages.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+    const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+    const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+    const highlights = preview.locator('[data-pdf-search-highlights] polygon');
+    const shown = (number: number) => {
+      return preview.getByRole('img', { exact: true, name: `pages.pdf, page ${number}` });
+    };
+
+    await expect(shown(1)).toBeVisible();
+    await preview.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+    const results = await runPageTextSearch(page, 'needle');
+
+    await expect(results).toContainText('1 page · page text');
+    await expect(search).toBeFocused();
+    await results.getByRole('button', { exact: true, name: 'Hide search results' }).click();
+    await expect(search).toBeFocused();
+    await expect(shown(3)).toBeVisible();
+    await expect(highlights).toHaveCount(1);
+    await expect(highlights).toBeInViewport();
+    // A preview that had closed and opened again would be back at 100%.
+    await expect(preview.getByText('125%', { exact: true })).toBeVisible();
+
+    await runPageTextSearch(page, 'absent');
+    await expect(results).toContainText('No results for “absent”');
+    await expect(preview.getByRole('status')).toHaveText('0 text matches on this page for “absent”');
+    await expect(shown(3)).toBeVisible();
+    await expect(highlights).toHaveCount(0);
+    await search.press('Escape');
+
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
+    await page.goForward();
+    await expect(page.locator('[data-text-source-note], [data-hex-status]').first()).toBeVisible();
+    await expect(preview).toHaveCount(0);
+
+    // Without the preview, a search leads to the bytes as before.
+    await runPageTextSearch(page, 'Second');
+    await expect(results).toContainText('1 page · page text');
+    await expect(page.locator('[data-text-source-bytes]')).toBeVisible();
+    await expect(preview).toHaveCount(0);
+
+    if (width === 390) {
+      // So does one made from another pane, with the preview still open behind it.
+      await search.press('Escape');
+      await page.getByRole('button', { exact: true, name: 'Inspector' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Preview' }).click();
+      await expect(shown(2)).toBeVisible();
+      await page.getByRole('button', { exact: true, name: 'Original bytes' }).first().click();
+      await runPageTextSearch(page, 'First');
+      await expect(results).toContainText('First page');
+      await expect(page.locator('[data-text-source-bytes]')).toBeVisible();
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`steps through page text matches in the page preview, and leaves it for a result's bytes, at ${width}px`, async ({ page }) => {
+    await cacheEngineAssets(page);
+    await page.setViewportSize({ height: 844, width });
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({
+      buffer: pagesWith([textStream('First term'), textStream('Second term'), textStream('Third term')]),
+      mimeType: 'application/pdf',
+      name: 'pages.pdf',
+    });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    await page.getByRole('button', { exact: true, name: 'Page preview' }).click();
+    const preview = page.getByRole('region', { exact: true, name: 'Rendered page preview' });
+    const expectMatchOn = async (number: number) => {
+      await expect(preview.getByRole('img', { exact: true, name: `pages.pdf, page ${number}` })).toBeVisible();
+      await expect(preview.locator('[data-pdf-search-highlights] polygon')).toHaveCount(1);
+      await expect(preview.getByText('125%', { exact: true })).toBeVisible();
+    };
+
+    await expect(preview.getByRole('img')).toBeVisible();
+    await preview.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
+    const results = await runPageTextSearch(page, 'term');
+    const matches = results.locator('[data-search-result]');
+    const next = results.getByRole('button', { exact: true, name: 'Next search result' });
+
+    await expect(matches).toHaveCount(3);
+    await expectMatchOn(1);
+    await next.click();
+    await expectMatchOn(2);
+    await next.click();
+    await expectMatchOn(3);
+    await results.getByRole('button', { exact: true, name: 'Previous search result' }).click();
+    await expectMatchOn(2);
+    await matches.nth(1).press('ArrowUp');
+    await expectMatchOn(1);
+    await expect(matches.nth(0)).toBeFocused();
+    await matches.nth(2).click();
+    await expect(results).toHaveCount(0);
+    await expectMatchOn(3);
+
+    await page.getByRole('button', { exact: true, name: 'Show search results' }).click();
+    await results.getByRole('button', { name: /^Show bytes · 13 0 obj/ }).click();
+    await expect(page.locator('[data-text-source-bytes]')).toContainText('term');
+    await expect(page.locator('[data-text-source-bytes] [data-hex-viewport]')).toBeFocused();
+    await expect(preview).toHaveCount(0);
   });
 }
 
@@ -3243,6 +3373,66 @@ test.describe('page text search while it checks the pages for damaged streams', 
     await expect(results.locator('[data-search-result]')).toHaveText([/Second term/]);
     await expect(results).toContainText('1 page · page text');
     expect(await saidWith(page, CUT)).toHaveLength(1);
+  });
+
+  test('starts the new search on Enter while another is running, but not the same one twice', async ({ page }) => {
+    let searches = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((done) => {
+      open = done;
+    });
+
+    // Every search downloads the engine, so this counts them and holds them before they find anything.
+    await page.route('**/*.wasm*', async (route) => {
+      searches++;
+      await gate;
+
+      await route.fallback().catch(() => {
+        return undefined;
+      });
+    });
+
+    await release(page);
+    const results = await runPageTextSearch(page, 'frist');
+    const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+    const count = expect.poll(() => {
+      return searches;
+    });
+
+    await count.toBe(1);
+    await search.press('Escape');
+    await search.press('Enter');
+    await expect(results).toBeVisible();
+    await search.fill('second');
+    await search.press('Enter');
+    await count.toBe(2);
+    await search.fill(' second ');
+    await search.press('Enter');
+    await expect(results.getByRole('button', { exact: true, name: 'Cancel search' })).toBeVisible();
+    await expect(search).toBeFocused();
+    expect(searches).toBe(2);
+    open();
+    await expect(results.locator('[data-search-result]')).toHaveText([/Second term/]);
+    await expect(results).not.toContainText(/Searching|frist|failed|cancelled/);
+    await expect(results.getByText(CUT)).toBeVisible();
+    expect(await saidWith(page, 'page · page text')).toHaveLength(1);
+    expect(await saidWith(page, '0 pages')).toHaveLength(0);
+    expect(searches).toBe(2);
+  });
+
+  test('keeps the matches and the one chosen when Enter repeats the search during the check', async ({ page }) => {
+    const results = await runPageTextSearch(page, 'term');
+    const matches = results.locator('[data-search-result]');
+
+    await expect(results).toContainText(CHECKING);
+    await results.getByRole('button', { exact: true, name: 'Next search result' }).click();
+    await page.getByRole('textbox', { exact: true, name: 'Search document' }).press('Enter');
+    await expect(results).toContainText(CHECKING);
+    await expect(matches.nth(1)).toHaveAttribute('aria-current', 'true');
+    await release(page);
+    await expect(results.getByText(CUT)).toBeVisible();
+    await expect(matches.nth(1)).toHaveAttribute('aria-current', 'true');
+    expect(await saidWith(page, '3 pages · page text')).toHaveLength(1);
   });
 
   test('leaves no matches or note behind when another PDF opens during the check', async ({ page }) => {

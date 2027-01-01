@@ -57,6 +57,8 @@ export interface SearchRequest {
 export interface SearchedText {
   /** Pages without text. */
   blank: number;
+  /** Whether the PDF has form fields that hold text, which the search doesn't read. */
+  formFields: boolean;
   /** Pages asked for their text. The others were searched too, but came after a time limit or a failure. */
   pages: number;
   partial: boolean;
@@ -261,12 +263,22 @@ const searchedPages = (
     });
 };
 
+/** Whether any field is for text or a choice. Widgets show what they hold even in a PDF without an /AcroForm, so that isn't needed. */
+const hasFormFields = (objects: PdfObjectRecord[]) => {
+  return objects.some(({ value }) => {
+    const type = property(value, 'FT');
+
+    return type?.type === 'name' && (type.value === 'Tx' || type.value === 'Ch');
+  });
+};
+
 /** A page that gave no text may still have some when its data is damaged, or when that wasn't checked. */
 const searchedText = (
   { blank, first, unread }: PagesRead,
   whole: Set<number>,
   pages: Map<number, number>,
-  byNumber: Map<number, PdfObjectRecord>
+  byNumber: Map<number, PdfObjectRecord>,
+  objects: PdfObjectRecord[]
 ): SearchedText => {
   const known = blank.filter((objectNumber) => {
     return whole.has(objectNumber);
@@ -274,6 +286,7 @@ const searchedText = (
 
   return {
     blank: known.length,
+    formFields: hasFormFields(objects),
     pages: pages.size - unread,
     partial: unread > 0,
     sample: first && {
@@ -452,7 +465,7 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
     })
   );
 
-  return { ...outcome(check), searchedText: read && searchedText(read, whole, pages, byNumber) };
+  return { ...outcome(check), searchedText: read && searchedText(read, whole, pages, byNumber, request.objects) };
 };
 
 /** A page opens under the number its result shows: the first in Pages, unless the term gives another. */
@@ -506,9 +519,17 @@ const titleSearch = ({ document, objectMap, scope, term }: SearchRequest) => {
   };
 };
 
+/** The object that a term such as `17 0 obj` names, written as headings write it. */
+const headedId = (term: string) => {
+  const [, objectNumber, generation] = /^(\d+)\s+(\d+)\s*obj$/i.exec(term) ?? [];
+
+  return objectNumber && `${objectNumber} ${generation}`;
+};
+
 const searchObjects = (request: SearchRequest): SearchOutcome => {
   const { objects, scope, term } = request;
   const needle = term.toLowerCase();
+  const headed = headedId(term);
   const hasKey = (value: PdfValue): boolean => {
     if (value.type === 'dictionary' || value.type === 'stream') {
       return value.entries.some((entry) => {
@@ -541,7 +562,7 @@ const searchObjects = (request: SearchRequest): SearchOutcome => {
       names.set(value, name);
     }
 
-    return name.matches || `${id} ${id} r ${name.start}`.includes(needle);
+    return name.matches || id === headed || `${id} ${id} r ${name.start}`.includes(needle);
   };
 
   const hasTitle = titleSearch(request);
