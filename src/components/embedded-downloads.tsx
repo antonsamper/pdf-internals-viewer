@@ -186,7 +186,6 @@ const DownloadRow = ({
       <DownloadDetails asset={asset} runsCode={extension !== undefined} />
       <BusyButton
         ref={button}
-        variant="outline"
         size="sm"
         // On a line of its own, the button stays clear of the tap area of the error's button below it.
         className="narrow:ml-auto"

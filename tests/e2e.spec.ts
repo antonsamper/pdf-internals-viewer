@@ -16455,7 +16455,12 @@ const runningDownloads: {
   },
 ];
 
-const startHeldDownload = async (page: Page, { category, kind }: (typeof runningDownloads)[number], item: RegExp, key?: string) => {
+const startHeldDownload = async (
+  page: Page,
+  { category, kind }: (typeof runningDownloads)[number],
+  item: RegExp,
+  press?: (button: Locator) => Promise<void>
+) => {
   const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
   const row = resources.getByRole('article', { name: item });
 
@@ -16468,7 +16473,7 @@ const startHeldDownload = async (page: Page, { category, kind }: (typeof running
   await holdStreams(page, kind === 'image' ? 'image' : 'download');
   const button = row.getByRole('button', { exact: true, name: `Download ${kind}` });
 
-  await (key ? button.press(key) : button.click());
+  await (press ? press(button) : button.click());
   await expect(row.getByRole('button', { name: kind === 'image' ? 'Exporting image…' : 'Extracting…' })).toBeDisabled();
 
   return { resources, row };
@@ -16478,7 +16483,10 @@ for (const running of runningDownloads) {
   test(`keeps focus on the button of a running ${running.kind} download and after it`, async ({ page }) => {
     await page.setViewportSize({ height: 2200, width: 1440 });
 
-    const { row } = await startHeldDownload(page, running, running.working, 'Enter');
+    const { row } = await startHeldDownload(page, running, running.working, (target) => {
+      return target.press('Enter');
+    });
+
     const button = row.getByRole('button', { name: /^(?:Download|Exporting|Extracting)/ }).first();
 
     await expect(button).toBeFocused();
@@ -16508,6 +16516,64 @@ for (const running of runningDownloads) {
     await expect(button).not.toBeFocused();
     await expect(page.locator(':focus')).toHaveCount(1);
   });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  for (const running of runningDownloads) {
+    test(`keeps focus through a double-click on a ${running.kind} download in ${colorScheme} mode`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ height: 2200, width: 1440 });
+
+      const files: string[] = [];
+
+      page.on('download', (download) => {
+        files.push(download.suggestedFilename());
+      });
+
+      // The second click lands on the busy button.
+      const { row } = await startHeldDownload(page, running, running.working, async (target) => {
+        await target.focus();
+        const { height, width, x, y } = (await target.boundingBox())!;
+
+        await page.mouse.dblclick(x + width / 2, y + height / 2);
+      });
+
+      const button = row.getByRole('button', { name: /^(?:Download|Exporting|Extracting)/ }).first();
+      const look = () => {
+        return button.evaluate(async (element) => {
+          await Promise.all(
+            element.getAnimations().map((animation) => {
+              return animation.finished;
+            })
+          );
+          const { backgroundColor, color, translate } = getComputedStyle(element);
+
+          return { backgroundColor, color, moved: translate !== 'none' && !/^0px(?: 0px)?$/.test(translate) };
+        });
+      };
+
+      await expect(button).toBeFocused();
+      await page.mouse.move(0, 0);
+      const before = await look();
+      const { height, width, x, y } = (await button.boundingBox())!;
+
+      await page.mouse.move(x + width / 2, y + height / 2);
+      expect(await look()).toEqual(before);
+      await page.mouse.down();
+      expect(await look()).toEqual(before);
+      await page.mouse.up();
+      await expect(button).toBeFocused();
+      await releaseStreams(page);
+      await expect(button).toBeEnabled();
+      await expect(button).toBeFocused();
+      await waitFrames(page);
+      await expect
+        .poll(() => {
+          return files;
+        })
+        .toEqual([running.filename]);
+    });
+  }
 }
 
 for (const [from, to] of [

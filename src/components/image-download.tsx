@@ -242,7 +242,6 @@ const DownloadButtons = ({
         return (
           <BusyButton
             key={label}
-            variant="outline"
             size="sm"
             className="narrow:tap-area"
             disabled={unavailable}
