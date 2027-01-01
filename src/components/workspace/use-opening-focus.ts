@@ -12,15 +12,8 @@ const passwordField = () => {
   return document.querySelector<HTMLInputElement>('[data-pane]:not([inert]) #pdf-password');
 };
 
-/** Leaves focus alone if a control has it, unless that control is in `disabledForm`. */
-const recoverFocus = (target = shownView(), disabledForm?: HTMLFormElement | null) => {
-  const focused = document.activeElement;
-
-  if (focused && focused !== document.body && !disabledForm?.contains(focused)) {
-    return;
-  }
-
-  target?.focus({ preventScroll: true });
+const moveFocus = (target: HTMLElement) => {
+  target.focus({ preventScroll: true });
 
   // Tabbing back to a field selects its text, so typing replaces a wrong password. Focusing it from a script doesn't.
   if (target instanceof HTMLInputElement) {
@@ -28,11 +21,21 @@ const recoverFocus = (target = shownView(), disabledForm?: HTMLFormElement | nul
   }
 };
 
+/** Leaves focus alone if a control has it, unless that control is in `disabledForm`. */
+const recoverFocus = (target = shownView(), disabledForm?: HTMLFormElement | null) => {
+  const focused = document.activeElement;
+
+  if (target && (!focused || focused === document.body || disabledForm?.contains(focused))) {
+    moveFocus(target);
+  }
+};
+
 /**
  * Opening a PDF replaces the home page with the workspace, a failed download brings the home page back, Cancel goes when
  * opening ends, and Dismiss error goes with its error. Whichever held keyboard focus is removed, so this moves it to what
  * is showing now. The password form loses focus too: it is disabled while a PDF unlocks and removed afterwards. Focus on a
- * control that is still there, such as the header's Open PDF button, is left alone.
+ * control that is still there, such as the header's Open PDF button, is left alone, except when a locked PDF opens: the
+ * next thing to do is to type its password.
  */
 export const useOpeningFocus = ({
   busy,
@@ -48,6 +51,18 @@ export const useOpeningFocus = ({
   hasWorkspace: boolean;
   unlocking: boolean;
 }) => {
+  // Runs before the effect below, which then finds the field in focus. A wrong password doesn't change `busy`, and neither
+  // does a file that is turned away while a locked one stays open.
+  useLayoutEffect(() => {
+    const field = passwordField();
+
+    if (!busy && field) {
+      moveFocus(field);
+      // In a short window the field can be below the fold.
+      field.scrollIntoView({ block: 'nearest' });
+    }
+  }, [busy]);
+
   useEffect(() => {
     recoverFocus();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- none is read here, but controls and pages go away when they change.

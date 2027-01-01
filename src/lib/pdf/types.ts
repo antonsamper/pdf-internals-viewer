@@ -96,6 +96,8 @@ export interface PdfDocumentInfo {
   encryptionError?: string;
   /** The form that unlocked the file when the typed password didn't: SASLprep for AES-256 files, NFC for older encryption. */
   preparedPassword?: 'nfc' | 'saslprep';
+  /** What the file asks readers not to allow, in plain words. Unset when it asks for nothing, and while it's locked. */
+  restrictions?: string[];
   recovered: boolean;
   catalogId?: string;
   /** Unset when no trailer names a document information dictionary, or one without any of the details. */

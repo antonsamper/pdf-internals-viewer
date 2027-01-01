@@ -77,8 +77,8 @@ export const LargePdfExample = function LargePdfExample() {
       <h2>2. Find the image and its stored size</h2>
       <p>
         <strong>Overview</strong> gives what each kind of resource takes up, beside the size of the file. Here it says{' '}
-        <strong>Images: 4.1 MiB of 4.1 MiB</strong>. Choose <strong>Resources</strong>, then <strong>Largest first</strong>, and the image
-        is the first card. Open its object, <strong>6 0 obj</strong>. In <strong>Properties</strong>, check these entries:
+        <strong>Images: 4.1 MiB of 4.1 MiB</strong>. Choose that size, and Resources opens with this image first. Open its object,{' '}
+        <strong>6 0 obj</strong>. In <strong>Properties</strong>, check these entries:
       </p>
       <dl>
         <dt>
@@ -127,9 +127,9 @@ export const LargePdfExample = function LargePdfExample() {
         compress them. Try lossless compression for this simple gradient, then compare the file size and visual quality.
       </p>
       <p>
-        PDF Internals does not optimise or save modified PDFs. In your own file, start with the sizes in Overview, then order Resources with
-        Largest first. The sizes cover font files, images, forms and attachments. If they add up to much less than the file, look at page
-        content, metadata, private data from the app that made the PDF, and earlier updates.
+        PDF Internals does not optimise or save modified PDFs. In your own file, start with the sizes in Overview and choose the biggest.
+        The sizes cover font files, images, forms and attachments. If they add up to much less than the file, look at page content,
+        metadata, private data from the app that made the PDF, and earlier updates.
       </p>
     </>
   );
