@@ -281,6 +281,7 @@ export const ResourceBrowser = function ResourceBrowser({
               </div>
               {kind === 'Font' && <p className="mt-1 text-small">{fontEmbedding(object, objectMap)}</p>}
               <p id={`${heading}-label`} className="mt-1 text-xs break-words text-muted-foreground">
+                {kind === 'Attachment' && 'Attachment · '}
                 {visibleStoredName(object.label)}
               </p>
               <StoredSize shared={sharedWith(entry, objectMap, users)} size={storedSize(entry, objectMap)} />

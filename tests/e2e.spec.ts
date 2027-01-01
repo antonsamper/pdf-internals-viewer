@@ -5786,6 +5786,40 @@ const scrollTopOf = (area: Locator) => {
   });
 };
 
+/**
+ * How much of an object's tabs its heading leaves out of view, apart from what the pane is too low for in any case. A section and
+ * the bytes have no such heading.
+ */
+const clippedTabs = (view: Locator) => {
+  return view.evaluate((element) => {
+    const object = element.closest('[data-object-view]');
+
+    if (!object) {
+      return 0;
+    }
+
+    const tooTall = Math.max(0, (element as HTMLElement).offsetHeight - object.clientHeight);
+
+    return object.scrollHeight - object.clientHeight - object.scrollTop - tooTall;
+  });
+};
+
+/** When an object's tabs don't fit below its heading, the first press brings them into view and leaves their content where it was. */
+const expectFirstPressToShowTabs = async (page: Page, view: Locator, key = 'PageDown') => {
+  const before = await scrollTopOf(view);
+
+  await page.keyboard.press(key);
+  await waitFrames(page);
+  expect(await clippedTabs(view)).toBeLessThanOrEqual(1);
+  expect(await scrollTopOf(view)).toBe(before);
+};
+
+/** In a 360px high window at 390px the pane is lower than the heading's line, so there only part of it fits. */
+const expectHeadingInView = async (page: Page, ratio = 1) => {
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toBeInViewport({ ratio });
+  expect(await scrollTopOf(documentInspection(page).locator('[data-object-view]'))).toBe(0);
+};
+
 for (const width of [1440, 390]) {
   test.describe(`Page Down after a mouse click opens an object at ${width}px`, () => {
     // Short enough that every object opened here has to scroll.
@@ -5808,8 +5842,11 @@ for (const width of [1440, 390]) {
 
         const panel = inspector.getByRole('tabpanel');
 
+        await expectHeadingInView(page, width === 390 ? 0.3 : 1);
+        expect(await clippedTabs(panel)).toBeGreaterThan(1);
         expect(await scrollTopOf(panel)).toBe(0);
         await expect(panel).toHaveCSS('outline-style', 'none');
+        await expectFirstPressToShowTabs(page, panel);
         await page.keyboard.press('PageDown');
         await expect
           .poll(() => {
@@ -5868,15 +5905,149 @@ test('leaves focus alone when a clicked link stays on the page, so Page Down scr
   await inspector.getByRole('button', { name: /^Pages · 2 0 obj/ }).click();
   await expect(inspector.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
   await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveCount(0);
-  await expect(async () => {
-    await page.keyboard.press('PageDown');
-    expect(
-      await inspector.getByRole('tabpanel').evaluate((panel) => {
-        return panel.scrollTop;
-      })
-    ).toBeGreaterThan(0);
-  }).toPass();
-  await expect(inspector.getByRole('tabpanel')).toBeInViewport();
+  await expectHeadingInView(page);
+  expect(await clippedTabs(inspector.getByRole('tabpanel'))).toBeGreaterThan(1);
+  await expectPageDownToScroll(page, inspector.getByRole('tabpanel'));
+});
+
+/** As long as a finger holds a key. WebKit sometimes scrolls nothing for an arrow key that is released at once. */
+const KEY_HOLD = { delay: 100 };
+
+const openFirstImage = async (page: Page) => {
+  await page.goto('/?sample=resources');
+  await expect(openFirstPage(page)).toBeVisible();
+  await chooseSection(page, /^Resources/);
+  await documentInspection(page).getByRole('button', { exact: true, name: '6 0 obj' }).click();
+  await expect(documentInspection(page).getByRole('img', { name: /^Image object/ })).toBeVisible();
+};
+
+for (const viewport of [
+  { height: 800, width: 1440 },
+  { height: 844, width: 390 },
+]) {
+  test.describe(`an image opened with the mouse at ${viewport.width}px`, () => {
+    test.use({ viewport });
+
+    for (const key of ['PageDown', 'Space', 'ArrowDown']) {
+      test(`opens at its name and picture, and ${key} then shows its tabs before it scrolls them`, async ({ page }) => {
+        const panel = documentInspection(page).getByRole('tabpanel');
+
+        await openFirstImage(page);
+        await expectHeadingInView(page);
+        await expect(documentInspection(page).getByRole('img', { name: /^Image object/ })).toBeInViewport({ ratio: 1 });
+        await expect(panel).toBeFocused();
+        expect(await clippedTabs(panel)).toBeGreaterThan(1);
+        await expectFirstPressToShowTabs(page, panel, key);
+        await page.keyboard.press(key, KEY_HOLD);
+        await expect
+          .poll(() => {
+            return scrollTopOf(panel);
+          })
+          .toBeGreaterThan(0);
+      });
+    }
+
+    test('goes to the end with End, and back up with the keys that scroll up', async ({ page }) => {
+      const panel = documentInspection(page).getByRole('tabpanel');
+      const untilEnd = () => {
+        return panel.evaluate((element) => {
+          return Math.round(element.scrollHeight - element.clientHeight - element.scrollTop);
+        });
+      };
+
+      await openFirstImage(page);
+      await page.keyboard.press('Shift+Space');
+      await page.keyboard.press('PageUp');
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('Home');
+      await settledScrollTop(panel);
+      await expectHeadingInView(page);
+
+      for (const key of ['Shift+Space', 'PageUp', 'ArrowUp', 'Home']) {
+        // WebKit can drop a key pressed while it still scrolls.
+        await settledScrollTop(panel);
+        await page.keyboard.press('End');
+        await expect.poll(untilEnd, key).toBeLessThanOrEqual(1);
+        expect(await clippedTabs(panel), key).toBeLessThanOrEqual(1);
+        await settledScrollTop(panel);
+        await page.keyboard.press(key, KEY_HOLD);
+        await expect.poll(untilEnd, key).toBeGreaterThan(1);
+      }
+    });
+
+    test('keeps its place through Back, Forward, another tab and a resize across 900px', async ({ page }) => {
+      const panel = documentInspection(page).getByRole('tabpanel');
+      const object = documentInspection(page).locator('[data-object-view]');
+
+      await openFirstImage(page);
+      await page.keyboard.press('PageDown');
+      const place = await scrollTopOf(object);
+
+      expect(place).toBeGreaterThan(1);
+      await documentInspection(page).getByRole('tab', { exact: true, name: 'Source' }).click();
+      await expect(panel.and(page.locator(':not([inert])'))).toContainText('/Subtype');
+      expect(await scrollTopOf(object)).toBe(place);
+      await toolbarButton(page, 'Back').click();
+      await toolbarButton(page, 'Forward').click();
+      await expect(documentInspection(page).getByRole('img', { name: /^Image object/ })).toBeVisible();
+      await expect
+        .poll(() => {
+          return scrollTopOf(object);
+        })
+        .toBe(place);
+      await crossTo(page, viewport.width === 390 ? 1440 : 390);
+      await crossTo(page, viewport.width);
+      await expect
+        .poll(() => {
+          return scrollTopOf(object);
+        })
+        .toBe(place);
+    });
+  });
+}
+
+test('leaves a field in a tab all of its keys, and a button Space', async ({ page }) => {
+  // Two pages share the stream, so its Decoded tab has a field to choose one.
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents 4 0 R >>'],
+    [4, '<< /Length 3 >>\nstream\nq Q\nendstream'],
+    [5, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents 4 0 R >>'],
+  ]);
+
+  await page.setViewportSize({ height: 360, width: 1440 });
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'shared.pdf' });
+  await openFirstPage(page).click();
+  const inspector = documentInspection(page);
+  const object = inspector.locator('[data-object-view]');
+  // Focus from a script can scroll to the control, so this goes back to the heading before the key press.
+  const pressAtHeading = async (control: Locator, key: string) => {
+    await control.evaluate((element) => {
+      element.focus({ preventScroll: true });
+    });
+
+    await object.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+
+    await page.keyboard.press(key);
+    await waitFrames(page);
+  };
+
+  await pressAtHeading(openReference(page, '4 0'), 'Space');
+  await expect(inspector.getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+
+  await inspector.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const field = inspector.getByRole('combobox', { name: 'Content resource context' });
+
+  await expect(field).toBeVisible();
+
+  for (const key of ['PageDown', 'End', 'ArrowDown']) {
+    await pressAtHeading(field, key);
+    expect(await clippedTabs(field), key).toBeGreaterThan(1);
+    expect(await scrollTopOf(object), key).toBe(0);
+  }
 });
 
 const phonePane = (page: Page, name: string) => {
@@ -6305,6 +6476,11 @@ const expectPageDownToScroll = async (page: Page, view: Locator) => {
   const outline = await outlineOf(view);
 
   await expect(outline).toHaveCSS('outline-style', 'none');
+
+  if ((await clippedTabs(view)) > 1) {
+    await expectFirstPressToShowTabs(page, view);
+  }
+
   await page.keyboard.press('PageDown');
   await expect
     .poll(() => {
@@ -8177,6 +8353,7 @@ test('heads an attachment with its filename on its card and once opened', async 
   const name = (await card.getByRole('heading').textContent())!;
 
   expect(name).toMatch(/\.\w+$/);
+  await expect(card).toHaveAccessibleDescription('Attachment · Filespec');
   await card.getByRole('button', { name: / obj$/ }).click();
   await expect(page.getByRole('region', { name: 'Object inspector' }).getByRole('heading', { level: 1 })).toHaveText(`${name} 6 0 obj`);
   await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toHaveText(`${name} 6 0 obj`);
@@ -16251,12 +16428,7 @@ test('shows the object clicked in the Explorer when a resize crosses 900px', asy
   const panel = documentInspection(page).getByRole('tabpanel');
 
   // The clicked button is hidden now, so Page Down scrolls the object it opened.
-  await page.keyboard.press('PageDown');
-  await expect
-    .poll(() => {
-      return scrollTopOf(panel);
-    })
-    .toBeGreaterThan(0);
+  await expectPageDownToScroll(page, panel);
 });
 
 const paneDivider = (page: Page, position: 'first' | 'last') => {
@@ -16370,12 +16542,7 @@ for (const { control, from, name, position, to } of [
     // WebKit on macOS doesn't focus a button that is clicked.
     await control(page).focus();
     await crossTo(page, to);
-    await page.keyboard.press('PageDown');
-    await expect
-      .poll(() => {
-        return scrollTopOf(documentInspection(page).getByRole('tabpanel'));
-      })
-      .toBeGreaterThan(0);
+    await expectPageDownToScroll(page, documentInspection(page).getByRole('tabpanel'));
   });
 }
 

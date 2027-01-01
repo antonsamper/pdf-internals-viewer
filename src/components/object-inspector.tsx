@@ -1,7 +1,7 @@
-import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
 import { ArrowUpRight, Braces, FileCode2, LoaderCircle } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { ObjectTitle } from '@/lib/object-names';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
@@ -696,19 +696,42 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
   );
 };
 
+/** Keys that scroll a tab's content. A field uses all of them itself. A button, a link or a summary uses only Space. */
+const scrollsTab = ({ altKey, ctrlKey, defaultPrevented, key, metaKey, shiftKey, target }: KeyboardEvent) => {
+  const control = (target as Element).closest('button, a, summary, input, select, textarea, [contenteditable]');
+
+  return (
+    ['PageDown', 'ArrowDown', ' ', 'End'].includes(key) &&
+    !(altKey || ctrlKey || defaultPrevented || metaKey || shiftKey) &&
+    (!control || (key !== ' ' && control.matches('button, a, summary')))
+  );
+};
+
 /**
- * Restores how far the whole object view is scrolled, which only happens in a pane too short for the heading and tabs. Page Down
- * scrolls the tab content while focus is in it, so that content then comes into view, whatever position was restored.
+ * Restores how far the whole object view is scrolled, which only happens in a pane too short for the heading and tabs. An object
+ * opens at its heading even when focus is in a tab, so the first key that would scroll the tab's content brings the tabs into view.
  */
 const useObjectViewScroll = (position: ScrollPosition) => {
   const scroll = useScrollRestoration(position);
-  const { ref } = scroll;
 
-  useLayoutEffect(() => {
-    ref.current?.querySelector('[role="tabpanel"]:focus-within')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [position, ref]);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const view = event.currentTarget;
+    const before = view.scrollTop;
+    const tab = scrollsTab(event) && (event.target as Element).closest('[role="tabpanel"]');
 
-  return scroll;
+    if (tab) {
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+      // Part of a pixel isn't worth a key press.
+      if (view.scrollTop - before >= 1) {
+        event.preventDefault();
+        // End still goes to the end of the content. Chromium can drop its own scroll while this one runs.
+        tab.scrollTop = event.key === 'End' ? tab.scrollHeight : tab.scrollTop;
+      }
+    }
+  };
+
+  return { ...scroll, 'data-object-view': '', onKeyDown };
 };
 
 export const ObjectInspector = function ObjectInspector({
