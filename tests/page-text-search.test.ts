@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { PAGE_CHECK_MS } from '../src/lib/pdf/limits';
 import { searchPageText } from '../src/lib/pdf/page-text-search';
 
 const engine = vi.hoisted(() => {
@@ -131,6 +132,19 @@ const match = (objectNumber: number, start = 0) => {
   return { page: { objectNumber }, start };
 };
 
+/** The engine's pages, with their text by object number. The others have none. */
+const pageTexts = (texts: Record<number, string | Promise<never>>) => {
+  return vi.fn(({ objectNumber }: { objectNumber: number }) => {
+    return {
+      text: {
+        get: async () => {
+          return { text: await (texts[objectNumber] ?? '') };
+        },
+      },
+    };
+  });
+};
+
 /** A document whose matches arrive in batches of `size`, with `total` matches in all. */
 const documentWith = (total: number, size: number) => {
   const query = vi.fn(async ({ cursor, limit }: { cursor?: string; limit: { matches: number } }) => {
@@ -151,6 +165,7 @@ const documentWith = (total: number, size: number) => {
         return 100;
       },
     },
+    page: pageTexts({}),
     pages: {
       list: async () => {
         return {
@@ -417,6 +432,70 @@ describe('page text search results', () => {
     engine.destroy.mockRejectedValueOnce(new Error('worker gone'));
 
     await expect(search()).resolves.toMatchObject({ limited: false });
+  });
+});
+
+describe('the text of the pages after a search without a match', () => {
+  const searchPages = (page: ReturnType<typeof pageTexts>, signal?: AbortSignal) => {
+    engine.open
+      .mockReset()
+      .mockResolvedValueOnce(blank)
+      .mockResolvedValueOnce({ ...documentReturning(), page });
+
+    return search(signal);
+  };
+
+  it('tells the pages without text from the first page with some', async () => {
+    const result = await searchPages(pageTexts({ 1: ' \n', 2: 'Second', 3: 'Third' }));
+
+    expect(result.read).toEqual({ blank: [1], first: { objectNumber: 2, text: 'Second' }, unread: 0 });
+  });
+
+  it('is not read when the search has a match', async () => {
+    const document = documentReturning([match(1)]);
+
+    engine.open.mockReset().mockResolvedValueOnce(blank).mockResolvedValueOnce(document);
+    expect((await search()).read).toBeUndefined();
+    expect(document.page).not.toHaveBeenCalled();
+  });
+
+  it('keeps the search when a page fails, and counts the pages it did not read', async () => {
+    const result = await searchPages(pageTexts({ 1: 'First', 2: Promise.reject(new Error('page failed')) }));
+
+    expect(result.read).toEqual({ blank: [], first: { objectNumber: 1, text: 'First' }, unread: 2 });
+  });
+
+  it('stops at its time limit', async () => {
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => {
+      return clock;
+    });
+    const page = pageTexts({});
+    const readPage = page.getMockImplementation()!;
+
+    page.mockImplementation((ref) => {
+      clock = PAGE_CHECK_MS;
+
+      return readPage(ref);
+    });
+
+    try {
+      expect((await searchPages(page)).read).toEqual({ blank: [1], first: undefined, unread: 2 });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('ends with the search when that is cancelled', async () => {
+    const controller = new AbortController();
+    const page = pageTexts({});
+
+    page.mockImplementationOnce(() => {
+      controller.abort();
+      throw new Error('engine destroyed');
+    });
+
+    await expect(searchPages(page, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 

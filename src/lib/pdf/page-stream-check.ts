@@ -16,6 +16,8 @@ export interface PageStreamCheck {
   damaged: string[];
   /** False when some streams weren't read, so any of those may be damaged too. */
   complete: boolean;
+  /** The pages whose streams were all read and aren't damaged, by their place in `pages`. */
+  whole: Set<number>;
 }
 
 export interface PageStreamCheckRequest {
@@ -49,6 +51,11 @@ const aborted = (signal?: AbortSignal) => {
   return stopping;
 };
 
+/** Whether all of a page's content streams were found. */
+const isListed = ({ complete, missing, unread }: ReturnType<typeof pageContentIds>) => {
+  return complete && !missing && !unread;
+};
+
 /** Finds the content streams of `pages` that are cut off or damaged, until it reaches a limit on its work. */
 export const checkPageStreams = async (
   { cancelled, checkStream, objects, pages, stop }: PageStreamCheckRequest,
@@ -61,6 +68,9 @@ export const checkPageStreams = async (
   const stopping = aborted(stop);
   const checked = new Set<string>();
   const damaged: string[] = [];
+  /** The streams that are damaged or couldn't be read. */
+  const flawed = new Set<string>();
+  const whole = new Set<number>();
   let complete = true;
   let decodedBytes = 0;
 
@@ -78,18 +88,19 @@ export const checkPageStreams = async (
 
       if (incomplete) {
         damaged.push(id);
+        flawed.add(id);
       } else if (error && !UNSUPPORTED_FILTER.test(error)) {
         complete = false;
+        flawed.add(id);
       }
     } catch {
       complete = false;
+      flawed.add(id);
     }
   };
 
-  const uncheckedIds = (page: PageStreamCheckRequest['pages'][number]) => {
-    const contents: ReturnType<typeof pageContentIds> = page ? pageContentIds(page, objects) : { complete: false, ids: [] };
-
-    complete &&= contents.complete && !contents.missing && !contents.unread;
+  const uncheckedIds = (contents: ReturnType<typeof pageContentIds>) => {
+    complete &&= isListed(contents);
 
     // The parser didn't read these as streams, so there's nothing to decode.
     for (const id of contents.damaged ?? []) {
@@ -104,14 +115,26 @@ export const checkPageStreams = async (
     });
   };
 
-  for (const page of pages) {
+  const isWhole = (contents: ReturnType<typeof pageContentIds>) => {
+    return (
+      isListed(contents) &&
+      !contents.damaged &&
+      !contents.ids.some((id) => {
+        return flawed.has(id);
+      })
+    );
+  };
+
+  for (const [index, page] of pages.entries()) {
     if (stopped()) {
-      return { complete: false, damaged };
+      return { complete: false, damaged, whole };
     }
 
-    for (const id of uncheckedIds(page)) {
+    const contents = page ? pageContentIds(page, objects) : { complete: false, ids: [] };
+
+    for (const id of uncheckedIds(contents)) {
       if (stopped()) {
-        return { complete: false, damaged };
+        return { complete: false, damaged, whole };
       }
 
       checked.add(id);
@@ -119,8 +142,12 @@ export const checkPageStreams = async (
       await check(id);
     }
 
+    if (isWhole(contents)) {
+      whole.add(index);
+    }
+
     await pause();
   }
 
-  return { complete, damaged };
+  return { complete, damaged, whole };
 };

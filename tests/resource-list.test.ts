@@ -8,6 +8,7 @@ import { PdfInspector } from '../src/lib/pdf/inspector';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
 import {
   fontEmbedding,
+  lacksLetters,
   largestFirst,
   matchingResources,
   resourceTitle,
@@ -135,6 +136,40 @@ describe('font embedding', () => {
     );
 
     expect(fontEmbedding(map.get('4 0')!, map)).toBe(text);
+  });
+});
+
+describe('fonts without a record of their letters', () => {
+  const file = '/FontDescriptor << /Flags 4 /FontFile2 30 0 R >>';
+  const composite = (encoding: string, ordering: string) => {
+    return `/Type0 /Encoding ${encoding} /DescendantFonts [<< /CIDSystemInfo << /Ordering (${ordering}) >> >>]`;
+  };
+
+  it.each([
+    ['a composite font with codes of its own', composite('/Identity-H', 'Identity'), true],
+    ['a vertical one', composite('/Identity-V', 'Identity'), true],
+    ['an embedded TrueType font without an encoding', `/TrueType ${file}`, true],
+    ['one whose codes are standard', '/TrueType /FontDescriptor << /Flags 32 /FontFile2 30 0 R >>', false],
+    ['embedded dingbats', `/Type1 /BaseFont /ABCDEF+Dingbats ${file} /Encoding << /Differences [1 /a20] >>`, false],
+    ['glyphs named by number', `/TrueType ${file} /Encoding << /Differences [0 /.notdef /g18 /g0A /c33] >>`, true],
+    ['Type 3 glyphs named by character code', '/Type3 /Encoding << /Differences [34 /a34] >>', false],
+    ['/ToUnicode', `${composite('/Identity-H', 'Identity')} /ToUnicode 30 0 R`, false],
+    ['a /ToUnicode that is missing from the file', `${composite('/Identity-H', 'Identity')} /ToUnicode 99 0 R`, false],
+    ['a known character collection', composite('/Identity-H', 'Japan1'), false],
+    ['a known character map', composite('/90ms-RKSJ-H', 'Identity'), false],
+    ['a composite font with no collection', '/Type0 /Encoding /Identity-H', false],
+    ['a standard encoding', `/TrueType ${file} /Encoding /WinAnsiEncoding`, false],
+    ['an encoding that is missing from the file', `/TrueType ${file} /Encoding 99 0 R`, false],
+    ['glyphs named by letter', `/Type1 ${file} /Encoding << /Differences [1 /A /uni0042 /u1F600] >>`, false],
+    ['some glyphs named by letter', `/Type1 ${file} /Encoding << /Differences [1 /A /g18] >>`, false],
+    ['a Type 1 font file with its own encoding', '/Type1 /FontDescriptor << /FontFile 30 0 R >>', false],
+    ['a standard font', '/Type1 /BaseFont /ZapfDingbats /Encoding << /Differences [1 /a109] >>', false],
+    ['a font that is not embedded', '/TrueType /BaseFont /Arial', false],
+    ['the inner font of a composite one', `/CIDFontType2 ${file}`, false],
+  ])('tells whether the PDF leaves out the letters of %s', async (_, entries, lacks) => {
+    const { map } = await catalogOf([`<< /Type /Font /Subtype ${entries} >>`], [[30, '<< /Length 1 >>\nstream\nx\nendstream']]);
+
+    expect(lacksLetters(map.get('4 0')!, map)).toBe(lacks);
   });
 });
 

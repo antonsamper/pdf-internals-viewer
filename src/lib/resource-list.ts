@@ -2,6 +2,7 @@ import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog
 import type { ByteRange, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
 import { MAX_STORED_NAME_LENGTH, visibleStoredName } from '@/lib/pdf/downloads';
+import { glyphText, isSymbolic, UNKNOWN } from '@/lib/pdf/font-encoding';
 import { hasSubtype, property, resolved } from '@/lib/pdf/navigation';
 import { descendantFont } from '@/lib/pdf/resource-catalog';
 
@@ -142,6 +143,63 @@ export const fontEmbedding = (object: PdfObjectRecord, objects: Objects) => {
   return subtype && embedded === false
     ? 'Not embedded: readers use a substitute'
     : 'Not known if embedded: the font’s details can’t be read';
+};
+
+/** Character collections that say which letters their codes stand for. */
+const KNOWN_COLLECTIONS = ['Japan1', 'GB1', 'CNS1', 'Korea1', 'KR'];
+
+/** Whether a composite font's codes lead only to its own glyphs, not to letters. */
+const hasOwnCodes = ({ value }: PdfObjectRecord, objects: Objects) => {
+  const encoding = resolved(value, 'Encoding', objects);
+  const inner = descendantFont(value, objects);
+  const collection = inner && resolved(inner.value, 'CIDSystemInfo', objects);
+  const ordering = collection && nameText(resolved(collection, 'Ordering', objects));
+
+  return /^Identity-[HV]$/.test(nameText(encoding) ?? '') && ordering !== undefined && !KNOWN_COLLECTIONS.includes(ordering);
+};
+
+/** Whether `/Differences` names every glyph by a number, such as `g18`, which says nothing about its letter. */
+const hasNumberedGlyphs = (encoding: PdfValue, objects: Objects) => {
+  const differences = resolved(encoding, 'Differences', objects);
+  // A font has 256 codes at most, and a list can go on far past them.
+  const names = (differences?.type === 'array' ? differences.items.slice(0, 512) : []).flatMap((item) => {
+    return item.type === 'name' && item.value !== '.notdef' ? [item.value] : [];
+  });
+
+  return (
+    names.length > 0 &&
+    names.every((name) => {
+      return /^[a-z]{1,2}\d[\da-f]*$/i.test(name) && glyphText(name) === UNKNOWN;
+    })
+  );
+};
+
+/**
+ * Whether nothing says which letters a font with one-byte codes draws. Dingbats fonts have standard names that look like numbers, such as
+ * `a20`. Type 3 fonts are left out: LaTeX names their glyphs by character code, and readers copy those correctly.
+ */
+const hasUnnamedLetters = (object: PdfObjectRecord, encoding: PdfValue, objects: Objects) => {
+  const { embedded, subtype } = fontDetails(object, objects);
+
+  if (encoding.type === 'null') {
+    return subtype === 'TrueType' && embedded === true && isSymbolic(object.value, objects);
+  }
+
+  return embedded === true && !/Dingbats/.test(fontName(object, objects) ?? '') && hasNumberedGlyphs(encoding, objects);
+};
+
+/**
+ * Whether nothing in the PDF says which letters a font draws, so a reader has to guess them from the font file. Standard encodings and
+ * glyph names say it, and so does a Type 1 font file.
+ */
+export const lacksLetters = (object: PdfObjectRecord, objects: Objects) => {
+  const encoding = valueOrNull(object.value, 'Encoding', objects);
+
+  if (valueOrNull(object.value, 'ToUnicode', objects)?.type !== 'null' || !encoding) {
+    return false;
+  }
+
+  return hasSubtype(object, 'Type0') ? hasOwnCodes(object, objects) : hasUnnamedLetters(object, encoding, objects);
 };
 
 /** What a resource card is headed with: a font's name, an image's size, or the kind of resource. */

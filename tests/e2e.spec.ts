@@ -2515,6 +2515,180 @@ test('lists page text matches on a page without /Type, and says how many are lef
   await expect(leftOut).toBeVisible();
 });
 
+/** One page for each content stream. Undefined is a page without one. */
+const pagesWith = (contents: (string | undefined)[], font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') => {
+  const pages = contents.map((_, index) => {
+    return 10 + index * 2;
+  });
+
+  return Buffer.from(
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, `<< /Type /Pages /Kids [${pages.join(' 0 R ')} 0 R] /Count ${pages.length} >>`],
+      [3, font],
+      [4, cmapStream('<48> <202E>')],
+      ...contents.flatMap((content, index) => {
+        const entries = '/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >>';
+
+        return [
+          [pages[index], `<< ${entries} ${content === undefined ? '' : `/Contents ${pages[index] + 1} 0 R`} >>`],
+          ...(content === undefined ? [] : [[pages[index] + 1, content]]),
+        ];
+      }),
+    ]).bytes
+  );
+};
+
+const cmapStream = (mapping: string) => {
+  const map = `1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar ${mapping} endbfchar`;
+
+  return `<< /Length ${map.length} >>\nstream\n${map}\nendstream`;
+};
+
+test('shows how the text copies when a page text search finds nothing, without blaming scans', async ({ page }) => {
+  await page.goto('/?sample=incorrect-unicode');
+  await expect(page.getByRole('contentinfo')).toContainText('6 objects indexed');
+  const results = await runPageTextSearch(page, 'absent');
+  const message = results.locator('[aria-live="polite"]').filter({ hasText: 'The PDF has text, but none of it matches.' });
+
+  // A screen reader hears only what is added to a live region that was there before.
+  await message.evaluate((region) => {
+    region.setAttribute('data-kept', '');
+  });
+
+  await runPageTextSearch(page, '1,250');
+  await expect(results).toContainText('No results for “1,250”');
+  await expect(results.locator('[data-kept]')).toContainText('The PDF has text, but none of it matches.');
+  await expect(results.getByRole('figure')).toContainText('Start of page 1, as it copies:');
+  await expect(results.getByRole('figure')).toContainText('£9,250.00');
+  await expect(message).toContainText('a font may be giving the wrong letters');
+  await expect(results).not.toContainText(/scan|OCR/i);
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('page-text-no-match.png') });
+
+  await runPageTextSearch(page, '9,250');
+  await expect(results.locator('[data-search-result]')).toHaveCount(1);
+  await expect(results.locator('[data-kept]')).toBeEmpty();
+});
+
+/** How many pixels the results, or the page around them, can scroll sideways. */
+const sidewaysOverflow = (results: Locator) => {
+  return results.locator('[data-search-results-body]').evaluate((body) => {
+    return body.scrollWidth - body.clientWidth + Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+  });
+};
+
+test('fits a long sample of text with hidden characters on a phone', async ({ page }) => {
+  const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 4 0 R >>';
+
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: pagesWith([textStream(`H${'W'.repeat(400)}`)], font),
+    mimeType: 'application/pdf',
+    name: 'long-text.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const results = await runPageTextSearch(page, 'absent');
+
+  await expect(results.getByRole('figure')).toContainText('⟨U+202E⟩');
+  expect(await sidewaysOverflow(results)).toBe(0);
+  await page.screenshot({ animations: 'disabled', path: screenshotPath('page-text-no-match-mobile.png') });
+});
+
+test('says that text in form fields is not searched when it is all a page has', async ({ page }) => {
+  const content = '/Tx BMC BT /F1 12 Tf 0 g 2 5 Td (Surname) Tj ET EMC';
+  const appearance = `<< /Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F1 5 0 R >> >> /Length ${content.length} >>\nstream\n${content}\nendstream`;
+
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles({
+    buffer: Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DR << /Font << /F1 5 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>'],
+        [
+          4,
+          '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Surname) /F 4 /P 3 0 R /Rect [72 700 272 720] /DA (/F1 12 Tf 0 g) /AP << /N 6 0 R >> >>',
+        ],
+        [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+        [6, appearance],
+      ]).bytes
+    ),
+    mimeType: 'application/pdf',
+    name: 'form.pdf',
+  });
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  const results = await runPageTextSearch(page, 'Surname');
+
+  await expect(results).toContainText('No results for “Surname”');
+  await expect(results).toContainText('The page has no text to search. Scanned pages need OCR, and text in form fields isn’t searched.');
+  expect(await sidewaysOverflow(results)).toBe(0);
+});
+
+const damagedStream = '<< /Length 16 /Filter /FlateDecode >>\nstream\nnot flate at all\nendstream';
+
+for (const [name, contents, shown, hidden] of [
+  [
+    'no page has text',
+    [undefined, undefined],
+    ['None of the 2 pages has text to search. Scanned pages need OCR, and text in form fields isn’t searched.'],
+    /The PDF has text|couldn’t be/,
+  ],
+  [
+    'some pages have no text',
+    [textStream('Hello'), undefined, undefined],
+    [
+      'The PDF has text, but none of it matches.',
+      '2 of the 3 pages have no text to search. If they are scans, they need OCR. Text in form fields isn’t searched.',
+    ],
+    /couldn’t be/,
+  ],
+  [
+    'a page could not be read',
+    [textStream('Hello'), damagedStream],
+    ['The PDF has text, but none of it matches.', '1 page couldn’t be fully checked, so there may be text that wasn’t searched.'],
+    /OCR|no text|form fields/,
+  ],
+] as [string, (string | undefined)[], string[], RegExp][]) {
+  test(`says what the pages hold after a page text search when ${name}`, async ({ page }) => {
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles({ buffer: pagesWith(contents), mimeType: 'application/pdf', name: 'pages.pdf' });
+    await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+    const results = await runPageTextSearch(page, 'absent');
+
+    for (const text of shown) {
+      await expect(results).toContainText(text);
+    }
+
+    await expect(results).not.toContainText(hidden);
+  });
+}
+
+test('says on a font card that the PDF has no record of its letters', async ({ page }) => {
+  const note = 'No record of which letters it draws, so its text may copy or search wrongly';
+  const composite =
+    '<< /Type /Font /Subtype /Type0 /BaseFont /Own /Encoding /Identity-H /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>] >>';
+
+  for (const [font, count] of [
+    [composite, 1],
+    ['<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>', 0],
+  ] as [string, number][]) {
+    await page.goto('/');
+    await page
+      .getByLabel('Open local PDF')
+      .setInputFiles({ buffer: pagesWith([undefined], font), mimeType: 'application/pdf', name: 'font.pdf' });
+    await page
+      .getByRole('navigation', { name: 'Document sections' })
+      .getByRole('button', { name: /^Resources/ })
+      .click();
+    const card = page.getByRole('region', { name: 'Visual resource browser' }).getByRole('article');
+
+    await expect(card).toHaveCount(1);
+    await expect(card.getByText(note)).toHaveCount(count);
+  }
+});
+
 test.describe('page text search while it checks the pages for damaged streams', () => {
   const CHECKING = 'still checking for damage…';
   const CUT = '1 stream on the pages searched is cut off or damaged, so results may be partial.';

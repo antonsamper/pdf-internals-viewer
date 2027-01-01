@@ -117,7 +117,7 @@ const baseCharacters = (font: PdfValue, encoding: PdfValue, objects: Map<string,
     : undefined;
 };
 
-const isSymbolic = (font: PdfValue, objects: Map<string, PdfObjectRecord>) => {
+export const isSymbolic = (font: PdfValue, objects: Map<string, PdfObjectRecord>) => {
   const descriptor = resolved(font, 'FontDescriptor', objects);
   const flags = descriptor && resolved(descriptor, 'Flags', objects);
 

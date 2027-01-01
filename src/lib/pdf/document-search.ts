@@ -1,6 +1,6 @@
 import type { PageStreamCheck } from '@/lib/pdf/page-stream-check';
 import type { PageTextLocation, PageTextSourceList } from '@/lib/pdf/page-text';
-import type { PageTextHit } from '@/lib/pdf/page-text-search';
+import type { PagesRead, PageTextHit } from '@/lib/pdf/page-text-search';
 import type { SearchSnippet } from '@/lib/pdf/search-snippet';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 
@@ -8,6 +8,7 @@ import { objectTitle } from '@/lib/object-names';
 import { typeLabel } from '@/lib/object-types';
 import { startAwakeTimer } from '@/lib/pdf/awake-timer';
 import { directPageOwner } from '@/lib/pdf/direct-page';
+import { visibleStoredName } from '@/lib/pdf/downloads';
 import { ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW, withTimeout } from '@/lib/pdf/engine-load';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
 import { ENGINE_LOAD_TIMEOUT_MS, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
@@ -52,9 +53,24 @@ export interface SearchRequest {
   stopCheck?: AbortSignal;
 }
 
+/** What a page-text search that found nothing can say about the text of the pages it searched. */
+export interface SearchedText {
+  /** Pages without text. */
+  blank: number;
+  /** Pages asked for their text. The others were searched too, but came after a time limit or a failure. */
+  pages: number;
+  partial: boolean;
+  /** The start of the first text, as it copies. Its page has no number when the inspector can't tell which one it is. */
+  sample?: { page?: number; text: string };
+  /** Pages that may have text the search couldn't read. */
+  unknown: number;
+}
+
 /** Results plus an explanatory note; null when the search stopped being current. */
 export type SearchOutcome = {
   found: SearchResult[];
+  /** Page-text search only: set once a search without a match has checked its pages. */
+  searchedText?: SearchedText;
   /** Page-text search only: how many matches aren't listed, because the inspector can't tell which page they are on. */
   leftOut?: number;
   message: string;
@@ -143,7 +159,8 @@ const pageTextNote = ({
     damagedStreams &&
       `${plural(damagedStreams, 'stream')} on the pages searched ${damagedStreams === 1 ? 'is' : 'are'} cut off or damaged, so results may be partial.`,
     unchecked && 'Not every page was checked for cut-off or damaged streams, so results may be partial.',
-    PAGE_TEXT_COVERAGE,
+    // Without a match there are no results to explain, and the panel says what the pages hold.
+    (pages > 0 || leftOut.direct.matches + leftOut.other.matches > 0) && PAGE_TEXT_COVERAGE,
   ]
     .filter(Boolean)
     .join(' ');
@@ -215,7 +232,7 @@ const pagesByNumber = ({ nextObjectNumber }: PageSearch, listed: string[], objec
   );
 };
 
-/** The pages the engine searched, in page order, with undefined for one that isn't found. */
+/** The pages the engine searched by object number, in page order, with undefined for one that isn't found. */
 const searchedPages = (
   search: PageSearch,
   byNumber: Map<number, PdfObjectRecord>,
@@ -235,13 +252,36 @@ const searchedPages = (
     })
     .map(([objectNumber, number]) => {
       if (!isMadeUp(objectNumber, search)) {
-        return byNumber.get(objectNumber);
+        return { objectNumber, page: byNumber.get(objectNumber) };
       }
 
       // The position doesn't prove which page it is, as PDFium can read another copy of the /Kids array. It's enough to choose the
       // streams to check, but not to list a match.
-      return sameCount ? directPage(listed[number - 1] ?? '', objects) : undefined;
+      return { objectNumber, page: sameCount ? directPage(listed[number - 1] ?? '', objects) : undefined };
     });
+};
+
+/** A page that gave no text may still have some when its data is damaged, or when that wasn't checked. */
+const searchedText = (
+  { blank, first, unread }: PagesRead,
+  whole: Set<number>,
+  pages: Map<number, number>,
+  byNumber: Map<number, PdfObjectRecord>
+): SearchedText => {
+  const known = blank.filter((objectNumber) => {
+    return whole.has(objectNumber);
+  });
+
+  return {
+    blank: known.length,
+    pages: pages.size - unread,
+    partial: unread > 0,
+    sample: first && {
+      page: byNumber.has(first.objectNumber) ? pages.get(first.objectNumber) : undefined,
+      text: visibleStoredName(first.text.trim().replace(/[\t\r\n\p{Zs}]+/gu, ' ')),
+    },
+    unknown: blank.length - known.length,
+  };
 };
 
 /** The page-text search code is fetched on first use, so loading it counts towards the engine loading limit. */
@@ -371,7 +411,7 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
   }
 
   const { damaged, found, leftOut, mappingStopped } = matches;
-  const outcome = (check: PageStreamCheck) => {
+  const outcome = (check: Pick<PageStreamCheck, 'complete' | 'damaged'>) => {
     return {
       found,
       leftOut: leftOut.direct.matches + leftOut.other.matches,
@@ -388,17 +428,31 @@ const searchPageText = async (request: SearchRequest): Promise<SearchOutcome> =>
 
   onFound?.(outcome({ complete: true, damaged: [] }));
 
+  const searched = searchedPages(pageSearch, byNumber, document.pages, objectMap);
   const check = await checkPageStreams({
     cancelled: () => {
       return !isCurrent();
     },
     checkStream,
     objects: objectMap,
-    pages: searchedPages(pageSearch, byNumber, document.pages, objectMap),
+    pages: searched.map(({ page }) => {
+      return page;
+    }),
     stop: stopCheck,
   });
 
-  return isCurrent() ? outcome(check) : null;
+  if (!isCurrent()) {
+    return null;
+  }
+
+  const { pages, read } = pageSearch;
+  const whole = new Set(
+    [...check.whole].map((index) => {
+      return searched[index].objectNumber;
+    })
+  );
+
+  return { ...outcome(check), searchedText: read && searchedText(read, whole, pages, byNumber) };
 };
 
 /** A page opens under the number its result shows: the first in Pages, unless the term gives another. */
