@@ -129,7 +129,7 @@ export const LargePdfExample = function LargePdfExample() {
       <p>
         PDF Internals does not optimise or save modified PDFs. In your own file, start with the sizes in Overview, then order Resources with
         Largest first. The sizes cover font files, images, forms and attachments. If they add up to much less than the file, look at page
-        content and earlier updates.
+        content, metadata, private data from the app that made the PDF, and earlier updates.
       </p>
     </>
   );

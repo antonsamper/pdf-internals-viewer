@@ -410,17 +410,25 @@ const ExploreSection = ({ document, narrow, onNavigate, onOpenFile, onPreview }:
 const KINDS = ['Font', 'Image', 'Form', 'Attachment'] as const;
 
 /** What each kind of resource takes up, beside the size of the file. */
-const StoredSizes = ({ bytes, document, downloadsTruncated, objectMap, resourceEntries }: DocumentProps) => {
+export const StoredSizes = ({
+  attachmentGaps,
+  bytes,
+  document,
+  downloadsTruncated,
+  objectMap,
+  resourceEntries,
+}: Pick<DocumentProps, 'attachmentGaps' | 'bytes' | 'document' | 'downloadsTruncated' | 'objectMap' | 'resourceEntries'>) => {
   const { kinds, partial } = useMemo(() => {
     return { ...storedTotals(resourceEntries, objectMap), partial: mayMissObjects(document, objectMap) };
   }, [document, objectMap, resourceEntries]);
+  const mayMiss = { Attachment: downloadsTruncated || attachmentGaps.length > 0, Font: downloadsTruncated, Form: false, Image: false };
 
   return (
     <>
       <dl data-stored-sizes>
         {KINDS.map((kind) => {
           const total = kinds.get(kind);
-          const unknown = total?.unknown || (downloadsTruncated && (kind === 'Font' || kind === 'Attachment'));
+          const unknown = total?.unknown || mayMiss[kind];
           const none = unknown ? 'Not known' : 'No font files';
 
           return (
@@ -435,8 +443,9 @@ const StoredSizes = ({ bytes, document, downloadsTruncated, objectMap, resourceE
         })}
       </dl>
       <Note className="mt-3">
-        Sizes are what the data takes up in the PDF, and shared data counts once. They leave out page content, fonts written in place,
-        objects packed in object streams, older versions of objects and the file’s own structure, so they don’t add up to the whole file.
+        Sizes are what the data takes up in the PDF, and shared data counts once. They leave out everything else, such as page content,
+        metadata, private data from the app that made the PDF, older versions of objects and the file’s own structure, so they don’t add up
+        to the whole file.
         {partial && ' Part of this file may be missing or unreadable, so there may be more.'}
       </Note>
     </>
