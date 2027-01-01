@@ -86,7 +86,7 @@ const PdfWorkspace = ({
   const objectType = useObjectType(() => {
     setObjectScroll(0);
   });
-  const { mobilePane, narrow, setMobilePane } = useMobilePane();
+  const { inspectorShown, mobilePane, narrow, setMobilePane } = useMobilePane();
   const reveal = useSourceReveal();
   const bookmarks = useBookmarks();
   const loader = useDocumentLoader({
@@ -134,17 +134,17 @@ const PdfWorkspace = ({
   const search = useDocumentSearch({
     bytes,
     document,
+    inspectorShown,
     navigate,
     objectMap,
     objectStep: exploration.objectStep,
     objects,
+    preview,
     previewPassword: loader.previewPassword,
     readStream: loader.readStream,
     reveal,
     selectRange: exploration.selectRange,
     setMobilePane,
-    setPreview: preview.setOpen,
-    setPreviewPage: preview.setPage,
     visit: exploration.visit,
   });
   const closeAll = () => {
