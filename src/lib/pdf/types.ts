@@ -142,14 +142,14 @@ export interface PdfDocumentInfo {
 export interface PdfiumRebuild {
   /**
    * Why PDFium reads objects the inspector doesn't. `root` and `pages`: without the `/XRefStm` entries it skips, it can't
-   * find the catalogue or any page, even through older ones, so it rebuilds the cross-references. `unlisted-root`: they give the
+   * find the catalogue or any page, even through other ones, so it rebuilds the cross-references. `unlisted-root`: they give the
    * catalogue no in-use entry, so it rebuilds them. `older-root`: they give it none, but PDFium keeps an older entry.
    * `freed-root`: they give it one, but PDFium keeps a free entry with a higher generation, so it rebuilds them.
    * `unparsed-root`: PDFium keeps another entry for the catalogue from an `/XRefStm` stream the inspector can't parse.
    * `unparsed-rebuild`: it keeps such an entry, which marks the catalogue free or doesn't lead to it, so it rebuilds them.
-   * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps an older in-use one, which
+   * `generation-root`: the cross-references give it an in-use entry, but PDFium keeps another in-use one, which
    * leads to another copy. `generation-rebuild`: it keeps such an entry, which doesn't lead to the catalogue, so it rebuilds them.
-   * `generation-objects`: PDFium keeps older entries, in use or free, for other objects only, and reads other copies or none.
+   * `generation-objects`: PDFium keeps other entries, in use or free, for other objects only, and reads other copies or none.
    * `generation-pages`: PDFium keeps such entries and finds no page, so it rebuilds them.
    * `unusable-root`: the copy of the catalogue PDFium keeps isn't a dictionary, so it rebuilds them and reads the catalogue the
    * last trailer names.

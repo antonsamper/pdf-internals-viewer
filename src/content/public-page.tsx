@@ -810,9 +810,9 @@ const Limitations = function Limitations() {
         before a rebuild, so when it rebuilds because of its page count, Issues doesn’t list later copies of the catalogue or page tree
         nodes it had read. While it loads the cross-references it follows references in keys such as <code>/Length</code> and{' '}
         <code>/W</code>. When the file has another copy of the catalogue and refers to it anywhere but in <code>/Root</code>, Issues and
-        Actions say that PDFium may read a different copy from the last one. PDFium can keep an older entry for any other object too, and
-        for any object whose newer entry is in an <code>/XRefStm</code> stream it skips. Issues gives the copy it then reads, or says that
-        it reads no object for that number, and Actions notes it, but the inspector doesn’t index that copy. Issues leaves out older free
+        Actions say that PDFium may read a different copy from the last one. PDFium can keep another entry for any other object too, and for
+        any object whose newer entry is in an <code>/XRefStm</code> stream it skips. Issues gives the copy it then reads, or says that it
+        reads no object for that number, and Actions notes it, but the inspector doesn’t index that copy. Issues leaves out older free
         entries with generation 65535, which are common in the PDFs that Microsoft Word saves. PDFium also reads an <code>/XRefStm</code>{' '}
         stream without <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index.
         When that stream frees the catalogue or points it at another copy, Issues and Actions say which copy PDFium reads. When PDFium can’t

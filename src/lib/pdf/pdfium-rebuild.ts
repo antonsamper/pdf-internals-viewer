@@ -2011,7 +2011,7 @@ const keepsAllEntries = (file: RebuildFile) => {
 /**
  * What PDFium reads through an in-use catalogue entry it keeps from a section the inspector parsed: the copy that entry gives
  * when its generation is higher than the inspector's, or a rebuild when the entry doesn't lead to the catalogue. PDFium also
- * reads the copy an older entry gives when the inspector's comes from an `/XRefStm` stream it skips. Otherwise, equal
+ * reads the copy another entry gives when the inspector's comes from an `/XRefStm` stream it skips. Otherwise, equal
  * generations leave the inspector's entry in place. PDFium may then still keep another in-use entry, such as the table entry
  * of a hybrid section that the inspector passes over because it can't hold an object, which the conflict warnings cover.
  */
@@ -2089,20 +2089,28 @@ const outrankingOf = (used: XRefEntry, kept: XRefEntry | undefined): Outranking 
 };
 
 /**
- * The older in-use entry PDFium keeps for a number whose `/XRefStm` entry it skips. One from the same section as the inspector's leads
+ * The other in-use entry PDFium keeps for a number whose `/XRefStm` entry it skips. One from the same section as the inspector's leads
  * nowhere, and the conflict warnings cover it. An entry for the same place changes nothing, unless PDFium reads another copy of its object
  * stream, which `packedInOutranked` covers.
  */
 const skippedOutranking = (used: XRefEntry, kept: ReaderEntry | undefined): Outranking | undefined => {
-  const isOlder = kept && !kept.from && !sameOffset(kept.entry, used) && !samePackedPlace(kept.entry, used);
+  const isOther = kept && !kept.from && !sameOffset(kept.entry, used) && !samePackedPlace(kept.entry, used);
 
-  return used.type !== 'free' && isOlder && kept.entry.type !== 'free'
+  return used.type !== 'free' && isOther && kept.entry.type !== 'free'
     ? { copyReason: 'skipped-entry', pdfium: kept.entry, used }
     : undefined;
 };
 
 /** The decoded object streams whose whole length counted towards a limit. */
 const countedStreams = new WeakSet<ArrayBufferLike>();
+
+/** Whether PDFium may read an object stream. It can also read one whose number is the last trailer's /Size or higher. */
+const mayReadStream = (file: RebuildFile, streamNumber: number, entries: ReaderEntries, reader: NumberedReader) => {
+  const size = file.parsed.trailer.get('Size');
+  const isBelowSize = size?.type === 'number' && streamNumber < size.value;
+
+  return !isBelowSize || keptStreamEntry(file, streamNumber, entries, reader) !== undefined;
+};
 
 /**
  * The object at an entry PDFium keeps, `unreadable` when only PDFium may read it from its object stream, or undefined when there is none.
@@ -2116,7 +2124,7 @@ const keptObject = (file: RebuildFile, objectNumber: number, kept: RebuildEntry,
   const body = entries && keptPackedBytes(file, objectNumber, kept, entries, reader);
 
   if (!body) {
-    return !entries || keptStreamEntry(file, kept.streamObjNum, entries, reader) ? 'unreadable' : undefined;
+    return !entries || mayReadStream(file, kept.streamObjNum, entries, reader) ? 'unreadable' : undefined;
   }
 
   // An object stream without a filter is a view of the file.
@@ -2219,7 +2227,7 @@ const neededNumbers = ({ parsed, records }: RebuildFile) => {
  * The entries PDFium keeps over the inspector's for objects other than the catalogue. Those that don't follow from two in-use generations,
  * or from an entry PDFium skips, only count when PDFium is known to use its entries, as the page count otherwise says what it reads. An
  * object the inspector takes as free only counts when something needs it, as an ordinary update may free the others. Entries from
- * `/XRefStm` streams the inspector can't parse, and numbers whose `/XRefStm` entry PDFium skips without an older one in use, are left out.
+ * `/XRefStm` streams the inspector can't parse, and numbers whose `/XRefStm` entry PDFium skips without another one in use, are left out.
  */
 const outrankings = (file: RebuildFile, catalogue: number, readers: ReaderEntries) => {
   const skipped = new Set(inspectionReaderSkippedNumbers());
@@ -4039,7 +4047,7 @@ const keepsTree = (file: RebuildFile, check: RebuildCheck | undefined) => {
  * inspector doesn't. PDFium rebuilds them when it fails to load the `/XRefStm` stream of an xref table section other than
  * the oldest, whether or not the inspector could parse that stream. Otherwise it skips some `/XRefStm` entries the inspector
  * uses: the oldest section's, those in a cross-reference stream, and those whose number the same section's table marks free
- * with a non-zero generation. When that, and the older entries it then keeps, leave it without the catalogue or a page, it
+ * with a non-zero generation. When that, and the other entries it then keeps, leave it without the catalogue or a page, it
  * rebuilds the cross-references by scanning the file, and the last copy of each object wins. A catalogue the
  * cross-references give no in-use entry has the same effect, and so does an in-use one whose
  * entry PDFium keeps free because of its generation rules or an `/XRefStm`
@@ -4077,7 +4085,7 @@ const rebuildOrKept = (file: RebuildFile, xrefStm: XRefStmFailure | undefined): 
 
   const reason = hasEntry(parsed, root.objectNumber) && skipped.size ? rebuildReason(parsed, skips) : undefined;
 
-  // An older section may still lead PDFium to a page. It then doesn't rebuild.
+  // The other entries may still lead PDFium to a page. It then doesn't rebuild.
   return reason && !usesEntries(file, 'kept')
     ? (unusableBeforeRebuild(file, root, skips) ?? withReadCatalogue(rebuildCheck(file, reason, skips, readOnTheWay(file, root)), root))
     : withPageCount(file, root, skips, keptEntries(file, root, skips));
@@ -4719,13 +4727,13 @@ const refusal = (used: UsedEntry) => {
   return `doesn't let the in-use entry, generation ${generation}${generation > MAX_GENERATION ? `, which is above ${MAX_GENERATION}` : ''}, replace it`;
 };
 
-/** Why PDFium keeps an older entry for a number, as the start of a sentence. */
-const SKIPPED_ENTRY = 'It skips the /XRefStm entry the inspector uses and keeps an older in-use entry';
+/** Why PDFium keeps another entry for a number, as the start of a sentence. */
+const SKIPPED_ENTRY = 'It skips the /XRefStm entry the inspector uses and keeps another in-use entry';
 
 /** Why PDFium reads a copy of the catalogue without a rebuild, as a sentence without its full stop. */
 const copyCause = (reason: KeptCopyReason, used: UsedEntry, pdfium: RebuildEntry) => {
   if (reason === 'skipped-entry') {
-    return `${SKIPPED_ENTRY}, so it reads the copy the older entry gives, at ${entryText(pdfium)}`;
+    return `${SKIPPED_ENTRY}, so it reads the copy that entry gives, at ${entryText(pdfium)}`;
   }
 
   return reason === 'unparsed-root'

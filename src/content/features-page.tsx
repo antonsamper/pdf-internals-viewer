@@ -363,7 +363,7 @@ const ActionsSection = function ActionsSection() {
           It appears too when PDFium counts no pages, or too many to open, rebuilds the cross-references for that and then reads different
           objects, if the inspector can tell what PDFium counts. It also appears when PDFium would read a catalogue that the
           cross-references mark free or leave out, or a different copy when PDFium keeps an entry, free or in use, with a higher generation
-          than the in-use one, an older entry because it skips the newer one’s <code>/XRefStm</code> stream, or an entry from an{' '}
+          than the in-use one, another entry because it skips the inspector’s one in an <code>/XRefStm</code> stream, or an entry from an{' '}
           <code>/XRefStm</code> stream the inspector can’t parse. If the catalogue PDFium keeps, or finds after a rebuild, isn’t a
           dictionary or a reference to one, the note says PDFium can’t open the file. If PDFium has a catalogue after a rebuild but finds no
           page, or still counts too many, the note says whether it can’t open the file or opens it without pages. If PDFium may have read

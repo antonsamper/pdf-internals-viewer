@@ -2477,7 +2477,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
   };
 
   const skippedWarning = ({ id, newer, older }: { id: string; newer: number; older: string }) => {
-    return `Object ${id}: PDFium reads a different object for this number. It skips the /XRefStm entry the inspector uses and keeps an older in-use entry, so it reads the copy the older entry gives, at ${older}. The inspector uses the cross-reference entry, offset ${newer}.`;
+    return `Object ${id}: PDFium reads a different object for this number. It skips the /XRefStm entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at ${older}. The inspector uses the cross-reference entry, offset ${newer}.`;
   };
 
   it.each([
@@ -2497,7 +2497,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
 
     expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
     expect(document.warnings[0]).toContain(
-      "It skips the /XRefStm entry the inspector uses and keeps an older in-use entry, at offset 3, generation 1, which doesn't lead to the object."
+      "It skips the /XRefStm entry the inspector uses and keeps another in-use entry, at offset 3, generation 1, which doesn't lead to the object."
     );
   });
 
@@ -2544,7 +2544,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
 
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root' });
     expect(document.warnings).toEqual([
-      `Object 1 0: PDFium reads a different catalogue. It skips the /XRefStm entry the inspector uses and keeps an older in-use entry, so it reads the copy the older entry gives, at ${place}. The inspector uses the cross-reference entry, offset ${offsets.newer}.`,
+      `Object 1 0: PDFium reads a different catalogue. It skips the /XRefStm entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at ${place}. The inspector uses the cross-reference entry, offset ${offsets.newer}.`,
     ]);
     expect(actions.notes[0]).not.toContain('rebuild');
   });
@@ -2607,6 +2607,21 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
       const { document } = await inspect([first, hidden(4, uri)]);
 
       expect(document.pdfiumRebuild).toMatchObject({ reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
+    });
+
+    it("can't tell what PDFium reads when the stream's number is past the last trailer's /Size", async () => {
+      const first = packed([[4, script]], [['tree', 2, letterTree]], { 2: 'tree' });
+      const { bytes } = keptObjectPdf({ sections: [first, hidden(4, uri)] }) as { bytes: Uint8Array };
+      // The same length, so the offsets stay right.
+      const small = Buffer.from(bytes);
+
+      small.write('/Size 6  /Root', small.lastIndexOf('/Size 30 /Root'), 'latin1');
+
+      const document = await new PdfInspector().open(small, 'size.pdf');
+
+      // PDFium runs the script in object stream 6.
+      expect(document.pdfiumRebuild).toMatchObject({ limited: true });
+      expect(document.warnings.join(' ')).not.toContain('reads no object');
     });
 
     it('counts the pages of the older page tree', async () => {
