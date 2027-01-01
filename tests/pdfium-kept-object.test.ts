@@ -914,17 +914,24 @@ describe('an in-use entry that PDFium keeps over a lower-generation one for an o
       expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
     });
 
-    // PDFium leaves object number 0 out of an object stream's index, checks the stream's own number, and drops numbers from /Size up.
+    // PDFium leaves object number 0 out of an object stream's index and checks the stream's own number.
     it.each<[string, [number, string][], [string, string]]>([
       ['follows an object with number 0', [[0, 'null']], ['', '']],
       ['is in a stream whose header gives another number', [], ['6 0 obj', '8 0 obj']],
-      ['is in a stream whose number is not below /Size', [], ['trailer\n<< /Size 30', 'trailer\n<< /Size 6 ']],
     ])('says it cannot tell when the packed page tree %s', async (_, first, [from, to]) => {
       const { bytes } = await inspect(packedTree(first), tail);
       const text = Buffer.from(bytes).toString('latin1').replace(from, to);
       const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'packed.pdf');
 
       expect(document.warnings.filter(isAboutPdfium)).toEqual([NODE_LIMIT]);
+    });
+
+    it("reports the rebuild when PDFium skips the packed page tree because its stream's number is not below /Size", async () => {
+      const { bytes } = await inspect(packedTree(), tail);
+      const text = Buffer.from(bytes).toString('latin1').replace('trailer\n<< /Size 30', 'trailer\n<< /Size 6 ');
+      const document = await new PdfInspector().open(new Uint8Array(Buffer.from(text, 'latin1')), 'packed.pdf');
+
+      expect(document.pdfiumRebuild).toMatchObject({ ids: ['2 0', '4 0'], reason: 'generation-pages' });
     });
 
     const LAYOUT_LIMIT = 'so the inspector cannot tell which entries PDFium keeps';
@@ -2477,7 +2484,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
   };
 
   const skippedWarning = ({ id, newer, older }: { id: string; newer: number; older: string }) => {
-    return `Object ${id}: PDFium reads a different object for this number. It skips the /XRefStm entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at ${older}. The inspector uses the cross-reference entry, offset ${newer}.`;
+    return `Object ${id}: PDFium reads a different object for this number. It keeps another in-use entry instead of the one the inspector uses, so it reads the copy that entry gives, at ${older}. The inspector uses the cross-reference entry, offset ${newer}.`;
   };
 
   it.each([
@@ -2497,7 +2504,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
 
     expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
     expect(document.warnings[0]).toContain(
-      "It skips the /XRefStm entry the inspector uses and keeps another in-use entry, at offset 3, generation 1, which doesn't lead to the object."
+      "It keeps another in-use entry instead of the one the inspector uses, and that entry, at offset 3, generation 1, doesn't lead to the object."
     );
   });
 
@@ -2544,7 +2551,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
 
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root' });
     expect(document.warnings).toEqual([
-      `Object 1 0: PDFium reads a different catalogue. It skips the /XRefStm entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at ${place}. The inspector uses the cross-reference entry, offset ${offsets.newer}.`,
+      `Object 1 0: PDFium reads a different catalogue. It keeps another in-use entry instead of the one the inspector uses, so it reads the copy that entry gives, at ${place}. The inspector uses the cross-reference entry, offset ${offsets.newer}.`,
     ]);
     expect(actions.notes[0]).not.toContain('rebuild');
   });

@@ -416,12 +416,12 @@ describe('a gap before a section', () => {
     expect(document).toMatchObject({ pages: ['3 0'], recovered: true });
   });
 
-  it('rebuilds the file when a section lists a number twice, as PDFium may use the other row', async () => {
+  it('reads the section when it lists a number twice, as PDFium does', async () => {
     const text = sectionsText([{ gap: ' ', objects: OBJECTS, table: ROWS }]);
     const row = /2 1\n\d{10} 00000 n \n/.exec(text)?.[0] ?? '';
     const document = await open(text.replace(row, row + row));
 
-    expect(document.recovered).toBe(true);
+    expect(document.recovered).toBe(false);
   });
 
   it('rebuilds an encrypted file when the sections do not lead to its /Encrypt dictionary', async () => {

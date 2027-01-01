@@ -472,7 +472,7 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     ]);
 
     expect(warning).toContain(
-      `The inspector uses the table entry. PDFium uses neither entry. It keeps one from another section for this number, offset ${offsets.first}, generation 2, and may show a different object.`
+      `The inspector uses the table entry. PDFium uses neither entry. It keeps another one for this number, offset ${offsets.first}, generation 2, and may show a different object.`
     );
     expect(document.xrefConflicts?.pdfium).toEqual({ count: 1, ids: ['4 0'] });
   });
@@ -576,7 +576,7 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     );
 
     expect(conflictWarnings(document.warnings)[0]).toMatch(
-      /PDFium uses neither entry\. It keeps one from another section for this number, offset \d+, generation 2, and may show a different object\.$/
+      /PDFium uses neither entry\. It keeps another one for this number, offset \d+, generation 2, and may show a different object\.$/
     );
   });
 
@@ -596,7 +596,7 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     const { document } = await inspect(fixture.bytes);
     const entry = `offset ${fixture.catalogs.scripted}, generation 1`;
 
-    expect(conflictWarnings(document.warnings)[0]).toContain(`It keeps one from another section for this number, ${entry}, and may show`);
+    expect(conflictWarnings(document.warnings)[0]).toContain(`It keeps another one for this number, ${entry}, and may show`);
     expect(document.warnings.at(-1)).toContain(`which PDFium keeps, at ${entry}.`);
   });
 
@@ -623,7 +623,7 @@ describe('the entry PDFium uses when the xref table and the /XRefStm stream conf
     const { document } = await inspect(fixture.bytes);
 
     expect(conflictWarnings(document.warnings)[0]).toContain(
-      `The inspector uses the main stream entry. PDFium uses neither entry. It keeps one from another section for this number, offset ${fixture.catalogs.plain}, generation 1, and may show a different object.`
+      `The inspector uses the main stream entry. PDFium uses neither entry. It keeps another one for this number, offset ${fixture.catalogs.plain}, generation 1, and may show a different object.`
     );
   });
 
@@ -871,7 +871,7 @@ describe('xrefConflictReport', () => {
     [
       'it keeps a packed entry',
       { entry: { indexInStream: 1, streamObjNum: 9, type: 'compressed' } },
-      'It keeps one from another section for this number, index 1 of object stream 9,',
+      'It keeps another one for this number, index 1 of object stream 9,',
     ],
   ])('names neither entry when %s', (_, kept, text) => {
     const report = xrefConflictReport([conflict(5)], () => {

@@ -587,7 +587,7 @@ describe('offsets in a file with bytes before its header', () => {
       expect(countNotes(document)).toHaveLength(1);
     });
 
-    it('says PDFium may differ when a cross-reference stream lists the page twice', async () => {
+    it('takes the count when a cross-reference stream lists the page twice, and says which row PDFium keeps', async () => {
       const stream = { id: 8, keys: XREF_KEYS, rows: { 1: 'catalogue', 2: 'pages', 3: 'page' } };
       const { bytes } = xrefSectionsPdf({ sections: [{ format: 'stream', objects: FIRST_OBJECTS, stream }] });
       const text = Buffer.from(bytes).toString('latin1');
@@ -596,8 +596,8 @@ describe('offsets in a file with bytes before its header', () => {
 
       const document = await open(bytesOf(JUNK + text.replace('3 1 8 1]', '3 1 3 1]')));
 
-      expect(document.xrefFromHeader).toBeUndefined();
-      expect(countNotes(document)).toHaveLength(1);
+      expect(document).toMatchObject({ pdfiumRebuild: { unread: { ids: ['3 0'] } }, xrefFromHeader: true });
+      expect(countNotes(document)).toHaveLength(0);
     });
 
     it.each([
