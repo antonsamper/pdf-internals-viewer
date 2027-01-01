@@ -146,6 +146,26 @@ describe('opened objects', () => {
     expect(openedName('4 0', { attachments: new Map([['4 0', entry.downloads]]), objects, pages })).toEqual(resourceName(entry, objects));
   });
 
+  it('does not head the catalogue with the name of a file written in it', async () => {
+    const { bytes } = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(a) << /F (a.txt) /EF << /F 3 0 R >> >>] >> >> >>'],
+      [2, '<< /Type /Pages /Kids [] /Count 0 >>'],
+      [3, '<< /Length 1 >>\nstream\nx\nendstream'],
+    ]);
+    const { objects: list, pages } = await new PdfInspector().open(bytes);
+    const objects = new Map(
+      list.map((object) => {
+        return [object.id, object];
+      })
+    );
+    const entry = resourceCatalog(objects).find(({ object }) => {
+      return object.id === '1 0';
+    })!;
+
+    expect(resourceName(entry, objects).name).toBe('a.txt');
+    expect(openedName('1 0', { attachments: new Map([['1 0', entry.downloads]]), objects, pages })).toBeUndefined();
+  });
+
   it.each([
     ['a font', { id: '4 0', label: '4 0 obj' }, { label: '4 0 obj', name: 'Georgia' }],
     ['a page opened under its second number', { id: '3 0', label: 'Page 2', page: 2 }, { label: '3 0 obj', name: 'Page 2' }],

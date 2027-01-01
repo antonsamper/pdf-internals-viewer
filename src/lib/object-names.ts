@@ -102,7 +102,8 @@ export const openedName = (
     return undefined;
   }
 
-  const downloads = resourceKind(object) ? undefined : attachments.get(id);
+  // Files can be written in the catalogue, but it isn't one of them.
+  const downloads = resourceKind(object) || object.kind === 'Catalog' ? undefined : attachments.get(id);
 
   return ownTitle(object, objects, pageNumberOf(id, pages, trail)) ?? (downloads && attachmentTitle(downloads));
 };
