@@ -10,6 +10,7 @@ import { bookmarkName, linkedName, namedStep, openedName, referencedName, resour
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { objectRelationships } from '../src/lib/pdf/object-context';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
+import { matchingResources } from '../src/lib/resource-list';
 
 const image = '<< /Type /XObject /Subtype /Image /Width 1200 /Height 800 /Length 1 >>\nstream\nx\nendstream';
 
@@ -111,6 +112,26 @@ describe('object names', () => {
           return resourceName(entry, objects);
         })
     ).toEqual([{ name: '2 attachments' }, { name: 'c.txt', type: 'Attachment' }]);
+  });
+
+  it.each([
+    ['two streams', '/F (a.txt) /UF (a.txt) /EF << /F 3 0 R /UF 5 0 R >>', 'a.txt'],
+    ['a blank /UF', '/F (b.txt) /UF ( ) /EF << /F 5 0 R >>', 'b.txt'],
+  ])('gives an attachment with %s one name on its card, once opened and in a search', async (_, entries, name) => {
+    const { objects, pages } = await openWith(
+      `<< /Type /Filespec ${entries} >>`,
+      '<< /Length 1 >>\nstream\nx\nendstream',
+      '<< /Type /Font /BaseFont /Georgia >>'
+    );
+    const catalog = resourceCatalog(objects);
+    const entry = catalog.find(({ object }) => {
+      return object.id === '4 0';
+    })!;
+
+    expect(resourceName(entry, objects).name).toBe(name);
+    expect(openedName('4 0', { attachments: new Map([['4 0', entry.downloads]]), objects, pages })?.name).toBe(name);
+    expect(matchingResources(catalog, objects, 'Attachment', name)).toContain(entry);
+    expect(matchingResources(catalog, objects, 'All', 'false')).toEqual([]);
   });
 
   it('uses the generated filename when the stored one is only spaces', async () => {

@@ -29,12 +29,16 @@ const checkProfile = async ({ channels, profile }: SamplePlan, extractStream: Ex
   }
 };
 
-/** An image's or a mask's data and what it stands for. When the last predictor row was cut off, the error says so. */
+/**
+ * An image's or a mask's data and what it stands for. Data after the last row is ignored, as PDF readers do: some versions of pdfTeX
+ * write masks with twice the data they need. When the last predictor row was cut off, the error says so.
+ */
 export const readSamples = async (plan: SamplePlan, { bytes, warning }: StreamResult, extractStream: ExtractStream): Promise<Samples> => {
   const { bits, height, palette, swapped, width } = plan;
   const channels = palette ? 1 : plan.channels;
+  const needed = rowBytes({ bits, channels, width }) * height;
 
-  if (bytes.length !== rowBytes({ bits, channels, width }) * height) {
+  if (bytes.length < needed) {
     throw new Error(`its data doesn't match its size.${warning ? ` ${warning}` : ''}`);
   }
 
@@ -45,7 +49,10 @@ export const readSamples = async (plan: SamplePlan, { bytes, warning }: StreamRe
     throw new Error("its list of colours couldn't be read.");
   }
 
-  return { bits, bytes, channels, colours: colourTable(bits, swapped, plan.channels, colours), height, width };
+  // The worker gets a copy of all the memory behind the bytes, so extra data is cut off in a copy of its own.
+  const samples = bytes.length > needed ? bytes.slice(0, needed) : bytes;
+
+  return { bits, bytes: samples, channels, colours: colourTable(bits, swapped, plan.channels, colours), height, width };
 };
 
 const readImage = async (id: string, extractImage: ExtractImage) => {

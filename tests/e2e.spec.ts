@@ -6581,6 +6581,26 @@ for (const viewport of [
       }
     });
 
+    for (const key of ['PageUp', 'ArrowUp']) {
+      test(`brings its name back with ${key} alone`, async ({ page }) => {
+        const object = documentInspection(page).locator('[data-object-view]');
+
+        await openFirstImage(page);
+        await page.keyboard.press('PageDown');
+        await expect
+          .poll(() => {
+            return scrollTopOf(object);
+          })
+          .toBeGreaterThan(1);
+
+        await expect(async () => {
+          await page.keyboard.press(key, KEY_HOLD);
+          expect(await scrollTopOf(object)).toBe(0);
+        }).toPass({ intervals: [100] });
+        await expectHeadingInView(page);
+      });
+    }
+
     test('keeps its place through Back, Forward, another tab and a resize across 900px', async ({ page }) => {
       const panel = documentInspection(page).getByRole('tabpanel');
       const object = documentInspection(page).locator('[data-object-view]');
@@ -6611,6 +6631,47 @@ for (const viewport of [
     });
   });
 }
+
+test('Page Up in a tab goes back through a long list above the tabs by less than a screen', async ({ page }) => {
+  const files = Array.from({ length: 20 }, (_, index) => {
+    return `<< /Type /Filespec /F (${index}.txt) /EF << /F 5 0 R >> >>`;
+  });
+
+  await page.setViewportSize({ height: 500, width: 1440 });
+  const resources = await openResources(
+    page,
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>'],
+      [4, `[${files.join(' ')}]`],
+      [5, '<< /Length 1 >>\nstream\nx\nendstream'],
+    ]).bytes,
+    /^Attachments/
+  );
+
+  await resources.getByRole('button', { exact: true, name: '4 0 obj' }).click();
+  const object = documentInspection(page).locator('[data-object-view]');
+
+  await expect(documentInspection(page).getByRole('tabpanel')).toBeFocused();
+  await page.keyboard.press('PageDown');
+  await expect
+    .poll(() => {
+      return scrollTopOf(object);
+    })
+    .toBeGreaterThan(1000);
+  const before = await settledScrollTop(object);
+
+  await page.keyboard.press('PageUp');
+  const moved = before - (await settledScrollTop(object));
+
+  expect(moved).toBeGreaterThan(100);
+  expect(moved).toBeLessThan(
+    await object.evaluate((element) => {
+      return element.clientHeight;
+    })
+  );
+});
 
 test('leaves a field in a tab all of its keys, and a button Space', async ({ page }) => {
   // Two pages share the stream, so its Decoded tab has a field to choose one.
@@ -15321,6 +15382,26 @@ const sizedResourcesPdf = () => {
   ]).bytes;
 };
 
+test('says on the card of an image and once it is opened that an attachment is the same data', async ({ page }) => {
+  const resources = await openResources(
+    page,
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+      [4, imageObject('/Width 1 /Height 1', 'abc')],
+      [5, '<< /Type /Filespec /F (photo.bin) /EF << /F 4 0 R >> >>'],
+    ]).bytes,
+    /^All 2$/
+  );
+  const shared = 'Takes up 3 B in the PDF, shared with 1 other resource';
+
+  await expect(resources.getByText(shared, { exact: true })).toHaveCount(2);
+  await resources.getByRole('button', { exact: true, name: '4 0 obj' }).click();
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+  await expect(documentInspection(page).getByText(shared, { exact: true })).toBeVisible();
+});
+
 test('orders resources with the largest first, with the filters and through Back and Forward', async ({ page }) => {
   const resources = await openResources(page, sizedResourcesPdf(), /^All 6$/);
   const cards = resources.getByRole('article').getByRole('button', { name: /^\d+ 0 obj$/ });
@@ -15964,23 +16045,43 @@ test('leaves the mask out after a click for the PNG when it turns out to be dama
   await holdJpegs(page);
   const { card, jpeg } = await maskedJpeg(page, Buffer.from([255]));
 
+  const mask = page.getByRole('article', { name: /\b7 0 obj$/ });
   const places = async () => {
-    return [await card.boundingBox(), await card.getByRole('button', JPEG_BUTTON).boundingBox()];
+    return [await card.boundingBox(), await card.getByRole('button', JPEG_BUTTON).boundingBox(), await mask.boundingBox()];
   };
 
   await centre(card.getByRole('button', PNG_BUTTON));
   const before = await places();
 
-  await card.getByRole('button', PNG_BUTTON).click();
-  await expect(card.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeVisible();
+  await card.getByRole('button', PNG_BUTTON).press('Enter');
+  await expect(card.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeFocused();
   // The shorter label would leave room for the second button beside the first.
   expect(await places()).toEqual(before);
   await releaseJpegs(page);
   await expect(card.getByText('Transparency is left out.')).toBeVisible();
   await expect(card.getByRole('img')).toBeVisible();
   await expect(card.getByRole('button', PNG_BUTTON)).toBeDisabled();
-  await expect(card).not.toContainText('Download failed');
+  await expect(card.getByRole('button', PNG_BUTTON)).toBeFocused();
+  await expect(card.getByRole('alert')).toHaveText("Download failed: nothing was saved, because the PNG couldn't be made.");
+  expect(await places()).toEqual(before);
   expect((await savedFile(page, card.getByRole('button', JPEG_BUTTON))).bytes).toEqual(jpeg);
+});
+
+test('keeps the tabs of an opened image where they are when its mask turns out to be damaged', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  await holdJpegs(page);
+  const { card } = await maskedJpeg(page, Buffer.from([255]));
+  const inspector = documentInspection(page);
+  const tabs = inspector.getByRole('tablist');
+
+  await card.getByRole('button', { exact: true, name: '6 0 obj' }).click();
+  await expect(inspector.getByText('Only the PNG keeps the transparency.')).toBeVisible();
+  const before = await tabs.boundingBox();
+
+  await releaseJpegs(page);
+  await expect(inspector.getByText('Transparency is left out.')).toBeVisible();
+  await expect(inspector.getByRole('img', { name: /^Image object/ })).toBeVisible();
+  expect(await tabs.boundingBox()).toEqual(before);
 });
 
 test('keeps both buttons and the size line after a one-off canvas failure', async ({ page }) => {
@@ -16030,33 +16131,59 @@ for (const width of [320, 390, 900]) {
   });
 }
 
-for (const colorScheme of ['light', 'dark'] as const) {
-  test(`shows a shape without colours against its background in ${colorScheme} mode`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme });
-    const resources = await openResources(
-      page,
-      imageExportPdf({
-        more: [[7, imageStream('/Width 8 /Height 1 /ImageMask true', Buffer.from([0x0f]))]],
-      }).bytes,
-      /^Images 2$/
-    );
-    const card = resources.getByRole('article', { name: /\b7 0 obj$/ });
+test.describe('on a screen with three pixels to a point', () => {
+  // WebKit draws more of a gradient's faults there.
+  test.use({ deviceScaleFactor: 3 });
 
-    await expect(card.getByText('It has no colour of its own')).toHaveCount(1);
-    await expect(card.getByRole('img')).toHaveCSS('background-image', /repeating-conic-gradient/);
-    await expect(resources.getByRole('article', { name: /\b6 0 obj$/ }).getByRole('img')).toHaveCSS('background-image', 'none');
-    const { bytes } = await savedFile(page, card.getByRole('button', { exact: true, name: 'Download image' }));
-    const { pixels } = await pngPixels(page, bytes, [
-      [0, 0],
-      [7, 0],
-    ]);
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`shows a shape without colours against its background in ${colorScheme} mode`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      const resources = await openResources(
+        page,
+        imageExportPdf({
+          more: [[7, imageStream('/Width 8 /Height 1 /ImageMask true', Buffer.from([0x0f]))]],
+        }).bytes,
+        /^Images 2$/
+      );
+      const card = resources.getByRole('article', { name: /\b7 0 obj$/ });
 
-    expect(pixels).toEqual([
-      [0, 0, 0, 255],
-      [0, 0, 0, 0],
-    ]);
-  });
-}
+      await expect(card.getByText('It has no colour of its own')).toHaveCount(1);
+      // The picture is one row across the middle, so above it there are only the two colours of the squares.
+      await centre(card.getByRole('img'));
+      const { height, width, x, y } = (await card.getByRole('img').boundingBox())!;
+      const squares = await page.screenshot({ clip: { height: height / 3, width: width - 32, x: x + 16, y: y + 16 } });
+      const colours = await pngPixels(
+        page,
+        squares,
+        Array.from({ length: 96 * 96 }, (_, index) => {
+          return [index % 96, Math.floor(index / 96)];
+        })
+      );
+
+      // WebKit varies the colours by 1.
+      const stray = colours.pixels.filter((pixel) => {
+        return ![118, 134].some((red) => {
+          return [red, red - 10, red + 9].every((value, channel) => {
+            return Math.abs(pixel[channel] - value) <= 1;
+          });
+        });
+      });
+
+      expect(stray).toEqual([]);
+      await expect(resources.getByRole('article', { name: /\b6 0 obj$/ }).getByRole('img')).toHaveCSS('background-image', 'none');
+      const { bytes } = await savedFile(page, card.getByRole('button', { exact: true, name: 'Download image' }));
+      const { pixels } = await pngPixels(page, bytes, [
+        [0, 0],
+        [7, 0],
+      ]);
+
+      expect(pixels).toEqual([
+        [0, 0, 0, 255],
+        [0, 0, 0, 0],
+      ]);
+    });
+  }
+});
 
 test('says an image cannot be saved when it has no preview and its data cannot be read', async ({ page }) => {
   const resources = await openResources(
@@ -16328,7 +16455,7 @@ const runningDownloads: {
   },
 ];
 
-const startHeldDownload = async (page: Page, { category, kind }: (typeof runningDownloads)[number], item: RegExp) => {
+const startHeldDownload = async (page: Page, { category, kind }: (typeof runningDownloads)[number], item: RegExp, key?: string) => {
   const resources = await openResources(page, kind === 'image' ? imagePreviewsPdf() : brokenDownloadsPdf(), category);
   const row = resources.getByRole('article', { name: item });
 
@@ -16339,11 +16466,49 @@ const startHeldDownload = async (page: Page, { category, kind }: (typeof running
   }
 
   await holdStreams(page, kind === 'image' ? 'image' : 'download');
-  await row.getByRole('button', { exact: true, name: `Download ${kind}` }).click();
+  const button = row.getByRole('button', { exact: true, name: `Download ${kind}` });
+
+  await (key ? button.press(key) : button.click());
   await expect(row.getByRole('button', { name: kind === 'image' ? 'Exporting image…' : 'Extracting…' })).toBeDisabled();
 
   return { resources, row };
 };
+
+for (const running of runningDownloads) {
+  test(`keeps focus on the button of a running ${running.kind} download and after it`, async ({ page }) => {
+    await page.setViewportSize({ height: 2200, width: 1440 });
+
+    const { row } = await startHeldDownload(page, running, running.working, 'Enter');
+    const button = row.getByRole('button', { name: /^(?:Download|Exporting|Extracting)/ }).first();
+
+    await expect(button).toBeFocused();
+    // It can't be used again, which would save a second file.
+    await page.keyboard.press('Enter');
+    const files: string[] = [];
+
+    page.on('download', (download) => {
+      files.push(download.suggestedFilename());
+    });
+
+    // Enter is held, so it repeats while the button is busy and after that.
+    await page.keyboard.down('Enter');
+    await releaseStreams(page);
+    await expect(button).toBeEnabled();
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await waitFrames(page);
+    await expect(button).toBeEnabled();
+    await expect(button).toBeFocused();
+    await expect
+      .poll(() => {
+        return files;
+      })
+      .toEqual([running.filename]);
+    await page.keyboard.press('Tab');
+    await expect(button).not.toBeFocused();
+    await expect(page.locator(':focus')).toHaveCount(1);
+  });
+}
 
 for (const [from, to] of [
   [1440, 390],

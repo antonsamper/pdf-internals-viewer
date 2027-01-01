@@ -7,8 +7,8 @@ import type { ImagePlan } from '@/lib/pdf/resource-tools';
 import type { ExtractStream, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { KeptNote } from '@/lib/use-download-notices';
 
+import { BusyButton } from '@/components/busy-button';
 import { DownloadMessage, NoteSpace } from '@/components/download-error';
-import { Button } from '@/components/ui/button';
 import { byteLabel, cutRowDownloadText, fileSize } from '@/lib/file-size';
 import { buildImageFile, ImageCanvasError, imageThumbnail, queueImageWork } from '@/lib/image-export';
 import { imageDownloadPlan } from '@/lib/pdf/image-download';
@@ -72,6 +72,23 @@ const downloadPlan = (...image: Parameters<typeof imageDownloadPlan>) => {
   } catch (reason) {
     return { converted: false, plan: undefined, problem: `${UNAVAILABLE}: ${message(reason)}`, unavailable: message(reason) };
   }
+};
+
+type DownloadPlan = ReturnType<typeof downloadPlan> & {
+  /** For a JPEG with a mask, what the card says when it's shown the other way: without its transparency, or with it. */
+  other?: ReturnType<typeof downloadPlan>;
+};
+
+const cardPlan = (object: PdfObjectRecord, objects: Map<string, PdfObjectRecord>, opaque: boolean): DownloadPlan => {
+  const whole = downloadPlan(object, objects);
+
+  if (!whole.converted) {
+    return whole;
+  }
+
+  const plain = downloadPlan(object, objects, true);
+
+  return opaque ? { ...plain, other: whole } : { ...whole, other: plain };
 };
 
 /**
@@ -204,6 +221,7 @@ const DownloadButtons = ({
   disabled,
   masked,
   pending,
+  unavailable,
   onDownload,
 }: {
   converted: boolean;
@@ -212,6 +230,8 @@ const DownloadButtons = ({
   masked: boolean;
   /** The label of the button in use. */
   pending: string | undefined;
+  /** Whether it was clear from the start that the image can't be saved. */
+  unavailable: boolean;
   onDownload: (label: string) => void;
 }) => {
   return (
@@ -220,12 +240,13 @@ const DownloadButtons = ({
         const Icon = pending === label ? LoaderCircle : Download;
 
         return (
-          <Button
+          <BusyButton
             key={label}
             variant="outline"
             size="sm"
             className="narrow:tap-area"
-            disabled={disabled || Boolean(pending) || (label === TRANSPARENT && !converted)}
+            disabled={unavailable}
+            busy={disabled || Boolean(pending) || (label === TRANSPARENT && !converted)}
             onClick={() => {
               onDownload(label);
             }}
@@ -235,33 +256,57 @@ const DownloadButtons = ({
               <span className={cn(pending === label && 'invisible')}>{label}</span>
               <span className={cn(pending !== label && 'invisible')}>Exporting image…</span>
             </span>
-          </Button>
+          </BusyButton>
         );
       })}
     </div>
   );
 };
 
+/** As tall as the longer of two texts, so nothing below it moves when the other one replaces `children`. */
+const SteadyText = ({ children, hidden, other }: { children: string; hidden: boolean; other: string | undefined }) => {
+  return (
+    <span className="grid *:[grid-area:1/1]">
+      <span className={cn(hidden && 'invisible')}>{children}</span>
+      {other && <span className="invisible">{other}</span>}
+    </span>
+  );
+};
+
 /** How the image differs from the page. It's known before the image is read, and only hidden on an error, so nothing below it moves. */
-const ImageNote = ({ hidden, note }: { hidden: boolean; note: string | undefined }) => {
-  return note ? <p className={cn('my-2.5 text-xs leading-[1.6]', hidden && 'invisible')}>{note}</p> : null;
+const ImageNote = ({ hidden, note, other }: { hidden: boolean; note: string | undefined; other: string | undefined }) => {
+  return note ? (
+    <p className="my-2.5 text-xs leading-[1.6]">
+      <SteadyText hidden={hidden} other={other}>
+        {note}
+      </SteadyText>
+    </p>
+  ) : null;
 };
 
 /** What the download is, or why there is none when no preview has said so. It's hidden, not removed, so nothing below it moves. */
 const FormatNote = ({
   hidden,
+  other,
   problem,
   saved,
   showPreview,
 }: {
   hidden: boolean;
+  other: string | undefined;
   problem: string | undefined;
   saved: string | undefined;
   showPreview: boolean;
 }) => {
   const text = saved ?? (!showPreview && problem);
 
-  return text ? <p className={cn('mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground', hidden && 'invisible')}>{text}</p> : null;
+  return text ? (
+    <p className="mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground">
+      <SteadyText hidden={hidden} other={other}>
+        {text}
+      </SteadyText>
+    </p>
+  ) : null;
 };
 
 /** A failed export's error, unless the preview or the format note already shows it. */
@@ -332,6 +377,7 @@ export const ImageDownload = ({
         started.current = undefined;
         setState({});
         setOpaque(object);
+        notices.setError(IMAGE_ROW, "nothing was saved, because the PNG couldn't be made.");
       } else if (request.current === token) {
         notices.setError(IMAGE_ROW, message(reason));
       }
@@ -375,8 +421,8 @@ export const ImageDownload = ({
     [object]
   );
 
-  const { converted, note, plan, problem, saved, transparent, unavailable } = useMemo(() => {
-    return downloadPlan(object, objects, opaque === object);
+  const { converted, note, other, plan, problem, saved, transparent, unavailable } = useMemo(() => {
+    return cardPlan(object, objects, opaque === object);
   }, [object, objects, opaque]);
   const loaded = state.object === object;
   const unsaveable = Boolean(state.exportError && !state.retryable);
@@ -452,7 +498,7 @@ export const ImageDownload = ({
       {showPreview && (
         <ImagePreview error={state.previewError} image={state.image} objectId={object.id} problem={problem} transparent={transparent} />
       )}
-      <ImageNote hidden={Boolean(state.previewError)} note={note} />
+      <ImageNote hidden={Boolean(state.previewError)} note={note} other={other?.note} />
       <DownloadSize
         error={downloadError}
         errorExpanded={notices.expanded.has(IMAGE_ROW)}
@@ -473,12 +519,13 @@ export const ImageDownload = ({
         converted={converted}
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
         // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.
-        disabled={!plan || unsaveable}
-        masked={converted || opaque === object}
+        disabled={unsaveable}
+        masked={other !== undefined}
         pending={pending}
+        unavailable={!plan}
         onDownload={download}
       />
-      <FormatNote hidden={unsaveable} problem={problem} saved={saved} showPreview={showPreview} />
+      <FormatNote hidden={unsaveable} other={other?.saved} problem={problem} saved={saved} showPreview={showPreview} />
     </div>
   );
 };

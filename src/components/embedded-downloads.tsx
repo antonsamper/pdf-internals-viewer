@@ -8,6 +8,7 @@ import type { ExtractStream, PdfObjectRecord } from '@/lib/pdf/types';
 import type { KeptNote } from '@/lib/use-download-notices';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
+import { BusyButton } from '@/components/busy-button';
 import { DownloadSize } from '@/components/download-size';
 import { Note } from '@/components/inspector/notes';
 import { SeverityPill } from '@/components/inspector/severity-pill';
@@ -183,13 +184,13 @@ const DownloadRow = ({
       )}
     >
       <DownloadDetails asset={asset} runsCode={extension !== undefined} />
-      <Button
+      <BusyButton
         ref={button}
         variant="outline"
         size="sm"
         // On a line of its own, the button stays clear of the tap area of the error's button below it.
         className="narrow:ml-auto"
-        disabled={busy}
+        busy={busy}
         aria-expanded={extension === undefined ? undefined : warning}
         onClick={() => {
           return extension === undefined ? onDownload() : onWarning();
@@ -201,7 +202,7 @@ const DownloadRow = ({
           <Download aria-hidden="true" />
         )}
         <DownloadLabel extracting={extracting}>{asset.kind === 'font' ? 'Download font' : 'Download attachment'}</DownloadLabel>
-      </Button>
+      </BusyButton>
       <DownloadSize
         id={asset.streamId}
         downloadError={error}
