@@ -25,15 +25,30 @@ The browser decodes JPEGs, up to 64 megapixels (`MAX_JPEG_PIXELS`), and scales t
 
 `previewJpeg` in `src/lib/pdf/jpeg.ts` reads the header before anything is decoded:
 
+- It refuses a lossless, hierarchical or arithmetic-coded JPEG, and one without exactly 8 bits per channel. WebKit draws arithmetic-coded ones and ones with more bits, which PDFium leaves black.
 - It refuses a JPEG whose size or channels differ from the dictionary, one without an end marker, and one with less data than its size needs. WebKit draws a cut-off JPEG partly grey and gives no error.
 - It leaves out the rotation and the colour profile inside the JPEG. PDF readers ignore both, but Chromium and WebKit apply the rotation whatever `createImageBitmap` is asked, and WebKit the profile too.
 - It keeps one of the segments that say how the colours are stored. When a three-channel JPEG has both a JFIF and an Adobe segment, PDFium goes by JFIF and WebKit by Adobe.
 
-A download is always the original JPEG. Damage in the middle of the data isn't always found: the browser may refuse the image, or show part of it grey or in the wrong colours.
+The original JPEG can always be saved. Damage in the middle of the data isn't always found: the browser may refuse the image, or show part of it grey or in the wrong colours.
 
 Browsers take the ink values of a CMYK JPEG as inverted. PDFium does so only when `/Decode` says it, so a CMYK JPEG without that has no preview. Any other `/Decode` that changes colours, and `/ColorTransform 0`, rule out a preview too.
 
-The inspector converts other images to PNG itself, up to 4 megapixels and 4096 pixels per side. They must have 8 bits per channel, one or three channels and no mask.
+The inspector converts other images to PNG itself. They have 1, 2, 4 or 8 bits per channel and are grey, RGB or indexed with a grey or RGB palette. `/Decode` may swap every value for its opposite, and any other change to the colours is refused. The same worker makes the pixels (`src/lib/pdf/image-pixels.ts`), and `tests/pdfium-image.test.ts` compares them with PDFium's drawing.
+
+Transparency comes from one of these, and a soft mask is used first:
+
+- A soft mask (`/SMask`) in `/DeviceGray`.
+- A 1-bit mask (`/Mask` with a stream).
+- A range of the image's own colours (`/Mask` with an array). This is left out of a JPEG, because decoded JPEG colours aren't exact enough to compare.
+
+The PNG takes the larger width and the larger height of the image and its mask, because a 2 × 2 image can get its whole shape from a mask of 1264 × 273. Pixels are repeated to fill it. PDFium smooths them when one size isn't a multiple of the other, and the browser smooths a JPEG that it enlarges, so edges can then differ from the page.
+
+The image, its mask and the result must each fit in 4 megapixels and 4096 pixels per side. All three sizes are checked from the dictionaries, before any data is read. Each stream is also limited to 32 MiB of decoded data.
+
+A JPEG with a mask within those limits is converted too, and its card has a second button for the original JPEG. When the mask can't be used, a JPEG is shown without it and the card says so. Any other image is refused. A mask can't be used when it is stored as a JPEG or in another format the inspector doesn't decode, or when it has a `/Matte`. `/Matte` means the image's colours were already mixed with a background, so its edges would come out in the wrong colours.
+
+An image that is itself a mask (`/ImageMask`) has no colours. It is shown in black on a transparent background.
 
 A colour profile isn't applied: one channel is shown as grey and three as RGB, and the card says that colours may differ. An image whose profile is for other colours, such as Lab, is refused.
 

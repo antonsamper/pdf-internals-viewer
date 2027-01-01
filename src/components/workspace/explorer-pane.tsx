@@ -570,6 +570,8 @@ interface ExplorerPaneProps {
   pageTreeState: PageTreeState;
   resourceCategory: ResourceCategory;
   resourceFilter: string;
+  /** Whether the resources are in order of size, which starts their list again. */
+  largestFirst: boolean;
   resources: ResourceEntry[];
   revealedPage: RevealedPage | null;
   section: Section;
@@ -594,6 +596,7 @@ export const ExplorerPane = ({
   document,
   issues,
   issueSeverity,
+  largestFirst,
   objectMap,
   objectScroll,
   objects,
@@ -674,7 +677,7 @@ export const ExplorerPane = ({
         />
       ) : (
         <ObjectList
-          key={key}
+          key={`${key} ${largestFirst}`}
           empty={emptyListText(document?.locked, rows.length < total)}
           focusedRef={focusedRef}
           label={section === 'resources' ? 'Resource objects' : 'Indirect objects'}

@@ -1,3 +1,7 @@
+/* Behind an image with transparent parts. Black and white both show on its two mid-tones, which are the same in both themes. */
+@utility bg-checkerboard {
+  background: repeating-conic-gradient(#867c8f 0 25%, #766c7f 0 50%) 0 0 / 16px 16px;
+}
 /* A plum surface that looks the same in light and dark mode. It redefines the
    colour tokens, so everything inside follows it. */
 @utility surface-dark {

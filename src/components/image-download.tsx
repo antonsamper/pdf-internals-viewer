@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Download, LoaderCircle, ImageOff } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import type { ImagePlan } from '@/lib/pdf/resource-tools';
 import type { ExtractStream, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { KeptNote } from '@/lib/use-download-notices';
 
@@ -27,7 +28,10 @@ const PreviewStatus = ({ children, title }: { children: ReactNode; title?: strin
   );
 };
 
+const ORIGINAL = 'Download original JPEG';
+const TRANSPARENT = 'Download PNG with transparency';
 const SAVE_ONLY = 'No preview, but you can save this image';
+const JPEG_TEXT = 'JPEG · saved as it is in the PDF, so it may look different from the page.';
 const UNAVAILABLE = "This image can't be previewed or saved";
 
 const previewOf = async (...image: Parameters<typeof imageThumbnail>): Promise<{ previewError?: string; thumbnail?: Blob }> => {
@@ -44,14 +48,29 @@ const exportFailure = (reason: unknown) => {
   return { exportError: message(reason), previewError: `${retryable ? 'No preview' : UNAVAILABLE}: ${message(reason)}`, retryable };
 };
 
-/** The export plan for an image, or why it can't be exported, and why it's clear from the start that it has no preview. */
-const downloadPlan = (object: PdfObjectRecord, objects: Map<string, PdfObjectRecord>) => {
-  try {
-    const plan = imageDownloadPlan(object, objects);
+const pngText = ({ height, image, width }: ImagePlan) => {
+  const enlarged = image && (width > image.width || height > image.height);
+  const size = enlarged ? `and enlarged to ${width} × ${height} to fit its mask` : 'at full size';
 
-    return { note: plan.pixels?.note, plan, problem: plan.problem && `${SAVE_ONLY}: ${plan.problem}`, unavailable: undefined };
+  return `PNG · converted from the image in the PDF, ${size}.`;
+};
+
+/** The export plan for an image, or why it can't be exported, and why it's clear from the start that it has no preview. */
+const downloadPlan = (...image: Parameters<typeof imageDownloadPlan>) => {
+  try {
+    const plan = imageDownloadPlan(...image);
+    const { converted, pixels, problem } = plan;
+
+    return {
+      converted,
+      note: pixels?.note,
+      plan,
+      problem: problem && `${SAVE_ONLY}: ${problem}`,
+      saved: plan.format === 'png' ? pngText(plan.pixels) : JPEG_TEXT,
+      transparent: Boolean(pixels?.mask ?? pixels?.key),
+    };
   } catch (reason) {
-    return { plan: undefined, problem: `${UNAVAILABLE}: ${message(reason)}`, unavailable: message(reason) };
+    return { converted: false, plan: undefined, problem: `${UNAVAILABLE}: ${message(reason)}`, unavailable: message(reason) };
   }
 };
 
@@ -65,11 +84,13 @@ const ImagePreview = ({
   image,
   objectId,
   problem,
+  transparent,
 }: {
   error: string | undefined;
   image: string | undefined;
   objectId: string;
   problem: string | undefined;
+  transparent: boolean | undefined;
 }) => {
   const reason = error ?? problem;
 
@@ -78,7 +99,10 @@ const ImagePreview = ({
       <img
         src={image}
         alt={`Image object ${objectId}`}
-        className="my-3 block size-40 max-w-full rounded-md border bg-background object-contain p-2"
+        className={cn(
+          'my-3 block size-40 max-w-full rounded-md border object-contain p-2',
+          transparent ? 'bg-checkerboard' : 'bg-background'
+        )}
       />
     );
   }
@@ -114,6 +138,7 @@ const DownloadSize = ({
   error,
   errorExpanded,
   failed,
+  inCard,
   note,
   keptNote,
   object,
@@ -124,6 +149,8 @@ const DownloadSize = ({
   error: string | undefined;
   errorExpanded: boolean;
   failed: boolean;
+  /** A card in Resources gives the size in the PDF itself. */
+  inCard: boolean;
   /** Set when the image leaves out a cut-off predictor row. */
   note: string | undefined;
   keptNote: KeptNote | undefined;
@@ -132,13 +159,14 @@ const DownloadSize = ({
   onErrorExpandedChange: (expanded: boolean) => void;
   onNoteChange: (note: KeptNote) => void;
 }) => {
+  const stored = inCard ? undefined : object.stream?.length;
   let text = failed ? 'Download size unavailable' : 'Calculating download size…';
 
   if (size !== undefined) {
     text = `Download: ${fileSize(size)}`;
   }
 
-  const noteText = shownNote(cutRowDownloadText(size, note, object.stream?.length), keptNote, failed);
+  const noteText = shownNote(cutRowDownloadText(size, note, stored), keptNote, failed);
 
   if (error !== undefined || noteText !== undefined) {
     return (
@@ -164,19 +192,53 @@ const DownloadSize = ({
       <NoteSpace keptNote={keptNote}>
         <div className="truncate">
           {text}
-          {object.stream && <span> · In PDF: {fileSize(object.stream.length)}</span>}
+          {stored !== undefined && <span> · In PDF: {fileSize(stored)}</span>}
         </div>
       </NoteSpace>
     </div>
   );
 };
 
-const DownloadButton = ({ disabled, pending, onClick }: { disabled: boolean; pending: boolean; onClick: () => void }) => {
+const DownloadButtons = ({
+  converted,
+  disabled,
+  masked,
+  pending,
+  onDownload,
+}: {
+  converted: boolean;
+  disabled: boolean;
+  /** Whether it's a JPEG with a mask. When the mask is damaged, only the original can be saved, and its button stays where it was. */
+  masked: boolean;
+  /** The label of the button in use. */
+  pending: string | undefined;
+  onDownload: (label: string) => void;
+}) => {
   return (
-    <Button variant="outline" size="sm" disabled={disabled} onClick={onClick}>
-      {pending ? <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Download aria-hidden="true" />}
-      {pending ? 'Exporting image…' : 'Download image'}
-    </Button>
+    <div className="flex flex-wrap gap-2 narrow:gap-4">
+      {(masked ? [TRANSPARENT, ORIGINAL] : ['Download image']).map((label) => {
+        const Icon = pending === label ? LoaderCircle : Download;
+
+        return (
+          <Button
+            key={label}
+            variant="outline"
+            size="sm"
+            className="narrow:tap-area"
+            disabled={disabled || Boolean(pending) || (label === TRANSPARENT && !converted)}
+            onClick={() => {
+              onDownload(label);
+            }}
+          >
+            <Icon aria-hidden="true" className={cn(pending === label && 'animate-spin motion-reduce:animate-none')} />
+            <span className="grid *:[grid-area:1/1]">
+              <span className={cn(pending === label && 'invisible')}>{label}</span>
+              <span className={cn(pending !== label && 'invisible')}>Exporting image…</span>
+            </span>
+          </Button>
+        );
+      })}
+    </div>
   );
 };
 
@@ -187,19 +249,17 @@ const ImageNote = ({ hidden, note }: { hidden: boolean; note: string | undefined
 
 /** What the download is, or why there is none when no preview has said so. It's hidden, not removed, so nothing below it moves. */
 const FormatNote = ({
-  format,
   hidden,
   problem,
+  saved,
   showPreview,
 }: {
-  format?: 'jpeg' | 'png';
   hidden: boolean;
   problem: string | undefined;
+  saved: string | undefined;
   showPreview: boolean;
 }) => {
-  const saved =
-    format === 'jpeg' ? 'JPEG · saved as it is in the PDF, so it may look different from the page.' : 'PNG · saved at full size.';
-  const text = format ? saved : !showPreview && problem;
+  const text = saved ?? (!showPreview && problem);
 
   return text ? <p className={cn('mt-2 max-w-[54ch] text-xs leading-[1.6] text-muted-foreground', hidden && 'invisible')}>{text}</p> : null;
 };
@@ -233,18 +293,18 @@ export const ImageDownload = ({
   extractStream: ExtractStream;
   showPreview?: boolean;
 }) => {
-  const download = async () => {
+  const download = async (label: string) => {
     if (!plan) {
       return;
     }
 
     const token = ++request.current;
 
-    setPending(true);
+    setPending(label);
     notices.setError(IMAGE_ROW, undefined);
 
     setState((current) => {
-      return current.retryable ? { ...current, exportError: undefined, retryable: undefined } : current;
+      return current.retryable && label !== ORIGINAL ? { ...current, exportError: undefined, retryable: undefined } : current;
     });
 
     try {
@@ -253,29 +313,37 @@ export const ImageDownload = ({
           return;
         }
 
-        const file = await buildImageFile(object, objects, extractImage, extractStream);
+        const wanted = label === ORIGINAL ? imageDownloadPlan(object, objects, true) : plan;
+        const file = await buildImageFile(object.id, wanted, extractImage, extractStream);
 
         if (request.current === token) {
           saveFile(file.blob, file.filename);
 
           setState((current) => {
-            return { ...current, exportError: undefined, note: file.note, retryable: undefined, size: file.blob.size };
+            return label === ORIGINAL
+              ? current
+              : { ...current, exportError: undefined, note: file.note, retryable: undefined, size: file.blob.size };
           });
         }
       });
     } catch (reason) {
-      if (request.current === token) {
+      if (request.current === token && label === TRANSPARENT && !(reason instanceof ImageCanvasError)) {
+        // The card loads again without the mask, and says that it did.
+        started.current = undefined;
+        setState({});
+        setOpaque(object);
+      } else if (request.current === token) {
         notices.setError(IMAGE_ROW, message(reason));
       }
     } finally {
       if (request.current === token) {
-        setPending(false);
+        setPending(undefined);
       }
     }
   };
 
   const { ref, visible } = useVisible(true);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<string>();
   const notices = useDownloadNotices(object.id);
   const [state, setState] = useState<{
     /** The object the rest is for. */
@@ -288,6 +356,8 @@ export const ImageDownload = ({
     // The export failed in the browser's canvas or PNG encoder, so another attempt can succeed.
     retryable?: boolean;
   }>({});
+  // A JPEG whose mask turned out to be damaged. It's shown and saved without its transparency.
+  const [opaque, setOpaque] = useState<PdfObjectRecord>();
   const request = useRef(0);
   // The object being read. That goes on when the card is scrolled away, so a slow image isn't decoded again.
   const started = useRef<PdfObjectRecord>(undefined);
@@ -305,9 +375,9 @@ export const ImageDownload = ({
     [object]
   );
 
-  const { note, plan, problem, unavailable } = useMemo(() => {
-    return downloadPlan(object, objects);
-  }, [object, objects]);
+  const { converted, note, plan, problem, saved, transparent, unavailable } = useMemo(() => {
+    return downloadPlan(object, objects, opaque === object);
+  }, [object, objects, opaque]);
   const loaded = state.object === object;
   const unsaveable = Boolean(state.exportError && !state.retryable);
 
@@ -318,6 +388,15 @@ export const ImageDownload = ({
 
     let waiting = true;
 
+    const fail = (failure: ReturnType<typeof exportFailure>) => {
+      if (plan.converted && !failure.retryable) {
+        started.current = undefined;
+        setOpaque(object);
+      } else {
+        setState({ ...failure, object });
+      }
+    };
+
     void queueImageWork(async () => {
       if (!waiting || started.current === object) {
         return;
@@ -326,7 +405,7 @@ export const ImageDownload = ({
       started.current = object;
 
       try {
-        const file = await buildImageFile(object, objects, extractImage, extractStream);
+        const file = await buildImageFile(object.id, plan, extractImage, extractStream);
 
         if (started.current !== object) {
           return;
@@ -339,7 +418,7 @@ export const ImageDownload = ({
         }
       } catch (reason) {
         if (started.current === object) {
-          setState({ ...exportFailure(reason), object });
+          fail(exportFailure(reason));
         }
       }
     });
@@ -347,7 +426,7 @@ export const ImageDownload = ({
     return () => {
       waiting = false;
     };
-  }, [object, objects, plan, extractImage, extractStream, loaded, showPreview, visible]);
+  }, [object, plan, extractImage, extractStream, loaded, showPreview, visible]);
 
   // The browser reports an image's address to performance observers, including the analytics beacon. A data: address
   // would carry the start of the image's bytes, so the thumbnail gets a random blob: address, freed once it's replaced.
@@ -370,12 +449,15 @@ export const ImageDownload = ({
 
   return (
     <div ref={ref}>
-      {showPreview && <ImagePreview error={state.previewError} image={state.image} objectId={object.id} problem={problem} />}
+      {showPreview && (
+        <ImagePreview error={state.previewError} image={state.image} objectId={object.id} problem={problem} transparent={transparent} />
+      )}
       <ImageNote hidden={Boolean(state.previewError)} note={note} />
       <DownloadSize
         error={downloadError}
         errorExpanded={notices.expanded.has(IMAGE_ROW)}
         failed={Boolean(unavailable || state.exportError)}
+        inCard={showPreview}
         note={state.note}
         keptNote={notices.notes.get(IMAGE_ROW)}
         object={object}
@@ -387,16 +469,16 @@ export const ImageDownload = ({
           notices.setNote(IMAGE_ROW, note);
         }}
       />
-      <DownloadButton
+      <DownloadButtons
+        converted={converted}
         // When the image data can't be exported, a click could only repeat the error. A canvas or PNG encoding failure, in the
         // background or on a click, can be one-off, such as the browser running short of canvas memory, so the button stays enabled.
-        disabled={pending || !plan || unsaveable}
+        disabled={!plan || unsaveable}
+        masked={converted || opaque === object}
         pending={pending}
-        onClick={() => {
-          return void download();
-        }}
+        onDownload={download}
       />
-      <FormatNote format={plan?.format} hidden={unsaveable} problem={problem} showPreview={showPreview} />
+      <FormatNote hidden={unsaveable} problem={problem} saved={saved} showPreview={showPreview} />
     </div>
   );
 };

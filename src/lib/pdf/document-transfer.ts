@@ -1,4 +1,4 @@
-import type { PdfAction, PdfActionReport } from './document-actions';
+import type { PdfAction, PdfActionReport, PdfBookmark } from './document-actions';
 import type { EmbeddedDownload } from './downloads';
 import type { ResourceEntry } from './resource-catalog';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue } from './types';
@@ -7,7 +7,7 @@ import { documentActions } from './document-actions';
 import { attachmentScan } from './downloads';
 import { resourceCatalog } from './resource-catalog';
 import { TextPlaces } from './text-places';
-const NO_ACTIONS: PdfActionReport = { actions: [], notes: [], total: 0 };
+const NO_ACTIONS: PdfActionReport = { actions: [], bookmarks: [], notes: [], total: 0 };
 
 /** Record fields that objects with one offset share. */
 const SHARED_FIELDS = ['kind', 'label', 'references', 'referencedBy', 'source', 'stream', 'value'] as const;
@@ -52,13 +52,17 @@ const documentItems = function* documentItems(document: PdfDocumentInfo, shared:
 
   // Built last, so on a large document the walk runs under a later batch request's timeout, not the parse's.
   // A locked document lists no actions. Unlocking opens it again, which builds them.
-  const { actions, notes, partial, total } = document.locked ? NO_ACTIONS : documentActions(document, objectMap);
+  const { actions, bookmarks, ...summary } = document.locked ? NO_ACTIONS : documentActions(document, objectMap);
 
   for (const action of actions) {
     yield { action, type: 'action' };
   }
 
-  yield { notes, ...(partial ? { partial } : {}), total, type: 'action-summary' };
+  for (const bookmark of bookmarks) {
+    yield { bookmark, type: 'bookmark' };
+  }
+
+  yield { summary, type: 'action-summary' };
 };
 
 export interface InspectionIndexes {
@@ -98,10 +102,12 @@ export type DocumentTransferItem =
       action: PdfAction;
     }
   | {
+      type: 'bookmark';
+      bookmark: PdfBookmark;
+    }
+  | {
       type: 'action-summary';
-      notes: string[];
-      partial?: true;
-      total: number;
+      summary: Omit<PdfActionReport, 'actions' | 'bookmarks'>;
     };
 /** Keep each response small; a single oversized record is sent on its own.
  * Source/value/provenance are preserved exactly, including strings and unknown keys.
@@ -420,7 +426,7 @@ export class DocumentReceiver {
   private header: Omit<PdfDocumentInfo, 'objects' | 'indexes'> | undefined;
   private objects: PdfObjectRecord[] = [];
   private indexes: InspectionIndexes = {
-    actions: { actions: [], notes: [], total: 0 },
+    actions: { actions: [], bookmarks: [], notes: [], total: 0 },
     attachmentGaps: [],
     downloads: [],
     downloadsTruncated: false,
@@ -449,14 +455,11 @@ export class DocumentReceiver {
         case 'action':
           this.indexes.actions.actions.push(item.action);
           break;
+        case 'bookmark':
+          this.indexes.actions.bookmarks.push(item.bookmark);
+          break;
         case 'action-summary':
-          this.indexes.actions.notes = item.notes;
-          this.indexes.actions.total = item.total;
-
-          if (item.partial) {
-            this.indexes.actions.partial = true;
-          }
-
+          Object.assign(this.indexes.actions, item.summary);
           break;
       }
     }

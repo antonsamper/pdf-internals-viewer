@@ -6,7 +6,15 @@ import type { PdfObjectRecord } from '../src/lib/pdf/types';
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
-import { fontEmbedding, matchingResources, resourceTitle } from '../src/lib/resource-list';
+import {
+  fontEmbedding,
+  largestFirst,
+  matchingResources,
+  resourceTitle,
+  sharedWith,
+  storedSize,
+  storedTotals,
+} from '../src/lib/resource-list';
 
 /** The resources of a PDF with `resources` as objects 4, 5 and so on. */
 const catalogOf = async (resources: string[], more: [number, string][] = []) => {
@@ -164,5 +172,128 @@ describe('matching resources', () => {
 
     expect(matchingResources(entries, map, 'Font', '5 0')).toEqual([entries[0]]);
     expect(matchingResources(entries, map, 'Font', 'CIDFontType2')).toEqual([entries[0]]);
+  });
+});
+
+describe('sizes in the PDF', () => {
+  const stream = (length: number, entries = '') => {
+    return `<< ${entries} /Length ${length} >>\nstream\n${'x'.repeat(length)}\nendstream`;
+  };
+
+  const picture = (length: number, entries = '') => {
+    return stream(length, `/Type /XObject /Subtype /Image ${entries}`);
+  };
+
+  const font = (file: string) => {
+    return `<< /Type /Font /Subtype /TrueType /BaseFont /A /FontDescriptor << /FontFile2 ${file} >> >>`;
+  };
+
+  const sizesOf = async (resources: string[], more?: [number, string][]) => {
+    const { entries, map } = await catalogOf(resources, more);
+    const { kinds, users } = storedTotals(entries, map);
+    const cards = entries.map((entry) => {
+      return [entry.object.id, storedSize(entry, map), sharedWith(entry, map, users)];
+    });
+
+    return { cards, kinds: Object.fromEntries(kinds) };
+  };
+
+  it('counts a font file that two fonts use once, and says on both that it is shared', async () => {
+    const { cards, kinds } = await sizesOf(
+      [font('30 0 R'), font('30 0 R'), font('31 0 R')],
+      [
+        [30, stream(500)],
+        [31, stream(20)],
+      ]
+    );
+
+    expect(cards).toEqual([
+      ['4 0', 500, 1],
+      ['5 0', 500, 1],
+      ['6 0', 20, 0],
+    ]);
+    expect(kinds).toEqual({ Font: { bytes: 520 } });
+  });
+
+  it('gives a composite font the size of its font file', async () => {
+    const { cards } = await sizesOf(
+      ['<< /Type /Font /Subtype /Type0 /DescendantFonts [30 0 R] >>'],
+      [
+        [30, '<< /Type /Font /Subtype /CIDFontType2 /FontDescriptor << /FontFile2 31 0 R >> >>'],
+        [31, stream(300)],
+      ]
+    );
+
+    expect(cards).toEqual([['4 0', 300, 0]]);
+  });
+
+  it('counts a soft mask once, as an image of its own', async () => {
+    const { cards, kinds } = await sizesOf([picture(100, '/SMask 6 0 R'), picture(200, '/SMask 6 0 R'), picture(30)]);
+
+    expect(cards).toEqual([
+      ['4 0', 100, 0],
+      ['5 0', 200, 0],
+      ['6 0', 30, 0],
+    ]);
+    expect(kinds).toEqual({ Image: { bytes: 330 } });
+  });
+
+  it('counts a file attached under two names once', async () => {
+    const { cards, kinds } = await sizesOf(
+      [],
+      [
+        [10, '<< /Type /Filespec /F (a.txt) /EF << /F 30 0 R >> >>'],
+        [11, '<< /Type /Filespec /F (b.txt) /EF << /F 30 0 R >> >>'],
+        [30, stream(70, '/Type /EmbeddedFile')],
+      ]
+    );
+
+    expect(cards).toEqual([
+      ['10 0', 70, 1],
+      ['11 0', 70, 1],
+    ]);
+    expect(kinds).toEqual({ Attachment: { bytes: 70 } });
+  });
+
+  it('counts a stream that is both an image and an attachment in one total', async () => {
+    const { kinds } = await sizesOf([picture(90)], [[10, '<< /Type /Filespec /F (a.png) /EF << /F 4 0 R >> >>']]);
+
+    expect(kinds).toEqual({ Attachment: { bytes: 0 }, Image: { bytes: 90 } });
+  });
+
+  it('never gives data it can’t place a size', async () => {
+    const { cards, kinds } = await sizesOf([
+      '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 >>',
+      font('99 0 R'),
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Type /Font /Subtype /Type3 >>',
+      picture(40),
+    ]);
+
+    expect(cards).toEqual([
+      ['4 0', 'unknown', 0],
+      ['5 0', 'unknown', 0],
+      ['6 0', undefined, 0],
+      ['7 0', undefined, 0],
+      ['8 0', 40, 0],
+    ]);
+    expect(kinds).toEqual({ Font: { unknown: true }, Image: { bytes: 40, unknown: true } });
+  });
+
+  it('puts the largest first, then those without a size, and keeps the order of equal ones', async () => {
+    const { entries, map } = await catalogOf([
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      picture(20),
+      picture(50),
+      picture(20),
+      '<< /Type /XObject /Subtype /Image >>',
+      picture(0),
+    ]);
+
+    expect(
+      largestFirst(entries, map).map(({ object }) => {
+        return object.id;
+      })
+    ).toEqual(['6 0', '5 0', '7 0', '9 0', '4 0', '8 0']);
   });
 });

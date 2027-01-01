@@ -4,7 +4,7 @@ import type * as Limits from '../src/lib/pdf/limits';
 import type { PdfDocumentInfo, PdfValue } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixture generator
-import { actionsPdf, attachmentScanPdf } from '../scripts/fixtures/action-fixtures.mjs';
+import { actionsPdf, attachmentScanPdf, crowdedNotesPdf } from '../scripts/fixtures/action-fixtures.mjs';
 // @ts-expect-error shared JavaScript fixture generator
 import { embeddedFilesPdf, compressedPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { documentActions } from '../src/lib/pdf/document-actions';
@@ -195,7 +195,15 @@ it('builds the actions report in the sender and leaves it empty while the docume
   expect(report?.notes.length).toBeGreaterThan(0);
   // An annotation it can't resolve leaves part of a page unread.
   expect(report?.partial).toBe(true);
-  expect(transferred({ ...document, locked: true }).indexes?.actions).toEqual({ actions: [], notes: [], total: 0 });
+  expect(report?.bookmarks).toEqual([
+    { detail: '', level: 0, name: 'Chapter one', page: 1 },
+    { detail: "Has an action that can't be read", level: 0, name: 'Chapter two' },
+    { detail: '', level: 0, name: 'Chapter three', page: 2 },
+  ]);
+  expect(transferred(await new PdfInspector().open(crowdedNotesPdf().bytes)).indexes?.actions.bookmarkNote).toBe(
+    'Outline: more than 10,000 items. Later items are not listed.'
+  );
+  expect(transferred({ ...document, locked: true }).indexes?.actions).toEqual({ actions: [], bookmarks: [], notes: [], total: 0 });
 });
 
 it('splits large documents without losing object identity, special numbers or Unicode source', async () => {

@@ -12,7 +12,7 @@ const FEATURES = [
   ['References both ways', 'What an object points to, and everything that points back', '/guides/inspect-pdf-objects'],
   ['Inherited resources', 'What a page gets from its parents in the page tree', '/examples/inherited-resources'],
   ['Page preview', 'Rendered locally with PDFium, with search matches highlighted', '/pdf-inspector-vs-viewer'],
-  ['Bookmarks and notes', 'Kept in this browser and restored when you reopen the PDF', '/guides/search-bookmark-compare'],
+  ['Saved places and notes', 'Kept in this browser and restored when you reopen the PDF', '/guides/search-bookmark-compare'],
   ['Pin to compare', 'Two dictionaries side by side, key by key', '/guides/search-bookmark-compare'],
   ['Encrypted PDFs', 'Unlock with a password that is never saved', '/limitations'],
   ['Damaged files', 'Rebuilt structure, labelled as recovered', '/examples/broken-xref'],

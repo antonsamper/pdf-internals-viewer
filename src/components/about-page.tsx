@@ -67,7 +67,7 @@ export const AboutPage = function AboutPage({ onFollowLink }: { onFollowLink: (e
       <section>
         <h2>Your files stay with you</h2>
         <p>
-          {PRIVACY_SUMMARY} Clearing site data removes saved bookmarks. Notes from encrypted PDFs remain readable in browser storage. See{' '}
+          {PRIVACY_SUMMARY} Clearing site data removes saved places. Notes from encrypted PDFs remain readable in browser storage. See{' '}
           <a href="/privacy" onClick={onFollowLink}>
             privacy and browser storage
           </a>{' '}

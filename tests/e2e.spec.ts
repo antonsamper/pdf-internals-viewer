@@ -1384,10 +1384,10 @@ test('lists document actions without running them, with notes and an empty state
   await expect(panel).toContainText('The action dictionary has no /S action type.');
   await expect(panel).toContainText('annotation 3 30 0 R could not be resolved.');
   await expect(panel).toContainText('event.rc = true;');
-  await expect(panel.getByRole('listitem').filter({ hasText: 'Outline item (Chapter one)' })).toContainText(
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Bookmark Chapter one' })).toContainText(
     'Goes to page 1 (resolved) · destination chapter-one'
   );
-  const outlineDestination = panel.locator('[data-action-type="destination"]').filter({ hasText: 'Outline item (Chapter three)' });
+  const outlineDestination = panel.locator('[data-action-type="destination"]').filter({ hasText: 'Bookmark Chapter three' });
 
   await expect(outlineDestination).toContainText('Destination');
   await expect(outlineDestination).toContainText('Goes to page 2 (resolved) · destination [ 4 0 R /Fit ]');
@@ -1460,7 +1460,10 @@ test('lists flagged actions first, then other actions, then destinations in thei
   // The web link that runs a script next is flagged with it, so the script isn't listed after unflagged rows.
   await expect(actions.nth(0)).toContainText('chained script');
   await expect(actions.nth(1)).toHaveAttribute('data-action-type', 'SubmitForm');
-  await expect(actions.nth(2)).toContainText('https://example.com/');
+  // A link is headed with where it goes. What triggers it comes below.
+  await expect(actions.nth(2).getByRole('heading')).toHaveText('Link to https://example.com/');
+  await expect(actions.nth(2)).toContainText('When the link is clicked · Link annotation on page 1 · /A');
+  await expect(destinations.first().getByRole('heading')).toHaveText('Link to page 1');
   await expect(panel.getByRole('heading', { exact: true, level: 2, name: 'Destinations' })).toBeVisible();
   await expect(destinations).toHaveCount(60);
   await expect(rowHeadings(panel.getByRole('list', { exact: true, name: 'Destinations' })).first()).toHaveJSProperty('tagName', 'H3');
@@ -1991,7 +1994,7 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   const actions = page.getByRole('region', { name: 'PDF actions' });
 
   await expect(actions).toContainText(
-    'PDFium keeps an in-use catalogue entry it reads before the one the inspector uses and reads an unindexed copy of object 1 as the catalogue.'
+    'PDFium keeps another in-use catalogue entry than the one the inspector uses and reads an unindexed copy of object 1 as the catalogue.'
   );
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-actions.png') });
@@ -2099,7 +2102,7 @@ test('notes the action PDFium reads when an older section gives it in use with a
 
   await sections.getByRole('button', { name: /^Actions/ }).click();
   await expect(page.getByRole('region', { name: 'PDF actions' })).toContainText(
-    'PDFium keeps entries it reads before the ones the inspector uses and reads a different object for object number 4.'
+    'PDFium keeps other entries than the ones the inspector uses and reads a different object for object number 4.'
   );
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-object-actions.png') });
@@ -4746,14 +4749,11 @@ for (const width of [1440, 390]) {
   }
 }
 
-test('keeps the previewed page, its zoom and the bookmarks when a file dropped on the preview has no PDF in it', async ({ page }) => {
+test('keeps the previewed page, its zoom and the saved places when a file dropped on the preview has no PDF in it', async ({ page }) => {
   await cacheEngineAssets(page);
   await page.goto('/?sample=page-rotation');
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await page
-    .getByRole('button', { name: /bookmark/i })
-    .first()
-    .click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).first().click();
   await page.getByRole('button', { exact: true, name: 'Preview' }).click();
   await page.getByRole('button', { exact: true, name: 'Next preview page' }).click();
   await page.getByRole('button', { exact: true, name: 'Zoom in preview' }).click();
@@ -5908,7 +5908,7 @@ const expectScrollTarget = async (page: Page, view: Locator) => {
 };
 
 const savedBookmark = (page: Page) => {
-  return page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first();
+  return page.getByRole('region', { exact: true, name: 'Saved places' }).getByRole('listitem').getByRole('button').first();
 };
 
 for (const width of [1440, 390]) {
@@ -6176,23 +6176,23 @@ const phonePaneOpeners: {
   },
   {
     control: savedBookmark,
-    kind: 'an object bookmark',
+    kind: 'a saved object',
     opens: 'inspector',
     show: async (page) => {
       await openFirstPage(page).click();
-      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Save place' }).click();
       await phonePane(page, 'Explorer').click();
     },
   },
   {
     control: savedBookmark,
-    kind: 'a byte range bookmark',
+    kind: 'a saved byte range',
     opens: 'bytes',
     show: async (page) => {
       await chooseSection(page, /^File structure/);
       await startXrefLink(page).click();
       await phonePane(page, 'Inspector').click();
-      await documentInspection(page).getByRole('button', { exact: true, name: 'Bookmark' }).click();
+      await documentInspection(page).getByRole('button', { exact: true, name: 'Save place' }).click();
       await phonePane(page, 'Explorer').click();
     },
   },
@@ -8098,11 +8098,11 @@ test('keeps exploration paths and expands cyclic references without leaving the 
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
 
-test('bookmarks objects and byte ranges with notes and restores them for the same PDF', async ({ page }) => {
+test('saves objects and byte ranges with notes and restores them for the same PDF', async ({ page }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  const bookmarks = page.getByRole('region', { name: 'Bookmarks' });
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  const bookmarks = page.getByRole('region', { name: 'Saved places' });
 
   await bookmarks.getByRole('textbox', { name: 'Note for Page 1 · 3 0 obj' }).fill('Check inherited fonts');
   await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
@@ -8112,7 +8112,7 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
   await page.getByRole('textbox', { exact: true, name: 'Go to offset' }).fill('0');
   await page.getByRole('button', { exact: true, name: 'Jump to offset' }).click();
   await page.getByRole('button', { exact: true, name: 'Offset 0, byte 25' }).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
   await page.getByRole('button', { exact: true, name: '4 0 R' }).first().click();
   await bookmarks.getByRole('button', { name: /^Bytes 0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
@@ -8131,12 +8131,12 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   await bookmarks.getByRole('button', { name: /^Bytes 0x0/ }).click();
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
-  await bookmarks.getByRole('button', { name: 'Remove bookmark Page 1 · 3 0 obj' }).click();
+  await bookmarks.getByRole('button', { name: 'Remove saved place Page 1 · 3 0 obj' }).click();
   await expect(bookmarks.getByRole('textbox')).toHaveCount(1);
   await page.reload();
   await upload(page, 'minimal.pdf');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(1);
-  // A different PDF with an identical filename must not inherit the bookmarks.
+  // A different PDF with an identical filename must not inherit the saved places.
   const other = await (await import('node:fs/promises')).readFile(samplePath('resources.pdf'));
 
   await page.getByLabel('Open local PDF').setInputFiles({
@@ -8144,7 +8144,7 @@ test('bookmarks objects and byte ranges with notes and restores them for the sam
     mimeType: 'application/pdf',
     name: 'minimal.pdf',
   });
-  // Bookmarks load before indexing ends, so a count of 0 earlier could pass before they load.
+  // Saved places load before indexing ends, so a count of 0 earlier could pass before they load.
   await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
 });
@@ -8878,7 +8878,7 @@ for (const { name, startXref, text } of [
 
     await expect(page.getByText('outside the file')).toHaveText(text);
     await expect(page.getByRole('button', { name: /startxref/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { exact: true, name: 'Bookmark' })).toHaveCount(0);
+    await expect(page.getByRole('button', { exact: true, name: 'Save place' })).toHaveCount(0);
   });
 }
 
@@ -9654,7 +9654,7 @@ test('keeps a half-typed preview page out of a press elsewhere and a change of w
   await previewButton(page).click();
   await expect(field).toHaveValue('5', { timeout: 60000 });
   await field.fill('2');
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
   await expect(field).toHaveValue('5');
   await field.fill('2');
   await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
@@ -9847,7 +9847,7 @@ for (const [name, target, options] of [
 
     await page.getByRole('button', { exact: true, name: 'Inspect page 2' }).click();
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
-    await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    await page.getByRole('button', { exact: true, name: 'Save place' }).click();
     await sections.getByRole('button', { name: /^Pages/ }).click();
     await rows.nth(0).click();
     await previewButton(page).click();
@@ -10027,7 +10027,7 @@ for (const [name, kids] of [
     await expect(inspector).toContainText('Page 3 of 4.');
     await expect(rows.nth(2)).toHaveAttribute('aria-current', 'true');
     await expect(rows.nth(1)).not.toHaveAttribute('aria-current');
-    await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    await page.getByRole('button', { exact: true, name: 'Save place' }).click();
     await page.getByRole('button', { exact: true, name: 'Preview' }).click();
     await expect(previewPageField(page)).toHaveValue('3', { timeout: 60000 });
     await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
@@ -10050,7 +10050,7 @@ for (const [name, kids] of [
     await page.getByRole('button', { exact: true, name: 'Back' }).click();
     await expect(inspector).toContainText('Page 3 of 4.');
     await rows.nth(0).click();
-    await page.getByRole('region', { name: 'Bookmarks' }).getByRole('button', { exact: true, name: 'Page 3 · 3 0 obj' }).click();
+    await page.getByRole('region', { name: 'Saved places' }).getByRole('button', { exact: true, name: 'Page 3 · 3 0 obj' }).click();
     await expect(trail).toContainText('Page 3');
     await expect(inspector).toContainText('Page 3 of 4.');
 
@@ -10625,8 +10625,8 @@ test('keeps the explorer object list visible on a short mobile screen', async ({
   await expect(explorer.getByRole('button', { name: /\b1 0 obj/ })).toBeInViewport();
   await chooseSection(page, /^Pages/);
   await expect(explorer.getByRole('navigation', { name: 'Page relationships' }).getByText('Page 1')).toBeVisible();
-  await explorer.getByRole('region', { name: 'Bookmarks' }).scrollIntoViewIfNeeded();
-  await expect(explorer.getByRole('region', { name: 'Bookmarks' })).toBeInViewport();
+  await explorer.getByRole('region', { name: 'Saved places' }).scrollIntoViewIfNeeded();
+  await expect(explorer.getByRole('region', { name: 'Saved places' })).toBeInViewport();
 });
 
 test('draws the explorer object rows in view after returning from the inspector on mobile', async ({ page }) => {
@@ -11659,7 +11659,7 @@ test('opens task guides and returns to the selected PDF object', async ({ page }
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
 });
 
-test('keeps bookmarks usable when browser storage is blocked', async ({ page }) => {
+test('keeps saved places usable when browser storage is blocked', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
       get() {
@@ -11671,15 +11671,15 @@ test('keeps bookmarks usable when browser storage is blocked', async ({ page }) 
   await page.reload();
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  const bookmarks = page.getByRole('region', { name: 'Bookmarks' });
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  const bookmarks = page.getByRole('region', { name: 'Saved places' });
 
   await expect(bookmarks).toContainText('Browser storage unavailable');
   await bookmarks.getByRole('textbox').fill('Temporary note');
   await expect(bookmarks.getByRole('textbox')).toHaveValue('Temporary note');
 });
 
-test('synchronizes bookmarks and notes across tabs without overwriting additions', async ({ browserName, page, context }) => {
+test('synchronizes saved places and notes across tabs without overwriting additions', async ({ browserName, page, context }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   const other = await context.newPage();
@@ -11687,14 +11687,14 @@ test('synchronizes bookmarks and notes across tabs without overwriting additions
   await other.goto('/');
   await openMinimal(other);
   await other.getByRole('button', { exact: true, name: 'First page' }).click();
-  const first = page.getByRole('region', { name: 'Bookmarks' });
-  const second = other.getByRole('region', { name: 'Bookmarks' });
+  const first = page.getByRole('region', { name: 'Saved places' });
+  const second = other.getByRole('region', { name: 'Saved places' });
   const addFirst = () => {
-    return page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    return page.getByRole('button', { exact: true, name: 'Save place' }).click();
   };
 
   const addSecond = () => {
-    return other.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+    return other.getByRole('button', { exact: true, name: 'Save place' }).click();
   };
 
   if (browserName === 'webkit') {
@@ -11719,7 +11719,7 @@ test('synchronizes bookmarks and notes across tabs without overwriting additions
   await expect(second.getByRole('textbox').first()).toHaveValue('Shared finding');
   await expect(second.getByRole('textbox').last()).toHaveValue('Second finding');
   await second
-    .getByRole('button', { name: /^Remove bookmark/ })
+    .getByRole('button', { name: /^Remove saved place/ })
     .first()
     .click();
   await expect(first.getByRole('textbox')).toHaveCount(1);
@@ -12052,7 +12052,8 @@ test('downloads full-size PNG images from Resources and the object inspector', a
   });
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toBeVisible();
   await expect(resources.locator('[data-image-file-size]')).toHaveAttribute('title', `${png.length.toLocaleString()} bytes`);
-  await expect(resources.locator('[data-image-file-size]')).toContainText('In PDF:');
+  await expect(resources.locator('[data-image-file-size]')).not.toContainText('In PDF:');
+  await expect(resources.getByText(/^Takes up [\d.]+ K?i?B in the PDF$/)).toBeVisible();
   await page.screenshot({
     animations: 'disabled',
     fullPage: true,
@@ -12132,7 +12133,7 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
   await expect(resources.getByText('parts of it are transparent')).toHaveCount(1);
   await expect(resources).toContainText(
-    "This image can't be previewed or saved: parts of it are transparent, which this app can't convert."
+    "This image can't be previewed or saved: parts of it are transparent in a way this app can't convert."
   );
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toHaveCount(0);
   await page.getByLabel('Open local PDF').setInputFiles({
@@ -12326,7 +12327,7 @@ test('says that attachment and image downloads leave out a cut-off last row', as
     {
       button: 'Download image',
       content: undefined,
-      text: /^Download: \d+ B, without the cut-off last row · In PDF: \d+ B\. The data ends/,
+      text: /^Download: \d{2,} B, without the cut-off last row\. The data ends/,
     },
   ]) {
     const line = resources.getByText(text);
@@ -12359,7 +12360,7 @@ test('keeps Download image in place when an export that leaves out a cut-off row
   await page.setViewportSize({ height: 900, width: 390 });
   const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
   const button = resources.getByRole('button', { exact: true, name: 'Download image' });
-  const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
+  const note = resources.getByRole('article', { name: /image/ }).getByText(/^Download: \d+ B, without the cut-off last row/);
 
   await button.scrollIntoViewIfNeeded();
   await note.locator('..').getByRole('button', { exact: true, name: 'Full note' }).click();
@@ -12408,7 +12409,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
   await page.setViewportSize({ height: 900, width: 390 });
   const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
   const button = resources.getByRole('button', { exact: true, name: 'Download image' });
-  const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
+  const note = resources.getByRole('article', { name: /image/ }).getByText(/^Download: \d+ B, without the cut-off last row/);
   const gap = async () => {
     return (await button.boundingBox())!.y - (await resources.getByRole('heading', { exact: true, name: '1 × 2 image' }).boundingBox())!.y;
   };
@@ -12816,18 +12817,18 @@ const openListedPages = async (
   await chooseSection(page, /^Pages/);
 };
 
-test('shows six pages without scrolling at 1280 by 720, and an empty Bookmarks section on one line', async ({ page }) => {
+test('shows six pages without scrolling at 1280 by 720, and an empty Saved places section on one line', async ({ page }) => {
   await page.setViewportSize({ height: 720, width: 1280 });
   await openListedPages(page, 60);
   const rows = pageTree(page).getByRole('button', { name: /^Page \d/ });
-  const bookmarks = page.getByRole('region', { exact: true, name: 'Bookmarks' });
+  const bookmarks = page.getByRole('region', { exact: true, name: 'Saved places' });
 
   for (let index = 0; index < 6; index++) {
     await expect(rows.nth(index)).toBeInViewport({ ratio: 1 });
   }
 
   await expect(rows.first()).toHaveText('Page 15 0 obj');
-  await expect(bookmarks).toHaveText('Bookmarks 0');
+  await expect(bookmarks).toHaveText('Saved places 0');
   await expect(bookmarks).toBeInViewport({ ratio: 1 });
   expect((await bookmarks.boundingBox())!.height).toBeLessThan(45);
   expect(
@@ -12995,16 +12996,16 @@ test('marks and scrolls to a page far down the list, however it is opened', asyn
   await pageLabel(page, 1).click();
   await inspector.getByRole('button', { exact: true, name: '404 0 R' }).first().click();
   await expectShown('a link');
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
 
   await scrollPageTree(page, 0);
   await expect(row).not.toBeInViewport();
   await page
-    .getByRole('region', { exact: true, name: 'Bookmarks' })
+    .getByRole('region', { exact: true, name: 'Saved places' })
     .getByRole('button', { name: /^Page 400/ })
     .first()
     .click();
-  await expectShown('a bookmark on the open page');
+  await expectShown('a saved place on the open page');
 
   await back.click();
   await expect(inspector).toContainText('Page 1 of 420.');
@@ -13915,16 +13916,16 @@ test('names what each object is before its number, whatever the name holds', asy
   await expect(documentInspection(page).getByRole('heading', { level: 1 })).toContainText('1007 0 obj');
   await page.keyboard.press('Escape');
 
-  // Bookmarks and references give the name first too.
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  await expect(page.getByRole('region', { exact: true, name: 'Bookmarks' }).getByRole('listitem').getByRole('button').first()).toHaveText(
-    'אבג · Font · 1007 0 obj'
-  );
+  // Saved places and references give the name first too.
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  await expect(
+    page.getByRole('region', { exact: true, name: 'Saved places' }).getByRole('listitem').getByRole('button').first()
+  ).toHaveText('אבג · Font · 1007 0 obj');
   await rows.nth(10).click();
-  await page.getByRole('button', { exact: true, name: 'Bookmark' }).click();
-  // The filename wraps beside the button that removes the bookmark, in the 180px pane.
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  // The filename wraps beside the button that removes the saved place, in the 180px pane.
   expect(
-    await page.getByRole('region', { exact: true, name: 'Bookmarks' }).evaluate((element) => {
+    await page.getByRole('region', { exact: true, name: 'Saved places' }).evaluate((element) => {
       return element.scrollWidth - element.clientWidth;
     })
   ).toBe(0);
@@ -13975,11 +13976,177 @@ test('goes to a page by the number it is listed under, and says when it has no o
   await expect(pageTree(page).locator('[aria-current="true"]')).toHaveText('Page 33 0 obj');
 });
 
-test('names bookmarks on a page after the page, including ones saved under the object number', async ({ page }) => {
+/** Three pages and bookmarks two levels deep: some open a page, and the others open a website, run a script or lead nowhere. */
+const bookmarkedPdf = (more = 0): Uint8Array => {
+  const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>';
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>'],
+    [3, page],
+    [4, page],
+    [5, page],
+    [6, '<< /First 7 0 R >>'],
+    [7, '<< /Title (Chapter) /Dest [3 0 R /Fit] /First 8 0 R /Next 10 0 R >>'],
+    [8, '<< /Title (Section) /A << /S /GoTo /D [5 0 R /Fit] >> /Next 9 0 R >>'],
+    [9, '<< /Title (Heading only) >>'],
+    [10, '<< /Title <FEFF0057006500620020202E0073006900740065> /A << /S /URI /URI (https://example.com/) >> /Next 11 0 R >>'],
+    [11, `<< /Title (Script) /A << /S /JavaScript /JS (app.alert\\(1\\)) >> ${more ? '/Next 12 0 R' : ''} >>`],
+    ...Array.from({ length: more }, (_, index) => {
+      return [12 + index, `<< /Title (Item ${index + 1}) /Dest [4 0 R /Fit] ${index + 1 < more ? `/Next ${13 + index} 0 R` : ''} >>`];
+    }),
+  ]).bytes;
+};
+
+const documentBookmarks = (page: Page) => {
+  return page.getByRole('region', { exact: true, name: 'Bookmarks in this PDF' });
+};
+
+for (const width of [1440, 390]) {
+  test(`opens pages from the PDF's own bookmarks with the keyboard, and nothing else, at ${width}px`, async ({ context, page }) => {
+    const requests: string[] = [];
+
+    await page.setViewportSize({ height: 844, width });
+    await page.goto('/');
+    await openBytes(page, 'bookmarks.pdf', bookmarkedPdf());
+
+    if (width === 390) {
+      await phonePane(page, 'Explorer').click();
+    }
+
+    await chooseSection(page, /^Pages/);
+
+    if (width === 390) {
+      await phonePane(page, 'Inspector').click();
+    }
+
+    context.on('request', (request) => {
+      requests.push(request.url());
+    });
+
+    const bookmarks = documentBookmarks(page);
+
+    await expect(bookmarks.getByRole('heading')).toHaveText('Bookmarks in this PDF 5');
+    await expect(bookmarks.getByRole('listitem')).toHaveCount(3);
+    // Only one that opens a page is a button. The others say what they are.
+    await expect(bookmarks.getByRole('button')).toHaveText(['', 'ChapterPage 1']);
+    await expect(bookmarks.getByRole('link')).toHaveCount(0);
+    await bookmarks.getByText('Web ⟨U+202E⟩site').click();
+    await expect(bookmarks.getByRole('listitem').nth(1)).toContainText('Opens a web address: https://example.com/');
+    await bookmarks.getByText('Script', { exact: true }).click();
+    await expect(bookmarks.getByRole('listitem').nth(2)).toContainText('Runs a script');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Pages');
+
+    const toggle = bookmarks.getByRole('button', { name: /^(?:Expand|Collapse) Chapter$/ });
+
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(bookmarks.getByRole('listitem').filter({ hasText: /^Heading only/ })).toHaveText('Heading onlyLeads to no page');
+
+    const section = bookmarks.getByRole('button', { name: /^Section/ });
+    const left = async (name: string) => {
+      return (await bookmarks.getByText(name, { exact: true }).boundingBox())!.x;
+    };
+
+    expect(await left('Section')).toBeGreaterThan(await left('Chapter'));
+
+    if (width === 390) {
+      expect((await section.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    await section.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 3 of 3.');
+    await expect(page.locator('[data-inspector-title]')).toBeFocused();
+    // The browser's own Back makes the same step, and the list is as it was.
+    await page.goBack();
+    await expect(section).toBeVisible();
+    expect(context.pages()).toHaveLength(1);
+    // Everything the page asked for came from the app itself.
+    expect(
+      requests.filter((url) => {
+        return new URL(url).origin !== new URL(page.url()).origin;
+      })
+    ).toEqual([]);
+  });
+}
+
+test('keeps the page field above a long list of bookmarks, and focus on the first one Show more adds', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(page, 'many-bookmarks.pdf', bookmarkedPdf(97));
+  await chooseSection(page, /^Pages/);
+  const bookmarks = documentBookmarks(page);
+  const rows = bookmarks.getByRole('listitem');
+
+  await expect(page.getByRole('textbox', { exact: true, name: 'Go to page' })).toBeInViewport({ ratio: 1 });
+  await expect(rows).toHaveCount(50);
+  await bookmarks.getByRole('button', { exact: true, name: 'Show more (50 remaining)' }).click();
+  await expect(rows).toHaveCount(100);
+  await expect(rows.nth(50)).toBeFocused();
+  await rows
+    .nth(99)
+    .getByRole('button', { name: /^Item 97/ })
+    .click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 2 of 3.');
+  await page.goBack();
+  await expect(rows).toHaveCount(100);
+});
+
+test('heads a link with a blank address as any other action', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(
+    page,
+    'blank-link.pdf',
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R] >>'],
+      [6, '<< /First 7 0 R >>'],
+      [7, '<< /Title (  ) /A << /S /URI /URI (https://example.com/) >> >>'],
+      [8, '<< /Subtype /Link /Rect [0 0 9 9] /A << /S /URI /URI (   ) >> >>'],
+    ]).bytes
+  );
+  await chooseSection(page, /^Actions/);
+  await expect(page.locator('[data-action-type]').getByRole('heading')).toHaveText(['When the link is clicked', 'Unnamed bookmark']);
+});
+
+test('says in Pages when only part of the bookmarks could be read, and shows no section without any', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(page, 'cut-bookmarks.pdf', onePagePdf('/Outlines 6 0 R', [[6, '<< /First 99 0 R >>']]));
+  await chooseSection(page, /^Pages/);
+  await expect(documentBookmarks(page)).toContainText('Some bookmarks may be missing. Outline: 99 0 R could not be resolved.');
+  await openBytes(page, 'no-bookmarks.pdf', onePagePdf());
+  await chooseSection(page, /^Pages/);
+  await expect(page.getByRole('textbox', { exact: true, name: 'Go to page' })).toBeVisible();
+  await expect(documentBookmarks(page)).toHaveCount(0);
+});
+
+test('shows a place and note that were saved when the section was called Bookmarks', async ({ page }) => {
+  await page.goto('/');
+
+  // Written by the app before the section was renamed, for the bytes of minimal.pdf.
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'pdf-internals:bookmarks:v1:9bb6a426ef9730a041701f3014a43a69892a012f1942b9813aa516182bccc4af',
+      '[{"key":1,"label":"Page 1 · 3 0 obj","note":"Saved by an earlier version","selection":{"id":"3 0","section":"pages","tab":"properties","trail":[{"id":"3 0","label":"Page 1","page":1}]}}]'
+    );
+  });
+
+  await upload(page, 'minimal.pdf');
+  const places = page.getByRole('region', { exact: true, name: 'Saved places' });
+
+  await expect(places.getByRole('textbox', { name: 'Note for Page 1 · 3 0 obj' })).toHaveValue('Saved by an earlier version');
+  await places.getByRole('button', { exact: true, name: 'Page 1 · 3 0 obj' }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 1 of 1.');
+});
+
+test('names saved places on a page after the page, including ones saved under the object number', async ({ page }) => {
   await openMinimal(page);
-  const bookmarks = page.getByRole('region', { exact: true, name: 'Bookmarks' });
+  const bookmarks = page.getByRole('region', { exact: true, name: 'Saved places' });
   const names = bookmarks.getByRole('listitem').getByRole('button', { name: /^(?!Remove)/ });
-  const bookmark = page.getByRole('button', { exact: true, name: 'Bookmark' });
+  const bookmark = page.getByRole('button', { exact: true, name: 'Save place' });
 
   await openFirstPage(page).click();
   await bookmark.click();
@@ -14254,6 +14421,90 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('shows that one image takes nearly all of the oversized image sample', async ({ page }) => {
+  await upload(page, 'oversized-image.pdf');
+  const sizes = page.locator('[data-stored-sizes]');
+
+  await expect(sizes.getByRole('term')).toHaveText(['Fonts', 'Images']);
+  await expect(sizes.getByRole('definition')).toHaveText(['No font files', '4.1 MiB of 4.1 MiB']);
+  await chooseSection(page, /^Resources/);
+  await page.getByRole('button', { exact: true, name: 'Largest first' }).click();
+  await expect(page.getByRole('article').first()).toContainText('1200 × 1200 image');
+  await expect(page.getByRole('article').first()).toContainText('Takes up 4.1 MiB in the PDF');
+});
+
+/** Three images, a form and two fonts that share a file, with the smallest first. */
+const sizedResourcesPdf = () => {
+  const stream = (entries: string, length: number) => {
+    return `<< ${entries} /Length ${length} >>\nstream\n${'x'.repeat(length)}\nendstream`;
+  };
+
+  const image = (length: number) => {
+    return stream('/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', length);
+  };
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    [4, image(10)],
+    [5, image(400)],
+    [6, stream('/Type /XObject /Subtype /Form /BBox [0 0 1 1]', 200)],
+    [7, '<< /Type /Font /Subtype /TrueType /BaseFont /One /FontDescriptor << /FontFile2 9 0 R >> >>'],
+    [8, '<< /Type /Font /Subtype /TrueType /BaseFont /Two /FontDescriptor << /FontFile2 9 0 R >> >>'],
+    [9, stream('', 300)],
+    [10, '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 >>'],
+  ]).bytes;
+};
+
+test('orders resources with the largest first, with the filters and through Back and Forward', async ({ page }) => {
+  const resources = await openResources(page, sizedResourcesPdf(), /^All 6$/);
+  const cards = resources.getByRole('article').getByRole('button', { name: /^\d+ 0 obj$/ });
+  const rows = page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /\d+ 0 obj$/ });
+  const order = resources.getByRole('button', { exact: true, name: 'Largest first' });
+  const inOrder = (ids: number[]) => {
+    return ids.map((id) => {
+      return new RegExp(`${id} 0 obj$`);
+    });
+  };
+
+  await expect(order).toHaveAttribute('aria-pressed', 'false');
+  await expect(cards).toHaveText(inOrder([4, 5, 6, 7, 8, 10]));
+  await order.click();
+  await expect(order).toHaveAttribute('aria-pressed', 'true');
+  await expect(cards).toHaveText(inOrder([5, 7, 8, 6, 4, 10]));
+  await expect(rows).toHaveText(inOrder([5, 7, 8, 6, 4, 10]));
+  await expect(resources.getByText('Takes up 300 B in the PDF, shared with 1 other resource', { exact: true })).toHaveCount(2);
+  await expect(resources.getByRole('article').last()).toContainText('Size in the PDF not known');
+
+  await resources.getByRole('button', { name: /^Images 3$/ }).click();
+  await expect(cards).toHaveText(inOrder([5, 4, 10]));
+  await cards.first().click();
+  await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(cards).toHaveText(inOrder([5, 4, 10]));
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
+  await page.goBack();
+  await expect(order).toHaveAttribute('aria-pressed', 'true');
+  await expect(cards).toHaveText(inOrder([5, 4, 10]));
+
+  await resources.getByRole('button', { name: /^All 6$/ }).click();
+  await resources.getByRole('textbox', { name: 'Filter resources' }).fill('truetype');
+  await expect(cards).toHaveText(inOrder([7, 8]));
+
+  await chooseSection(page, /^Overview/);
+  await expect(page.locator('[data-stored-sizes]').getByRole('definition')).toHaveText([
+    /^300 B of [\d.]+ KiB$/,
+    /^At least 410 B of [\d.]+ KiB$/,
+    /^200 B of [\d.]+ KiB$/,
+  ]);
+
+  await upload(page, 'resources.pdf');
+  await chooseSection(page, /^Resources/);
+  await expect(order).toHaveAttribute('aria-pressed', 'false');
+});
+
 for (const width of [320, 390, 900]) {
   test(`gives a font's inner font and its only page 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 900, width });
@@ -14344,7 +14595,7 @@ for (const { height, kind, width } of [
     // A size loads once its row is in view.
     await buttons.first().scrollIntoViewIfNeeded();
     await expect(resources.getByText(/^Download size unavailable/)).toHaveCount(1);
-    await buttons.last().scrollIntoViewIfNeeded();
+    await resources.getByRole('region', { name: 'Embedded file downloads' }).last().scrollIntoViewIfNeeded();
     await expect(resources.getByText('Download: 3 B')).toHaveCount(1);
     await holdStreams(page, 'download');
     await buttons.first().click();
@@ -14599,6 +14850,274 @@ test('previews a large photo with a colour profile and a mask, as the page shows
   expect(shown.right[0]).toBeLessThan(60);
   expect(shown.right[2]).toBeGreaterThan(180);
 });
+
+const imageStream = (dictionary: string, data: Buffer) => {
+  return Buffer.concat([
+    Buffer.from(`<< /Type /XObject /Subtype /Image ${dictionary} /Length ${data.length} >>\nstream\n`),
+    data,
+    Buffer.from('\nendstream'),
+  ]);
+};
+
+const PNG_BUTTON = { exact: true, name: 'Download PNG with transparency' };
+const JPEG_BUTTON = { exact: true, name: 'Download original JPEG' };
+
+/** The file a button saves. */
+const savedFile = async (page: Page, button: Locator) => {
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of await download.createReadStream()) {
+    chunks.push(Buffer.from(chunk));
+  }
+
+  return { bytes: Buffer.concat(chunks), filename: download.suggestedFilename() };
+};
+
+/** A saved PNG's size, and its pixels at some places. */
+const pngPixels = (page: Page, png: Buffer, places: [number, number][]) => {
+  return page.evaluate(
+    async ([base64, points]) => {
+      const bytes = Uint8Array.from(atob(base64), (character) => {
+        return character.charCodeAt(0);
+      });
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext('2d')!;
+
+      context.drawImage(bitmap, 0, 0);
+
+      return {
+        pixels: points.map(([x, y]) => {
+          return [...context.getImageData(x, y, 1, 1).data];
+        }),
+        size: [bitmap.width, bitmap.height],
+      };
+    },
+    [png.toString('base64'), places] as const
+  );
+};
+
+test('previews and saves an image with the transparency of a larger mask', async ({ page }) => {
+  // Red and blue, in a palette, with a mask of three columns that are clear, half clear and opaque.
+  const resources = await openResources(
+    page,
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+      [
+        4,
+        imageStream(
+          '/Width 1 /Height 2 /ColorSpace [/Indexed /DeviceRGB 1 <c83232143cc8>] /BitsPerComponent 1 /SMask 5 0 R',
+          Buffer.from([0x00, 0x80])
+        ),
+      ],
+      [5, imageStream('/Width 3 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8', Buffer.from([0, 128, 255, 0, 128, 255]))],
+    ]).bytes,
+    /^Images 2$/
+  );
+  const card = resources.getByRole('article', { name: /\b4 0 obj$/ });
+
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByText('PNG · converted from the image in the PDF, and enlarged to 3 × 2 to fit its mask.')).toHaveCount(1);
+  const { bytes, filename } = await savedFile(page, card.getByRole('button', { exact: true, name: 'Download image' }));
+  const { pixels, size } = await pngPixels(page, bytes, [
+    [0, 0],
+    [1, 0],
+    [2, 0],
+    [2, 1],
+  ]);
+
+  expect(filename).toBe('image-4-0.png');
+  expect(size).toEqual([3, 2]);
+  // Canvases round the colour of a partly clear pixel, so only its transparency is exact.
+  expect([pixels[0][3], pixels[1][3]]).toEqual([0, 128]);
+  expect(pixels.slice(2)).toEqual([
+    [200, 50, 50, 255],
+    [20, 60, 200, 255],
+  ]);
+});
+
+const maskedJpeg = async (page: Page, maskData = Buffer.from([255, 0])) => {
+  const jpeg = await photo(page, 200, 100);
+  const mask = imageStream('/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', maskData);
+  const { bytes } = imageExportPdf({ data: jpeg, extra: '/SMask 7 0 R', filter: 'DCTDecode', height: 100, more: [[7, mask]], width: 200 });
+  const resources = await openResources(page, bytes, /^Images 2$/);
+
+  return { card: resources.getByRole('article', { name: /\b6 0 obj$/ }), jpeg };
+};
+
+test('saves a JPEG with a mask as a PNG with its transparency, or as the original', async ({ page }) => {
+  const { card, jpeg } = await maskedJpeg(page);
+
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByText('Only the PNG keeps the transparency.')).toBeVisible();
+  const png = await savedFile(page, card.getByRole('button', PNG_BUTTON));
+  const { pixels, size } = await pngPixels(page, png.bytes, [
+    [20, 50],
+    [180, 50],
+  ]);
+
+  expect(png.filename).toBe('image-6-0.png');
+  expect(size).toEqual([200, 100]);
+  expect(pixels[0][0]).toBeGreaterThan(180);
+  expect([pixels[0][3], pixels[1][3]]).toEqual([255, 0]);
+  expect(await savedFile(page, card.getByRole('button', JPEG_BUTTON))).toEqual({ bytes: jpeg, filename: 'image-6-0.jpg' });
+});
+
+test('shows and saves a JPEG without its transparency when its mask is damaged', async ({ page }) => {
+  const { card, jpeg } = await maskedJpeg(page, Buffer.from([255]));
+
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByText('Transparency is left out.')).toBeVisible();
+  await expect(card.getByRole('button', PNG_BUTTON)).toBeDisabled();
+  const saved = await savedFile(page, card.getByRole('button', JPEG_BUTTON));
+
+  expect(saved).toEqual({ bytes: jpeg, filename: 'image-6-0.jpg' });
+});
+
+/** Holds JPEGs back before the browser decodes them, so a mask isn't read until `releaseJpegs`. */
+const holdJpegs = async (page: Page) => {
+  await page.evaluate(() => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const { arrayBuffer } = Blob.prototype;
+
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      if (this.type === 'image/jpeg') {
+        await promise;
+      }
+
+      return arrayBuffer.call(this);
+    };
+
+    Object.assign(window, { release: resolve });
+  });
+};
+
+const releaseJpegs = (page: Page) => {
+  return page.evaluate(() => {
+    return (window as unknown as { release: () => void }).release();
+  });
+};
+
+test('keeps the buttons where they are when the mask turns out to be damaged', async ({ page }) => {
+  await holdJpegs(page);
+  const { card } = await maskedJpeg(page, Buffer.from([255]));
+  const button = card.getByRole('button', JPEG_BUTTON);
+
+  await expect(card.getByText('Only the PNG keeps the transparency.')).toBeVisible();
+  await button.focus();
+  const before = await button.boundingBox();
+
+  await releaseJpegs(page);
+  await expect(card.getByText('Transparency is left out.')).toBeVisible();
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(button).toBeFocused();
+  expect(await button.boundingBox()).toEqual(before);
+});
+
+test('leaves the mask out after a click for the PNG when it turns out to be damaged', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  await holdJpegs(page);
+  const { card, jpeg } = await maskedJpeg(page, Buffer.from([255]));
+
+  const places = async () => {
+    return [await card.boundingBox(), await card.getByRole('button', JPEG_BUTTON).boundingBox()];
+  };
+
+  await centre(card.getByRole('button', PNG_BUTTON));
+  const before = await places();
+
+  await card.getByRole('button', PNG_BUTTON).click();
+  await expect(card.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeVisible();
+  // The shorter label would leave room for the second button beside the first.
+  expect(await places()).toEqual(before);
+  await releaseJpegs(page);
+  await expect(card.getByText('Transparency is left out.')).toBeVisible();
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByRole('button', PNG_BUTTON)).toBeDisabled();
+  await expect(card).not.toContainText('Download failed');
+  expect((await savedFile(page, card.getByRole('button', JPEG_BUTTON))).bytes).toEqual(jpeg);
+});
+
+test('keeps both buttons and the size line after a one-off canvas failure', async ({ page }) => {
+  await page.evaluate(() => {
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    let failures = 1;
+
+    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, callback, ...rest) {
+      // Only the PNG of the whole image, so the photo can still be made.
+      if (this.width === 200 && !rest.includes('image/jpeg') && failures-- > 0) {
+        callback(null);
+
+        return;
+      }
+
+      toBlob.call(this, callback, ...rest);
+    };
+  });
+
+  const { card, jpeg } = await maskedJpeg(page);
+  const size = card.locator('[data-image-file-size]');
+
+  await expect(card).toContainText('No preview: The browser could not encode a PNG.');
+  expect((await savedFile(page, card.getByRole('button', JPEG_BUTTON))).bytes).toEqual(jpeg);
+  await expect(size).toContainText('Download size unavailable');
+  expect((await savedFile(page, card.getByRole('button', PNG_BUTTON))).filename).toBe('image-6-0.png');
+  await expect(size).toContainText('Download: ');
+});
+
+for (const width of [320, 390, 900]) {
+  test(`gives the two buttons of a JPEG with a mask 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+    const { card } = await maskedJpeg(page);
+
+    await expect(card.getByRole('img')).toBeVisible();
+
+    for (const name of [PNG_BUTTON, JPEG_BUTTON]) {
+      const button = card.getByRole('button', name);
+
+      await centre(button);
+      expect.soft((await tapArea(button)).side).toBeGreaterThanOrEqual(TAP_AREA);
+      await expectWholeWidth(button);
+      const box = (await button.boundingBox())!;
+
+      expect.soft(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`shows a shape without colours against its background in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    const resources = await openResources(
+      page,
+      imageExportPdf({
+        more: [[7, imageStream('/Width 8 /Height 1 /ImageMask true', Buffer.from([0x0f]))]],
+      }).bytes,
+      /^Images 2$/
+    );
+    const card = resources.getByRole('article', { name: /\b7 0 obj$/ });
+
+    await expect(card.getByText('It has no colour of its own')).toHaveCount(1);
+    await expect(card.getByRole('img')).toHaveCSS('background-image', /repeating-conic-gradient/);
+    await expect(resources.getByRole('article', { name: /\b6 0 obj$/ }).getByRole('img')).toHaveCSS('background-image', 'none');
+    const { bytes } = await savedFile(page, card.getByRole('button', { exact: true, name: 'Download image' }));
+    const { pixels } = await pngPixels(page, bytes, [
+      [0, 0],
+      [7, 0],
+    ]);
+
+    expect(pixels).toEqual([
+      [0, 0, 0, 255],
+      [0, 0, 0, 0],
+    ]);
+  });
+}
 
 test('says an image cannot be saved when it has no preview and its data cannot be read', async ({ page }) => {
   const resources = await openResources(
@@ -15352,11 +15871,17 @@ for (const { height, width } of [
       ...['Explorer', 'Inspector', 'Original bytes'].map((name) => {
         return phonePane(page, name);
       }),
-      ...['Bookmark', 'Pin to compare', 'Inspect', 'Previous preview page', 'Next preview page', 'Zoom out preview', 'Zoom in preview'].map(
-        (name) => {
-          return inspector.getByRole('button', { exact: true, name });
-        }
-      ),
+      ...[
+        'Save place',
+        'Pin to compare',
+        'Inspect',
+        'Previous preview page',
+        'Next preview page',
+        'Zoom out preview',
+        'Zoom in preview',
+      ].map((name) => {
+        return inspector.getByRole('button', { exact: true, name });
+      }),
       inspector.getByRole('textbox', { exact: true, name: 'Preview page number' }),
     ];
     const check = async () => {
@@ -16059,7 +16584,7 @@ test('reports an image that cannot be decoded and disables its download', async 
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
   await expect(resources).toContainText("This image can't be previewed or saved: its data couldn't be read. invalid block type");
-  const saved = resources.getByText('PNG · saved at full size.');
+  const saved = resources.getByText('PNG · converted from the image in the PDF, at full size.');
 
   await expect(saved).toBeHidden();
   // The line keeps its space, so nothing below it moves.
@@ -16107,7 +16632,7 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   await expect(resources).toContainText('No preview: The browser could not encode a PNG.');
   await expect(resources.locator('[data-image-file-size]')).toContainText('Download size unavailable');
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
-  await expect(resources.getByText('PNG · saved at full size.')).toBeVisible();
+  await expect(resources.getByText('PNG · converted from the image in the PDF, at full size.')).toBeVisible();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
 
@@ -16188,7 +16713,7 @@ test('serves public answers without JavaScript and keeps articles free of inspec
     ['/guides/decode-pdf-streams', 'How to inspect and decode PDF streams'],
     ['/guides/find-pdf-fonts-images', 'How to find fonts and images in a PDF'],
     ['/guides/find-pdf-attachments', 'Find and extract PDF attachments'],
-    ['/guides/search-bookmark-compare', 'Search, bookmark, and compare PDF objects'],
+    ['/guides/search-bookmark-compare', 'Search, save places, and compare PDF objects'],
     ['/guides/investigate-suspicious-features', 'Investigate suspicious PDF features'],
     ['/examples', 'PDF debugging examples'],
     ['/examples/large-pdf', 'Why is this one-page PDF so large?'],
@@ -16365,7 +16890,7 @@ test('prerenders home and About for readers without JavaScript', async ({ browse
   expect(await homeLoops(reader)).toEqual([]);
   await reader.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { exact: true, name: 'About' }).click();
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
-  await expect(reader.locator('main')).toContainText('Bookmarks and notes are saved in this browser');
+  await expect(reader.locator('main')).toContainText('Saved places and notes are kept in this browser');
   await reader.getByRole('link', { exact: true, name: 'workspace guide' }).click();
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
   await reader.screenshot({

@@ -28,6 +28,7 @@ import { loadAppFile } from '@/lib/app-files';
 import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
+import type { ResourceOrder } from './use-resource-filter';
 
 import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
 import { usePressFocus } from './use-press-focus';
@@ -79,6 +80,7 @@ export interface InspectorPaneProps {
   attachmentGaps: string[];
   downloadsTruncated: boolean;
   resourceFilter: string;
+  resourceOrder: ResourceOrder;
   scrollPositionRef: ScrollPosition;
   section: Section;
   /** The view for Pages and All objects, whose lists are in the explorer. */
@@ -224,7 +226,7 @@ const PaneActions = (props: InspectorPaneProps) => {
       {(selected || hasRange) && (
         <PaneAction onClick={onBookmark}>
           <BookmarkPlus size={14} />
-          Bookmark
+          Save place
         </PaneAction>
       )}
       {selected && <PinAction pin={props.pin} selected={selected} selectedPage={props.selectedPage} onPin={props.onPin} />}
@@ -396,6 +398,7 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         onCategoryChange={props.onCategoryChange}
         filter={props.resourceFilter}
         onFilterChange={props.onFilterChange}
+        order={props.resourceOrder}
         onNavigate={props.onNavigate}
       />
     );

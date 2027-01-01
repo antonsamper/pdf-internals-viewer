@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 
-import { Image as ImageIcon, Paperclip, Type, Shapes, Layers } from 'lucide-react';
+import { ArrowDownWideNarrow, Image as ImageIcon, Paperclip, Type, Shapes, Layers } from 'lucide-react';
 import { useId, useMemo } from 'react';
 
+import type { ResourceOrder } from '@/components/workspace/use-resource-filter';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
@@ -16,11 +17,21 @@ import { ReferenceButton } from '@/components/inspector/reference-button';
 import { ResourcePages } from '@/components/resource-pages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { fileSize } from '@/lib/file-size';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { property } from '@/lib/pdf/navigation';
 import { plural } from '@/lib/pdf/plural';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
-import { fontEmbedding, imageSize, isImageMask, matchingResources, resourceTitle } from '@/lib/resource-list';
+import {
+  fontEmbedding,
+  imageSize,
+  isImageMask,
+  matchingResources,
+  resourceTitle,
+  sharedWith,
+  storedSize,
+  storedTotals,
+} from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
@@ -42,6 +53,20 @@ const ResourceTitle = ({ id, title }: { id: string; title: string }) => {
     <h2 id={id} className="min-w-0 text-small leading-[calc(1.25/0.875)] font-[550] [overflow-wrap:anywhere]">
       <bdi className="whitespace-pre-wrap">{title}</bdi>
     </h2>
+  );
+};
+
+/** The same words on every card, so the size in the PDF isn't taken for that of a download. */
+const StoredSize = ({ shared, size }: { shared: number; size: ReturnType<typeof storedSize> }) => {
+  if (size === undefined) {
+    return null;
+  }
+
+  return (
+    <p className="mt-1 text-xs tabular-nums">
+      {size === 'unknown' ? 'Size in the PDF not known' : `Takes up ${fileSize(size)} in the PDF`}
+      {shared > 0 && `, shared with ${plural(shared, 'other resource')}`}
+    </p>
   );
 };
 
@@ -113,6 +138,7 @@ export const ResourceBrowser = function ResourceBrowser({
   onCategoryChange,
   filter,
   onFilterChange,
+  order,
   onNavigate,
 }: {
   scrollPositionRef: ScrollPosition;
@@ -132,6 +158,7 @@ export const ResourceBrowser = function ResourceBrowser({
   onCategoryChange: (category: ResourceCategory) => void;
   filter: string;
   onFilterChange: (filter: string) => void;
+  order: ResourceOrder;
   onNavigate: (id: string, page?: number) => void;
 }) {
   const scroll = useScrollRestoration(scrollPositionRef);
@@ -141,6 +168,9 @@ export const ResourceBrowser = function ResourceBrowser({
   const matching = useMemo(() => {
     return matchingResources(resources, objectMap, category, filter);
   }, [resources, objectMap, category, filter]);
+  const { users } = useMemo(() => {
+    return storedTotals(resources, objectMap);
+  }, [resources, objectMap]);
   const titleId = useId();
   const focus = useRevealedItemFocus<HTMLElement>(limit, matching.length);
 
@@ -207,12 +237,27 @@ export const ResourceBrowser = function ResourceBrowser({
           Clear search
         </Button>
       )}
-      <p className="my-3 text-xs text-muted-foreground" role="status">
-        {plural(matching.length, 'resource')}
-        {access.incomplete
-          ? ' · Some page-resource links may be missing: an inspection limit was reached or references were unavailable.'
-          : ''}
-      </p>
+      <div className="my-3 flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground" role="status">
+          {plural(matching.length, 'resource')}
+          {access.incomplete
+            ? ' · Some page-resource links may be missing: an inspection limit was reached or references were unavailable.'
+            : ''}
+        </p>
+        <Button
+          variant={order.largestFirst ? 'secondary' : 'outline'}
+          size="sm"
+          className="narrow:tap-area"
+          aria-pressed={order.largestFirst}
+          onClick={() => {
+            order.change(!order.largestFirst);
+            onLimitChange(50);
+          }}
+        >
+          <ArrowDownWideNarrow aria-hidden="true" size={14} />
+          Largest first
+        </Button>
+      </div>
       <AttachmentNotes category={category} gaps={attachmentGaps} truncated={downloadsTruncated} onNavigate={onNavigate} />
       <div className="divide-y">
         {matching.slice(0, limit).map((entry, index) => {
@@ -246,6 +291,7 @@ export const ResourceBrowser = function ResourceBrowser({
               <p id={`${heading}-label`} className="mt-1 text-xs break-words text-muted-foreground">
                 {visibleStoredName(object.label)}
               </p>
+              <StoredSize shared={sharedWith(entry, objectMap, users)} size={storedSize(entry, objectMap)} />
               {downloads.length > 0 && (
                 <EmbeddedDownloads
                   className="mx-0 my-3"

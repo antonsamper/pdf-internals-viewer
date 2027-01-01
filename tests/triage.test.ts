@@ -44,7 +44,7 @@ const summarise = (document: PdfDocumentInfo, actions?: PdfActionReport, gaps?: 
   const scan = attachmentScan(objects);
 
   return triageSummary({
-    actions: actions ?? (document.locked ? { actions: [], notes: [], total: 0 } : documentActions(document, objects)),
+    actions: actions ?? (document.locked ? { actions: [], bookmarks: [], notes: [], total: 0 } : documentActions(document, objects)),
     attachmentGaps: gaps ?? scan.gaps,
     document,
     downloads: scan.downloads,

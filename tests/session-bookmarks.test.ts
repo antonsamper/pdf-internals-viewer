@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 
 import { SessionBookmarks } from '@/components/session-bookmarks';
 
-it('counts bookmarks with a comma between thousands', () => {
+it('counts saved places with a comma between thousands', () => {
   const bookmarks = Array.from({ length: 1200 }, (_, index) => {
     return { key: index + 1, label: `${index + 1} 0 obj`, note: '', selection: null };
   });
@@ -12,5 +12,5 @@ it('counts bookmarks with a comma between thousands', () => {
     createElement(SessionBookmarks<null>, { bookmarks, onNote: vi.fn(), onRemove: vi.fn(), onVisit: vi.fn(), saved: true })
   );
 
-  expect(markup).toMatch(/Bookmarks <span[^>]*>1,200<\/span>/);
+  expect(markup).toMatch(/Saved places <span[^>]*>1,200<\/span>/);
 });

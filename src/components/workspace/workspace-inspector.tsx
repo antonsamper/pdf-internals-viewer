@@ -189,11 +189,14 @@ export const WorkspaceInspector = ({
       <PagesSummary
         count={document?.pages.length ?? 0}
         locked={Boolean(document?.locked)}
+        report={actionReport}
         scrollPositionRef={viewports.inspector}
+        state={viewports.documentBookmarks}
         onOpenPage={(page) => {
           navigate(document!.pages[page - 1], 'properties', 'pages', page);
           onRevealPage(page);
         }}
+        onViewportsChange={exploration.updateViewports}
       />
     ),
   };
@@ -248,6 +251,7 @@ export const WorkspaceInspector = ({
       resourceCategory={resourceCategory}
       resourceEntries={resourceEntries}
       resourceFilter={resourceFilter}
+      resourceOrder={resources.order}
       scrollPositionRef={viewports.inspector}
       section={section}
       sectionSummary={summaries[section]}

@@ -110,6 +110,11 @@ const StructureSection = function StructureSection() {
           own, shows where it is written. Issues says when a <code>/Count</code> doesn’t match the pages, and which pages PDFium leaves out
           or can’t load because of it. It also names each <code>/Kids</code> entry that leads to no page, or to a page written as a stream.
         </dd>
+        <dt>Bookmarks in this PDF</dt>
+        <dd>
+          Pages lists the document’s own bookmarks below the page field, nested as in the file. Select one to open its page. One that leads
+          to no page, or that would open a website or run something, says so and does nothing. A note says when some may be missing.
+        </dd>
         <dt>File structure</dt>
         <dd>
           The trailer dictionary and the cross-reference entry point, with the startxref bytes selectable in Original bytes. An offset that
@@ -272,7 +277,7 @@ const SearchSection = function SearchSection() {
       </dl>
       <p>
         Step through results with the previous and next buttons or the arrow keys. See{' '}
-        <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
+        <a href="/guides/search-bookmark-compare">how to search, save places and compare</a> and{' '}
         <a href="/examples/incorrect-text">why copied text can differ from the page</a>. The{' '}
         <a href="/limitations">page text search limits</a> explain when a match can’t be mapped to bytes.
       </p>
@@ -317,14 +322,19 @@ const ResourcesSection = function ResourcesSection() {
           Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Each font is
           headed with its name and each image with its size in pixels, next to the object number. A font has one card, which says first
           whether it’s embedded. Fonts also show their subtype and encoding; images show their colour space, and a thumbnail when the format
-          allows. Image masks and soft masks are labelled. When part of an object is past an inspection limit, it says attachments may be
-          missing and links to that object. It also says so when the download list reaches its limit. A long download list, here or in an
-          object's view, shows its first 20 files and a Show more button.
+          allows. Image masks and soft masks are labelled. Each card with an image, form, attachment or font file says how much its data
+          takes up in the PDF, and Largest first puts the biggest at the top. Overview adds up those sizes for each kind, beside the size of
+          the file. When part of an object is past an inspection limit, it says attachments may be missing and links to that object. It also
+          says so when the download list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and
+          a Show more button.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
         <dt>Download image</dt>
-        <dd>Save a JPEG as stored, or an 8-bit RGB or greyscale image, with or without a colour profile, as PNG.</dd>
+        <dd>
+          Save a JPEG as stored, or convert an RGB, greyscale, 1-bit or palette image to PNG with its transparency. A JPEG with a
+          transparency mask can be saved either way.
+        </dd>
         <dt>Download attachment</dt>
         <dd>
           Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so
@@ -363,15 +373,15 @@ const ActionsSection = function ActionsSection() {
           It appears too when PDFium counts no pages, or too many to open, rebuilds the cross-references for that and then reads different
           objects, if the inspector can tell what PDFium counts. It also appears when PDFium would read a catalogue that the
           cross-references mark free or leave out, or a different copy when PDFium keeps an entry, free or in use, with a higher generation
-          than the in-use one or an entry from an <code>/XRefStm</code> stream the inspector can’t parse. If the catalogue PDFium keeps, or
-          finds after a rebuild, isn’t a dictionary or a reference to one, the note says PDFium can’t open the file. If PDFium has a
-          catalogue after a rebuild but finds no page, or still counts too many, the note says whether it can’t open the file or opens it
-          without pages. If PDFium may have read another copy of the catalogue before the rebuild, the note says it may read a different
-          one. A note also says when PDFium keeps an older entry for any other object, such as an action or the page tree, and reads another
-          copy of it, none, or one the inspector takes as free. Others say when the file has more than one catalogue and which one Actions
-          reads, when a rebuilt file's last trailer names no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page
-          tree in an encrypted object stream, which PDFium can’t read. A note says when a source was read only in part, however many other
-          notes the file causes.
+          than the in-use one, another entry because it skips the inspector’s one in an <code>/XRefStm</code> stream, or an entry from an{' '}
+          <code>/XRefStm</code> stream the inspector can’t parse. If the catalogue PDFium keeps, or finds after a rebuild, isn’t a
+          dictionary or a reference to one, the note says PDFium can’t open the file. If PDFium has a catalogue after a rebuild but finds no
+          page, or still counts too many, the note says whether it can’t open the file or opens it without pages. If PDFium may have read
+          another copy of the catalogue before the rebuild, the note says it may read a different one. A note also says when PDFium keeps an
+          older entry for any other object, such as an action or the page tree, and reads another copy of it, none, or one the inspector
+          takes as free. Others say when the file has more than one catalogue and which one Actions reads, when a rebuilt file's last
+          trailer names no usable catalogue, and when a rebuilt encrypted file keeps its catalogue or page tree in an encrypted object
+          stream, which PDFium can’t read. A note says when a source was read only in part, however many other notes the file causes.
         </dd>
         <dt>Triage</dt>
         <dd>
@@ -384,8 +394,9 @@ const ActionsSection = function ActionsSection() {
         </dd>
         <dt>Go-to targets</dt>
         <dd>
-          Go-to actions, and links and outline items (bookmarks) with a <code>/Dest</code> entry, show the page they lead to, including
-          named destinations, with a link to the page object. Use this to check that a table of contents goes where its labels say.
+          Go-to actions, and links and bookmarks with a <code>/Dest</code> entry, show the page they lead to, including named destinations,
+          with a link to the page object. Use this to check that a table of contents goes where its labels say. A link’s heading gives its
+          page or address, and a bookmark’s gives its name.
         </dd>
         <dt>Show decoded script</dt>
         <dd>Read a script as text. Nothing is run.</dd>
@@ -410,13 +421,12 @@ const ActionsSection = function ActionsSection() {
 const CompareSection = function CompareSection() {
   return (
     <>
-      <h2>Bookmark and compare</h2>
+      <h2>Save places and compare</h2>
       <dl>
-        <dt>Bookmarks and notes</dt>
+        <dt>Saved places and notes</dt>
         <dd>
-          Bookmark an object or a byte range and add a note. A bookmark is named after its page, font, image or other object. Selecting a
-          bookmark returns to the same object, tab and selection. Bookmarks are restored when you reopen the same PDF, even under another
-          name.
+          Save an object or a byte range and add a note. A saved place is named after its page, font, image or other object. Selecting it
+          returns to the same object, tab and selection. Saved places are restored when you reopen the same PDF, even under another name.
         </dd>
         <dt>Pin to compare</dt>
         <dd>
@@ -425,7 +435,7 @@ const CompareSection = function CompareSection() {
         </dd>
       </dl>
       <p>
-        See <a href="/guides/search-bookmark-compare">how to search, bookmark and compare</a> and{' '}
+        See <a href="/guides/search-bookmark-compare">how to search, save places and compare</a> and{' '}
         <a href="/examples/repeated-logo">why the same logo is stored several times</a>. Comparison checks dictionary keys and values, not
         stream bytes; see the <a href="/limitations">comparison limits</a>.
       </p>

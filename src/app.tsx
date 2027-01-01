@@ -40,7 +40,7 @@ import { sitePage } from '@/lib/site-content';
 import { replaceSampleParam, useSiteRoute } from '@/lib/site-route';
 import { DownloadNoticesContext } from '@/lib/use-download-notices';
 
-const NO_ACTIONS = { actions: [], notes: [], total: 0 };
+const NO_ACTIONS = { actions: [], bookmarks: [], notes: [], total: 0 };
 
 const App = ({ initialPath = '/' }: { initialPath?: SitePath }) => {
   const [session, setSession] = useState({ id: 0, path: initialPath });
@@ -185,7 +185,7 @@ const PdfWorkspace = ({
     return void loader.sample(file);
   });
 
-  const resources = useResourceIndex(document, objectMap);
+  const resources = useResourceIndex(document, objectMap, resourceFilter.order);
   const showOverview = {
     label: 'Show overview',
     onClick: () => {
@@ -209,6 +209,7 @@ const PdfWorkspace = ({
         pageTreeState={pageTreeState}
         resourceCategory={resourceFilter.category}
         resourceFilter={resourceFilter.text}
+        largestFirst={resourceFilter.order.largestFirst}
         resources={resources.resourceEntries}
         revealedPage={revealedPage}
         section={section}

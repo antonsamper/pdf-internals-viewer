@@ -104,7 +104,7 @@ const Guide = function Guide() {
         <LinkListItem href="/guides/decode-pdf-streams">Read and decode PDF streams</LinkListItem>
         <LinkListItem href="/guides/find-pdf-fonts-images">Find fonts and images</LinkListItem>
         <LinkListItem href="/guides/find-pdf-attachments">Find and extract attachments</LinkListItem>
-        <LinkListItem href="/guides/search-bookmark-compare">Search, bookmark, and compare objects</LinkListItem>
+        <LinkListItem href="/guides/search-bookmark-compare">Search, save places, and compare objects</LinkListItem>
         <LinkListItem href="/guides/investigate-suspicious-features">Investigate suspicious features</LinkListItem>
       </ul>
       <h2>Find your way around the workspace</h2>
@@ -131,6 +131,7 @@ const Guide = function Guide() {
         dictionary in view. The clickable exploration trail records your route through objects and dictionary keys. See the{' '}
         <a href="/guides/inspect-pdf-objects">objects and references guide</a> for a walkthrough.
       </p>
+      <p>If the PDF has bookmarks of its own, the Inspector lists them when you choose Pages. Choosing one opens its page.</p>
       <p>
         On a small screen, switch between the <strong>Explorer</strong>, <strong>Inspector</strong>, and <strong>Original bytes</strong>{' '}
         tabs. On desktop, drag the pane separators to resize them. Use the sun/moon button in the header to choose light or dark mode; your
@@ -510,15 +511,19 @@ const ResourcesGuide = function ResourcesGuide() {
       <h2>Image dimensions and page appearance differ</h2>
       <p>
         The sample’s 1 × 1 image is scaled by the page instructions. Download image exports the image at its stored pixel dimensions. It
-        does not apply the scaling, rotation, or positioning used on the page. Supported RGB or greyscale samples export as PNG; a JPEG can
-        be saved without re-encoding when <code>/DCTDecode</code> is its only filter, apart from <code>/Crypt</code>. A JPEG that also has
-        any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
+        does not apply the scaling, rotation, or positioning used on the page. Supported RGB, greyscale, 1-bit and palette images are
+        converted to PNG; a JPEG can be saved without re-encoding when <code>/DCTDecode</code> is its only filter, apart from{' '}
+        <code>/Crypt</code>. A JPEG that also has any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
       </p>
       <p>
-        Colour profiles aren’t applied, so the card says when colours may differ from the page. A JPEG is previewed and saved without its
-        transparency. Other images with transparency, 1-bit colour or a palette can’t be previewed or saved. A CMYK JPEG, made for printing,
-        can be saved, but has a preview only when the PDF marks its colours as inverted. JPEG previews are limited to{' '}
-        {MAX_JPEG_PIXELS / 1_000_000} megapixels, PNG conversion to 4 megapixels and 4096 pixels per side, and image data to 32 MiB.
+        Colour profiles aren’t applied, so the card says when colours may differ from the page. Transparency is kept in the PNG, which is as
+        large as the mask when the mask is larger than the image. A JPEG with a mask can be saved as a PNG with its transparency or as the
+        original JPEG without it. If the app can’t read the mask, or its colours were already mixed with a background, a JPEG is shown
+        without transparency and any other image is refused. An image that is only a shape is shown in black. A CMYK JPEG, made for
+        printing, can be saved, but has a preview only when the PDF marks its colours as inverted. A lossless, hierarchical or
+        arithmetic-coded JPEG, or one without exactly 8 bits per channel, can only be saved. JPEG previews are limited to{' '}
+        {MAX_JPEG_PIXELS / 1_000_000} megapixels. For PNG conversion, the image, its mask and the result are each limited to 4 megapixels
+        and 4096 pixels per side. Image data is limited to 32 MiB.
       </p>
       <h2>Attachments are separate resources</h2>
       <p>
@@ -553,19 +558,19 @@ const Privacy = function Privacy() {
       </p>
       <p>If you pause the home page animations, that choice is saved in this browser too, so they stay paused on your next visit.</p>
       <p>
-        Bookmarks, selected object or byte-range locations, labels, and notes are saved in local browser storage. The app calculates a
-        SHA-256 hash (a fingerprint of the PDF’s contents) to match saved bookmarks to the same file when you reopen it, even if its
-        filename changes. A changed file has separate bookmarks. The PDF and password are not saved.
+        Saved places, object or byte-range locations, labels, and notes are saved in local browser storage. The app calculates a SHA-256
+        hash (a fingerprint of the PDF’s contents) to match saved places to the same file when you reopen it, even if its filename changes.
+        A changed file has separate saved places. The PDF and password are not saved.
       </p>
       <p>
         Notes created while inspecting an encrypted PDF remain readable in browser storage. Only add information you want to keep on this
         device.
       </p>
-      <p>If browser storage is unavailable, bookmarks work for the current open file only, and the app explains that they are not saved.</p>
+      <p>If browser storage is unavailable, saved places last only while the file is open, and the app explains that they are not kept.</p>
       <h2>Delete saved information</h2>
       <p>
-        Use a bookmark’s trash button to remove that bookmark and its note. To remove all saved bookmarks, clear this site’s data in your
-        browser settings. Closing the tab alone does not delete saved bookmarks.
+        Use a saved place’s trash button to remove it and its note. To remove all saved places, clear this site’s data in your browser
+        settings. Closing the tab alone does not delete saved places.
       </p>
       <h2>Website requests</h2>
       <p>
@@ -599,7 +604,7 @@ const Privacy = function Privacy() {
         address is a random <code>blob:</code> address that works only in your browser and contains nothing from the file.
       </p>
       <ArticleSource>
-        Implementation: <a href={`${PROJECT_URL}/blob/main/src/lib/pdf/bookmark-storage.ts`}>bookmark storage</a> and{' '}
+        Implementation: <a href={`${PROJECT_URL}/blob/main/src/lib/pdf/bookmark-storage.ts`}>saved place storage</a> and{' '}
         <a href={`${PROJECT_URL}/blob/main/src/lib/pdf/client.ts`}>local parser worker client</a>.
       </ArticleSource>
     </>
@@ -810,14 +815,15 @@ const Limitations = function Limitations() {
         before a rebuild, so when it rebuilds because of its page count, Issues doesn’t list later copies of the catalogue or page tree
         nodes it had read. While it loads the cross-references it follows references in keys such as <code>/Length</code> and{' '}
         <code>/W</code>. When the file has another copy of the catalogue and refers to it anywhere but in <code>/Root</code>, Issues and
-        Actions say that PDFium may read a different copy from the last one. PDFium can keep an older entry for any other object too. Issues
-        gives the copy it then reads, or says that it reads no object for that number, and Actions notes it, but the inspector doesn’t index
-        that copy. Issues leaves out older free entries with generation 65535, which are common in the PDFs that Microsoft Word saves.
-        PDFium also reads an <code>/XRefStm</code> stream without <code>/Size</code>, or with an <code>/Index</code> range past its rows,
-        which the inspector leaves out of its index. When that stream frees the catalogue or points it at another copy, Issues and Actions
-        say which copy PDFium reads. When PDFium can’t load the <code>/XRefStm</code> stream of a section other than the oldest, for example
-        one whose <code>/W</code> array has fewer than three widths, it rebuilds the cross-references whether or not the inspector could
-        parse that stream, and Issues and Actions list the objects it reads differently.
+        Actions say that PDFium may read a different copy from the last one. PDFium can keep another entry for any other object too, and for
+        any object whose newer entry is in an <code>/XRefStm</code> stream it skips. Issues gives the copy it then reads, or says that it
+        reads no object for that number, and Actions notes it, but the inspector doesn’t index that copy. Issues leaves out older free
+        entries with generation 65535, which are common in the PDFs that Microsoft Word saves. PDFium also reads an <code>/XRefStm</code>{' '}
+        stream without <code>/Size</code>, or with an <code>/Index</code> range past its rows, which the inspector leaves out of its index.
+        When that stream frees the catalogue or points it at another copy, Issues and Actions say which copy PDFium reads. When PDFium can’t
+        load the <code>/XRefStm</code> stream of a section other than the oldest, for example one whose <code>/W</code> array has fewer than
+        three widths, it rebuilds the cross-references whether or not the inspector could parse that stream, and Issues and Actions list the
+        objects it reads differently.
       </p>
       <p>
         When the cross-references are broken, the inspector rebuilds them by scanning the file and reads the catalogue named by{' '}
@@ -928,6 +934,7 @@ const Limitations = function Limitations() {
         stored elsewhere need a search. Nothing is run, so the list cannot show what a reader would do with an action. Another reader may
         also run actions that aren’t listed, for the reasons in <a href="/reader-differences">why PDF readers can disagree</a>.
       </p>
+      <p>Pages reads the PDF’s own bookmarks separately, with the same limits, and says when some may be missing.</p>
       <p>
         The findings and triage counts in the document overview come from the Actions list and the attachment list, so they have the same
         limits. They show as a minimum when part of what they count wasn’t read, such as an action chain cut short or an{' '}

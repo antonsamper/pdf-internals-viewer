@@ -834,7 +834,7 @@ const keptObjectTable = (writer, { format, id, rows, stmRows, trailer, unsized }
  * generation]`, with a body array making an object stream as in `hybridLayoutPdf`, and `entries`, mapping object numbers to
  * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free`, `freed`, `['freed', generation]`, `stray` or `zero`.
  * With `wide` a stream section has room for a generation above 65535. A hybrid section's table takes `entries` and its /XRefStm stream takes `xrefStm`. With `unsized` that stream has no /Size, so
- * only PDFium reads it. The first section also writes and lists the catalogue and the pages. Section `i` uses object `20 + i`
+ * only PDFium reads it. A stream section with `xrefStm` names such a stream too, object `10 + i`, which PDFium never reads. The first section also writes and lists the catalogue and the pages. Section `i` uses object `20 + i`
  * for a stream. `tail` is appended after the last section.
  */
 export const keptObjectPdf = ({ sections, tail = '' }) => {
@@ -853,8 +853,9 @@ export const keptObjectPdf = ({ sections, tail = '' }) => {
 
         const rows = [...(index === 0 ? [[0, [0, 0, 65535]]] : []), ...rowsOf({ ...base.entries, ...entries })];
         const trailer = ` /Size 30 /Root 1 0 R${previous === undefined ? '' : ` /Prev ${previous}`}`;
+        const named = format === 'stream' && xrefStm ? ` /XRefStm ${addRowsStream(writer, 10 + index, rowsOf(xrefStm), ' /Size 30')}` : '';
         const start = format === 'stream'
-            ? addRowsStream(writer, id, rows, trailer, { generationWidth: wide ? 4 : 2 })
+            ? addRowsStream(writer, id, rows, `${trailer}${named}`, { generationWidth: wide ? 4 : 2 })
             : keptObjectTable(writer, { format, id, rows, stmRows: rowsOf(xrefStm), trailer, unsized });
 
         writer.append(`startxref\n${start}\n%%EOF\n`);

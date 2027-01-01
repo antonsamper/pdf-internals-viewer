@@ -1,5 +1,5 @@
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
-import type { PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
+import type { ByteRange, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
 import { MAX_STORED_NAME_LENGTH, visibleStoredName } from '@/lib/pdf/downloads';
 import { hasSubtype, property, resolved } from '@/lib/pdf/navigation';
@@ -109,16 +109,21 @@ const hasFontFile = (font: PdfValue | undefined, objects: Objects) => {
   return types.includes('stream') || (types.join() === 'null,null,null' && font?.type === 'dictionary' ? false : undefined);
 };
 
-/** What a font's card starts with. It comes from the font, not its downloads, because the download list stops at a limit. */
-export const fontEmbedding = (object: PdfObjectRecord, objects: Objects) => {
+/** It comes from the font, not its downloads, because the download list stops at a limit. */
+const fontDetails = (object: PdfObjectRecord, objects: Objects) => {
   const subtype = nameText(resolved(object.value, 'Subtype', objects));
+  const font = (subtype === 'Type0' ? descendantFont(object.value, objects) : object)?.value;
+
+  return { embedded: hasFontFile(font, objects), font, subtype };
+};
+
+/** What a font's card starts with. */
+export const fontEmbedding = (object: PdfObjectRecord, objects: Objects) => {
+  const { embedded, font, subtype } = fontDetails(object, objects);
 
   if (subtype === 'Type3') {
     return 'Drawn by the PDF’s own instructions';
   }
-
-  const font = (subtype === 'Type0' ? descendantFont(object.value, objects) : object)?.value;
-  const embedded = hasFontFile(font, objects);
 
   if (font && embedded) {
     const descriptor = resolved(font, 'FontDescriptor', objects) ?? font;
@@ -146,6 +151,91 @@ export const resourceTitle = ({ kind, object }: Pick<ResourceEntry, 'kind' | 'ob
   }
 
   return kind === 'Image' ? imageTitle(object, objects) : kind;
+};
+
+/**
+ * Where the PDF stores a resource's data: its own stream, its font file or its attached files. A soft mask is an image of its own.
+ * Undefined is data whose place isn't known. A stream's length isn't used for it, as that can be of decrypted data.
+ */
+const storedRanges = ({ downloads, kind, object }: ResourceEntry, objects: Objects): (ByteRange | undefined)[] => {
+  const files = downloads.map((asset) => {
+    return asset.streamId;
+  });
+  const streams = new Set(kind === 'Image' || kind === 'Form' ? [object.id] : files);
+
+  if (!streams.size) {
+    const { embedded, subtype } = fontDetails(object, objects);
+
+    return subtype === 'Type3' || embedded === false ? [] : [undefined];
+  }
+
+  return [...streams].map((id) => {
+    return objects.get(id)?.stream?.range;
+  });
+};
+
+/** The size of a resource's data in the PDF, or `unknown`. Undefined is a font without a font file. */
+export const storedSize = (entry: ResourceEntry, objects: Objects) => {
+  return storedRanges(entry, objects).reduce<number | 'unknown' | undefined>((total, range) => {
+    return range && total !== 'unknown' ? (total ?? 0) + range.end - range.start : 'unknown';
+  }, undefined);
+};
+
+/** The resources by their size in the PDF. Those without a known size come last, and equal ones keep their order. */
+export const largestFirst = (entries: ResourceEntry[], objects: Objects) => {
+  const sizes = new Map(
+    entries.map((entry) => {
+      const size = storedSize(entry, objects);
+
+      return [entry, typeof size === 'number' ? size : -1];
+    })
+  );
+
+  return entries.toSorted((a, b) => {
+    return sizes.get(b)! - sizes.get(a)!;
+  });
+};
+
+/** The stored data of each kind of resource, and how many resources use the data at each offset. Each byte of the file counts once. */
+export const storedTotals = (entries: ResourceEntry[], objects: Objects) => {
+  const kinds = new Map<ResourceEntry['kind'], { bytes?: number; unknown?: boolean }>();
+  const users = new Map<number, number>();
+  const found: { range: ByteRange; total: { bytes?: number } }[] = [];
+
+  for (const entry of entries) {
+    const total = kinds.get(entry.kind) ?? {};
+
+    kinds.set(entry.kind, total);
+
+    for (const range of storedRanges(entry, objects)) {
+      if (range) {
+        found.push({ range, total });
+        users.set(range.start, (users.get(range.start) ?? 0) + 1);
+      } else {
+        total.unknown = true;
+      }
+    }
+  }
+
+  found.sort((a, b) => {
+    return a.range.start - b.range.start;
+  });
+
+  let counted = 0;
+
+  for (const { range, total } of found) {
+    total.bytes = (total.bytes ?? 0) + Math.max(0, range.end - Math.max(range.start, counted));
+    counted = Math.max(counted, range.end);
+  }
+
+  return { kinds, users };
+};
+
+/** How many other resources use some of the same data. */
+export const sharedWith = (entry: ResourceEntry, objects: Objects, users: Map<number, number>) => {
+  return storedRanges(entry, objects).reduce((most, range) => {
+    return Math.max(most, (users.get(range?.start ?? -1) ?? 1) - 1);
+  }, 0);
 };
 
 /** Lower-case text the search box looks in, kept with its entry so typing doesn't rebuild it. */

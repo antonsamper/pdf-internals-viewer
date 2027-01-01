@@ -86,9 +86,7 @@ export const AttachmentsGuide = function AttachmentsGuide() {
 export const SearchGuide = function SearchGuide() {
   return (
     <>
-      <Lead>
-        Find a value, bookmark the evidence, and pin an object to compare it with another. These tools leave the original PDF unchanged.
-      </Lead>
+      <Lead>Find a value, save the place, and pin an object to compare it with another. These tools leave the original PDF unchanged.</Lead>
       <h2>Choose what to search</h2>
       <p>Use Ctrl/Cmd+K to focus search, then choose a mode:</p>
       <dl>
@@ -162,18 +160,20 @@ export const SearchGuide = function SearchGuide() {
       <h2>Save a finding</h2>
       <ol>
         <li>
-          Select an object or a byte range and click <strong>Bookmark</strong>.
+          Select an object or a byte range and click <strong>Save place</strong>.
         </li>
         <li>Add a note describing what you found.</li>
-        <li>Select the bookmark to return to it, or use its trash button to delete it.</li>
+        <li>
+          To return to it, select it under <strong>Saved places</strong> in the explorer. Its trash button deletes it.
+        </li>
       </ol>
       <p>
-        Bookmarks are saved in this browser and restored when you reopen the same PDF, even if it has been renamed. Changed files have
-        separate bookmarks. The PDF and password are not saved. Clearing site data removes bookmarks; notes from encrypted PDFs remain
+        Saved places are kept in this browser and restored when you reopen the same PDF, even if it has been renamed. Changed files have
+        separate saved places. The PDF and password are not saved. Clearing site data removes saved places; notes from encrypted PDFs remain
         readable in browser storage. See <a href="/privacy">privacy and browser storage</a>.
       </p>
       <p>
-        If browser storage is unavailable, bookmarks remain usable for the current file and a status message explains that they are not
+        If browser storage is unavailable, saved places remain usable for the current file and a status message explains that they are not
         saved.
       </p>
       <h2>Compare two objects</h2>
@@ -264,8 +264,8 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         <li>An action that is malformed or points to a missing object stays in the list with a note.</li>
       </ul>
       <p>
-        <strong>Destinations</strong>, after the actions, are links, bookmarks and opening destinations that go to a place in the same PDF.
-        To practise on a harmless file, try the <a href="/examples/opening-action">opening action sample</a>.
+        <strong>Destinations</strong>, after the actions, are links, the document’s own bookmarks and opening destinations that go to a
+        place in the same PDF. To practise on a harmless file, try the <a href="/examples/opening-action">opening action sample</a>.
       </p>
       <h2>3. Read the script</h2>
       <p>
@@ -328,7 +328,8 @@ endobj`}</code>
         document is locked, unlock it in the overview first, because its actions and embedded files aren’t checked until then.
       </p>
       <p>
-        Bookmark the objects you check, or note their references, such as <code>8 0 R</code>, so that you can find them again.
+        Save the objects you check with <strong>Save place</strong>, or note their references, such as <code>8 0 R</code>, so that you can
+        find them again.
       </p>
       <h2>What the results don’t tell you</h2>
       <p>

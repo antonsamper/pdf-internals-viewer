@@ -2,10 +2,18 @@ import { expect, it } from 'vitest';
 
 // @ts-expect-error shared JavaScript fixtures
 import { imageExportPdf, indirectPredictorImagePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
-import { buildImageFile } from '../src/lib/image-export';
+import { buildImageFile, readSamples } from '../src/lib/image-export';
 import { imageDownloadPlan } from '../src/lib/pdf/image-download';
+import { picturePixels } from '../src/lib/pdf/image-pixels';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { imageRgba } from '../src/lib/pdf/resource-tools';
+
+type Inspector = InstanceType<typeof PdfInspector>;
+
+const download = (inspector: Inspector) => {
+  return async (id: string) => {
+    return inspector.readStream(id, 'decoded', 'download');
+  };
+};
 
 it('exports full PNG samples beyond the thumbnail preview limit', async () => {
   const fixture = imageExportPdf();
@@ -23,9 +31,11 @@ it('exports full PNG samples beyond the thumbnail preview limit', async () => {
   expect(result.error).toBeUndefined();
   expect(result.truncated).toBe(false);
   expect(result.bytes).toEqual(new Uint8Array(fixture.pixels));
-  if (plan.format === 'png') {
-    expect(Array.from(imageRgba(plan.pixels, result.bytes).slice(-4))).toEqual([32, 117, 214, 255]);
-  }
+  const { height, image, width } = plan.pixels!;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+
+  picturePixels({ height, image: await readSamples(image!, result, download(inspector)), width }, pixels);
+  expect(pixels.slice(-4)).toEqual(new Uint8ClampedArray([32, 117, 214, 255]));
 });
 
 it('exports PNG samples whose predictor settings are an indirect /DecodeParms', async () => {
@@ -41,9 +51,7 @@ it('exports PNG samples whose predictor settings are an indirect /DecodeParms', 
   expect(result.error).toBeUndefined();
   expect(result.bytes).toEqual(new Uint8Array(fixture.pixels));
   expect(plan.format).toBe('png');
-  if (plan.format === 'png') {
-    expect(imageRgba(plan.pixels, result.bytes)).toHaveLength(3 * 4 * 4);
-  }
+  expect(await readSamples(plan.pixels!.image!, result, download(inspector))).toMatchObject({ channels: 3, height: 4, width: 3 });
 });
 
 it('preserves JPEG bytes explicitly, without relabeling decoded inspection as supported', async () => {
@@ -130,6 +138,7 @@ it('can save a JPEG that has no preview', async () => {
   })!;
 
   expect(imageDownloadPlan(object, new Map())).toEqual({
+    converted: false,
     filename: 'image-6-0.jpg',
     format: 'jpeg',
     pixels: undefined,
@@ -157,8 +166,44 @@ it.each(['Lab ', 'GRAY'])('refuses a three-channel image whose colour profile is
     };
   };
 
-  expect(imageDownloadPlan(objects.get('6 0')!, objects)).toMatchObject({ pixels: { channels: 3, profile: '7 0' } });
-  await expect(buildImageFile(objects.get('6 0')!, objects, read('image'), read('download'))).rejects.toThrow(
+  expect(imageDownloadPlan(objects.get('6 0')!, objects)).toMatchObject({ pixels: { image: { channels: 3, profile: '7 0' } } });
+  await expect(buildImageFile('6 0', imageDownloadPlan(objects.get('6 0')!, objects), read('image'), read('download'))).rejects.toThrow(
     /colours are stored in a way/
   );
+});
+
+it('refuses samples that do not fill the image, and says when a row was cut off', async () => {
+  const inspector = new PdfInspector();
+  const doc = await inspector.open(imageExportPdf({ height: 1, width: 2 }).bytes);
+  const { image } = imageDownloadPlan(
+    doc.objects.find(({ id }) => {
+      return id === '6 0';
+    })!,
+    new Map()
+  ).pixels!;
+  const result = inspector.readStream('6 0', 'decoded', 'image');
+
+  await expect(readSamples(image!, { ...result, bytes: new Uint8Array(5) }, download(inspector))).rejects.toThrow(
+    "its data doesn't match its size."
+  );
+  await expect(
+    readSamples(image!, { ...result, bytes: new Uint8Array(7), warning: 'The last row is cut off.' }, download(inspector))
+  ).rejects.toThrow("its data doesn't match its size. The last row is cut off.");
+});
+
+it('refuses a palette that cannot be read', async () => {
+  const inspector = new PdfInspector();
+  const doc = await inspector.open(imageExportPdf({ height: 1, width: 1 }).bytes);
+  const { image } = imageDownloadPlan(
+    doc.objects.find(({ id }) => {
+      return id === '6 0';
+    })!,
+    new Map()
+  ).pixels!;
+  const result = { ...inspector.readStream('6 0', 'decoded', 'image'), bytes: new Uint8Array(1) };
+
+  await expect(readSamples({ ...image!, palette: { id: '99 0', last: 1 } }, result, download(inspector))).rejects.toThrow();
+  await expect(
+    readSamples({ ...image!, palette: { bytes: new Uint8Array(0), id: '', last: 1 } }, result, download(inspector))
+  ).rejects.toThrow("its list of colours couldn't be read.");
 });

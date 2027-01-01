@@ -11,7 +11,7 @@ Every engine uses Playwright's Desktop Chrome device settings with a 1440 × 100
 - Inspection: raw and decoded streams, `TJ` explanations, compressed-object provenance, hex offsets and keyboard controls, exploration trails, cyclic references, the page tree, the Issues panel and the Actions panel.
 - Search: key, hex and page-text search, result stepping, preview highlights that follow rotation and zoom, and the results popover at several widths.
 - Resources: fonts, image thumbnails, PNG and JPEG export, and attachment and embedded-font downloads.
-- Bookmarks, notes and comparison, including blocked browser storage and synchronisation between two tabs.
+- Saved places, notes and comparison, including blocked browser storage and synchronisation between two tabs.
 - The local EmbedPDF preview, which must make no external requests and raise no runtime errors, and must keep each render within its pixel budget.
 - The security headers from `public/_headers`, `security.txt`, copying from the hex view under the Permissions-Policy, and no Content Security Policy violation while walking every public page, opening every sample, rendering a preview, searching page text, exporting an image and downloading an attachment. These run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
 - Public pages: reading them with JavaScript disabled, grouped navigation, sample links, the worked examples, keeping the open PDF while moving between content pages, keeping keyboard focus when a resize swaps the navigation, and keeping the scroll position while tabbing through the header.
