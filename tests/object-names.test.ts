@@ -6,7 +6,7 @@ import type { PdfObjectRecord } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared JavaScript fixtures
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
-import { bookmarkName, linkedName, referencedName, resourceName } from '../src/lib/object-names';
+import { bookmarkName, linkedName, namedStep, openedName, referencedName, resourceName } from '../src/lib/object-names';
 import { PdfInspector } from '../src/lib/pdf/inspector';
 import { objectRelationships } from '../src/lib/pdf/object-context';
 import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
@@ -122,6 +122,40 @@ describe('object names', () => {
     };
 
     expect(resourceName(entry, objects)).toEqual({ name: 'attachment-3-0.bin', type: 'Attachment' });
+  });
+});
+
+describe('opened objects', () => {
+  const attachments = new Map();
+
+  it.each([
+    ['a font', '<< /Type /Font /BaseFont /Georgia >>', 'Georgia'],
+    ['a font without a name', '<< /Type /Font /Subtype /Type3 >>', 'Unnamed font'],
+    ['an image', image, '1200 × 800 image'],
+    ['an attachment', '<< /Type /Filespec /UF (b.txt) /EF << /F 3 0 R >> >>', 'b.txt'],
+    ['a form', '<< /Type /XObject /Subtype /Form /Length 1 >>\nstream\nq\nendstream', undefined],
+    ['an annotation', '<< /Type /Annot /Subtype /Link >>', undefined],
+  ])('heads %s with its name, if it has one', async (_, source, name) => {
+    expect(openedName('4 0', { ...(await openWith(source)), attachments })?.name).toBe(name);
+  });
+
+  it('heads an attachment without a file specification with its name in Resources', async () => {
+    const { objects, pages } = await openWith('<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream');
+    const [entry] = resourceCatalog(objects);
+
+    expect(openedName('4 0', { attachments: new Map([['4 0', entry.downloads]]), objects, pages })).toEqual(resourceName(entry, objects));
+  });
+
+  it.each([
+    ['a font', { id: '4 0', label: '4 0 obj' }, { label: '4 0 obj', name: 'Georgia' }],
+    ['a page opened under its second number', { id: '3 0', label: 'Page 2', page: 2 }, { label: '3 0 obj', name: 'Page 2' }],
+    ['a key of the font', { id: '4 0', label: '/Encoding' }, { label: '/Encoding' }],
+    ['a key with hidden characters', { id: '4 0', label: '/A\u202EB' }, { label: '/A⟨U+202E⟩B' }],
+    ['an object without a name', { id: '2 0', label: '2 0 obj' }, { label: '2 0 obj' }],
+    ['an object the file does not have', { id: '99 0', label: '99 0 obj' }, { label: '99 0 obj' }],
+    ['the trailer', { id: null, label: 'Trailer' }, { label: 'Trailer' }],
+  ])('names the trail step for %s', async (_, step, shown) => {
+    expect(namedStep(step, { ...(await openWith('<< /Type /Font /BaseFont /Georgia >>')), attachments })).toEqual(shown);
   });
 });
 

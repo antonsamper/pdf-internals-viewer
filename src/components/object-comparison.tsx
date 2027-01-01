@@ -20,7 +20,7 @@ const Location = function Location({ object }: { object: PdfObjectRecord }) {
   return (
     <p className="mt-1 text-xs text-muted-foreground">
       {source.type === 'file'
-        ? `Original file · 0x${source.range.start.toString(16)} · ${byteLabel(source.range.end - source.range.start)}`
+        ? `Original file · 0x${source.range.start.toString(16).toUpperCase()} · ${byteLabel(source.range.end - source.range.start)}`
         : source.type === 'decoded'
           ? `Decoded container ${source.containerId} · offset ${source.range.start}`
           : `Source unknown · ${source.reason}`}

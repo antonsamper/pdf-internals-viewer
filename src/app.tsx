@@ -120,7 +120,9 @@ const PdfWorkspace = ({
     return document?.indexes?.actions ?? NO_ACTIONS;
   }, [document]);
   const onArrive = useArrival({ document, objectMap, preview, reveal, setNotice, setObjectScroll, setRevealedPage });
+  const resources = useResourceIndex(document, objectMap, resourceFilter.order);
   const exploration = useExploration({
+    attachments: resources.attachments,
     document,
     objectMap,
     objects,
@@ -185,7 +187,6 @@ const PdfWorkspace = ({
     return void loader.sample(file);
   });
 
-  const resources = useResourceIndex(document, objectMap, resourceFilter.order);
   const showOverview = {
     label: 'Show overview',
     onClick: () => {
@@ -329,7 +330,7 @@ const PdfWorkspace = ({
                   opening={opening}
                   search={search}
                   section={section}
-                  trail={selection.trail}
+                  trail={exploration.trail}
                   onCancelOpening={checking ? loader.cancelCheck : endSession}
                   onDismissError={loader.dismissError}
                   onSelectStep={exploration.selectTrailStep}

@@ -1,11 +1,13 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 
 import type { InspectorTab } from '@/components/object-inspector';
+import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
 import { connectBrowserSteps, setStep } from '@/lib/browser-steps';
+import { namedStep, openedName } from '@/lib/object-names';
 import { directPageOwner } from '@/lib/pdf/direct-page';
 import { extendExplorationTrail, pageNumberOf, referencePathOwners } from '@/lib/pdf/exploration-trail';
 import { referencedPage } from '@/lib/pdf/page-listing';
@@ -31,6 +33,8 @@ const sameSelection = (a: Selection, b: Selection) => {
 };
 
 interface ExplorationDeps {
+  /** The attachments each object is listed for in Resources. */
+  attachments: Map<string, EmbeddedDownload[]>;
   document: PdfDocumentInfo | null;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
@@ -41,7 +45,7 @@ interface ExplorationDeps {
 }
 
 /** Back/forward history of what the user has inspected, plus per-visit scroll positions. */
-export const useExploration = ({ document, objectMap, objects, onArrive, setMobilePane, setNotice }: ExplorationDeps) => {
+export const useExploration = ({ attachments, document, objectMap, objects, onArrive, setMobilePane, setNotice }: ExplorationDeps) => {
   const [history, setHistory] = useState<Selection[]>(initialHistory);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [viewportHistory, setViewportHistory] = useState(() => {
@@ -67,6 +71,17 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     : selected?.provenance.type === 'decoded'
       ? selected.provenance.containerId
       : selected?.id;
+
+  const { title, trail: shownTrail } = useMemo(() => {
+    const lookup = { attachments, objects: objectMap, pages: document?.pages ?? [] };
+
+    return {
+      title: selection.id === null ? undefined : openedName(selection.id, { ...lookup, trail: selection.trail }),
+      trail: selection.trail?.map((step) => {
+        return namedStep(step, lookup);
+      }),
+    };
+  }, [attachments, document, objectMap, selection.id, selection.trail]);
 
   /** A trail step for an object. A page listed more than once takes the number it has on `trail`. */
   const objectStep = (id: string, trail?: Pick<ExplorationStep, 'id' | 'page'>[]): ExplorationStep => {
@@ -256,6 +271,10 @@ export const useExploration = ({ document, objectMap, objects, onArrive, setMobi
     selected,
     selectedRange,
     selection,
+    /** What the selected object is headed with. */
+    title,
+    /** The selection's trail, with the names to show. */
+    trail: shownTrail,
     travel: (direction: number) => {
       travelTo(Math.max(0, Math.min(history.length - 1, historyIndex + direction)));
     },

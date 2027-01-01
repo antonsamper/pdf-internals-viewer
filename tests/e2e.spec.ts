@@ -3729,7 +3729,7 @@ for (const width of [390, 320]) {
     if (width === 390) {
       await button('First page').click();
       await button('4 0 R').first().click();
-      const step = page.getByRole('navigation', { name: 'Exploration trail' }).getByRole('button', { exact: true, name: 'Page 1' });
+      const step = page.getByRole('navigation', { name: 'Exploration trail' }).getByRole('button', { exact: true, name: 'Page 1 3 0 obj' });
 
       await expectTapAreas([...travel, step], []);
       expect((await toolbar.boundingBox())!.height).toBe(height);
@@ -5724,7 +5724,7 @@ for (const width of [1440, 390]) {
       await openMinimal(page);
       await openFirstPage(page).click();
       await openReference(page, '2 0').click();
-      await pressButton(toolbar.getByRole('button', { exact: true, name: 'Page 1' }));
+      await pressButton(toolbar.getByRole('button', { exact: true, name: 'Page 1 3 0 obj' }));
       await expect(heading).toContainText('3 0 obj');
       await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Object inspector');
 
@@ -6344,7 +6344,7 @@ const viewOpeners: {
   },
   {
     control: (page) => {
-      return toolbarButton(page, 'Page 1');
+      return toolbarButton(page, 'Page 1 3 0 obj');
     },
     heading: '3 0 obj',
     kind: 'a trail step for an object',
@@ -8094,8 +8094,139 @@ test('keeps exploration paths and expands cyclic references without leaving the 
   await expect(trail).not.toContainText('/Contents');
   await page.getByRole('button', { exact: true, name: 'Forward' }).click();
   await expect(trail).toContainText('/Contents');
-  await trail.getByRole('button', { exact: true, name: 'Page 1' }).click();
+  await trail.getByRole('button', { exact: true, name: 'Page 1 3 0 obj' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+});
+
+test('heads opened objects and their trail steps with their names, on one line at 390px', async ({ page }) => {
+  const arabic = 'خط عربي طويل جدا للاختبار والتجربة';
+  const text = (value: string) => {
+    return `<FEFF${Array.from(value, (character) => {
+      return character.charCodeAt(0).toString(16).padStart(4, '0');
+    }).join('')}>`;
+  };
+
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> >>'],
+    [4, `<< /Type /Font /Subtype /Type1 /BaseFont ${text(arabic)} >>`],
+    [5, `<< /Type /Font /Subtype /Type1 /BaseFont ${text(`inv\u202E${'A'.repeat(300)}`)} >>`],
+  ]);
+
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'names.pdf' });
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+  const trail = page.getByRole('navigation', { name: 'Exploration trail' });
+  const step = trail.locator('[aria-current]');
+  const { height } = (await documentToolbar(page).boundingBox())!;
+
+  await expect(inspector.getByRole('heading', { exact: true, level: 1, name: 'Page 1 3 0 obj' })).toBeVisible();
+
+  for (const [id, name] of [
+    ['4 0', arabic],
+    ['5 0', `inv⟨U+202E⟩${'A'.repeat(196)}…`],
+  ]) {
+    await inspector
+      .getByRole('button', { exact: true, name: `${id} R` })
+      .first()
+      .click();
+    await expect(inspector.getByRole('heading', { exact: true, level: 1, name: `${name} ${id} obj` })).toBeVisible();
+    await expect(step).toHaveText(`${name} ${id} obj`);
+
+    // The open step is in view, with its whole number, and the toolbar is no taller.
+    for (const part of [step, step.getByText(`${id} obj`, { exact: true })]) {
+      const [box, area] = [(await part.boundingBox())!, (await trail.boundingBox())!];
+
+      expect(box.x).toBeGreaterThanOrEqual(area.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width + 1);
+    }
+
+    expect((await documentToolbar(page).boundingBox())!.height).toBe(height);
+    await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await expect(step).toHaveText('Page 1 3 0 obj');
+  }
+
+  await page.goForward();
+  await expect(step).toContainText('5 0 obj');
+  await trail.getByRole('button', { exact: true, name: '/Font' }).click();
+  await expect(inspector.getByRole('heading', { level: 1, name: 'Page 1 3 0 obj' })).toBeVisible();
+
+  // Names from the file stay out of the browser's storage, its history and the address.
+  const kept = await page.evaluate(() => {
+    return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.history.state, window.location.href, document.title]);
+  });
+
+  expect(kept).toContain('5 0 obj');
+  expect(kept).not.toMatch(/خط|inv|AAAA/);
+});
+
+test('heads an attachment with its filename on its card and once opened', async ({ page }) => {
+  await upload(page, 'hidden-attachment.pdf');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const card = page.getByRole('article').filter({ hasText: 'Filespec' });
+  const name = (await card.getByRole('heading').textContent())!;
+
+  expect(name).toMatch(/\.\w+$/);
+  await card.getByRole('button', { name: / obj$/ }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' }).getByRole('heading', { level: 1 })).toHaveText(`${name} 6 0 obj`);
+  await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toHaveText(`${name} 6 0 obj`);
+});
+
+test('shows the same preview or reason in an opened image as on its card', async ({ page }) => {
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+  const openImage = async () => {
+    await page
+      .getByRole('navigation', { name: 'Document sections' })
+      .getByRole('button', { name: /^Resources/ })
+      .click();
+    const card = page
+      .getByRole('article')
+      .filter({ has: page.locator('[data-image-file-size]') })
+      .first();
+    const shown = card.getByRole('img', { name: /^Image object/ }).or(card.getByText(/^This image can't be previewed or saved: /));
+
+    await expect(shown).toBeVisible();
+    const texts = [await shown.textContent(), await card.getByText(/^Takes up/).textContent()];
+
+    await card.getByRole('button', { name: / obj$/ }).click();
+
+    return texts;
+  };
+
+  await upload(page, 'resources.pdf');
+  const [, size] = await openImage();
+
+  await expect(inspector.getByRole('img', { name: /^Image object/ })).toBeVisible();
+  await expect(inspector.getByText(size!, { exact: true })).toBeVisible();
+
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Resources << /XObject << /Im1 4 0 R >> >> >>'],
+    [4, '<< /Type /XObject /Subtype /Image /Width 9 /Height 9 /Filter /JPXDecode /Length 1 >>\nstream\nx\nendstream'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'jpx.pdf' });
+  await expect(page.locator('[data-filename]')).toContainText('jpx.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('4 objects indexed');
+  const [reason] = await openImage();
+
+  await expect(inspector.getByText(reason!, { exact: true })).toBeVisible();
+  await expect(inspector.getByRole('heading', { exact: true, level: 1, name: '9 × 9 image 4 0 obj' })).toBeVisible();
+});
+
+test('leaves no empty strip above a search without results', async ({ page }) => {
+  await openMinimal(page);
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('zzzz');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('No results for “zzzz”')).toBeVisible();
+  await expect(page.locator('[data-search-matches]')).toHaveCount(0);
 });
 
 test('saves objects and byte ranges with notes and restores them for the same PDF', async ({ page }) => {
@@ -8147,6 +8278,16 @@ test('saves objects and byte ranges with notes and restores them for the same PD
   // Saved places load before indexing ends, so a count of 0 earlier could pass before they load.
   await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
+});
+
+test('writes offsets in the comparison with capitals', async ({ page }) => {
+  await openMinimal(page);
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'Document catalogue' })
+    .click();
+  await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+  await expect(page.getByRole('region', { name: 'Object comparison' })).toContainText('Original file · 0xF ·');
 });
 
 test('pins an object and compares typed dictionary differences', async ({ page }) => {
@@ -16590,8 +16731,10 @@ test('reports an image that cannot be decoded and disables its download', async 
   // The line keeps its space, so nothing below it moves.
   expect(await saved.boundingBox()).not.toBeNull();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
-  // The inspector prepares the export as soon as it opens, so the error shows before any click.
-  await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
+  // The inspector prepares the preview as soon as it opens, so the reason shows before any click.
+  await expect(
+    page.getByRole('region', { name: 'Object inspector' }).getByRole('status').filter({ hasText: 'invalid block type' })
+  ).toBeVisible();
   const saves = await countSaves(page);
 
   // The same bytes fail the same way again, so a click could only repeat the error.
@@ -16634,9 +16777,9 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
   await expect(resources.getByText('PNG · converted from the image in the PDF, at full size.')).toBeVisible();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
-  const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
 
-  await expect(alert).toBeVisible();
+  await expect(inspector.getByRole('status').filter({ hasText: 'No preview: The browser could not encode a PNG.' })).toBeVisible();
   await expect(page.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
 
   await page.evaluate(() => {
@@ -16649,7 +16792,7 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   ]);
 
   expect(download.suggestedFilename()).toBe('image-6-0.png');
-  await expect(alert).toHaveCount(0);
+  await expect(inspector.locator('[data-image-file-size]')).toContainText('Download: ');
 });
 
 test('lists and downloads inline attachment file specifications', async ({ page }) => {
