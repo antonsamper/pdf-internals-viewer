@@ -241,6 +241,10 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     return client.current.readStream(id, 'decoded', 'image');
   }, []);
 
+  const readDraws = useCallback((ids: string[]) => {
+    return client.current?.readDraws(ids) ?? Promise.reject(new Error('Open a PDF before reading its pages.'));
+  }, []);
+
   /** Names the open sample in the address, or removes the name for a local file. */
   const nameSample = (id?: string) => {
     setLocalFile(!id);
@@ -451,6 +455,7 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
     open,
     opening,
     previewPassword,
+    readDraws,
     readStream,
     sample,
     unlock,

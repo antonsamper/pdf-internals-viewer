@@ -1,9 +1,11 @@
+import type { DrawnSize } from '@/lib/pdf/drawn-images';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ByteRange, PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 
 import { MAX_STORED_NAME_LENGTH, visibleStoredName } from '@/lib/pdf/downloads';
 import { glyphText, isSymbolic, UNKNOWN } from '@/lib/pdf/font-encoding';
 import { hasSubtype, property, resolved } from '@/lib/pdf/navigation';
+import { plural } from '@/lib/pdf/plural';
 import { descendantFont } from '@/lib/pdf/resource-catalog';
 
 type Objects = Map<string, PdfObjectRecord>;
@@ -222,6 +224,19 @@ export const resourceTitle = ({ kind, object }: Pick<ResourceEntry, 'kind' | 'ob
   }
 
   return kind === 'Image' ? imageTitle(object, objects) : kind;
+};
+
+export const drawnSizeText = (size: DrawnSize | null | undefined) => {
+  if (!size) {
+    return size === null ? 'No page draws it on its own' : 'Drawn size not known';
+  }
+
+  const { inches, page, perInch, side } = size;
+  const mm = inches * 25.4;
+  const length = `${plural(Number(inches.toPrecision(3)), 'inch', 'inches')} (${Number(mm.toFixed(mm < 10 ? 1 : 0)).toLocaleString('en-US')} mm)`;
+  const pixels = perInch < 1 ? 'less than 1 pixel' : plural(Math.round(perInch), 'pixel');
+
+  return `Drawn ${length} ${side} on page ${page.toLocaleString('en-US')}, ${pixels} per inch`;
 };
 
 /**

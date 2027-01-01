@@ -9,6 +9,7 @@ import { SiteHeader } from '@/components/site-header';
 import { SiteLinks } from '@/components/site-links';
 import {
   ENGINE_LOAD_TIMEOUT_MS,
+  MAX_IMAGE_PAGES,
   MAX_JPEG_PIXELS,
   MAX_INPUT_BYTES,
   MAX_DISPLAY_BYTES,
@@ -731,6 +732,17 @@ const WrongOffsetLimits = function WrongOffsetLimits() {
   );
 };
 
+const DrawnSizeLimits = function DrawnSizeLimits() {
+  return (
+    <p>
+      An image’s card gives its largest drawn size only when every page that lists the image was read to the end. Otherwise, or when a
+      pattern, Type 3 font or soft mask can draw the image too, it says the size isn’t known. It also does for an image on more than{' '}
+      {MAX_IMAGE_PAGES.toLocaleString('en-US')} pages. Hidden layers count as drawn. Stamps and other annotations aren’t checked, nor is a
+      pattern, Type 3 font or soft mask that uses an image from the page’s resources without listing it in its own.
+    </p>
+  );
+};
+
 const Limitations = function Limitations() {
   return (
     <>
@@ -940,6 +952,7 @@ const Limitations = function Limitations() {
         links up to 1,000,000 times, and stops at values nested more than 32 levels deep in one object. Past any of these limits, it says
         some page-resource links may be missing.
       </p>
+      <DrawnSizeLimits />
       <p>
         A damaged or crafted file can point many object numbers at one offset. The inspector lists an object for each number. In an
         encrypted file it stops after decrypting 8 MiB of repeats, and a very long “Referenced by” list can leave some of those objects out.

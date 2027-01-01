@@ -64,10 +64,18 @@ export const PAGE_CHECK_MS = 5000;
 export const MAX_PAGE_CHECK_BYTES = 64 * 1024 * 1024;
 /** Damaged streams that check finds before it stops. Issues lists each one, which takes longer than finding it. */
 export const MAX_DAMAGED_STREAMS = 100;
-/** How long that check decodes one stream. A request that takes `OPERATION_TIMEOUT_MS` closes the parser worker. */
+/** How long that check decodes one stream, or a read for drawn sizes one page's contents. A request that takes `OPERATION_TIMEOUT_MS` closes the parser worker. */
 export const STREAM_CHECK_MS = 2000;
 /** The most data that check puts through an ASCII filter or a predictor, which can't stop partway. */
 export const MAX_STREAM_CHECK_STEP_BYTES = 8 * 1024 * 1024;
+/** Decoded bytes read from one page's contents, or from one form, to find the images it draws. */
+export const MAX_DRAWING_BYTES = 8 * 1024 * 1024;
+/** Drawings of images and forms followed for one page, its forms included. Forms that draw others twice double them at each level. */
+export const MAX_PAGE_DRAWS = 50_000;
+/** Values read to find the images that a page's patterns, Type 3 fonts and soft masks can draw. */
+export const MAX_INDIRECT_IMAGE_STEPS = 20_000;
+/** Pages read to find how large one image is drawn. */
+export const MAX_IMAGE_PAGES = 2000;
 /** How long page text search waits for its engine to download and start, before the search time limit begins. */
 export const ENGINE_LOAD_TIMEOUT_MS = 120_000;
 /**

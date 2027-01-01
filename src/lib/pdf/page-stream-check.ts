@@ -52,7 +52,7 @@ const aborted = (signal?: AbortSignal) => {
 };
 
 /** Whether all of a page's content streams were found. */
-const isListed = ({ complete, missing, unread }: ReturnType<typeof pageContentIds>) => {
+export const isListed = ({ complete, missing, unread }: ReturnType<typeof pageContentIds>) => {
   return complete && !missing && !unread;
 };
 

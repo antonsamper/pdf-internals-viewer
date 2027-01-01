@@ -2,9 +2,11 @@ import type { PdfObjectRecord, PdfValue } from './types';
 
 import { resolveValue } from './content-stream';
 import { property } from './navigation';
-/** Summarize effective clockwise page rotations, including inherited /Rotate. */
-export const pageRotationSummary = (pages: string[], objects: Map<string, PdfObjectRecord>): string => {
-  const rotation = (id: string): number | null => {
+/** Finds how far clockwise each page is shown turned, including inherited /Rotate. It answers null when that isn't known. */
+export const pageRotations = (objects: Map<string, PdfObjectRecord>) => {
+  const cache = new Map<string, number | null>();
+
+  return (id: string): number | null => {
     const chain = new Set<string>();
     let result: number | null = null;
 
@@ -31,13 +33,15 @@ export const pageRotationSummary = (pages: string[], objects: Map<string, PdfObj
 
     return result;
   };
+};
 
+/** Summarize effective clockwise page rotations, including inherited /Rotate. */
+export const pageRotationSummary = (pages: string[], objects: Map<string, PdfObjectRecord>): string => {
   if (!pages.length) {
     return 'Not available';
   }
 
-  const cache = new Map<string, number | null>();
-  const rotations = new Set(pages.map(rotation));
+  const rotations = new Set(pages.map(pageRotations(objects)));
   const angles = [...rotations]
     .filter((angle): angle is number => {
       return angle !== null;

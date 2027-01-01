@@ -15388,6 +15388,127 @@ test('shows that one image takes nearly all of the oversized image sample', asyn
   await expect(page.getByRole('button', { exact: true, name: 'Largest first' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('article').first()).toContainText('1200 × 1200 image');
   await expect(page.getByRole('article').first()).toContainText('Takes up 4.1 MiB in the PDF');
+  await expect(
+    page.getByRole('article').first().getByText('Drawn 2 inches (51 mm) wide on page 1, 600 pixels per inch', { exact: true })
+  ).toBeVisible();
+});
+
+/** Pages that draw the same image, each from its own stream, so the image's size takes a request for each. */
+const sharedImagePdf = (pages: number) => {
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [
+      2,
+      `<< /Type /Pages /Count ${pages} /MediaBox [0 0 612 792] /Resources << /XObject << /Im 4 0 R >> >> /Kids [${Array.from(
+        { length: pages },
+        (_, index) => {
+          return `${10 + index * 2} 0 R`;
+        }
+      ).join(' ')}] >>`,
+    ],
+    [4, imageObject('/Width 2 /Height 1', 'abcdef')],
+    [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+    ...Array.from({ length: pages }, (_, index): [number, string][] => {
+      const content = `q ${720 - index} 0 0 360 0 0 cm /Im Do Q`;
+
+      return [
+        [10 + index * 2, `<< /Type /Page /Parent 2 0 R /Contents ${11 + index * 2} 0 R >>`],
+        [11 + index * 2, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`],
+      ];
+    }).flat(),
+  ]).bytes;
+};
+
+/** Holds the worker requests that read drawings until `release`, and counts them. */
+const holdDrawings = async (page: Page) => {
+  await page.addInitScript(() => {
+    const { postMessage } = Worker.prototype;
+    const held: (() => void)[] = [];
+    let released = false;
+
+    Worker.prototype.postMessage = function (message, transfer) {
+      const send = () => {
+        postMessage.call(this, message, transfer as Transferable[]);
+      };
+
+      if (message?.type === 'draws') {
+        document.documentElement.dataset.drawings = String(Number(document.documentElement.dataset.drawings ?? 0) + 1);
+      }
+
+      if (message?.type === 'draws' && !released) {
+        held.push(send);
+      } else {
+        send();
+      }
+    };
+
+    window.addEventListener('release-drawings', () => {
+      released = true;
+      for (const send of held) {
+        send();
+      }
+    });
+  });
+
+  await page.goto('/');
+
+  return {
+    count: () => {
+      return page.evaluate(() => {
+        return Number(document.documentElement.dataset.drawings ?? 0);
+      });
+    },
+    release: () => {
+      return page.evaluate(() => {
+        window.dispatchEvent(new Event('release-drawings'));
+      });
+    },
+  };
+};
+
+for (const width of [320, 390, 1440]) {
+  test(`keeps an image's card still while its drawn size is worked out at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 800, width });
+    const drawings = await holdDrawings(page);
+    const resources = await openResources(page, sharedImagePdf(1), /^Images/);
+    const card = resources.getByRole('article');
+    const waiting = card.getByText('Working out its drawn size…', { exact: true });
+    const below = card.getByText(/bits\/component/);
+
+    await below.scrollIntoViewIfNeeded();
+    await expect(waiting).toBeVisible();
+    await expect.poll(drawings.count).toBe(1);
+    await expect(waiting.locator('xpath=ancestor-or-self::*[@role="status" or @aria-live]')).toHaveCount(0);
+    const before = [await card.boundingBox(), await below.boundingBox()];
+
+    await drawings.release();
+    const line = card.getByText('Drawn 10 inches (254 mm) wide on page 1, less than 1 pixel per inch', { exact: true });
+
+    await expect(line).toBeVisible();
+    await expect(card.getByRole('img', { name: 'Image object 4 0' })).toBeVisible();
+    expect([await card.boundingBox(), await below.boundingBox()]).toEqual(before);
+    expect(
+      await line.evaluate((element) => {
+        return element.scrollWidth <= element.clientWidth;
+      })
+    ).toBe(true);
+  });
+}
+
+test('stops reading pages for a drawn size once the image’s card has gone', async ({ page }) => {
+  const drawings = await holdDrawings(page);
+  const resources = await openResources(page, sharedImagePdf(40), /^Images/);
+
+  await expect(resources.getByText('Working out its drawn size…', { exact: true })).toBeVisible();
+  await expect.poll(drawings.count).toBe(1);
+  await resources.getByRole('button', { name: /^Fonts/ }).click();
+  await expect(resources.getByRole('article')).toContainText('Helvetica');
+  await drawings.release();
+  // The thumbnail's request comes after the one that was held, so a second drawing request would be out by then.
+  await resources.getByRole('button', { name: /^All/ }).click();
+  await expect(resources.getByText(/^Drawn 10 inches \(254 mm\) wide on page 1/)).toBeVisible();
+  // The page given up on is read again, and the others once.
+  expect(await drawings.count()).toBe(41);
 });
 
 /** Three images, a form and two fonts that share a file, with the smallest first. */

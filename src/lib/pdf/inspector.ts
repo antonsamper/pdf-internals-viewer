@@ -32,6 +32,7 @@ import {
   inspectionXRefConflictList,
 } from 'pdf-internals-viewer/inspection';
 
+import type { ContentDraws } from './content-draws.ts';
 import type { ObjectIndex } from './object-records.ts';
 import type { ChainUse, UnusedChain } from './pdfium-rebuild.ts';
 import type { PreparedPasswordForm } from './prepared-password.ts';
@@ -47,6 +48,7 @@ import type {
   XRefConflicts,
 } from './types';
 
+import { contentDraws } from './content-draws.ts';
 import { cutOffFile, lastObject } from './cut-off-file.ts';
 import { warnCutOffRows } from './cut-off-rows.ts';
 import { documentDetails } from './document-details.ts';
@@ -56,6 +58,7 @@ import { INCOMPLETE_FILE, MAYBE_INCOMPLETE_FILE, NOT_A_PDF } from './failure.ts'
 import {
   MAX_INPUT_BYTES,
   MAX_DISPLAY_BYTES,
+  MAX_DRAWING_BYTES,
   MAX_OBJECTS,
   MAX_DECODED_BYTES,
   MAX_FILTER_CHAIN,
@@ -1189,6 +1192,31 @@ const checkedStream = (object: PdfStream, raw: Uint8Array | undefined): Partial<
   }
 };
 
+/** A content stream's text, without keeping its data. It throws when some of it can't be read by `until`, or doesn't fit in `room`. */
+const contentText = (object: PdfStream | undefined, raw: Uint8Array | undefined, room: number, until: number) => {
+  if (!isStream(object) || hasOnlyVector(object)) {
+    throw new Error('This object is not an available stream.');
+  }
+
+  if (isBlank(object, raw)) {
+    return '';
+  }
+
+  assertDecodable(decodeFilters(object));
+
+  return inspectionDescribeDecoded(
+    object,
+    (data) => {
+      if (lostData(object) || data.length > room || performance.now() > until) {
+        throw new Error('Some of the content was not read.');
+      }
+
+      return byteText(data);
+    },
+    { ms: until - performance.now(), stepBytes: MAX_STREAM_CHECK_STEP_BYTES }
+  );
+};
+
 const deliveredBytes = (data: Uint8Array, purpose: StreamPurpose) => {
   if (purpose === 'size') {
     return new Uint8Array();
@@ -1343,6 +1371,21 @@ export class PdfInspector {
     } catch (error) {
       return { ...result, error: errorMessage(error) };
     }
+  }
+  /** What a page's content streams, or one form, draw. A page's streams are read as one. */
+  readDraws(objectIds: string[]): ContentDraws {
+    const until = performance.now() + STREAM_CHECK_MS;
+    let text = '';
+
+    try {
+      for (const id of objectIds) {
+        text += `${contentText(this.streams.get(id), this.rawStreams.get(id), MAX_DRAWING_BYTES - text.length, until)}\n`;
+      }
+    } catch {
+      return { complete: false, draws: [] };
+    }
+
+    return contentDraws(text);
   }
   private streamBytes(objectId: string, object: PdfStream, mode: StreamMode, purpose: StreamPurpose) {
     const filters = decodeFilters(object);

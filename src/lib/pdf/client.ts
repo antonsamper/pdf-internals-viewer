@@ -1,3 +1,4 @@
+import type { ContentDraws } from './content-draws';
 import type { ParserRequest, ParserResponse, PdfDocumentInfo, StreamResult } from './types';
 
 import { startAwakeTimer } from './awake-timer';
@@ -130,6 +131,16 @@ export class PdfWorkerClient {
     });
 
     if (response.type !== 'stream') {
+      throw new Error('Unexpected parser response.');
+    }
+
+    return response.result;
+  }
+  /** What a page's content streams, or one form, draw. */
+  async readDraws(objectIds: string[]): Promise<ContentDraws> {
+    const response = await this.request({ objectIds, requestId: ++this.requestId, type: 'draws' });
+
+    if (response.type !== 'draws') {
       throw new Error('Unexpected parser response.');
     }
 
