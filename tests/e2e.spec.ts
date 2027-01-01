@@ -14044,6 +14044,11 @@ for (const width of [1440, 390]) {
     await expect(bookmarks.getByRole('listitem').filter({ hasText: /^Heading only/ })).toHaveText('Heading onlyLeads to no page');
 
     const section = bookmarks.getByRole('button', { name: /^Section/ });
+    const left = async (name: string) => {
+      return (await bookmarks.getByText(name, { exact: true }).boundingBox())!.x;
+    };
+
+    expect(await left('Section')).toBeGreaterThan(await left('Chapter'));
 
     if (width === 390) {
       expect((await section.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -14058,9 +14063,10 @@ for (const width of [1440, 390]) {
     await page.goBack();
     await expect(section).toBeVisible();
     expect(context.pages()).toHaveLength(1);
+    // Everything the page asked for came from the app itself.
     expect(
       requests.filter((url) => {
-        return url.includes('example.com');
+        return new URL(url).origin !== new URL(page.url()).origin;
       })
     ).toEqual([]);
   });
@@ -14085,6 +14091,24 @@ test('keeps the page field above a long list of bookmarks, and focus on the firs
   await expect(page.getByRole('region', { name: 'Object inspector' })).toContainText('Page 2 of 3.');
   await page.goBack();
   await expect(rows).toHaveCount(100);
+});
+
+test('heads a link with a blank address as any other action', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(
+    page,
+    'blank-link.pdf',
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R] >>'],
+      [6, '<< /First 7 0 R >>'],
+      [7, '<< /Title (  ) /A << /S /URI /URI (https://example.com/) >> >>'],
+      [8, '<< /Subtype /Link /Rect [0 0 9 9] /A << /S /URI /URI (   ) >> >>'],
+    ]).bytes
+  );
+  await chooseSection(page, /^Actions/);
+  await expect(page.locator('[data-action-type]').getByRole('heading')).toHaveText(['When the link is clicked', 'Unnamed bookmark']);
 });
 
 test('says in Pages when only part of the bookmarks could be read, and shows no section without any', async ({ page }) => {

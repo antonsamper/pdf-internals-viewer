@@ -139,11 +139,11 @@ export const visibleText = (value: string, hidden = HIDDEN_NAME_CHARS) => {
  * can't look like the cleaned one, and a long name is cut between code points and ends in `…`. Runs of spaces stay, so show the result with
  * whitespace preserved.
  */
-export const visibleStoredName = (value: string): string => {
+export const visibleStoredName = (value: string, hidden = HIDDEN_NAME_CHARS): string => {
   const splitsPair = value.codePointAt(MAX_STORED_NAME_LENGTH - 1)! > 0xffff;
   const start = value.slice(0, splitsPair ? MAX_STORED_NAME_LENGTH - 1 : MAX_STORED_NAME_LENGTH);
 
-  return visibleText(start) + (start.length < value.length ? '…' : '');
+  return visibleText(start, hidden) + (start.length < value.length ? '…' : '');
 };
 
 /** Ends one code point past `MAX_STORED_NAME_LENGTH`, so the row can still tell that the name was cut. Each row carries it to the main thread. */

@@ -224,21 +224,22 @@ const ActionType = ({ action }: { action: PdfAction }) => {
   );
 };
 
+const linkTitle = ({ label, page, text }: PdfActionTarget) => {
+  if (page) {
+    return { kind: `Link to page ${page.number}` };
+  }
+
+  return (label === 'File' || label === 'URI') && text?.trim() ? { kind: 'Link to', name: text } : undefined;
+};
+
 /** What a link leads to or a bookmark's name, which tell it from the others in the list. Any other row is headed with its trigger. */
 const actionTitle = ({ bookmark, target, trigger }: PdfAction) => {
-  const when = `${trigger} · `;
+  const title =
+    bookmark === undefined
+      ? trigger === LINK_TRIGGER && target && linkTitle(target)
+      : { kind: bookmark ? 'Bookmark' : 'Unnamed bookmark', name: bookmark };
 
-  if (bookmark !== undefined) {
-    return { kind: bookmark ? 'Bookmark' : 'Unnamed bookmark', name: bookmark, when };
-  }
-
-  if (trigger === LINK_TRIGGER && target?.page) {
-    return { kind: `Link to page ${target.page.number}`, when };
-  }
-
-  return trigger === LINK_TRIGGER && ['File', 'URI'].includes(target?.label ?? '')
-    ? { kind: 'Link to', name: target!.text, when }
-    : { kind: trigger, when: '' };
+  return title ? { name: '', ...title, when: `${trigger} · ` } : { kind: trigger, name: '', when: '' };
 };
 
 const ActionLinks = ({ action, onNavigate }: { action: PdfAction; onNavigate: Navigate }) => {

@@ -1441,9 +1441,15 @@ describe('the bookmarks Pages lists', () => {
     ['/A << /S /Movie >>', undefined, /^Has a \/Movie action$/],
     ['/A 7', undefined, /^Has an action that can't be read$/],
     ['/A << /S /GoTo /D [3 0 R /Fit] /Next << /S /JavaScript /JS (a) >> >>', 1, /^Starts more actions$/],
-    ['/A << /S /GoTo /D [0 /Fit] >> /Dest [2 0 R /Fit]', 1, /^$/],
+    // PDFium's FPDFBookmark_GetDest takes a /Dest that leads to an array, even without a page, and /A otherwise.
+    ['/A << /S /GoTo /D [3 0 R /Fit] >> /Dest [2 0 R /Fit]', undefined, /^Its page can't be found\. Its action goes to page 1$/],
+    ['/A << /S /GoTo /D [3 0 R /Fit] >> /Dest []', undefined, /^Its page can't be found\. Its action goes to page 1$/],
+    ['/A << /S /GoTo /D [3 0 R /Fit] >> /Dest 7', 1, /^$/],
+    ['/A << /S /GoTo /D (nowhere) >> /Dest [3 0 R /Fit]', 1, /^$/],
+    ['/A 7 /Dest (nowhere)', undefined, /^Its page can't be found$/],
+    ['/A << /S /URI /URI (https://example.com/) >> /Dest (nowhere)', undefined, /^Opens a web address: https:\/\/example\.com\/$/],
     ['/A 7 /Dest [3 0 R /Fit]', 1, /^$/],
-    ['/A << /S /URI /URI (https://example.com/) >> /Dest [3 0 R /Fit]', undefined, /^Opens a web address: https:\/\/example\.com\/$/],
+    ['/A << /S /URI /URI (https://example.com/) >> /Dest [3 0 R /Fit]', 1, /^Opens a web address: https:\/\/example\.com\/$/],
     ['/A << /S /GoTo /D [3 0 R /Fit] >> /Dest (nowhere)', 1, /^$/],
     ['/A << /S /GoTo /D (nowhere) /Next << /S /Named /N /Print >> >>', undefined, /^Its page can't be found\. Starts more actions$/],
     // PDFium counts a number from 0 and goes to that page.
@@ -1457,6 +1463,26 @@ describe('the bookmarks Pages lists', () => {
     expect(bookmarks).toHaveLength(1);
     expect(bookmarks[0].page).toBe(number);
     expect(bookmarks[0].detail).toMatch(detail);
+  });
+
+  it('gives no page to open for a page with no object of its own', async () => {
+    const { bookmarks } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>'],
+        [2, `<< /Type /Pages /Kids [${page()}] /Count 1 >>`],
+        [10, '<< /First 11 0 R >>'],
+        [11, '<< /Title (One) /Dest [0 /Fit] >>'],
+      ]).bytes
+    );
+
+    expect(bookmarks).toEqual([
+      {
+        detail: 'Its page is written directly in the page tree, so it has no object of its own to open',
+        level: 0,
+        name: 'One',
+        page: undefined,
+      },
+    ]);
   });
 
   it('takes null entries as absent', async () => {
@@ -1502,19 +1528,60 @@ describe('the bookmarks Pages lists', () => {
     expect(bookmarkNote).toBeUndefined();
   });
 
+  it.each(['\u2065', '\u{e0000}', '\u{e0002}', '\u{e001f}', '\u{e007f}'])('shows the unassigned character %j in a script', (character) => {
+    const code = character.codePointAt(0)!.toString(16).toUpperCase();
+
+    expect(scriptText(streamResult([], `a${character}`)).text).toBe(`a⟨U+${code}⟩`);
+  });
+
   it('keeps wide spaces and emoji in scripts as written', async () => {
     const { actions } = await outline([[11, '<< /A << /S /JavaScript /JS <FEFF3042300030422764FE0F00A0202E> >> >>']]);
 
     expect(actions[0].target?.text).toBe('あ\u3000あ❤\uFE0F\u00A0⟨U+202E⟩');
   });
 
-  it('shows hidden characters in names and addresses as code points, as resource cards do', async () => {
+  it('follows /Dest before /A when they lead to different pages, as PDFium does', async () => {
+    const { bookmarks } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'],
+        [3, page()],
+        [4, page()],
+        [10, '<< /First 11 0 R >>'],
+        [11, '<< /Title (One) /A << /S /GoTo /D [4 0 R /Fit] >> /Dest [3 0 R /Fit] >>'],
+      ]).bytes
+    );
+
+    expect(bookmarks).toEqual([{ detail: 'Its action goes to page 2', level: 0, name: 'One', page: 1 }]);
+  });
+
+  it.each([
+    ['第1章　はじめに', '第1章　はじめに'],
+    ['Chapitre 1\u00a0: D\u00e9but\u202f!', 'Chapitre 1\u00a0: D\u00e9but\u202f!'],
+    ['❤\ufe0f 1\ufe0f\u20e3 葛\u{e0100}', '❤\ufe0f 1\ufe0f\u20e3 葛\u{e0100}'],
+    ['https://example.com/pa\ufe0fy\u{e0100}', 'https://example.com/pa⟨U+FE0F⟩y⟨U+E0100⟩'],
+    // Nothing to belong to, so the selector is only hidden text.
+    ['a \ufe0f1\ufe0f', 'a ⟨U+FE0F⟩1⟨U+FE0F⟩'],
+    ['می\u200cخواهم \u2067x\u2069', 'می⟨U+200C⟩خواهم ⟨U+2067⟩x⟨U+2069⟩'],
+    ['a\tb\u2800\u00ad\u{e0041}', 'a⟨U+0009⟩b⟨U+2800⟩⟨U+00AD⟩⟨U+E0041⟩'],
+    ['\u3000 \u00a0\u202f', ''],
+  ])('shows the name and address %j with its spaces and emoji as written', async (text, shown) => {
+    const hex = `<FEFF${Array.from({ length: text.length }, (_, index) => {
+      return text.charCodeAt(index).toString(16).padStart(4, '0');
+    }).join('')}>`;
+    const { actions, bookmarks } = await outline([[11, `<< /Title ${hex} /A << /S /URI /URI ${hex} >> >>`]]);
+
+    expect(bookmarks[0].name).toBe(shown);
+    expect(actions[0].target?.text).toBe(shown || text);
+  });
+
+  it('shows hidden characters in names and addresses as code points', async () => {
     // A right-to-left override, a no-break space and a Hangul filler.
     const { actions, bookmarks } = await outline([
       [11, '<< /Title <FEFF0041202E00A031640042> /A << /S /URI /URI <FEFF0061202E0062> >> >>'],
     ]);
 
-    expect(bookmarks[0].name).toBe('A⟨U+202E⟩⟨U+00A0⟩⟨U+3164⟩B');
+    expect(bookmarks[0].name).toBe('A⟨U+202E⟩\u00A0⟨U+3164⟩B');
     expect(bookmarks[0].detail).toBe('Opens a web address: a⟨U+202E⟩b');
     expect(actions[0].bookmark).toBe(bookmarks[0].name);
   });
@@ -1555,6 +1622,17 @@ describe('the bookmarks Pages lists', () => {
 
     expect(report.bookmarks).toHaveLength(5000);
     expect(report.bookmarkNote).toBe('The list stops at 5,000 destinations. Later /Dest entries are not listed.');
+  });
+
+  it('leaves out a bookmark whose destination no longer fits, and says that some may be missing', async () => {
+    const chain = '<< /S /URI /URI (a) >> '.repeat(5000);
+    const { bookmarkNote, bookmarks } = await outline([
+      [11, '<< /Title (One) /Dest [3 0 R /Fit] /Next 12 0 R >>'],
+      [12, `<< /Title (Two) /Dest [3 0 R /Fit] /A << /S /URI /URI (a) /Next [${chain}] >> >>`],
+    ]);
+
+    expect(bookmarks).toEqual([{ detail: '', level: 0, name: 'One', page: 1 }]);
+    expect(bookmarkNote).toBe('The list stops at 5,000 actions. Later actions and destinations are not listed.');
   });
 
   it('reads bookmarks nested thousands deep', async () => {

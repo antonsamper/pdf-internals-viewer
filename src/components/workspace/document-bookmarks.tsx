@@ -49,7 +49,7 @@ const BookmarkRow = ({
   onViewportsChange,
 }: BookmarkListProps & {
   node: BookmarkNode;
-  /** Whether any bookmark in the list has others in it, so that the names line up. */
+  /** Whether the row keeps room for a toggle. */
   nested: boolean;
 }) => {
   const expanded = state.expanded.has(key);
@@ -104,9 +104,12 @@ const BookmarkList = ({
   const { state, onViewportsChange } = list;
   const limit = state.limits[listKey] ?? BOOKMARKS_SHOWN;
   const focus = useRevealedItemFocus<HTMLLIElement>(limit, nodes.length);
-  const nested = nodes.some(({ children }) => {
-    return children.length;
-  });
+  // Names in one list line up, and those in a nested list start further in than the name above them.
+  const nested =
+    level > 0 ||
+    nodes.some(({ children }) => {
+      return children.length;
+    });
 
   return (
     <>
