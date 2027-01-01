@@ -2484,7 +2484,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
   };
 
   const skippedWarning = ({ id, newer, older }: { id: string; newer: number; older: string }) => {
-    return `Object ${id}: PDFium reads a different object for this number. It skips the entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at ${older}. The inspector uses the cross-reference entry, offset ${newer}.`;
+    return `Object ${id}: PDFium reads a different object for this number. It keeps another in-use entry instead of the one the inspector uses, so it reads the copy that entry gives, at ${older}. The inspector uses the cross-reference entry, offset ${newer}.`;
   };
 
   it.each([
@@ -2504,7 +2504,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
 
     expect(document.pdfiumRebuild).toEqual({ count: 0, ids: [], reason: 'generation-objects', unread: { count: 1, ids: ['4 0'] } });
     expect(document.warnings[0]).toContain(
-      "It skips the entry the inspector uses and keeps another in-use entry, at offset 3, generation 1, which doesn't lead to the object."
+      "It keeps another in-use entry instead of the one the inspector uses, and that entry, at offset 3, generation 1, doesn't lead to the object."
     );
   });
 
@@ -2551,7 +2551,7 @@ describe("an entry from a cross-reference stream's /XRefStm that replaces an old
 
     expect(document.pdfiumRebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root' });
     expect(document.warnings).toEqual([
-      `Object 1 0: PDFium reads a different catalogue. It skips the entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at ${place}. The inspector uses the cross-reference entry, offset ${offsets.newer}.`,
+      `Object 1 0: PDFium reads a different catalogue. It keeps another in-use entry instead of the one the inspector uses, so it reads the copy that entry gives, at ${place}. The inspector uses the cross-reference entry, offset ${offsets.newer}.`,
     ]);
     expect(actions.notes[0]).not.toContain('rebuild');
   });

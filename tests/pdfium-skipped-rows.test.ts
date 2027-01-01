@@ -47,8 +47,12 @@ const open = async (sections: Section[], { before = '', head = '' } = {}) => {
 const ACTIONS_NOTE = expect.stringContaining('so PDFium may run actions that are not listed');
 
 const skippedWarning = (id: string, kept: number, used: string) => {
-  return `Object ${id}: PDFium reads a different ${id === '1 0' ? 'catalogue' : 'object for this number'}. It skips the entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at offset ${kept}. The inspector uses the cross-reference entry, ${used}.`;
+  return `Object ${id}: PDFium reads a different ${id === '1 0' ? 'catalogue' : 'object for this number'}. It keeps another in-use entry instead of the one the inspector uses, so it reads the copy that entry gives, at offset ${kept}. The inspector uses the cross-reference entry, ${used}.`;
 };
+
+const REPEATED_LIMIT = expect.stringContaining(
+  'is incomplete, because a cross-reference section lists an object number more than once, so the inspector cannot tell which entry PDFium keeps'
+);
 
 /** One section that lists object 4 in each of `rows`. */
 const listing = (format: Section['format'], rows: Target[], generation = 0): Section => {
@@ -126,7 +130,7 @@ describe.each([
     const { offsetOf, warnings } = await open([section], { before });
 
     expect(warnings).toEqual([
-      `Object 5 0: PDFium reads a different object for this number. It skips the entry the inspector uses and keeps another in-use entry, so it reads the copy that entry gives, at index 0 of object stream 4. The inspector uses the cross-reference entry, offset ${offsetOf('letter')}.`,
+      `Object 5 0: PDFium reads a different object for this number. It keeps another in-use entry instead of the one the inspector uses, so it reads the copy that entry gives, at index 0 of object stream 4. The inspector uses the cross-reference entry, offset ${offsetOf('letter')}.`,
     ]);
   });
 
@@ -230,6 +234,56 @@ describe.each([
   ])('adds no note when %s', async (_case, sections) => {
     expect(await open(sections, { before })).toMatchObject({ notes: [], warnings: [] });
   });
+});
+
+it('says the check is incomplete when it names an older copy of an object that the stream also frees', async () => {
+  // PDFium reads no object here.
+  const newer = listing('stream', ['uri', 'freed']);
+  const { offsetOf, warnings } = await open([
+    listing('table', ['scripted'], 2),
+    { ...newer, entries: {}, objects: newer.objects?.slice(2) },
+  ]);
+
+  expect(warnings).toEqual([
+    expect.stringContaining(`so it reads the copy the first entry gives, at offset ${offsetOf('scripted')}, generation 2.`),
+    REPEATED_LIMIT,
+  ]);
+});
+
+it('says the check is incomplete when it names an older catalogue that the stream also frees', async () => {
+  // PDFium reads the packed catalogue here, as the inspector does.
+  const newer: Section = {
+    entries: {},
+    format: 'stream',
+    objects: [['packed', 71, [[1, '<< /Type /Catalog /Pages 2 0 R >>']]]],
+    rows: [
+      [1, 'packed.1'],
+      [1, 'freed'],
+    ],
+    xrefStm: { 71: 'packed' },
+  };
+  const { offsetOf, warnings } = await open([listing('table', ['scripted']), newer]);
+
+  expect(warnings).toEqual([skippedWarning('1 0', offsetOf('catalogue'), 'index 0 of object stream 71'), REPEATED_LIMIT]);
+});
+
+it('says the check is incomplete when it names a catalogue from a stream that also frees it, and a newer table frees it', async () => {
+  // PDFium ignores the table's entry, rebuilds the cross-references and reads the last copy.
+  const middle: Section = {
+    entries: {},
+    format: 'stream',
+    objects: [
+      ['second', 1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      ['last', 1, '<< /Type /Catalog /Pages 2 0 R /OpenAction 4 0 R >>'],
+    ],
+    rows: [
+      [1, 'second'],
+      [1, 'freed'],
+    ],
+  };
+  const { offsetOf, warnings } = await open([listing('table', ['scripted']), middle, { entries: { 1: 'free' }, format: 'table' }]);
+
+  expect(warnings).toEqual([expect.stringContaining(`reads an older entry, at offset ${offsetOf('second')}.`), REPEATED_LIMIT]);
 });
 
 it('names no copy when the offsets count from the start of a file with bytes before its header', async () => {

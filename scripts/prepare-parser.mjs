@@ -1519,8 +1519,9 @@ function inspectionEntryReplay(objectNumber, sections) {
 function inspectionReaderEntry(objectNumber) {
   const complete = !inspectionSectionFailed;
   const kept = inspectionEntryReplay(objectNumber, inspectionReplaySections()).advance(Infinity).get(objectNumber);
-  if (!kept) return { complete };
-  return kept.unparsed ? { entry: { ...kept.entry }, complete, unparsed: true } : { entry: { ...kept.entry }, complete };
+  const known = { complete, repeated: inspectionRowsRepeated };
+  if (!kept) return known;
+  return kept.unparsed ? { ...known, entry: { ...kept.entry }, unparsed: true } : { ...known, entry: { ...kept.entry } };
 }
 /** Whether a section lists an object in an object stream other than a given one. */
 function inspectionListedInStream(objectNumber, container) {
@@ -4588,7 +4589,7 @@ export function inspectionSectionsLoad(bytes:Uint8Array, isPlain:(offset:number)
 export interface RecoveryRoot { source:'trailer'|'scan'|'pages'; limited:boolean; trailer?:{ offset:number; kind:'trailer'|'stream' }; rejected:{ count:number; offset:number; kind:'trailer'|'stream'; root:string; reason:'missing'|'not-catalog' }|null; unreadStreams:{ count:number; first:string }|null; decryptedStreams:{ count:number; first:string }|null; encryptedRoot?:'unusable'|'other'; trailerKeys:{ key:'Encrypt'|'ID'|'Info'; offset:number; kind:'trailer'|'stream' }[] }
 export function inspectionRecoveryReport():RecoveryRoot|null;
 export function inspectionReaderSkippedNumbers():number[];
-export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; unparsed?:true };
+export function inspectionReaderEntry(objectNumber:number):{ entry?:XRefEntry; complete:boolean; repeated:boolean; unparsed?:true };
 export interface ReaderEntries { entries:Map<number, { entry:XRefEntry; unparsed?:true; from?:'table'|'stream' }>; complete:boolean; first?:{ objectNumber:number; entry:XRefEntry }; oldest:Map<number, XRefEntry>; renumbered:boolean; repeated:boolean; looped:boolean }
 export function inspectionListedInStream(objectNumber:number, container?:number):boolean;
 export function inspectionPackedData(stream:PdfStream):{ data:Uint8Array; starts:number[] };
