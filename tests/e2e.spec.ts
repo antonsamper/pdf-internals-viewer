@@ -98,6 +98,10 @@ const openMinimal = async (page: Page) => {
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
 };
 
+const attachmentCards = (page: Page) => {
+  return page.getByRole('article').filter({ has: page.getByRole('button', { exact: true, name: 'Download attachment' }) });
+};
+
 /** The link on one of the overview's findings. */
 const overviewFinding = (page: Page, finding: 'issues' | 'scripts' | 'attachments') => {
   return page.locator(`[data-finding="${finding}"]`).getByRole('button');
@@ -864,7 +868,7 @@ test('counts features to check in the overview and links each count to what it c
     'true'
   );
   await expect(page.getByLabel('Filter resources')).toHaveValue('');
-  await expect(page.getByRole('article', { name: /^Attachment / }).first()).toBeVisible();
+  await expect(attachmentCards(page).first()).toBeVisible();
 
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(encryptedPdf().bytes),
@@ -969,15 +973,15 @@ test('gives the same counts in the findings, the explorer and each panel', async
   await expect(triageRow(page, 'attachments').locator('dd')).toHaveText('1');
   await expect(page.locator('[data-finding="attachments"]')).toContainText('1 stored file, listed under 2 names');
   await overviewFinding(page, 'attachments').click();
-  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(2);
+  await expect(attachmentCards(page)).toHaveCount(2);
 
   // A filter left on would hide attachments in Resources and in the explorer's list.
   await page.getByLabel('Filter resources').fill('b.txt');
-  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(1);
+  await expect(attachmentCards(page)).toHaveCount(1);
   await sections.getByRole('button', { name: /^Overview/ }).click();
   await overviewFinding(page, 'attachments').click();
   await expect(page.getByLabel('Filter resources')).toHaveValue('');
-  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(2);
+  await expect(attachmentCards(page)).toHaveCount(2);
   await expect(page.getByRole('complementary', { name: 'Structure explorer' }).locator('code')).toHaveText(['5 0 obj', '6 0 obj']);
 });
 
@@ -3431,7 +3435,7 @@ test('renders pdf syntax, references, bytes and code in the monospace token', as
 
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toHaveCSS('font-family', monospace);
+  await expect(page.getByRole('heading', { name: /3 0\s+obj/ }).getByText('3 0 obj', { exact: true })).toHaveCSS('font-family', monospace);
   const reference = page.getByRole('button', { exact: true, name: '4 0 R' }).first();
 
   await expect(reference).toHaveCSS('font-family', monospace);
@@ -9938,7 +9942,7 @@ const openObjectRow = async (page: Page, id: string) => {
     .getByRole('complementary', { exact: true, name: 'Structure explorer' })
     .getByRole('button', { name: new RegExp(`\\b${id} obj`) })
     .click();
-  await expect(page.getByRole('heading', { name: new RegExp(`^${id}\\s+obj`) })).toBeVisible();
+  await expect(page.getByRole('heading', { name: new RegExp(`\\b${id}\\s+obj`) })).toBeVisible();
 };
 
 for (const [name, target, options] of [
