@@ -1,6 +1,11 @@
 /* Behind an image with transparent parts. Black and white both show on its two mid-tones, which are the same in both themes. */
+/* Not a conic gradient, as WebKit draws dotted lines between its squares. */
 @utility bg-checkerboard {
-  background: repeating-conic-gradient(#867c8f 0 25%, #766c7f 0 50%) 0 0 / 16px 16px;
+  --square: linear-gradient(45deg, #867c8f 25%, transparent 25% 75%, #867c8f 75%);
+  background:
+    var(--square) 0 0 / 16px 16px,
+    var(--square) 8px 8px / 16px 16px,
+    #766c7f;
 }
 /* A plum surface that looks the same in light and dark mode. It redefines the
    colour tokens, so everything inside follows it. */

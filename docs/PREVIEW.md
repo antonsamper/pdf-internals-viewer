@@ -34,7 +34,7 @@ The original JPEG can always be saved. Damage in the middle of the data isn't al
 
 Browsers take the ink values of a CMYK JPEG as inverted. PDFium does so only when `/Decode` says it, so a CMYK JPEG without that has no preview. Any other `/Decode` that changes colours, and `/ColorTransform 0`, rule out a preview too.
 
-The inspector converts other images to PNG itself. They have 1, 2, 4 or 8 bits per channel and are grey, RGB or indexed with a grey or RGB palette. `/Decode` may swap every value for its opposite, and any other change to the colours is refused. The same worker makes the pixels (`src/lib/pdf/image-pixels.ts`), and `tests/pdfium-image.test.ts` compares them with PDFium's drawing.
+The inspector converts other images to PNG itself. They have 1, 2, 4 or 8 bits per channel and are grey, RGB or indexed with a grey or RGB palette. `/Decode` may swap every value for its opposite, and any other change to the colours is refused. Data after the last row is ignored, as PDFium does: pdfTeX 1.40.17 writes soft masks with twice the data they need. An image or a mask with too little data is refused. The same worker makes the pixels (`src/lib/pdf/image-pixels.ts`), and `tests/pdfium-image.test.ts` compares them with PDFium's drawing.
 
 Transparency comes from one of these, and a soft mask is used first:
 
@@ -50,7 +50,7 @@ A JPEG with a mask within those limits is converted too, and its card has a seco
 
 An image that is itself a mask (`/ImageMask`) has no colours. It is shown in black on a transparent background.
 
-A colour profile isn't applied: one channel is shown as grey and three as RGB, and the card says that colours may differ. An image whose profile is for other colours, such as Lab, is refused.
+A colour profile isn't applied: one channel is shown as grey and three as RGB, and the card says that colours may differ. An image whose profile is for other colours, such as Lab, is refused. So is a `/CalRGB` image with 1 or 2 bits per channel or swapped colours, because PDFium converts the colours of those. It draws other `/CalRGB` images as plain RGB, apart from palettes, whose colours can differ.
 
 ## Separate from inspection
 

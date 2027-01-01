@@ -334,6 +334,7 @@ const plainSpace = ([family, profile]: (PdfValue | undefined)[], objects: Object
   const source = objects.get(id);
 
   return {
+    calibrated: name === 'CalRGB',
     channels: source ? numberOf(resolved(source.value, 'N', objects)) : CHANNELS[name],
     exact: ['DeviceGray', 'DeviceRGB'].includes(name),
     profile: source && id,
@@ -421,6 +422,11 @@ const isKnown = (space: ColourSpace, jpeg: boolean): space is ColourSpace & { ch
   return [1, 3, jpeg ? 4 : 1].includes(channels) && !(jpeg && space.palette) && palette.last >= 0 && palette.last < 256;
 };
 
+/** PDFium converts these from `/CalRGB` and draws the others as plain RGB, so these would come out in the wrong colours. */
+const isCalibrated = ({ calibrated, palette }: ColourSpace, bits: number, swapped: boolean) => {
+  return calibrated && !palette && (bits < 4 || swapped);
+};
+
 const samplePlan = (object: PdfObjectRecord, objects: Objects, jpeg: boolean): SamplePlan => {
   const size = imageDimensions(object, objects, jpeg);
   const shape = isShape(object, objects);
@@ -431,7 +437,13 @@ const samplePlan = (object: PdfObjectRecord, objects: Objects, jpeg: boolean): S
     throw new Error("its colours are stored in a way this app can't convert.");
   }
 
-  return { ...space, ...size, bits, id: object.id, jpeg, swapped: isSwapped(object, objects, space, bits, jpeg) };
+  const swapped = isSwapped(object, objects, space, bits, jpeg);
+
+  if (isCalibrated(space, bits, swapped)) {
+    throw new Error("its colours are stored in a way this app can't convert.");
+  }
+
+  return { ...space, ...size, bits, id: object.id, jpeg, swapped };
 };
 
 const checkSize = (width: number, height: number, jpeg = false) => {
@@ -543,6 +555,8 @@ export interface ComparisonRow {
 }
 type Objects = Map<string, PdfObjectRecord>;
 type ColourSpace = {
+  /** Whether it's `/CalRGB`, or a palette's colours are. */
+  calibrated?: boolean;
   /** How many the space has. With a palette, those of its colours. */
   channels?: number;
   /** Whether its colours need no colour profile. */

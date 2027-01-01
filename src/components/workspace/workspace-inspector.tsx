@@ -207,6 +207,7 @@ export const WorkspaceInspector = ({
       objectMap={objectMap}
       pages={document?.pages}
       repeatedKids={document?.repeatedKids}
+      resourceEntries={resourceEntries}
       scrollPositionRef={viewports.inspector}
       selected={selected}
       tab={selection.tab}
