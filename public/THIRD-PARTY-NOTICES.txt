@@ -3,9 +3,9 @@ PDF Internals Viewer
 Inventory recorded 2026-11-12 from the installed packages; EmbedPDF
 packages re-recorded 2026-12-13; @libpdf/core, @noble/ciphers,
 @noble/hashes 2.x, @scure/base, lru-cache and @fontsource-variable/geist
-re-recorded 2026-12-19; es-module-shims added 2026-12-22; lucide-react,
-tw-animate-css, vite and rolldown re-recorded 2026-12-29;
-react-resizable-panels re-recorded 2026-12-30.
+re-recorded 2026-12-19; es-module-shims added 2026-12-22;
+tw-animate-css, vite and rolldown re-recorded 2026-12-29; lucide-react
+and react-resizable-panels re-recorded 2027-01-01.
 
 This file preserves available notices for the JavaScript, CSS, and font
 packages conservatively included by the application's runtime dependency
@@ -1362,7 +1362,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 
 ========================================================================
-lucide-react@1.95.0 — LICENSE
+lucide-react@1.96.0 — LICENSE
 ========================================================================
 
 ISC License
@@ -1555,7 +1555,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-react-resizable-panels@4.28.0 — LICENSE.md
+react-resizable-panels@4.28.1 — LICENSE.md
 ========================================================================
 
 The MIT License (MIT)
