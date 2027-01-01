@@ -54,6 +54,25 @@ const upload = async (page: Page, name: string) => {
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
 };
 
+/** The number the browser's entry has, once it matches the step that the app's Back can count down from. */
+const browserStep = (page: Page) => {
+  return page.evaluate(() => {
+    return (window.history.state?.entry ?? 0) as number;
+  });
+};
+
+/**
+ * Waits for the app's own move through the browser's history. The app shows a step before the browser reaches its entry, and until
+ * then a browser button may do nothing and a reload can be cut off.
+ */
+const expectBrowserStep = async (page: Page, step: number) => {
+  await expect
+    .poll(() => {
+      return browserStep(page);
+    })
+    .toBe(step);
+};
+
 const selectSearchScope = async (page: Page, value: string) => {
   const labels: Record<string, string> = {
     decoded: 'Decoded streams',
@@ -8118,6 +8137,7 @@ test('saves objects and byte ranges with notes and restores them for the same PD
   await expect(page.locator('[data-hex-status]')).toContainText('1 byte selected');
   await upload(page, 'resources.pdf');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
+  await expectBrowserStep(page, 0);
   await page.reload();
   const data = await (await import('node:fs/promises')).readFile(samplePath('minimal.pdf'));
 
@@ -11041,13 +11061,6 @@ const historyLength = (page: Page) => {
   });
 };
 
-/** The number the browser's entry has, once it matches the step that the app's Back can count down from. */
-const browserStep = (page: Page) => {
-  return page.evaluate(() => {
-    return (window.history.state?.entry ?? 0) as number;
-  });
-};
-
 for (const width of [1440, 390]) {
   test.describe(`the browser's Back and Forward at ${width}px`, () => {
     test.use({ viewport: { height: 844, width } });
@@ -11095,20 +11108,12 @@ for (const width of [1440, 390]) {
       await takeThreeSteps(page);
       await travelButton(page, 'Back').click();
       await expect(openedTitle(page)).toContainText('2 0 obj');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(2);
+      await expectBrowserStep(page, 2);
       await page.goBack();
       await expect(openedTitle(page)).toContainText('3 0 obj');
       await travelButton(page, 'Forward').click();
       await expect(openedTitle(page)).toContainText('2 0 obj');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(2);
+      await expectBrowserStep(page, 2);
       await page.goForward();
       await expect(openedTitle(page)).toContainText('3 0 obj');
       await expect(travelButton(page, 'Forward')).toBeDisabled();
@@ -11119,11 +11124,7 @@ for (const width of [1440, 390]) {
       await expect(openedTitle(page)).toContainText('3 0 obj');
       await documentInspection(page).getByRole('tab', { exact: true, name: 'Source' }).click();
       await expect(travelButton(page, 'Forward')).toBeDisabled();
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(2);
+      await expectBrowserStep(page, 2);
       await page.goBack();
       await expect(documentInspection(page).getByRole('tab', { exact: true, name: 'Properties' })).toHaveAttribute('aria-selected', 'true');
       await page.goBack();
@@ -11171,20 +11172,12 @@ for (const width of [1440, 390]) {
     tracedTest('never lead to a step of the PDF that was open before', async ({ page }) => {
       await takeThreeSteps(page);
       await upload(page, 'resources.pdf');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(0);
+      await expectBrowserStep(page, 0);
       await expect(page).toHaveURL(/\/$/);
 
       // The entries after the first are still there until the next step, and lead nowhere.
       await page.goForward();
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(3);
+      await expectBrowserStep(page, 3);
       await expect(page).toHaveURL(/\/$/);
       await expect(openedTitle(page)).toContainText('Document overview');
       await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
@@ -11204,20 +11197,12 @@ for (const width of [1440, 390]) {
       await page.reload();
       await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
       await expect(openedTitle(page)).toContainText('Document overview');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(0);
+      await expectBrowserStep(page, 0);
       await expect(page).toHaveURL(/\?sample=minimal$/);
       await takeThreeSteps(page);
       await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
       await expectEmptyHome(page);
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(0);
+      await expectBrowserStep(page, 0);
       await expect(page).toHaveURL(/\/$/);
       await page.goBack();
       await expect(page).toHaveURL(/\/guide$/);
@@ -11231,11 +11216,7 @@ for (const width of [1440, 390]) {
       await expect(openedTitle(page)).toContainText('3 0 obj');
       await page.reload();
       await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(0);
+      await expectBrowserStep(page, 0);
 
       await page.goForward();
       await expect(page).toHaveURL(/\/guide$/);
@@ -11257,11 +11238,7 @@ for (const width of [1440, 390]) {
       // Loads the page again, as Playwright turns the back/forward cache off.
       await page.goBack();
       await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(0);
+      await expectBrowserStep(page, 0);
 
       await page.goForward();
       await expect(page.getByRole('heading', { name: 'Slow page' })).toBeVisible();
@@ -11333,11 +11310,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveURL(/\?sample=minimal$/);
       await travelButton(page, 'Forward').click();
       await expect(openedTitle(page)).toContainText('3 0 obj');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(3);
+      await expectBrowserStep(page, 3);
 
       for (const title of ['2 0 obj', '3 0 obj', 'Document overview']) {
         await page.goBack();
@@ -11481,26 +11454,14 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole('listbox')).toHaveCount(0);
       await travelButton(page, 'Back').click();
       await expect(openedTitle(page)).toContainText('3 0 obj');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(1);
+      await expectBrowserStep(page, 1);
 
       await holdParser(page);
       await page.getByLabel('Open local PDF').setInputFiles(samplePath('resources.pdf'));
       await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(0);
+      await expectBrowserStep(page, 0);
       await page.goForward();
-      await expect
-        .poll(() => {
-          return browserStep(page);
-        })
-        .toBe(3);
+      await expectBrowserStep(page, 3);
       await expect(documentToolbar(page)).toContainText('Opening PDF…');
       await releaseParser(page);
       await expect(openedTitle(page)).toContainText('Document overview');
@@ -11550,11 +11511,7 @@ test('the app’s Forward stays in the app after another page took the place of 
     await expect(openedTitle(page)).toContainText('2 0 obj');
     await travelButton(page, 'Forward').click();
     await expect(openedTitle(page)).toContainText('3 0 obj');
-    await expect
-      .poll(() => {
-        return browserStep(page);
-      })
-      .toBe(3);
+    await expectBrowserStep(page, 3);
     await goBack(page);
     await expect(openedTitle(page)).toContainText('2 0 obj');
   } finally {
@@ -11585,11 +11542,7 @@ test('the browser’s Back leads to the right step after it has dropped its olde
     await byte(offsetOf(step)).click();
   }
 
-  await expect
-    .poll(() => {
-      return browserStep(page);
-    })
-    .toBe(60);
+  await expectBrowserStep(page, 60);
   let step = 60;
   // The entries from before the first step are the first to go.
   const oldest = step + 1 - (await historyLength(page));
@@ -11599,11 +11552,7 @@ test('the browser’s Back leads to the right step after it has dropped its olde
   while (step > oldest) {
     await page.goBack();
     step--;
-    await expect
-      .poll(() => {
-        return browserStep(page);
-      })
-      .toBe(step);
+    await expectBrowserStep(page, step);
     await expectStep(step);
   }
 
@@ -14483,6 +14432,7 @@ test('orders resources with the largest first, with the filters and through Back
   await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
   await expect(cards).toHaveText(inOrder([5, 4, 10]));
+  await expectBrowserStep(page, 1);
   await page.goForward();
   await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
   await page.goBack();

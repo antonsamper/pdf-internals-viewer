@@ -197,12 +197,18 @@ const showReached = (shown: number) => {
   }
 };
 
+/** Whether the reader came forward to an entry left from before a reload. */
+const isPastSteps = (moved: number) => {
+  return moved > 0 && heading === null && !current.away && current.entry > first + last;
+};
+
 const land = () => {
   const entry = readEntry();
   const reached = entry ?? { away: 0, entry: 0 };
   const moved = reached.entry - current.entry;
   const wanted = stepAt(entry);
   const shown = Math.max(0, Math.min(last, wanted));
+  const wasLeaving = isLeaving;
 
   // Back from the first step. Pressed just as step 1 opens, Back can pass that step's entry as well, and then the PDF stays.
   isLeaving = wanted < 0 && step === 0 && (moved < 0 || isLeaving);
@@ -214,7 +220,7 @@ const land = () => {
 
   if (isLeaving) {
     leave();
-  } else if (moved > 0 && heading === null && !reached.away && reached.entry > first + last) {
+  } else if (!wasLeaving && isPastSteps(moved)) {
     skipForward();
   } else {
     follow();

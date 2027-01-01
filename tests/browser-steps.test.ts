@@ -10,13 +10,15 @@ const fakeBrowser = () => {
   let index = 2;
   const listeners = new Map<string, (event: { persisted: boolean }) => void>();
 
-  const faults = { lostMoves: 0, reloads: 0, slow: false, throttled: false };
+  const faults = { lostMoves: 0, moves: 0, reloads: 0, slow: false, throttled: false };
   const first = {
     listener: () => {
       return undefined as void;
     },
   };
   const go = (delta: number) => {
+    faults.moves++;
+
     if (faults.lostMoves) {
       faults.lostMoves--;
 
@@ -93,6 +95,12 @@ const fakeBrowser = () => {
     returnToFirst: () => {
       index++;
       listeners.get('pageshow')!({ persisted: true });
+    },
+    /** An address with a `#` typed by hand, which stays on the page and starts the entry numbers again. */
+    typeHash: () => {
+      entries = [...entries.slice(0, index + 1), { state: null, url: new URL('#x', entries[index]!.url) }];
+      index++;
+      listeners.get('popstate')!({ persisted: false });
     },
   };
 };
@@ -538,6 +546,30 @@ test('adds the steps again at the home page from before them', async () => {
     ['/', 0, 0],
     ['/before', undefined, 0],
   ]);
+});
+
+test('stops when entries numbered from before a typed # address come before the steps', async () => {
+  const { browser, steps } = await open();
+
+  steps.setStep(3);
+  vi.advanceTimersByTime(5000);
+  browser.typeHash();
+  steps.setStep(1, true);
+  steps.setStep(0, true);
+  vi.advanceTimersByTime(5000);
+  browser.go(1);
+  vi.advanceTimersByTime(5000);
+  steps.setStep(1, true);
+  steps.setStep(0, true);
+  vi.advanceTimersByTime(5000);
+  browser.faults.moves = 0;
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.faults.moves).toBeLessThan(10);
+  const { moves } = browser.faults;
+
+  vi.advanceTimersByTime(5000);
+  expect(browser.faults.moves).toBe(moves);
 });
 
 test('never reloads the page when Back passes the first step during a move', async () => {
