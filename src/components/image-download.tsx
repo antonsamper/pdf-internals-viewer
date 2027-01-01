@@ -114,6 +114,7 @@ const DownloadSize = ({
   error,
   errorExpanded,
   failed,
+  inCard,
   note,
   keptNote,
   object,
@@ -124,6 +125,8 @@ const DownloadSize = ({
   error: string | undefined;
   errorExpanded: boolean;
   failed: boolean;
+  /** A card in Resources gives the size in the PDF itself. */
+  inCard: boolean;
   /** Set when the image leaves out a cut-off predictor row. */
   note: string | undefined;
   keptNote: KeptNote | undefined;
@@ -132,13 +135,14 @@ const DownloadSize = ({
   onErrorExpandedChange: (expanded: boolean) => void;
   onNoteChange: (note: KeptNote) => void;
 }) => {
+  const stored = inCard ? undefined : object.stream?.length;
   let text = failed ? 'Download size unavailable' : 'Calculating download size…';
 
   if (size !== undefined) {
     text = `Download: ${fileSize(size)}`;
   }
 
-  const noteText = shownNote(cutRowDownloadText(size, note, object.stream?.length), keptNote, failed);
+  const noteText = shownNote(cutRowDownloadText(size, note, stored), keptNote, failed);
 
   if (error !== undefined || noteText !== undefined) {
     return (
@@ -164,7 +168,7 @@ const DownloadSize = ({
       <NoteSpace keptNote={keptNote}>
         <div className="truncate">
           {text}
-          {object.stream && <span> · In PDF: {fileSize(object.stream.length)}</span>}
+          {stored !== undefined && <span> · In PDF: {fileSize(stored)}</span>}
         </div>
       </NoteSpace>
     </div>
@@ -376,6 +380,7 @@ export const ImageDownload = ({
         error={downloadError}
         errorExpanded={notices.expanded.has(IMAGE_ROW)}
         failed={Boolean(unavailable || state.exportError)}
+        inCard={showPreview}
         note={state.note}
         keptNote={notices.notes.get(IMAGE_ROW)}
         object={object}

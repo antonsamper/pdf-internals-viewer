@@ -12052,7 +12052,8 @@ test('downloads full-size PNG images from Resources and the object inspector', a
   });
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toBeVisible();
   await expect(resources.locator('[data-image-file-size]')).toHaveAttribute('title', `${png.length.toLocaleString()} bytes`);
-  await expect(resources.locator('[data-image-file-size]')).toContainText('In PDF:');
+  await expect(resources.locator('[data-image-file-size]')).not.toContainText('In PDF:');
+  await expect(resources.getByText(/^Takes up [\d.]+ K?i?B in the PDF$/)).toBeVisible();
   await page.screenshot({
     animations: 'disabled',
     fullPage: true,
@@ -12326,7 +12327,7 @@ test('says that attachment and image downloads leave out a cut-off last row', as
     {
       button: 'Download image',
       content: undefined,
-      text: /^Download: \d+ B, without the cut-off last row · In PDF: \d+ B\. The data ends/,
+      text: /^Download: \d{2,} B, without the cut-off last row\. The data ends/,
     },
   ]) {
     const line = resources.getByText(text);
@@ -12359,7 +12360,7 @@ test('keeps Download image in place when an export that leaves out a cut-off row
   await page.setViewportSize({ height: 900, width: 390 });
   const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
   const button = resources.getByRole('button', { exact: true, name: 'Download image' });
-  const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
+  const note = resources.getByRole('article', { name: /image/ }).getByText(/^Download: \d+ B, without the cut-off last row/);
 
   await button.scrollIntoViewIfNeeded();
   await note.locator('..').getByRole('button', { exact: true, name: 'Full note' }).click();
@@ -12408,7 +12409,7 @@ test('keeps the height of an expanded cut-off row note when the export fails aft
   await page.setViewportSize({ height: 900, width: 390 });
   const resources = await openCutRowDownloads(page, cutRowDownloadsPdf());
   const button = resources.getByRole('button', { exact: true, name: 'Download image' });
-  const note = resources.getByText(/^Download: \d+ B, without the cut-off last row · In PDF/);
+  const note = resources.getByRole('article', { name: /image/ }).getByText(/^Download: \d+ B, without the cut-off last row/);
   const gap = async () => {
     return (await button.boundingBox())!.y - (await resources.getByRole('heading', { exact: true, name: '1 × 2 image' }).boundingBox())!.y;
   };
@@ -14254,6 +14255,90 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('shows that one image takes nearly all of the oversized image sample', async ({ page }) => {
+  await upload(page, 'oversized-image.pdf');
+  const sizes = page.locator('[data-stored-sizes]');
+
+  await expect(sizes.getByRole('term')).toHaveText(['Fonts', 'Images']);
+  await expect(sizes.getByRole('definition')).toHaveText(['No font files', '4.1 MiB of 4.1 MiB']);
+  await chooseSection(page, /^Resources/);
+  await page.getByRole('button', { exact: true, name: 'Largest first' }).click();
+  await expect(page.getByRole('article').first()).toContainText('1200 × 1200 image');
+  await expect(page.getByRole('article').first()).toContainText('Takes up 4.1 MiB in the PDF');
+});
+
+/** Three images, a form and two fonts that share a file, with the smallest first. */
+const sizedResourcesPdf = () => {
+  const stream = (entries: string, length: number) => {
+    return `<< ${entries} /Length ${length} >>\nstream\n${'x'.repeat(length)}\nendstream`;
+  };
+
+  const image = (length: number) => {
+    return stream('/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', length);
+  };
+
+  return classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+    [4, image(10)],
+    [5, image(400)],
+    [6, stream('/Type /XObject /Subtype /Form /BBox [0 0 1 1]', 200)],
+    [7, '<< /Type /Font /Subtype /TrueType /BaseFont /One /FontDescriptor << /FontFile2 9 0 R >> >>'],
+    [8, '<< /Type /Font /Subtype /TrueType /BaseFont /Two /FontDescriptor << /FontFile2 9 0 R >> >>'],
+    [9, stream('', 300)],
+    [10, '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 >>'],
+  ]).bytes;
+};
+
+test('orders resources with the largest first, with the filters and through Back and Forward', async ({ page }) => {
+  const resources = await openResources(page, sizedResourcesPdf(), /^All 6$/);
+  const cards = resources.getByRole('article').getByRole('button', { name: /^\d+ 0 obj$/ });
+  const rows = page.getByRole('complementary', { name: 'Structure explorer' }).getByRole('button', { name: /\d+ 0 obj$/ });
+  const order = resources.getByRole('button', { exact: true, name: 'Largest first' });
+  const inOrder = (ids: number[]) => {
+    return ids.map((id) => {
+      return new RegExp(`${id} 0 obj$`);
+    });
+  };
+
+  await expect(order).toHaveAttribute('aria-pressed', 'false');
+  await expect(cards).toHaveText(inOrder([4, 5, 6, 7, 8, 10]));
+  await order.click();
+  await expect(order).toHaveAttribute('aria-pressed', 'true');
+  await expect(cards).toHaveText(inOrder([5, 7, 8, 6, 4, 10]));
+  await expect(rows).toHaveText(inOrder([5, 7, 8, 6, 4, 10]));
+  await expect(resources.getByText('Takes up 300 B in the PDF, shared with 1 other resource', { exact: true })).toHaveCount(2);
+  await expect(resources.getByRole('article').last()).toContainText('Size in the PDF not known');
+
+  await resources.getByRole('button', { name: /^Images 3$/ }).click();
+  await expect(cards).toHaveText(inOrder([5, 4, 10]));
+  await cards.first().click();
+  await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await expect(cards).toHaveText(inOrder([5, 4, 10]));
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: /5 0\s+obj/ })).toBeVisible();
+  await page.goBack();
+  await expect(order).toHaveAttribute('aria-pressed', 'true');
+  await expect(cards).toHaveText(inOrder([5, 4, 10]));
+
+  await resources.getByRole('button', { name: /^All 6$/ }).click();
+  await resources.getByRole('textbox', { name: 'Filter resources' }).fill('truetype');
+  await expect(cards).toHaveText(inOrder([7, 8]));
+
+  await chooseSection(page, /^Overview/);
+  await expect(page.locator('[data-stored-sizes]').getByRole('definition')).toHaveText([
+    /^300 B of [\d.]+ KiB$/,
+    /^At least 410 B of [\d.]+ KiB$/,
+    /^200 B of [\d.]+ KiB$/,
+  ]);
+
+  await upload(page, 'resources.pdf');
+  await chooseSection(page, /^Resources/);
+  await expect(order).toHaveAttribute('aria-pressed', 'false');
+});
+
 for (const width of [320, 390, 900]) {
   test(`gives a font's inner font and its only page 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 900, width });
@@ -14344,7 +14429,7 @@ for (const { height, kind, width } of [
     // A size loads once its row is in view.
     await buttons.first().scrollIntoViewIfNeeded();
     await expect(resources.getByText(/^Download size unavailable/)).toHaveCount(1);
-    await buttons.last().scrollIntoViewIfNeeded();
+    await resources.getByRole('region', { name: 'Embedded file downloads' }).last().scrollIntoViewIfNeeded();
     await expect(resources.getByText('Download: 3 B')).toHaveCount(1);
     await holdStreams(page, 'download');
     await buttons.first().click();

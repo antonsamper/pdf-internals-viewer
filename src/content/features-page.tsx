@@ -317,9 +317,11 @@ const ResourcesSection = function ResourcesSection() {
           Fonts, images, Form XObjects and attachments, with counts, a filter and the pages each resource is available to. Each font is
           headed with its name and each image with its size in pixels, next to the object number. A font has one card, which says first
           whether it’s embedded. Fonts also show their subtype and encoding; images show their colour space, and a thumbnail when the format
-          allows. Image masks and soft masks are labelled. When part of an object is past an inspection limit, it says attachments may be
-          missing and links to that object. It also says so when the download list reaches its limit. A long download list, here or in an
-          object's view, shows its first 20 files and a Show more button.
+          allows. Image masks and soft masks are labelled. Each card with an image, form, attachment or font file says how much its data
+          takes up in the PDF, and Largest first puts the biggest at the top. Overview adds up those sizes for each kind, beside the size of
+          the file. When part of an object is past an inspection limit, it says attachments may be missing and links to that object. It also
+          says so when the download list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and
+          a Show more button.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>
