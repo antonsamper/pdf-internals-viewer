@@ -158,7 +158,15 @@ const SectionButton = ({
 const RowName = ({ id, name, type }: ObjectTitle & { id: string }) => {
   return (
     <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
-      <ObjectName className="max-w-full truncate text-small font-medium whitespace-pre text-foreground">{name}</ObjectName>
+      <ObjectName
+        className={cn(
+          'max-w-full truncate text-small font-medium whitespace-pre text-foreground',
+          // The fields of a form can all start with the same parents, so a long name loses its start. The inner bdi keeps its own direction.
+          type === 'Field' && '[direction:rtl]'
+        )}
+      >
+        <bdi>{name}</bdi>
+      </ObjectName>
       <span className="ml-auto flex max-w-full items-baseline text-caption whitespace-pre">
         {type && <span className="truncate whitespace-pre">{type} · </span>}
         {/* A number over ten characters, such as 8388607 65535, only fits a 180px pane in smaller text. */}

@@ -4,7 +4,11 @@ import { visibleStoredName } from './downloads';
 // with an inherited property.
 
 const KEY_EXPLANATIONS = new Map<string, string>([
+  ['BaseFont', 'The name of the font. Six capital letters and a plus sign before it mean that only the characters used are embedded.'],
   ['Contents', 'Drawing instructions used to construct this page. May point to one stream or an array of streams.'],
+  ['Count', 'In the page tree, how many pages are below this node. In bookmarks, how many entries show when it is open.'],
+  ['FT', 'The kind of form field: /Tx is text, /Btn a button or tick box, /Ch a choice or list, and /Sig a signature.'],
+  ['Ff', 'Settings of a form field, added up into one number. An odd number means that the field is read-only.'],
   ['Filter', 'The decoding filters applied to this stream, in the order needed to decode it.'],
   ['Font', 'Named font resources used by content streams.'],
   ['Kids', 'Child nodes in the page tree. References may lead to pages or intermediate nodes.'],
@@ -15,7 +19,9 @@ const KEY_EXPLANATIONS = new Map<string, string>([
   ['Prev', 'The original byte offset of the preceding cross-reference section.'],
   ['Resources', 'Fonts, images, and other named resources available to this page or form.'],
   ['Root', 'The document catalogue: the starting point for exploring the logical document.'],
+  ['Subtype', 'A narrower kind within the type, such as /Image, /TrueType or /Widget.'],
   ['Type', 'The kind of object this dictionary describes.'],
+  ['V', 'In a form field, what it contains. Signatures and encryption settings use it for a version number.'],
   ['XObject', 'Named external objects, such as images and reusable form content.'],
 ]);
 

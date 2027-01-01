@@ -755,3 +755,172 @@ describe('object summaries', () => {
     expect(await summaryOf(bytes, '4 0')).toMatch(/^An indirect array object\./);
   });
 });
+
+describe('opened form fields and tags', () => {
+  const summaries = async (...sources: string[]) => {
+    const { document, objects } = await inspect(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R >>'],
+        ...sources.map((source, index) => {
+          return [index + 4, source];
+        }),
+      ]).bytes
+    );
+
+    return sources.map((_, index) => {
+      return objectSummary(objects.get(`${index + 4} 0`)!, document.pages, [], objects);
+    });
+  };
+
+  const readOnly = 'It is read-only, so readers won’t let people change it.';
+
+  it.each([
+    ['text', '/FT /Tx /V (Hello)', 'A text field named “x”. It contains “Hello”.'],
+    ['an empty text field', '/FT /Tx /V ()', 'A text field named “x”. It is empty.'],
+    ['several lines', `/FT /Tx /Ff ${1 << 12} /V (a\\nb)`, 'A text field with several lines named “x”. It contains “a⟨U+000A⟩b”.'],
+    ['a button', `/FT /Btn /Ff ${1 << 16}`, 'A button named “x”.'],
+    ['a ticked box', '/FT /Btn /V /Yes /AS /Yes', 'A tick box named “x”. It is ticked.'],
+    ['a tick box that is off', '/FT /Btn /V /Off', 'A tick box named “x”. It isn’t ticked.'],
+    ['a list', '/FT /Ch /V [(One) (Two)]', 'A list named “x”. It contains “One, Two”.'],
+    ['a choice', `/FT /Ch /Ff ${1 << 17} /V (One)`, 'A choice field named “x”. It contains “One”.'],
+    ['a signature', '/FT /Sig /V << /Type /Sig >>', 'A signature field named “x”. It holds a signature, which isn’t checked here.'],
+    ['an unsigned signature', '/FT /Sig', 'A signature field named “x”. It hasn’t been signed.'],
+    ['a signature that is missing', '/FT /Sig /V 99 0 R', 'A signature field named “x”. What it contains can’t be shown here.'],
+    ['a value that is missing', '/FT /Tx /V 99 0 R', 'A text field named “x”. What it contains can’t be shown here.'],
+    ['a list whose choice is elsewhere', '/FT /Ch /V [99 0 R]', 'A list named “x”. What it contains can’t be shown here.'],
+    ['a read-only field', '/FT /Tx /Ff 1 /V (a)', `A text field named “x”. It contains “a”. ${readOnly}`],
+    [
+      'a required field',
+      '/FT /Tx /Ff 2',
+      'A text field named “x”. It is empty. It is required: it has to be filled in before the form is sent.',
+    ],
+  ])('describes %s', async (_, entries, summary) => {
+    expect(await summaries(`<< /Type /Annot /Subtype /Widget /T (x) ${entries} >>`)).toEqual([summary]);
+  });
+
+  it('takes the kind, flags and value from the parents', async () => {
+    const radio = (1 << 15) + 1;
+
+    expect(
+      await summaries(
+        `<< /T (pay) /FT /Btn /Ff ${radio} /V /card /Kids [5 0 R 6 0 R] >>`,
+        '<< /Subtype /Widget /Parent 4 0 R /AS /card >>',
+        '<< /Subtype /Widget /Parent 4 0 R /AS /Off >>'
+      )
+    ).toEqual([
+      `A group of radio buttons named “pay”. The chosen one is “card”. ${readOnly}`,
+      `A radio button named “pay”. It is chosen. ${readOnly}`,
+      `A radio button named “pay”. It isn’t chosen. ${readOnly}`,
+    ]);
+  });
+
+  it('never gives what a password field contains, also when only its parent says it is one', async () => {
+    const [group, child] = await summaries(
+      `<< /T (login) /FT /Tx /Ff ${1 << 13} /V (hunter2) /Kids [5 0 R] >>`,
+      '<< /Subtype /Widget /Parent 4 0 R /V (hunter3) >>'
+    );
+
+    expect(group).toBe('A password field named “login”. What it contains isn’t repeated here.');
+    expect(child).toBe(group);
+  });
+
+  it('gives the text of the chosen button, which the value only points to', async () => {
+    const group = (entries: string) => {
+      return `<< /T (rocket) /FT /Btn /Ff ${1 << 15} /Kids [] ${entries} >>`;
+    };
+
+    expect(
+      await summaries(
+        group('/V /1 /Opt [(Falcon Heavy) (Saturn IV)]'),
+        group('/V /Saturn /Opt [(Falcon Heavy) (Saturn IV)]'),
+        group('/V /7 /Opt [(Falcon Heavy)]'),
+        group('/V /Off /Opt [(Falcon Heavy)]')
+      )
+    ).toEqual(
+      ['The chosen one is “Saturn IV”.', 'The chosen one is “Saturn”.', 'The chosen one is “7”.', 'None is chosen.'].map((contents) => {
+        return `A group of radio buttons named “rocket”. ${contents}`;
+      })
+    );
+  });
+
+  it('gives the text people see for a choice stored as a code, when only one option has that code', async () => {
+    const choice = (entries: string) => {
+      return `<< /T (country) /FT /Ch /Ff ${1 << 17} ${entries} >>`;
+    };
+
+    expect(
+      await summaries(
+        choice('/V (3) /Opt [[(2) (France)] [(3) (Ireland)]]'),
+        choice('/V (3) /Opt [[(3) (France)] [(3) (Ireland)]]'),
+        choice('/V (3) /Opt [(3) [(3) (Ireland)]]'),
+        choice('/V (Ireland) /Opt [[(Ireland) (Ireland)]]'),
+        choice('/V (Ireland) /Opt [(France) (Ireland)]'),
+        choice('/V (9) /Opt [[(3) (Ireland)]]'),
+        choice('/V () /Opt [[() (Choose one)]]')
+      )
+    ).toEqual(
+      [
+        'It contains “Ireland”, stored as “3”.',
+        'It contains “3”.',
+        'It contains “3”.',
+        'It contains “Ireland”.',
+        'It contains “Ireland”.',
+        'It contains “9”.',
+        'It is empty.',
+      ].map((contents) => {
+        return `A choice field named “country”. ${contents}`;
+      })
+    );
+  });
+
+  it('does not show a value when it cannot tell whether the field is for a password', async () => {
+    const [own, child] = await summaries(
+      '<< /Subtype /Widget /T (login) /FT /Tx /Ff 99 0 R /V (hunter2) >>',
+      '<< /Subtype /Widget /Parent 4 0 R /V (hunter3) >>'
+    );
+
+    expect(own).toBe('A text field named “login”. What it contains can’t be shown here.');
+    expect(child).toBe(own);
+  });
+
+  it('does not show a value when a parent that could say the field is for a password cannot be read', async () => {
+    const [child, field, settled, loop, damaged] = await summaries(
+      '<< /Subtype /Widget /Parent 5 0 R /V (hunter2) >>',
+      '<< /T (login) /FT /Tx /Parent 99 0 R /V (hunter3) >>',
+      '<< /T (city) /FT /Tx /Ff 0 /Parent 99 0 R /V (Girona) >>',
+      '<< /T (town) /FT /Tx /Parent 7 0 R /V (Olot) >>',
+      '<< /T (login) /FT /Tx /Parent 3 /V (hunter4) >>'
+    );
+
+    expect(field).toBe('A text field named “login”. What it contains can’t be shown here.');
+    expect(child).toBe(field);
+    expect(damaged).toBe(field);
+    expect(settled).toBe('A text field named “city”. It contains “Girona”.');
+    expect(loop).toBe('A text field named “town”. It contains “Olot”.');
+  });
+
+  it('finds a password field however far up the flag is set', async () => {
+    const levels = Array.from({ length: 40 }, (_, index) => {
+      return index ? `<< /T (n) /Parent ${index + 3} 0 R /Kids [] >>` : `<< /T (n) /FT /Tx /Ff ${1 << 13} /Kids [] >>`;
+    });
+
+    expect((await summaries(...levels, '<< /Subtype /Widget /Parent 43 0 R /V (hunter2) >>')).at(-1)).toMatch(
+      /^A password field .*repeated here\.$/
+    );
+  });
+
+  it('cuts a long name and value, and says so', async () => {
+    const [summary] = await summaries(`<< /Subtype /Widget /FT /Tx /T (${'n'.repeat(201)}) /V (${'v'.repeat(5000)}) >>`);
+
+    expect(summary).toBe(`A text field named “${'n'.repeat(200)}…” (cut short here). It contains “${'v'.repeat(200)}…” (cut short here).`);
+  });
+
+  it('describes a group of fields and a tag', async () => {
+    expect(await summaries('<< /T (address) /Kids [] >>', '<< /Type /StructElem /S /Figure >>')).toEqual([
+      'A group of form fields named “address”.',
+      'A tag: Figure, no alternative text. Tags tell screen readers what each part of a page is, such as a heading or a figure.',
+    ]);
+  });
+});
