@@ -29,10 +29,10 @@ const stream = (dictionary: string, data: Uint8Array) => {
   return Buffer.concat([Buffer.from(`<< ${dictionary} /Length ${data.length} >>\nstream\n`), data, Buffer.from('\nendstream')]);
 };
 
-const image = (dictionary: string, bits: number, channels = 1, width = WIDTH, height = HEIGHT) => {
+const image = (dictionary: string, bits: number, channels = 1, width = WIDTH, height = HEIGHT, extra = 0) => {
   return stream(
     `/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /BitsPerComponent ${bits} ${dictionary}`,
-    noise(rowBytes({ bits, channels, width }) * height)
+    noise(rowBytes({ bits, channels, width }) * height + extra)
   );
 };
 
@@ -156,6 +156,33 @@ describe('converted images look as PDFium draws them', () => {
 
     expect(await difference(image('/ColorSpace /DeviceRGB /Mask 7 0 R', 8, 3), image(shape, 1))).toBeLessThanOrEqual(ROUNDING);
     expect(await difference(image(shape, 1))).toBeLessThanOrEqual(ROUNDING);
+  });
+
+  it.each([1, WIDTH, WIDTH * HEIGHT, 10_000])('%i bytes after an image or its mask', async (extra) => {
+    for (const bits of DEPTHS) {
+      expect(await difference(image('/ColorSpace /DeviceGray', bits, 1, WIDTH, HEIGHT, extra))).toBeLessThanOrEqual(ROUNDING);
+      expect(
+        await difference(
+          image('/ColorSpace /DeviceRGB /SMask 7 0 R', 8, 3, WIDTH, HEIGHT, extra),
+          image('/ColorSpace /DeviceGray', bits, 1, WIDTH, HEIGHT, extra)
+        )
+      ).toBeLessThanOrEqual(ROUNDING);
+    }
+  });
+
+  it('/CalRGB, except with few bits or swapped colours, which are refused', async () => {
+    const space = '/ColorSpace [/CalRGB << /WhitePoint [0.9505 1 1.089] >>]';
+    const reason = /colours are stored in a way/;
+
+    for (const bits of DEPTHS) {
+      await expect(difference(image(`${space} /Decode [1 0 1 0 1 0]`, bits, 3))).rejects.toThrow(reason);
+
+      if (bits < 4) {
+        await expect(difference(image(space, bits, 3))).rejects.toThrow(reason);
+      } else {
+        expect(await difference(image(space, bits, 3))).toBeLessThanOrEqual(ROUNDING);
+      }
+    }
   });
 
   it.each([

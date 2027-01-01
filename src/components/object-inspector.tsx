@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ObjectTitle } from '@/lib/object-names';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep, PageListing } from '@/lib/pdf/exploration-trail';
+import type { ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ByteRange, ExtractStream, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
@@ -36,7 +37,7 @@ import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { INCOMPLETE_RELATIONSHIPS_NOTE, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { plural } from '@/lib/pdf/plural';
-import { storedSize } from '@/lib/resource-list';
+import { sharedWith, storedSize, storedTotals } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useListFocus } from '@/lib/use-list-focus';
@@ -188,6 +189,7 @@ const ProvenanceNote = ({ object, onNavigate }: { object: PdfObjectRecord; onNav
 
 // Read-only stand-in when no object set is given, so memoised values keep their identity.
 const EMPTY_OBJECTS = new Map<string, PdfObjectRecord>();
+const EMPTY_RESOURCES: ResourceEntry[] = [];
 const EMPTY_PAGES: string[] = [];
 
 const isStreamTab = (tab: InspectorTab): tab is 'raw' | 'decoded' => {
@@ -514,11 +516,19 @@ const ObjectDownloads = ({
   listExpansion,
   object,
   objects,
+  resourceEntries = EMPTY_RESOURCES,
   extractImage,
   extractStream,
 }: Pick<
   ObjectInspectorProps,
-  'attachmentGaps' | 'downloadIndex' | 'downloadsTruncated' | 'listExpansion' | 'object' | 'extractImage' | 'extractStream'
+  | 'attachmentGaps'
+  | 'downloadIndex'
+  | 'downloadsTruncated'
+  | 'listExpansion'
+  | 'object'
+  | 'resourceEntries'
+  | 'extractImage'
+  | 'extractStream'
 > & {
   objects: Map<string, PdfObjectRecord>;
 }) => {
@@ -531,12 +541,17 @@ const ObjectDownloads = ({
     return new Set(scan.gaps);
   }, [scan]);
   const assets = scan.downloads.get(object.id) ?? [];
+  const isImage = object.stream !== undefined && hasSubtype(object, 'Image');
+  const { users } = useMemo(() => {
+    return storedTotals(isImage ? resourceEntries : EMPTY_RESOURCES, objects);
+  }, [isImage, resourceEntries, objects]);
+  const entry: ResourceEntry = { downloads: [], kind: 'Image', object };
 
   return (
     <>
-      {object.stream && hasSubtype(object, 'Image') && (
+      {isImage && (
         <div className="mx-5.5 mb-4">
-          <StoredSize shared={0} size={storedSize({ downloads: [], kind: 'Image', object }, objects)} />
+          <StoredSize shared={sharedWith(entry, objects, users)} size={storedSize(entry, objects)} />
           <ImageDownload
             showPreview
             key={object.id}
@@ -626,6 +641,8 @@ interface ObjectInspectorProps {
   objects?: Map<string, PdfObjectRecord>;
   pages?: string[];
   repeatedKids?: Int32Array;
+  /** Every resource in the document, to tell which ones share their data with an image. */
+  resourceEntries?: ResourceEntry[];
   /** How the user got to the object. It gives the number of a page listed more than once. */
   trail?: ExplorationStep[];
   textMatchRanges?: ByteRange[];
@@ -707,6 +724,15 @@ const scrollsTab = ({ altKey, ctrlKey, defaultPrevented, key, metaKey, shiftKey,
   );
 };
 
+/** The keys that scroll a tab's content up which WebKit doesn't pass on to the view around it once that content is at its top. */
+const scrollsUp = ({ altKey, ctrlKey, defaultPrevented, key, metaKey, shiftKey, target }: KeyboardEvent) => {
+  return (
+    ['PageUp', 'ArrowUp'].includes(key) &&
+    !(altKey || ctrlKey || defaultPrevented || metaKey || shiftKey) &&
+    !(target as Element).closest('input, select, textarea, [contenteditable]')
+  );
+};
+
 /**
  * Restores how far the whole object view is scrolled, which only happens in a pane too short for the heading and tabs. An object
  * opens at its heading even when focus is in a tab, so the first key that would scroll the tab's content brings the tabs into view.
@@ -717,7 +743,13 @@ const useObjectViewScroll = (position: ScrollPosition) => {
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const view = event.currentTarget;
     const before = view.scrollTop;
-    const tab = scrollsTab(event) && (event.target as Element).closest('[role="tabpanel"]');
+    const panel = (event.target as Element).closest('[role="tabpanel"]');
+    const tab = scrollsTab(event) && panel;
+
+    if (panel && scrollsUp(event) && panel.scrollTop < 1 && before >= 1) {
+      event.preventDefault();
+      view.scrollTop = before - (event.key === 'PageUp' ? view.clientHeight * 0.9 : 40);
+    }
 
     if (tab) {
       tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -752,6 +784,7 @@ export const ObjectInspector = function ObjectInspector({
   downloadsTruncated,
   pages = EMPTY_PAGES,
   repeatedKids,
+  resourceEntries,
   title,
   trail,
   textMatchRanges,
@@ -789,6 +822,7 @@ export const ObjectInspector = function ObjectInspector({
         listExpansion={listExpansion}
         object={object}
         objects={known}
+        resourceEntries={resourceEntries}
         extractImage={extractImage}
         extractStream={extractStream}
       />

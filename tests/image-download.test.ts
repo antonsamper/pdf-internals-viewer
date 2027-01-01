@@ -172,7 +172,7 @@ it.each(['Lab ', 'GRAY'])('refuses a three-channel image whose colour profile is
   );
 });
 
-it('refuses samples that do not fill the image, and says when a row was cut off', async () => {
+it('refuses samples that do not fill the image, says when a row was cut off, and leaves out extra ones', async () => {
   const inspector = new PdfInspector();
   const doc = await inspector.open(imageExportPdf({ height: 1, width: 2 }).bytes);
   const { image } = imageDownloadPlan(
@@ -187,8 +187,13 @@ it('refuses samples that do not fill the image, and says when a row was cut off'
     "its data doesn't match its size."
   );
   await expect(
-    readSamples(image!, { ...result, bytes: new Uint8Array(7), warning: 'The last row is cut off.' }, download(inspector))
+    readSamples(image!, { ...result, bytes: new Uint8Array(5), warning: 'The last row is cut off.' }, download(inspector))
   ).rejects.toThrow("its data doesn't match its size. The last row is cut off.");
+
+  // The worker copies all of the memory behind the samples, so it must not hold the extra ones.
+  const { bytes } = await readSamples(image!, { ...result, bytes: Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8) }, download(inspector));
+
+  expect([...new Uint8Array(bytes.buffer)]).toEqual([1, 2, 3, 4, 5, 6]);
 });
 
 it('refuses a palette that cannot be read', async () => {

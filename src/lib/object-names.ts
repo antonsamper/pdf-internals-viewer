@@ -9,11 +9,10 @@ import type { PdfObjectRecord } from '@/lib/pdf/types';
 import { typeLabel } from '@/lib/object-types';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
-import { resolved } from '@/lib/pdf/navigation';
 import { referencedPage } from '@/lib/pdf/page-listing';
 import { plural } from '@/lib/pdf/plural';
 import { resourceKind } from '@/lib/pdf/resource-tools';
-import { nameText, resourceTitle, UNNAMED_FONT } from '@/lib/resource-list';
+import { attachmentName, resourceTitle, UNNAMED_FONT } from '@/lib/resource-list';
 
 type Objects = Map<string, PdfObjectRecord>;
 
@@ -24,16 +23,10 @@ export interface ObjectTitle {
   type?: string;
 }
 
-const attachmentName = ({ value }: PdfObjectRecord, objects: Objects) => {
-  if (resolved(value, 'EF', objects)?.type !== 'dictionary') {
-    return undefined;
-  }
+const fileTitle = (object: PdfObjectRecord, objects: Objects): ObjectTitle | undefined => {
+  const filename = attachmentName(object, objects);
 
-  return ['UF', 'F']
-    .map((key) => {
-      return nameText(resolved(value, key, objects));
-    })
-    .find(Boolean);
+  return filename ? { name: visibleStoredName(filename), type: 'Attachment' } : undefined;
 };
 
 /** What a page, font, image or attachment is called. Undefined for an object that lists call by its type. */
@@ -50,9 +43,7 @@ const ownTitle = (object: PdfObjectRecord, objects: Objects, page?: number): Obj
     return kind === 'Form' ? undefined : kind === 'Font' && name !== UNNAMED_FONT && name !== kind ? { name, type: 'Font' } : { name };
   }
 
-  const filename = attachmentName(object, objects);
-
-  return filename ? { name: visibleStoredName(filename), type: 'Attachment' } : undefined;
+  return fileTitle(object, objects);
 };
 
 /** Reads only values that are already parsed. `page` is the number to call a page by. */
@@ -68,9 +59,12 @@ const attachmentTitle = (downloads: EmbeddedDownload[]): ObjectTitle => {
     : { name: visibleStoredName(storedName?.trim() ? storedName : filename), type: 'Attachment' };
 };
 
-/** A resource's own kind decides: an image that holds attachments is listed once as an image and once for them. */
+/**
+ * A resource's own kind decides: an image that holds attachments is listed once as an image and once for them. A file specification has one
+ * name, even when it holds the file twice.
+ */
 export const resourceName = ({ downloads, kind, object }: ResourceEntry, objects: Objects): ObjectTitle => {
-  return kind === 'Attachment' ? attachmentTitle(downloads) : objectTitle(object, objects);
+  return kind === 'Attachment' ? (fileTitle(object, objects) ?? attachmentTitle(downloads)) : objectTitle(object, objects);
 };
 
 /** Names an object by its id. A page listed more than once takes the number it has on `trail`. */

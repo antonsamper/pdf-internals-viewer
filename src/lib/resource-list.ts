@@ -15,6 +15,19 @@ export const nameText = (value: PdfValue | undefined) => {
     : undefined;
 };
 
+/** The name a file specification gives its file. */
+export const attachmentName = ({ value }: PdfObjectRecord, objects: Objects) => {
+  if (resolved(value, 'EF', objects)?.type !== 'dictionary') {
+    return undefined;
+  }
+
+  return ['UF', 'F']
+    .map((key) => {
+      return nameText(resolved(value, key, objects));
+    })
+    .find(Boolean);
+};
+
 /** The name as the PDF gives it, subset prefix included. Type 3 fonts have no `/BaseFont`, but their descriptor can name them. */
 const fontName = ({ value }: PdfObjectRecord, objects: Objects) => {
   const descriptor = resolved(value, 'FontDescriptor', objects);
@@ -313,6 +326,7 @@ const searchText = (entry: ResourceEntry, objects: Objects) => {
       kind,
       // A font's title is slower to build than its name, which is searched uncut.
       (kind === 'Font' && fontName(object, objects)) || resourceTitle(entry, objects),
+      kind === 'Attachment' ? attachmentName(object, objects) : undefined,
       ...downloads.map(({ filename, storedName }) => {
         return `${filename} ${storedName ?? ''}`;
       }),

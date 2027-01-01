@@ -5,6 +5,7 @@ import type { ObjectTitle } from '@/lib/object-names';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { TextSource } from '@/lib/pdf/page-text';
+import type { ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 import type { ListExpansion } from '@/lib/use-list-expansion';
@@ -22,6 +23,7 @@ export const SelectedObjectPane = ({
   objectMap,
   pages,
   repeatedKids,
+  resourceEntries,
   scrollPositionRef,
   selected,
   tab,
@@ -43,6 +45,7 @@ export const SelectedObjectPane = ({
   objectMap: Map<string, PdfObjectRecord>;
   pages: string[] | undefined;
   repeatedKids: Int32Array | undefined;
+  resourceEntries: ResourceEntry[];
   scrollPositionRef: ScrollPosition;
   selected: PdfObjectRecord;
   tab: InspectorTab;
@@ -81,6 +84,7 @@ export const SelectedObjectPane = ({
       downloadsTruncated={downloadsTruncated}
       pages={pages}
       repeatedKids={repeatedKids}
+      resourceEntries={resourceEntries}
       trail={trail}
       readStream={readStream}
       extractStream={extractStream}
