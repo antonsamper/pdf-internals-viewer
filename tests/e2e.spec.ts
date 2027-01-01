@@ -16309,7 +16309,20 @@ test.describe('on a screen with three pixels to a point', () => {
       await centre(card);
       // It's one row across the middle, so above it there are only the two colours of the squares.
       await centre(card.getByRole('img'));
+
+      // The text above can put it between two pixels. WebKit can hide the dotted lines there, and on Linux it softens the squares more.
+      await card.getByRole('img').evaluate((element) => {
+        const { left, top } = element.getBoundingClientRect();
+
+        element.style.position = 'relative';
+        element.style.left = `${Math.round(left) - left}px`;
+        element.style.top = `${Math.round(top) - top}px`;
+      });
+
       const { height, width, x, y } = (await card.getByRole('img').boundingBox())!;
+
+      expect([x, y].every(Number.isInteger)).toBe(true);
+
       const squares = await page.screenshot({ clip: { height: height / 3, width: width - 32, x: x + 16, y: y + 16 } });
       const colours = await pngPixels(
         page,
