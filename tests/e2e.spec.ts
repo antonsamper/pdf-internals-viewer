@@ -18365,7 +18365,7 @@ for (const width of [390, 1440]) {
     const announced = await recordAnnouncements(page);
 
     await page.getByLabel('Open local PDF').setInputFiles(await cutTo('page-rotation.pdf', 0.6));
-    const notice = page.locator('[data-cut-off]');
+    const notice = page.locator('[data-file-cause]');
 
     await expect(notice).toContainText(says);
     await expect(notice).toContainText(/You can still explore what is here: .+ objects?\./);
@@ -18408,6 +18408,79 @@ for (const width of [390, 1440]) {
   });
 }
 
+/** What a script leaves when it reads a PDF as UTF-8 text and writes the text to a file. */
+const savedAsText = async (name: string) => {
+  return { buffer: Buffer.from(await readFile(samplePath(name), 'utf8')), mimeType: 'application/pdf', name: `text-${name}` };
+};
+
+test('says first that a PDF was saved as text, and when that leaves too little to open', async ({ page }) => {
+  const title = 'This file looks as if it was saved as text';
+  const announced = await recordAnnouncements(page);
+
+  await page.getByLabel('Open local PDF').setInputFiles(await savedAsText('embedded-font.pdf'));
+  const notice = page.locator('[data-file-cause]');
+
+  await expect(notice).toContainText(`${title}. Some of its data was replaced and can't be restored from this file`);
+  await expect(notice).toContainText(/You can still explore what is here: .+ objects?\./);
+  await expect
+    .poll(() => {
+      return announced(title);
+    })
+    .toBe(1);
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  const rows = page.getByRole('region', { name: 'PDF issues' }).getByRole('listitem');
+
+  await expect(rows.first().getByRole('heading')).toHaveText(title);
+  expect(await rows.count()).toBeGreaterThan(1);
+
+  await page.getByLabel('Open local PDF').setInputFiles(await savedAsText('compressed.pdf'));
+  await expect(page.getByRole('region', { name: 'Why structure is unavailable' }).getByRole('heading')).toHaveText(title);
+});
+
+for (const width of [1440, 320]) {
+  test(`says that a PDF is encoded as base64, and keeps the open PDF when one is chosen, at ${width}px`, async ({ page }) => {
+    const base64 = async (name: string) => {
+      return { buffer: Buffer.from(await readFile(samplePath('minimal.pdf'), 'base64')), mimeType: 'application/pdf', name };
+    };
+
+    await page.setViewportSize({ height: 844, width });
+    await openMinimal(page);
+    await page.getByLabel('Open local PDF').setInputFiles(await base64('report.pdf'));
+    const message = documentToolbar(page).getByText('That PDF is encoded as base64. Decode it first, then open it: “');
+
+    await expect(message).toContainText('report.pdf');
+    // The toolbar cuts a long message off after two lines, and the advice has to come before that.
+    expect(
+      await message.evaluate((element) => {
+        const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
+        const advice = document.createRange();
+        const start = text.textContent!.indexOf('Decode it first');
+
+        advice.setStart(text, start);
+        advice.setEnd(text, start + 'Decode it first'.length);
+
+        return element.getBoundingClientRect().bottom - advice.getBoundingClientRect().bottom;
+      })
+    ).toBeGreaterThanOrEqual(-1);
+    await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+    await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+
+    // The address names the sample, so a reload would open it again.
+    await page.goto('/');
+    await page.getByLabel('Open local PDF').setInputFiles(await base64('report.pdf'));
+    const reason = page.getByRole('region', { name: 'Why structure is unavailable' });
+
+    await expect(reason.getByRole('heading')).toHaveText('This file is a PDF encoded as base64');
+    await expect(reason).toContainText('Decode the base64');
+    // It isn't an open PDF that another wrong file should leave in place.
+    await page.getByLabel('Open local PDF').setInputFiles(notPdf);
+    await expect(reason.getByRole('heading')).toHaveText('This file doesn’t look like a PDF');
+  });
+}
+
 test('says nothing about the end of a complete PDF with data after it', async ({ page }) => {
   const bytes = await readFile(samplePath('minimal.pdf'));
 
@@ -18418,7 +18491,7 @@ test('says nothing about the end of a complete PDF with data after it', async ({
   });
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
   await expect(page.getByRole('contentinfo').locator('.lucide-check')).toBeVisible();
-  await expect(page.locator('[data-cut-off]')).toHaveCount(0);
+  await expect(page.locator('[data-file-cause]')).toHaveCount(0);
 });
 
 // The inspector opens the first of these, and finds too little in the second.

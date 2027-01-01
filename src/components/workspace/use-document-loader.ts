@@ -7,10 +7,11 @@ import type { SitePath } from '@/lib/site-content';
 import { fileSize } from '@/lib/file-size';
 import { PdfWorkerClient } from '@/lib/pdf/client';
 import { visibleStoredName } from '@/lib/pdf/downloads';
-import { NOT_A_PDF } from '@/lib/pdf/failure';
+import { BASE64_PDF, NOT_A_PDF } from '@/lib/pdf/failure';
 import { documentIssues, streamIssue } from '@/lib/pdf/issues';
 import { MAX_INPUT_BYTES } from '@/lib/pdf/limits';
 import { preparePassword } from '@/lib/pdf/prepared-password';
+import { isBase64Pdf } from '@/lib/pdf/saved-as-text';
 import { findHeader } from '@/lib/pdf/start-xref';
 import { ALL_SAMPLES } from '@/lib/site-content';
 import { replaceSampleParam } from '@/lib/site-route';
@@ -73,9 +74,7 @@ const hasStructure = (bytes: Uint8Array) => {
 };
 
 /** The name is cut off first when the toolbar has no room, so it comes last. The invisible marks keep its direction to itself. */
-const notPdfMessage = (name: string) => {
-  const reason = 'That file doesn’t look like a PDF, so it wasn’t opened';
-
+const withName = (reason: string, name: string) => {
   return name.trim() ? `${reason}: “\u2068${visibleStoredName(name)}\u2069”` : `${reason}.`;
 };
 
@@ -113,12 +112,18 @@ const contentProblem = async (file: File, signal: AbortSignal, openIsPdf: boolea
       return undefined;
     }
 
+    if (isBase64Pdf(start)) {
+      return withName('That PDF is encoded as base64. Decode it first, then open it', file.name);
+    }
+
     bytes = await readBytes(file);
   } catch {
     return "That file can't be read. Choose another PDF.";
   }
 
-  return !signal.aborted && !hasStructure(bytes) && (await isNotPdf(bytes, file.name, signal)) ? notPdfMessage(file.name) : undefined;
+  return !signal.aborted && !hasStructure(bytes) && (await isNotPdf(bytes, file.name, signal))
+    ? withName('That file doesn’t look like a PDF, so it wasn’t opened', file.name)
+    : undefined;
 };
 
 // The browser's own text for a dropped connection differs between browsers and doesn't say what to do next.
@@ -321,7 +326,11 @@ export const useDocumentLoader = ({ closeAll, goHome, loadBookmarks, path, setNo
 
     if (bytes.length) {
       setChecking(true);
-      const reason = await contentProblem(file, signal, !inspectionError?.startsWith(NOT_A_PDF));
+      const reason = await contentProblem(
+        file,
+        signal,
+        !(inspectionError?.startsWith(NOT_A_PDF) || inspectionError?.startsWith(BASE64_PDF))
+      );
 
       if (signal.aborted) {
         return;

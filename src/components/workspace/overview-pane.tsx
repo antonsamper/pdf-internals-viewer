@@ -141,13 +141,13 @@ const whatIsHere = ({ pages }: PdfDocumentInfo, objectCount: number) => {
   return `You can still explore what is here: ${pages.length ? plural(pages.length, 'page') : 'no pages'}, ${plural(objectCount, 'object')}.`;
 };
 
-/** Says in the words of the issue in Issues that the file looks cut off, before anything the missing part affects. */
-const CutOffNotice = ({ document, issues, objects }: DocumentProps) => {
+/** Says in the words of the issue in Issues that the file looks cut off or saved as text, before anything that affects. */
+const FileCauseNotice = ({ document, issues, objects }: DocumentProps) => {
   const issue = leadingIssue(issues);
 
   return (
     issue && (
-      <Warning className="mb-6.5" render={<div />} data-cut-off="">
+      <Warning className="mb-6.5" render={<div />} data-file-cause="">
         <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
         <div className="min-w-0 flex-1 space-y-1.5">
           <p>
@@ -631,7 +631,7 @@ export const OverviewPane = ({ resources, ...pane }: OverviewPaneProps) => {
       </PaneIntro>
       {document ? (
         <>
-          <CutOffNotice {...props} document={document} />
+          <FileCauseNotice {...props} document={document} />
           <EncryptionNotice {...props} document={document} />
           {section === 'structure' ? (
             <>

@@ -13,7 +13,7 @@ import { unloadablePage } from '../src/lib/pdf/unloadable-page';
 const OFFSET_SENTENCE = ' Go to the offset below to read that copy.';
 
 const withoutPageNumber = (summary: string) => {
-  return summary.replace(/\bpage (?:\$1|\d+)/i, 'page');
+  return summary.replace(/\bpage (?:\$1|\d+)/i, 'page').replace(/^(?:\$1|[\d,]+) pages/, 'pages');
 };
 
 /** Each opening an issue can have, with the titles it can go with. */
@@ -65,6 +65,24 @@ describe('issue openings', () => {
       'visible',
       "The file doesn't end the way a complete PDF does.",
       'File end unclear: no %%EOF follows object 7 0, which starts at offset 1200.',
+    ],
+    [
+      'This file looks as if it was saved as text',
+      'visible',
+      "Some of its data was replaced and can't be restored from this file, so pages, text, images or fonts may be missing.",
+      "Saved as text: the whole file is valid UTF-8, and its binary data has EF BF BD, which stands for a byte that isn't. The first is at offset 1083.",
+    ],
+    [
+      'Page size missing',
+      'readers',
+      'A page has no size, so each reader picks one',
+      'Object 3 0: page 1 has no /MediaBox of its own or from the nodes its /Parent leads to.',
+    ],
+    [
+      'Page size missing',
+      'readers',
+      '1,200 pages have no size, so each reader picks one',
+      'Object 3 0: page 1 is the first of 1,200 pages without a /MediaBox of their own or from the nodes their /Parent leads to.',
     ],
     [
       'Document unlocked locally',
