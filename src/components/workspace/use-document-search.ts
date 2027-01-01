@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { InspectorTab } from '@/components/object-inspector';
-import type { SearchOutcome, SearchResult } from '@/lib/pdf/document-search';
+import type { SearchedText, SearchOutcome, SearchResult } from '@/lib/pdf/document-search';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
@@ -47,6 +47,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
   /** True from when a page-text search shows its matches until it has checked their pages for cut-off or damaged streams. */
   const [checking, setChecking] = useState(false);
   const [leftOut, setLeftOut] = useState(0);
+  const [searchedText, setSearchedText] = useState<SearchedText>();
   const [engineLoading, setEngineLoading] = useState(false);
   const [cancelRequest, setCancelRequest] = useState(0);
   const [cancelReady, setCancelReady] = useState(0);
@@ -280,6 +281,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
   const show = ({ found, leftOut: missing = 0, message: note }: NonNullable<SearchOutcome>, searchScope: string, term: string) => {
     setResults(found);
     setLeftOut(missing);
+    setSearchedText(undefined);
     setSourceLocationsPage(null);
     setResultsScope(searchScope);
     setResultsQuery(term);
@@ -362,6 +364,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       }
 
       setMessage(outcome.message);
+      setSearchedText(outcome.searchedText);
       setChecking(false);
     } catch (reason) {
       if (token === requestId.current) {
@@ -410,6 +413,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       setScope('pageText');
       void run('pageText');
     },
+    searchedText,
     searching,
     searchingQuery,
     selectResult,

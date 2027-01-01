@@ -83,7 +83,7 @@ describe('checkPageStreams', () => {
       stop: stop.signal,
     });
 
-    expect(outcome).toEqual({ complete: false, damaged: ['101 0'] });
+    expect(outcome).toEqual({ complete: false, damaged: ['101 0'], whole: new Set() });
     expect(checkStream).toHaveBeenCalledTimes(2);
   });
 
@@ -92,7 +92,7 @@ describe('checkPageStreams', () => {
       return id === '102 0' ? { incomplete: true } : { byteLength: 5 };
     });
 
-    expect(outcome).toEqual({ complete: true, damaged: ['102 0'], reads: 3 });
+    expect(outcome).toEqual({ complete: true, damaged: ['102 0'], reads: 3, whole: new Set([0, 2]) });
   });
 
   it.each([
@@ -104,7 +104,7 @@ describe('checkPageStreams', () => {
       await check(() => {
         return { error };
       })
-    ).toEqual({ complete: false, damaged: [], reads: 3 });
+    ).toEqual({ complete: false, damaged: [], reads: 3, whole: new Set() });
   });
 
   it('is complete when a stream has a filter the inspector does not decode', async () => {
@@ -112,7 +112,7 @@ describe('checkPageStreams', () => {
       await check(() => {
         return { error: 'Decoded inspection does not support /LZWDecode. Raw stream bytes remain available.' };
       })
-    ).toEqual({ complete: true, damaged: [], reads: 3 });
+    ).toEqual({ complete: true, damaged: [], reads: 3, whole: new Set([0, 1, 2]) });
   });
 
   it('stops at its limit for decoded data, which counts what damaged streams decode to', async () => {
@@ -120,7 +120,7 @@ describe('checkPageStreams', () => {
       await check((id) => {
         return { byteLength: MAX_PAGE_CHECK_BYTES / 2, ...(id === '101 0' ? { incomplete: true } : {}) };
       })
-    ).toEqual({ complete: false, damaged: ['101 0'], reads: 2 });
+    ).toEqual({ complete: false, damaged: ['101 0'], reads: 2, whole: new Set([1]) });
   });
 
   it('leaves streams that were already decoded out of that limit', async () => {
@@ -128,7 +128,7 @@ describe('checkPageStreams', () => {
       await check(() => {
         return { alreadyDecoded: true, byteLength: MAX_PAGE_CHECK_BYTES };
       })
-    ).toEqual({ complete: true, damaged: [], reads: 3 });
+    ).toEqual({ complete: true, damaged: [], reads: 3, whole: new Set([0, 1, 2]) });
   });
 
   it('stops once it has found enough damaged streams', async () => {
@@ -158,7 +158,7 @@ describe('checkPageStreams', () => {
       }
     );
 
-    expect(outcome).toEqual({ complete: false, damaged: [], reads: 1 });
+    expect(outcome).toEqual({ complete: false, damaged: [], reads: 1, whole: new Set([0]) });
   });
 
   it('reads nothing once cancelled', async () => {

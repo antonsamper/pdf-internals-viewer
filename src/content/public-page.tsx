@@ -988,8 +988,9 @@ const Limitations = function Limitations() {
       </p>
       <UnmappedWords />
       <p>
-        OCR for scanned pages without text is not available, and neither is guaranteed mapping from a specific rendered text occurrence to
-        its source bytes.
+        Page text search leaves out text in form fields. OCR for scanned pages without text is not available, and neither is guaranteed
+        mapping from a specific rendered text occurrence to its source bytes. PDF Internals can’t tell when a font gives other letters than
+        it draws. It marks fonts with no record of their letters in Resources.
       </p>
       <h2>Exports and comparisons</h2>
       <p>

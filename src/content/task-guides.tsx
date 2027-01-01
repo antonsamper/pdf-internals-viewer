@@ -131,9 +131,13 @@ export const SearchGuide = function SearchGuide() {
         <code>/ToUnicode</code>) whose codes all have one length, a standard encoding, or its own list of letter names (
         <code>/Differences</code>), which papers made with LaTeX often use. Joined letters such as “fi” can be one code, so a match on part
         of them highlights the whole code. Mapping covers text in the page’s own content streams. Source locations may differ from rendered
-        reading order. Compressed content has exact decoded ranges, with only its containing stream highlighted in the original file.
-        Scanned pages without text need OCR. For a step-by-step walkthrough, see{' '}
-        <a href="/examples/find-text-source">how to find the source bytes behind text</a>.
+        reading order. Compressed content has exact decoded ranges, with only its containing stream highlighted in the original file. For a
+        step-by-step walkthrough, see <a href="/examples/find-text-source">how to find the source bytes behind text</a>.
+      </p>
+      <p>
+        If a page text search finds nothing, the results show the start of the PDF’s text as it copies. Compare it with the page, because a
+        font <a href="/examples/incorrect-text">can give other letters than it draws</a>. The results also say how many pages have no text
+        to search. Scanned pages need OCR, and text in form fields isn’t searched.
       </p>
       <p>
         Decoded search checks only the first {MAX_DISPLAY_BYTES / 1024} KiB of each stream. It reads bytes as characters, rather than

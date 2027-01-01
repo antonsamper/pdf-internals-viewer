@@ -2,7 +2,7 @@ import { deflateSync } from 'node:zlib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SearchOutcome, SearchRequest } from '../src/lib/pdf/document-search';
-import type { PageTextHit } from '../src/lib/pdf/page-text-search';
+import type { PagesRead, PageTextHit } from '../src/lib/pdf/page-text-search';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared plain JS fixture generator
@@ -777,12 +777,13 @@ const engineFinds = (
   pages: [number, number][] = [],
   limited = false,
   repeated = false,
-  nextObjectNumber: number | null = 9
+  nextObjectNumber: number | null = 9,
+  read?: PagesRead
 ) => {
   engineSearch.mockImplementationOnce(async (...args: unknown[]) => {
     (args[4] as { onEngineReady?: () => void } | undefined)?.onEngineReady?.();
 
-    return { hits, limited, nextObjectNumber, pages: new Map(pages), repeated };
+    return { hits, limited, nextObjectNumber, pages: new Map(pages), read, repeated };
   });
 };
 
@@ -1105,8 +1106,8 @@ describe('page text search', () => {
   });
 
   describe('on pages without a match', () => {
-    const CUT = `1 stream on the pages searched is cut off or damaged, so results may be partial. ${PAGE_TEXT_NOTE}`;
-    const UNCHECKED = `Not every page was checked for cut-off or damaged streams, so results may be partial. ${PAGE_TEXT_NOTE}`;
+    const CUT = '1 stream on the pages searched is cut off or damaged, so results may be partial.';
+    const UNCHECKED = 'Not every page was checked for cut-off or damaged streams, so results may be partial.';
     const drawn = Array.from({ length: 40 }, (_, line) => {
       return `BT /F1 12 Tf 72 ${760 - line * 13} Td (line ${line * 7919}) Tj ET\n`;
     }).join('');
@@ -1137,7 +1138,7 @@ describe('page text search', () => {
     });
 
     it('says so when another page has a match', async () => {
-      expect((await messageFor({ 4: stream(drawn, 60) }, [hit(7)])).message).toBe(CUT);
+      expect((await messageFor({ 4: stream(drawn, 60) }, [hit(7)])).message).toBe(`${CUT} ${PAGE_TEXT_NOTE}`);
     });
 
     it.each([
@@ -1158,7 +1159,7 @@ describe('page text search', () => {
       ['a filter the inspector cannot decode', { 4: '<< /Length 3 /Filter /LZWDecode >>\nstream\nabc\nendstream' }],
       ['a damaged stream that no page draws', { 8: stream(drawn, 60) }],
     ])('leaves the note out for %s', async (_, replaced: Record<number, Buffer | string>) => {
-      expect((await messageFor(replaced)).message).toBe(PAGE_TEXT_NOTE);
+      expect((await messageFor(replaced)).message).toBe('');
     });
 
     it.each([
@@ -1168,7 +1169,7 @@ describe('page text search', () => {
       ['only a number', '7', UNCHECKED],
       ['only a reference to the stream', '8 0 R', UNCHECKED],
       ['an array inside the array', '[8 0 R]', UNCHECKED],
-      ['null', 'null', PAGE_TEXT_NOTE],
+      ['null', 'null', ''],
     ])('checks a page whose /Contents array leads to %s', async (_, body, message) => {
       expect((await messageFor({ 4: body, 8: stream(drawn) })).message).toBe(message);
     });
@@ -1182,10 +1183,10 @@ describe('page text search', () => {
     });
 
     it.each([
-      ['null', PAGE_TEXT_NOTE],
-      ['[]', PAGE_TEXT_NOTE],
-      ['[null 6 0 R]', PAGE_TEXT_NOTE],
-      ['8 0 R', PAGE_TEXT_NOTE],
+      ['null', ''],
+      ['[]', ''],
+      ['[null 6 0 R]', ''],
+      ['8 0 R', ''],
       ['9 0 R', UNCHECKED],
       ['<< /Length 5 >>', UNCHECKED],
       ['(text)', UNCHECKED],
@@ -1201,7 +1202,7 @@ describe('page text search', () => {
       const replaced = { 4: stream(drawn, 60) };
 
       // Page object 3 isn't in the page tree the engine read.
-      expect((await messageFor(replaced, [], [[7, 1]])).message).toBe(PAGE_TEXT_NOTE);
+      expect((await messageFor(replaced, [], [[7, 1]])).message).toBe('');
       // The search reached its match limit on page 1 (object 7), before object 3.
       expect(
         (
@@ -1231,7 +1232,7 @@ describe('page text search', () => {
       ['written in a /Kids array that is an object', { 2: kids('8 0 R'), 8: `[${direct(4)} 7 0 R]` }, directFirst],
     ])('checks a page %s', async (_, replaced, pages) => {
       expect((await messageFor({ ...replaced, 4: stream(drawn, 60) }, [], pages)).message).toBe(CUT);
-      expect((await messageFor(replaced, [], pages)).message).toBe(PAGE_TEXT_NOTE);
+      expect((await messageFor(replaced, [], pages)).message).toBe('');
     });
 
     it.each<[string, Record<number, string>, [number, number][]]>([
@@ -1265,8 +1266,8 @@ describe('page text search', () => {
     });
 
     it.each([
-      ['leaves the note out for an empty stream', '', 0, 32, PAGE_TEXT_NOTE],
-      ['leaves the note out for an empty stream whose /Length counts the end-of-line', '', 2, 34, PAGE_TEXT_NOTE],
+      ['leaves the note out for an empty stream', '', 0, 32, ''],
+      ['leaves the note out for an empty stream whose /Length counts the end-of-line', '', 2, 34, ''],
       ['gives the note for a stream cut to the length of an empty one', drawn, 'cut', 32, CUT],
       ['says it did not check a stream with only an initialisation vector, which may be empty,', drawn, 'cut', 16, UNCHECKED],
     ])('%s in an AES-encrypted file', async (_, content, extra, length, message) => {
@@ -1325,7 +1326,7 @@ describe('page text search', () => {
         { limited: true, repeated: true }
       );
 
-      expect(message).toBe(`Showing 1 page for the first 500 text matches. ${CUT}`);
+      expect(message).toBe(`Showing 1 page for the first 500 text matches. ${CUT} ${PAGE_TEXT_NOTE}`);
     });
 
     it("checks the object PDFium names when the inspector's page list has another page at that number", async () => {
@@ -1418,6 +1419,80 @@ describe('page text search', () => {
       expect((await file.readStream('4 0', 'decoded')).error).toContain('128 MiB total decoded-data limit');
     });
 
+    describe('what it says about their text', () => {
+      const textFor = async (read: PagesRead, replaced: Record<number, Buffer | string> = {}, overrides: Partial<SearchRequest> = {}) => {
+        const file = await pageTextFile(replaced);
+
+        engineFinds([], bothPages, false, false, 9, read);
+
+        return runDocumentSearch(request('pageText', { ...file, term: 'term', ...overrides }));
+      };
+
+      it('counts the pages without text, and gives the start of the first text', async () => {
+        const outcome = await textFor({ blank: [3], first: { objectNumber: 7, text: '\n Total:\r\n\u00a39,250.00\u0011 ' }, unread: 0 });
+
+        expect(outcome?.searchedText).toEqual({
+          blank: 1,
+          pages: 2,
+          partial: false,
+          sample: { page: 2, text: 'Total: £9,250.00⟨U+0011⟩' },
+          unknown: 0,
+        });
+      });
+
+      it('shows ordinary spaces as one space, and characters without a width or with a direction as code points', async () => {
+        const text = 'Net\u00a0total:\t\u2003\u3000£9\u202f250 a\u200bb\u202ec';
+        const outcome = await textFor({ blank: [], first: { objectNumber: 3, text }, unread: 0 });
+
+        expect(outcome?.searchedText?.sample?.text).toBe('Net total: £9 250 a⟨U+200B⟩b⟨U+202E⟩c');
+      });
+
+      it('cuts a long text, and leaves out the number of a page it cannot place', async () => {
+        const outcome = await textFor({ blank: [], first: { objectNumber: 9, text: 'a'.repeat(5000) }, unread: 0 });
+
+        expect(outcome?.searchedText?.sample).toEqual({ page: undefined, text: `${'a'.repeat(200)}…` });
+      });
+
+      it.each<[string, Record<number, Buffer | string>, number, number]>([
+        ['one page has a damaged stream', { 4: stream(drawn, 60) }, 1, 1],
+        ['one page has a damaged stream keyword', { 4: '<< /Length 5 >>\nstrexm\nhello\nendstream' }, 1, 1],
+        ['both pages share a damaged stream', { 6: stream(drawn, 60) }, 0, 2],
+        ['a content stream of one page is missing', { 3: '<< /Type /Page /Parent 2 0 R /Contents 12 0 R >>' }, 1, 1],
+      ])('draws no conclusion from a page without text when %s', async (_, replaced, without, unknown) => {
+        expect((await textFor({ blank: [3, 7], unread: 0 }, replaced))?.searchedText).toMatchObject({ blank: without, unknown });
+      });
+
+      it('draws no conclusion from pages whose streams could not be checked', async () => {
+        const checkStream = vi.fn().mockRejectedValue(new Error('PDF inspection was cancelled.'));
+
+        expect((await textFor({ blank: [3, 7], unread: 0 }, {}, { checkStream }))?.searchedText).toMatchObject({ blank: 0, unknown: 2 });
+      });
+
+      it('counts a page written directly in /Kids', async () => {
+        const file = await pageTextFile({ 2: kids(`[${direct(4)} 7 0 R]`) });
+
+        engineFinds([], directFirst, false, false, 9, { blank: [9, 7], unread: 0 });
+        expect((await runDocumentSearch(request('pageText', file)))?.searchedText).toMatchObject({ blank: 2, unknown: 0 });
+      });
+
+      it('counts only the pages whose text was read', async () => {
+        expect((await textFor({ blank: [3], unread: 1 }))?.searchedText).toEqual({
+          blank: 1,
+          pages: 1,
+          partial: true,
+          sample: undefined,
+          unknown: 0,
+        });
+      });
+
+      it('says nothing until the pages are checked', async () => {
+        const onFound = vi.fn();
+
+        await textFor({ blank: [3, 7], unread: 0 }, {}, { onFound });
+        expect(onFound.mock.calls[0][0]).not.toHaveProperty('searchedText');
+      });
+    });
+
     describe('while the check runs', () => {
       const held = () => {
         let release!: (result: StreamResult) => void;
@@ -1470,7 +1545,7 @@ describe('page text search', () => {
         release({ incomplete: true });
         const outcome = await search;
 
-        expect(outcome?.message).toBe(CUT);
+        expect(outcome?.message).toBe(`${CUT} ${PAGE_TEXT_NOTE}`);
         expect(outcome?.found).toBe(shown.found);
         expect(onFound).toHaveBeenCalledTimes(1);
       });
@@ -1480,7 +1555,7 @@ describe('page text search', () => {
         const { search } = await searching({ stopCheck: stop.signal });
 
         stop.abort();
-        expect(await search).toMatchObject({ found: [{ label: 'Page 1' }], message: UNCHECKED });
+        expect(await search).toMatchObject({ found: [{ label: 'Page 1' }], message: `${UNCHECKED} ${PAGE_TEXT_NOTE}` });
       });
 
       it('gives nothing more once a newer search has replaced it', async () => {

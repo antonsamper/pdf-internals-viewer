@@ -20,6 +20,7 @@ import type { SearchResult } from './types';
 import type { useDocumentSearch } from './use-document-search';
 
 import { uniqueKeys } from './keys';
+import { PageTextHint } from './page-text-hint';
 
 type Search = ReturnType<typeof useDocumentSearch>;
 
@@ -33,7 +34,6 @@ const EMPTY_HINTS: Record<string, string> = {
   decoded: 'Compression and font encodings can hide visible words in PDF bytes.',
   keys: 'This mode searches PDF structure, rather than words printed on a page.',
   objects: 'This mode searches PDF structure, rather than words printed on a page.',
-  pageText: 'Try a shorter phrase. Scanned pages without a text layer need OCR.',
   text: 'Compression and font encodings can hide visible words in PDF bytes.',
 };
 
@@ -480,7 +480,7 @@ const EmptyResults = ({ search }: { search: Search }) => {
       <p className="text-body [overflow-wrap:anywhere] text-foreground">
         {leftOut ? `Matches for “${resultsQuery}” can’t be listed` : `No results for “${resultsQuery}”`}
       </p>
-      {!leftOut && (
+      {!leftOut && resultsScope !== 'pageText' && (
         <span className="text-small">{EMPTY_HINTS[resultsScope] ?? 'Try a shorter sequence of complete hexadecimal bytes.'}</span>
       )}
       {['objects', 'keys', 'text', 'decoded'].includes(resultsScope) && (
@@ -488,6 +488,17 @@ const EmptyResults = ({ search }: { search: Search }) => {
           Search page text instead
         </Button>
       )}
+    </div>
+  );
+};
+
+/** Stays on the page without its text, because screen readers announce only what is added to a live region. */
+const PageTextStatus = ({ search }: { search: Search }) => {
+  const { interrupted, results, searchedText, searching } = search;
+
+  return (
+    <div aria-live="polite">
+      {!searching && !interrupted && !results?.length && searchedText && <PageTextHint searchedText={searchedText} />}
     </div>
   );
 };
@@ -581,6 +592,7 @@ const ResultsBody = ({ search, textSource }: { search: Search; textSource: TextS
       {interrupted === 'failed' && message && <SearchFailure message={message} />}
       <Matches search={search} textSource={textSource} />
       {settled && !search.results?.length && <EmptyResults search={search} />}
+      <PageTextStatus search={search} />
       {settled && message && <CoverageNote message={message} resultsScope={resultsScope} />}
     </div>
   );

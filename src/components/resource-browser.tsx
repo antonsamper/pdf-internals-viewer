@@ -23,7 +23,16 @@ import { visibleStoredName } from '@/lib/pdf/downloads';
 import { property } from '@/lib/pdf/navigation';
 import { plural } from '@/lib/pdf/plural';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
-import { fontEmbedding, imageSize, isImageMask, matchingResources, sharedWith, storedSize, storedTotals } from '@/lib/resource-list';
+import {
+  fontEmbedding,
+  imageSize,
+  isImageMask,
+  lacksLetters,
+  matchingResources,
+  sharedWith,
+  storedSize,
+  storedTotals,
+} from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
@@ -59,6 +68,17 @@ export const StoredSize = ({ shared, size }: { shared: number; size: ReturnType<
       {size === 'unknown' ? 'Size in the PDF not known' : `Takes up ${fileSize(size)} in the PDF`}
       {shared > 0 && `, shared with ${plural(shared, 'other resource')}`}
     </p>
+  );
+};
+
+const FontSummary = ({ object, objectMap }: { object: PdfObjectRecord; objectMap: Map<string, PdfObjectRecord> }) => {
+  return (
+    <div className="mt-1 text-small">
+      <p>{fontEmbedding(object, objectMap)}</p>
+      {lacksLetters(object, objectMap) && (
+        <p className="mt-1">No record of which letters it draws, so its text may copy or search wrongly</p>
+      )}
+    </div>
   );
 };
 
@@ -279,7 +299,7 @@ export const ResourceBrowser = function ResourceBrowser({
                   {object.id} obj
                 </ReferenceButton>
               </div>
-              {kind === 'Font' && <p className="mt-1 text-small">{fontEmbedding(object, objectMap)}</p>}
+              {kind === 'Font' && <FontSummary object={object} objectMap={objectMap} />}
               <p id={`${heading}-label`} className="mt-1 text-xs break-words text-muted-foreground">
                 {kind === 'Attachment' && 'Attachment · '}
                 {visibleStoredName(object.label)}

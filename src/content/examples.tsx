@@ -150,8 +150,11 @@ export const IncorrectTextExample = function IncorrectTextExample() {
       </pre>
       <p>
         With Poppler installed, this command produces a line containing <code>Invoice total: £9,250.00</code>. Readers and extractors may
-        use different fallbacks, so clipboard behaviour can vary. PDF Internals can search page text. Its decoded stream view shows the
-        underlying instructions and font encoding, not a full extraction.
+        use different fallbacks, so clipboard behaviour can vary.
+      </p>
+      <p>
+        You can see the same difference in the inspector. Search <strong>Page text</strong> for <code>1,250</code>: nothing matches, and the
+        results show the page’s text as it copies, with <code>£9,250.00</code> in it.
       </p>
       <ExamplePreview
         src="/examples/incorrect-unicode.png"

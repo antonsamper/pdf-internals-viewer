@@ -55,7 +55,10 @@ export const OPERATION_TIMEOUT_MS = 15_000;
  * that list partial or no source locations.
  */
 export const PAGE_TEXT_MAPPING_MS = 10_000;
-/** How long page-text search checks the pages it searched for content streams that are cut off or damaged. */
+/**
+ * How long page-text search checks the pages it searched for content streams that are cut off or damaged. After a search with no match,
+ * looking for the pages without text has as long again.
+ */
 export const PAGE_CHECK_MS = 5000;
 /** How much that check decodes. It keeps none of it, so this limits only the work. */
 export const MAX_PAGE_CHECK_BYTES = 64 * 1024 * 1024;
