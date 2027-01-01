@@ -13,6 +13,9 @@ export const workerFailure = function workerFailure(detail?: string): string {
 export const NOT_A_PDF = 'This file doesn’t look like a PDF.';
 export const INCOMPLETE_FILE = 'This file looks incomplete.';
 export const MAYBE_INCOMPLETE_FILE = 'This file may be incomplete.';
+/** And for a PDF that a program turned into text. */
+export const BASE64_PDF = 'This file is a PDF encoded as base64.';
+export const SAVED_AS_TEXT = 'This file looks as if it was saved as text.';
 
 const FRESH_COPY = 'If you trust where it came from, try downloading it again.';
 
@@ -38,6 +41,27 @@ interface Failure {
   explanation: string;
   suggestion: string;
 }
+
+/** For a PDF that a program turned into text. */
+const textFile = (message = ''): Failure | undefined => {
+  if (message.startsWith(BASE64_PDF)) {
+    return {
+      explanation: 'Base64 writes a file as plain text, so it can go where only text is allowed. PDF readers can’t open it in that form.',
+      suggestion: 'Decode the base64, save the result as a .pdf file and open that. If a program made this file, have it do the same.',
+      title: 'This file is a PDF encoded as base64',
+    };
+  }
+
+  if (message.startsWith(SAVED_AS_TEXT)) {
+    return {
+      explanation: 'Some of its data was replaced and can’t be restored from this file. What is left isn’t enough to show its structure.',
+      suggestion: 'Make or send the PDF again as binary data, not as text. In code, read and write it as bytes and not as a string.',
+      title: 'This file looks as if it was saved as text',
+    };
+  }
+
+  return undefined;
+};
 
 /** For a file that isn't a PDF, or has too little of one. */
 const wrongFile = (message = ''): Failure | undefined => {
@@ -108,5 +132,5 @@ const readingFailure = (message?: string): Failure => {
 };
 
 export const inspectionFailure = function inspectionFailure(message?: string): Failure {
-  return wrongFile(message) ?? readingFailure(message);
+  return textFile(message) ?? wrongFile(message) ?? readingFailure(message);
 };

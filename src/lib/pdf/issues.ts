@@ -68,6 +68,18 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   {
     effect: 'visible',
     explanation:
+      "Compressed pages, images and fonts are binary data, which isn't valid text. A program that reads a PDF as UTF-8 text puts the character U+FFFD in place of each byte it can't read, and saves that as the three bytes EF BF BD. The original bytes are then gone from the file. It also gets longer, so its cross-reference offsets and stream lengths are often wrong too. In code, read, send and write a PDF as bytes, never as a string.",
+    leads: true,
+    matches: matching(/^Saved as text: /),
+    severity: 'warning',
+    summary:
+      "Some of its data was replaced and can't be restored from this file, so pages, text, images or fonts may be missing. Make or send the PDF again as binary data, not as text.",
+    technicalName: 'Binary data replaced by U+FFFD',
+    title: 'This file looks as if it was saved as text',
+  },
+  {
+    effect: 'visible',
+    explanation:
       'A PDF ends with %%EOF. This file stops before that, inside an object or short of the size it gives for itself. A download that was cut short leaves a file like this. The cross-references usually come last, so they are often missing too, and the inspector then rebuilds them by scanning what is here.',
     leads: true,
     matches: matching(/^File end missing: /),
@@ -86,6 +98,25 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     summary:
       "The file doesn't end the way a complete PDF does. If you trust where it came from, try downloading it again. If the end is missing, pages, text or images may be too, and other readers may not open it.",
     title: 'This file may be incomplete',
+  },
+  {
+    effect: 'readers',
+    explanation:
+      "Every page needs a /MediaBox, which gives its width and height. It can be in the page's own dictionary or in any parent in the page tree. PDFium, the engine in Chrome, uses US Letter, 612 × 792 points, for a page without one. Other readers may choose another size. If the program that wrote the file puts a /MediaBox in the top /Pages node, all its pages use it.",
+    matches: matching(/^Object \d+ \d+: page [\d,]+ (?:has no|is the first of [\d,]+ pages without a) \/MediaBox /),
+    severity: 'warning',
+    summary:
+      'A page has no size, so each reader picks one, and may cut off parts of the page. Set a page size in the program that made the PDF.',
+    technicalName: '/MediaBox not set for a page or its parents',
+    title: 'Page size missing',
+    variants: [
+      {
+        effect: 'readers',
+        matches: /is the first of ([\d,]+) pages/,
+        summary:
+          '$1 pages have no size, so each reader picks one, and may cut off parts of them. Set a page size in the program that made the PDF.',
+      },
+    ],
   },
   {
     matches: matching(/Encrypted document unlocked locally/),

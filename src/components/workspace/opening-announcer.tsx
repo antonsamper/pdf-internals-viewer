@@ -3,8 +3,8 @@ import type { PdfIssue } from '@/lib/pdf/issues';
 import { leadingIssue } from '@/lib/pdf/issues';
 
 /**
- * Tells screen readers that a PDF is opening, why it didn't open, or that it looks cut off. The visible messages aren't live regions,
- * because changing pane or page removes one and shows another, which would announce the same message again or not at all. This stays
+ * Tells screen readers that a PDF is opening, why it didn't open, or that it looks cut off or saved as text. The visible messages aren't live
+ * regions, because changing pane or page removes one and shows another, which would announce the same message again or not at all. This stays
  * mounted outside the panes and pages.
  */
 export const OpeningAnnouncer = ({
