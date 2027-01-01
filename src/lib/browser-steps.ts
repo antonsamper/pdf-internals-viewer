@@ -60,11 +60,15 @@ const tryLater = () => {
   }, 1000);
 };
 
-const addEntries = () => {
-  tryLater();
-  // Past the last one kept, this entry's step is gone and the browser has dropped the ones before it, so it takes that one's place.
+/** Past the last entry kept, this one's step is gone, so it takes that one's place. */
+const startFromHere = () => {
   first += current.entry - kept;
   kept = current.entry;
+};
+
+const addEntries = () => {
+  tryLater();
+  startFromHere();
 
   if (!readEntry()) {
     window.history.replaceState({ ...window.history.state, ...current }, '');
@@ -147,26 +151,23 @@ const stepAt = (reached: StepEntry | undefined) => {
     return arrived ? step : step + moved;
   }
 
-  // The entries before the first step show it too, so this one takes its place and the next Back goes on from here.
-  if (reached.entry < first) {
+  const wanted = reached.entry - first;
+
+  // An entry from before the first step takes its place, so the next Back goes on from here if the browser can't leave.
+  if (wanted < 0) {
     first = reached.entry;
     kept = first;
     newest = Math.min(newest, first + window.history.length - 1);
   }
 
-  return reached.entry - first;
+  return wanted;
 };
 
-const goToPageBefore = () => {
-  window.history.go(first - 1 - current.entry);
-};
-
-/** Leaves the steps by going back. A second try only makes a page that is slow to answer start again. */
+/** Goes to the page before entry 0. There is no second try, as WebKit would count it from that page if it is slow to answer. */
 const leave = () => {
   heading = null;
   clearTimeout(retry);
-  retry = setTimeout(goToPageBefore, 1000);
-  goToPageBefore();
+  window.history.go(-1 - current.entry);
 };
 
 /** Goes on past an entry left from before a reload. A page the reader opened may come after them. */
@@ -185,24 +186,29 @@ const skipForward = () => {
   window.history.go(1);
 };
 
-const land = () => {
+const showReached = (shown: number) => {
+  if (shown !== step) {
+    step = shown;
+    showStep?.(shown);
+  }
+};
+
+const land = (travel?: PopStateEvent) => {
   const entry = readEntry();
   const reached = entry ?? { away: 0, entry: 0 };
   const isForward = reached.entry > current.entry;
   const wanted = stepAt(entry);
   const shown = Math.max(0, Math.min(last, wanted));
+  // Back from the first step. Pressed just as step 1 opens, Back can pass that step's entry as well, and then the PDF stays.
+  const isLeaving = wanted < 0 && step === 0 && travel !== undefined;
 
   current = reached;
   newest = Math.max(newest, reached.entry + reached.away);
   kept = Math.max(kept, Math.min(reached.entry, first + shown));
 
-  if (shown !== step) {
-    step = shown;
-    showStep?.(shown);
-  }
+  showReached(shown);
 
-  if (wanted < 0) {
-    // Back from the first step, before the browser had reached that step's entry.
+  if (isLeaving) {
     leave();
   } else if (isForward && heading === null && !reached.away && reached.entry > first + last) {
     skipForward();
@@ -235,6 +241,12 @@ export const setStep = (shown: number, isNew = false) => {
   step = shown;
   last = isNew ? shown : last;
   kept = isNew ? Math.min(kept, first + Math.max(0, shown - 1)) : kept;
+
+  // Going back first to add the step there could leave the PDF, as a Back pressed meanwhile makes that move end a page too far.
+  if (isNew && shown > 0 && heading === null && !hasMoved() && !current.away && current.entry > kept) {
+    startFromHere();
+  }
+
   follow();
 };
 

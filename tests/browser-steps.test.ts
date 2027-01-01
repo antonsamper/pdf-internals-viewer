@@ -10,7 +10,7 @@ const fakeBrowser = () => {
   let index = 2;
   const listeners = new Map<string, (event: { persisted: boolean }) => void>();
 
-  const faults = { lostMoves: 0, throttled: false };
+  const faults = { lostMoves: 0, reloads: 0, slow: false, throttled: false };
   const first = {
     listener: () => {
       return undefined as void;
@@ -23,9 +23,19 @@ const fakeBrowser = () => {
       return;
     }
 
+    if (!delta) {
+      faults.reloads++;
+    }
+
     setTimeout(() => {
       if (entries[index + delta]) {
         index += delta;
+
+        // WebKit counts from a page as soon as it asks for it, and the workspace stays until the page answers.
+        if (faults.slow) {
+          return;
+        }
+
         first.listener();
         listeners.get('popstate')!({ persisted: false });
       }
@@ -315,24 +325,70 @@ test('goes forward past the entries from before a reload to the page after them'
   expect(browser.now()).toEqual({ state: { away: 0, entry: 0 }, url: '/' });
 });
 
-test('leaves on the second Back when the browser had yet to reach the first step', async () => {
-  const { browser, shown, steps } = await open();
+/** A new PDF on its first step, with the browser on the last entry of the PDF before. */
+const openOnLaterEntry = async () => {
+  const opened = await open();
 
-  steps.setStep(0, true);
+  opened.steps.setStep(0, true);
   vi.advanceTimersByTime(5000);
-  browser.go(1);
+  opened.browser.go(1);
   vi.advanceTimersByTime(5000);
-  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+  expect(opened.browser.now().state).toEqual({ away: 0, entry: 5 });
 
-  // WebKit drops the app's move when the reader presses Back at the same moment.
-  browser.faults.lostMoves = 1;
+  return opened;
+};
+
+test('keeps the PDF when Back is pressed as a step opens on a later entry, then leaves on the next Back', async () => {
+  const { browser, shown, steps } = await openOnLaterEntry();
+
   steps.setStep(1, true);
   browser.go(-1);
-  vi.advanceTimersByTime(100);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: { away: 0, entry: 5 }, url: '/' });
   expect(shown).toEqual([0]);
   browser.go(-1);
   vi.advanceTimersByTime(5000);
   expect(browser.now()).toEqual({ state: null, url: '/before' });
+});
+
+test('keeps the PDF when Back was on its way before the step opened', async () => {
+  const { browser, shown, steps } = await openOnLaterEntry();
+
+  // The browser chose the entry before this one, and the new step's entry came in between.
+  steps.setStep(1, true);
+  browser.go(-2);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: { away: 0, entry: 4 }, url: '/' });
+  expect(shown).toEqual([0]);
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: null, url: '/before' });
+});
+
+test('asks only once for the page before the steps when it is slow to answer', async () => {
+  const { browser, steps } = await openOnLaterEntry();
+
+  steps.setStep(1, true);
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  browser.go(-1);
+  vi.advanceTimersByTime(1);
+  browser.faults.slow = true;
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().url).toBe('/before');
+});
+
+test('never reloads the page when Back passes the first step during a move', async () => {
+  const { browser } = await open();
+
+  browser.faults.lostMoves = 2;
+  const steps = await reload();
+
+  steps.setStep(1, true);
+  browser.go(-2);
+  steps.setStep(0, true);
+  vi.advanceTimersByTime(5000);
+  expect(browser.faults.reloads).toBe(0);
 });
 
 test('counts lost moves again after one that arrived', async () => {
@@ -361,6 +417,8 @@ test('goes on back past the entry it started from after two lost moves', async (
 
   for (const entry of [4, 3]) {
     browser.go(-1);
+    // The move to the page before the steps is lost as well.
+    browser.faults.lostMoves = 1;
     vi.advanceTimersByTime(5000);
     expect(browser.now().state).toEqual({ away: 0, entry });
   }
@@ -368,6 +426,12 @@ test('goes on back past the entry it started from after two lost moves', async (
   steps.setStep(1, true);
   vi.advanceTimersByTime(5000);
   expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 3 });
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: null, url: '/before' });
 });
 
 test('leaves room under the limit for opening a page, and adds the other entries later', async () => {
