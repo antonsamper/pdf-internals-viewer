@@ -227,7 +227,10 @@ const DownloadButtons = ({
             }}
           >
             <Icon aria-hidden="true" className={cn(pending === label && 'animate-spin motion-reduce:animate-none')} />
-            {pending === label ? 'Exporting image…' : label}
+            <span className="grid *:[grid-area:1/1]">
+              <span className={cn(pending === label && 'invisible')}>{label}</span>
+              <span className={cn(pending !== label && 'invisible')}>Exporting image…</span>
+            </span>
           </Button>
         );
       })}

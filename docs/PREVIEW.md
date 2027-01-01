@@ -25,7 +25,7 @@ The browser decodes JPEGs, up to 64 megapixels (`MAX_JPEG_PIXELS`), and scales t
 
 `previewJpeg` in `src/lib/pdf/jpeg.ts` reads the header before anything is decoded:
 
-- It refuses a JPEG with arithmetic coding or more than 8 bits per channel. WebKit draws both, and PDFium leaves them black.
+- It refuses a lossless, hierarchical or arithmetic-coded JPEG, and one without exactly 8 bits per channel. WebKit draws arithmetic-coded ones and ones with more bits, which PDFium leaves black.
 - It refuses a JPEG whose size or channels differ from the dictionary, one without an end marker, and one with less data than its size needs. WebKit draws a cut-off JPEG partly grey and gives no error.
 - It leaves out the rotation and the colour profile inside the JPEG. PDF readers ignore both, but Chromium and WebKit apply the rotation whatever `createImageBitmap` is asked, and WebKit the profile too.
 - It keeps one of the segments that say how the colours are stored. When a three-channel JPEG has both a JFIF and an Adobe segment, PDFium goes by JFIF and WebKit by Adobe.

@@ -135,6 +135,8 @@ export const buildImageFile = async function buildImageFile(
 const inWorker = <T extends ImageBitmap | ImageData>(request: ImageRequest) => {
   const worker = new Worker(new URL('../workers/image.worker.ts', import.meta.url), { type: 'module' });
 
+  let timer: ReturnType<typeof setTimeout>;
+
   return new Promise<T>((resolve, reject) => {
     worker.addEventListener('message', ({ data }: MessageEvent<T | null | undefined>) => {
       const damaged = new Error("the browser couldn't read it. Its data may be damaged.");
@@ -147,13 +149,14 @@ const inWorker = <T extends ImageBitmap | ImageData>(request: ImageRequest) => {
     });
 
     // Everything else waits for this image, and a phone short of memory can stop the worker without an error.
-    AbortSignal.timeout(60_000).addEventListener('abort', () => {
+    timer = setTimeout(() => {
       return reject(new ImageCanvasError('the browser took too long to read it.'));
-    });
+    }, 60_000);
 
     worker.postMessage(request);
   }).finally(() => {
-    return worker.terminate();
+    clearTimeout(timer);
+    worker.terminate();
   });
 };
 

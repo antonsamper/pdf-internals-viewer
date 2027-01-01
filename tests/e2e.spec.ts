@@ -14770,11 +14770,21 @@ test('keeps the buttons where they are when the mask turns out to be damaged', a
 });
 
 test('leaves the mask out after a click for the PNG when it turns out to be damaged', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
   await holdJpegs(page);
   const { card, jpeg } = await maskedJpeg(page, Buffer.from([255]));
 
+  const places = async () => {
+    return [await card.boundingBox(), await card.getByRole('button', JPEG_BUTTON).boundingBox()];
+  };
+
+  await centre(card.getByRole('button', PNG_BUTTON));
+  const before = await places();
+
   await card.getByRole('button', PNG_BUTTON).click();
-  await expect(card.getByRole('button', { name: 'Exporting image…' })).toBeVisible();
+  await expect(card.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeVisible();
+  // The shorter label would leave room for the second button beside the first.
+  expect(await places()).toEqual(before);
   await releaseJpegs(page);
   await expect(card.getByText('Transparency is left out.')).toBeVisible();
   await expect(card.getByRole('img')).toBeVisible();

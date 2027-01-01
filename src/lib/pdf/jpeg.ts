@@ -4,7 +4,7 @@ const isFrame = ([, marker]: Uint8Array) => {
   return marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
 };
 
-/** Arithmetic coding, or more than 8 bits per channel. WebKit draws both, and PDFium leaves them black. */
+/** Lossless, hierarchical or arithmetic coding, or not 8 bits per channel. WebKit draws some that PDFium leaves black. */
 const isUnusual = ([, marker, , , bits]: Uint8Array) => {
   return marker > 0xc2 || bits !== 8;
 };
