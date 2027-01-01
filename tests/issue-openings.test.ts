@@ -238,7 +238,7 @@ describe('issue openings', () => {
       'Chrome reads the main record differently',
       'visible',
       "Chrome reads another copy of this file's main record, or finds none.",
-      "Object 1 0: PDFium reads a different catalogue, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset 444, generation 1, because it keeps an entry for it that it reads before the inspector's.",
+      'Object 1 0: PDFium reads a different catalogue, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset 444, generation 1, because it keeps another entry for it than the inspector.',
     ],
     [
       'Chrome reads the main record differently',
@@ -262,7 +262,7 @@ describe('issue openings', () => {
       'Chrome reads some objects differently',
       'visible',
       'Chrome reads another copy of this object, or finds none.',
-      "Object 4 0: PDFium reads a different object for this number, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset 281, generation 1, because it keeps an entry for it that it reads before the inspector's.",
+      'Object 4 0: PDFium reads a different object for this number, or none. The object is at index 0 of object stream 6, and PDFium reads another copy of that stream, at offset 281, generation 1, because it keeps another entry for it than the inspector.',
     ],
     [
       'Chrome reads some objects differently',
@@ -280,7 +280,7 @@ describe('issue openings', () => {
       'Chrome reads some objects differently',
       'visible',
       'Chrome finds nothing where the inspector finds this object, so pages, text or actions listed here may be missing there.',
-      "Object 4 0: PDFium reads no object for this number. The object is at index 0 of object stream 6, and PDFium can't read that stream, because it keeps an entry for it that it reads before the inspector's.",
+      "Object 4 0: PDFium reads no object for this number. The object is at index 0 of object stream 6, and PDFium can't read that stream, because it keeps another entry for it than the inspector.",
     ],
     [
       'Chrome reads some objects differently',

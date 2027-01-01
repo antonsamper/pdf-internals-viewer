@@ -1978,12 +1978,12 @@ const REBUILD_CAUSE: Record<PdfiumRebuild['reason'], string> = {
     "The first in-use entry of the oldest xref table doesn't lead to its object, so PDFium rebuilds the cross-references by scanning the file",
   'freed-root':
     "PDFium keeps an entry that marks the catalogue free, as it doesn't let an in-use entry replace a free one with a higher generation, so it rebuilds the cross-references by scanning the file",
-  'generation-objects': 'PDFium keeps entries it reads before the ones the inspector uses',
+  'generation-objects': 'PDFium keeps other entries than the ones the inspector uses',
   'generation-pages':
     'PDFium keeps entries it reads before the ones the inspector uses and finds no page through the entries it has, so it rebuilds the cross-references by scanning the file',
   'generation-rebuild':
     "PDFium keeps an in-use catalogue entry it reads before the one the inspector uses, and that entry doesn't lead to the catalogue, so it rebuilds the cross-references by scanning the file",
-  'generation-root': 'PDFium keeps an in-use catalogue entry it reads before the one the inspector uses',
+  'generation-root': 'PDFium keeps another in-use catalogue entry than the one the inspector uses',
   'missing-root': "The catalogue's cross-reference entry doesn't lead to it, so PDFium rebuilds the cross-references by scanning the file",
   'no-pages': 'PDFium counts no pages, so it rebuilds the cross-references by scanning the file',
   'older-root': "The cross-references give the catalogue no in-use entry, but PDFium doesn't apply the entry that marks it free",

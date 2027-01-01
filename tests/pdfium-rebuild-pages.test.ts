@@ -450,25 +450,24 @@ describe('a page PDFium looks for through older entries', () => {
       [['newer', 4, pages[1][2]]],
       { 4: 'newer' },
     ],
-    [
-      'the page tree is in an older copy of its object stream',
-      [{ objects: [...pages.slice(1), catalogue], table: { 1: 'catalogue', 3: 'page' } }, packed(none, 2)],
-      [
-        [
-          'newer',
-          30,
-          [
-            [2, pages[0][2]],
-            [5, '(newer)'],
-          ],
-        ],
-      ],
-      { 30: 'newer' },
-    ],
   ])('makes the check incomplete when %s', async (_, sections, objects, entries) => {
     const { rebuild } = await inspectHidden(sections, objects, entries);
 
     expect(rebuild).toMatchObject({ limited: true, reason: 'pages' });
+  });
+
+  it('is not found when the page tree is in an older copy of its object stream', async () => {
+    const members = [
+      [2, pages[0][2]],
+      [5, '(newer)'],
+    ];
+    const { rebuild } = await inspectHidden(
+      [{ objects: [...pages.slice(1), catalogue], table: { 1: 'catalogue', 3: 'page' } }, packed(none, 2)],
+      [['newer', 30, members]],
+      { 30: 'newer' }
+    );
+
+    expect(rebuild).toEqual({ count: 1, ids: ['2 0'], noPage: 'empty', reason: 'pages' });
   });
 
   it('is not found when a page tree with a higher generation leads to an older kid', async () => {
@@ -497,13 +496,11 @@ describe('a page PDFium looks for through older entries', () => {
   it.each([
     ['the last one', ''],
     ['not the last one', object(1, catalogue[2] as string, 5)],
-  ])('makes the check incomplete when the older catalogue is not a dictionary and the newer is %s', async (_, tail) => {
-    // PDFium keeps the number it had read, and can't open the file.
+  ])('says that PDFium cannot open the file when the older catalogue is not a dictionary and the newer is %s', async (_, tail) => {
     const older = { objects: [...pages, ['older', 1, '42']], table: { 1: 'older', ...pageEntries } };
     const { rebuild } = await inspectHidden([older], [['newer', 1, catalogue[2]]], { 1: 'newer' }, tail);
 
-    expect(rebuild).toMatchObject({ keptCopy: 1, limited: true });
-    expect(rebuild).not.toHaveProperty('catalogue');
+    expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root', unusableCatalogue: 'certain' });
   });
 
   it('makes the check incomplete when a kid that is a reference has a later copy', async () => {
