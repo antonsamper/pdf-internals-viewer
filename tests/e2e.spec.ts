@@ -1991,7 +1991,7 @@ test('notes the catalogue PDFium reads when an older section gives it in use wit
   const actions = page.getByRole('region', { name: 'PDF actions' });
 
   await expect(actions).toContainText(
-    'PDFium keeps an in-use catalogue entry it reads before the one the inspector uses and reads an unindexed copy of object 1 as the catalogue.'
+    'PDFium keeps another in-use catalogue entry than the one the inspector uses and reads an unindexed copy of object 1 as the catalogue.'
   );
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-generation-actions.png') });
@@ -2099,7 +2099,7 @@ test('notes the action PDFium reads when an older section gives it in use with a
 
   await sections.getByRole('button', { name: /^Actions/ }).click();
   await expect(page.getByRole('region', { name: 'PDF actions' })).toContainText(
-    'PDFium keeps entries it reads before the ones the inspector uses and reads a different object for object number 4.'
+    'PDFium keeps other entries than the ones the inspector uses and reads a different object for object number 4.'
   );
   await mkdir(resolve('.context'), { recursive: true });
   await page.screenshot({ animations: 'disabled', path: screenshotPath('kept-object-actions.png') });

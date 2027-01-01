@@ -813,7 +813,7 @@ it('reads the last copy when PDFium finds neither the catalogue nor a page befor
   expect(rebuild).toMatchObject({ unusableAfterRebuild: 'copy', unusableCatalogue: 'certain' });
 });
 
-it('is not certain that PDFium cannot open the file when an older catalogue may keep it from rebuilding', async () => {
+it('names the older catalogue when that keeps PDFium from rebuilding', async () => {
   // PDFium opens this file through the older catalogue and never reads the last trailer.
   const { rebuild } = await inspect(
     [
@@ -832,7 +832,7 @@ it('is not certain that PDFium cannot open the file when an older catalogue may 
     trailer('88 0 R')
   );
 
-  expect(rebuild).toMatchObject({ limited: true, unusableCatalogue: 'possible' });
+  expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'generation-root' });
 });
 
 describe('a kept copy of the catalogue that is a reference', () => {

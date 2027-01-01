@@ -556,8 +556,10 @@ describe('references in /XRefStm streams that PDFium resolves while it loads the
     };
 
     const { offsets } = sectionsPdf({ sections: sections({}) });
+    const { document } = await inspect(sectionsPdf({ sections: sections(offsets) }).bytes);
 
-    expect(await rebuildReason({ sections: sections(offsets) })).toBeUndefined();
+    // PDFium keeps the oldest entry for object 20, which the unread stream replaces only in the inspector.
+    expect(document.pdfiumRebuild).toMatchObject({ ids: ['20 0'], limited: true, reason: 'generation-objects' });
   });
 
   /** /W is packed in object stream 30, and the newest section lists another copy of that stream. */

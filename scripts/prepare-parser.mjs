@@ -1100,7 +1100,7 @@ function inspectionMergeStreamEntry(combined, tableEntries, objNum, entry, bytes
 /**
  * Numbers whose entry came from a /XRefStm stream that PDFium doesn't read. It skips the stream of the oldest section, never
  * reads /XRefStm in a cross-reference stream, and lets a table entry marked free with a non-zero generation hide the
- * stream entry of its own section. PDFium finds no object for these numbers unless it rebuilds the cross-references.
+ * stream entry of its own section. PDFium finds no object for these numbers unless an older section gives one or it rebuilds the cross-references.
  */
 function inspectionReaderSkippedNumbers() {
   const oldest = inspectionXRefSections - 1;
