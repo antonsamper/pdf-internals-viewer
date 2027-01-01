@@ -16160,11 +16160,11 @@ test.describe('on a screen with three pixels to a point', () => {
         })
       );
 
-      // WebKit varies the colours by 1.
+      // WebKit softens the edges of the squares by up to 3 on Linux. The colours are 16 apart, and a dotted line is between them.
       const stray = colours.pixels.filter((pixel) => {
         return ![118, 134].some((red) => {
           return [red, red - 10, red + 9].every((value, channel) => {
-            return Math.abs(pixel[channel] - value) <= 1;
+            return Math.abs(pixel[channel] - value) <= 4;
           });
         });
       });
