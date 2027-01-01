@@ -617,7 +617,10 @@ const ProcessingLimits = function ProcessingLimits() {
       <h2>File and processing limits</h2>
       <dl>
         <dt>Maximum input size</dt>
-        <dd>{MAX_INPUT_BYTES / 1024 / 1024} MiB</dd>
+        <dd>
+          {MAX_INPUT_BYTES / 1024 / 1024} MiB. To find what makes a larger PDF so big, export a few of its pages with another app and open
+          those.
+        </dd>
         <dt>Maximum indexed objects</dt>
         <dd>{MAX_OBJECTS.toLocaleString('en-US')}</dd>
         <dt>Decoded bytes per stream</dt>

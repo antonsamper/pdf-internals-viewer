@@ -78,6 +78,7 @@ import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
 import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
+import { restrictions } from './restrictions.ts';
 import { findHeader } from './start-xref.ts';
 import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
@@ -901,6 +902,12 @@ const endFields = (bytes: Uint8Array, warnings: string[]): Pick<PdfDocumentInfo,
     : { trailingData: trailing, warnings };
 };
 
+const restrictionField = ({ encryption }: ParsedDocument, locked: boolean): Pick<PdfDocumentInfo, 'restrictions'> => {
+  const asked = encryption && !locked ? restrictions(encryption.permissionsRaw, encryption.revision) : [];
+
+  return asked.length ? { restrictions: asked } : {};
+};
+
 const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
   const { bytes, parsed } = opened;
   const root = parsed.trailer.getRef('Root');
@@ -926,6 +933,7 @@ const documentInfo = (opened: OpenedDocument): PdfDocumentInfo => {
     pages: opened.pages,
     ...(opened.repeatedKids ? { repeatedKids: opened.repeatedKids } : {}),
     ...(opened.preparedPassword ? { preparedPassword: opened.preparedPassword } : {}),
+    ...restrictionField(parsed, opened.locked),
     recovered: parsed.recoveredViaBruteForce,
     ...(opened.pdfiumRebuild ? { pdfiumRebuild: opened.pdfiumRebuild } : {}),
     ...recoveryFields(opened),

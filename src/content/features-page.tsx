@@ -55,8 +55,10 @@ const OpenSection = function OpenSection() {
         <dt>Encrypted PDFs</dt>
         <dd>
           Files with an empty opening password unlock automatically. For other files, enter the opening or owner password; it stays in
-          memory and is cleared when you close the document. Original bytes stay available while a file is locked. If the last update left
-          the encryption settings out, the inspector uses those from the version before it, and Issues says so.
+          memory and is cleared when you close the document. Original bytes stay available while a file is locked. File details lists what
+          an unlocked file asks readers not to allow, such as printing, copying text or filling in forms. Each reader app decides whether to
+          follow that, and PDF Internals still shows and saves the contents. If the last update left the encryption settings out, the
+          inspector uses those from the version before it, and Issues says so.
         </dd>
         <dt>Damaged files</dt>
         <dd>
@@ -331,9 +333,9 @@ const ResourcesSection = function ResourcesSection() {
           their subtype and encoding; images show their colour space, and a thumbnail when the format allows, which an opened image shows
           too. Image masks and soft masks are labelled. Each card with an image, form, attachment or font file says how much its data takes
           up in the PDF, and Largest first puts the biggest at the top. Overview adds up those sizes for each kind, beside the size of the
-          file. When part of an object is past an inspection limit, it says attachments may be missing and links to that object. It also
-          says so when the download list reaches its limit. A long download list, here or in an object's view, shows its first 20 files and
-          a Show more button.
+          file, and each total opens that kind with the largest first. When part of an object is past an inspection limit, it says
+          attachments may be missing and links to that object. It also says so when the download list reaches its limit. A long download
+          list, here or in an object's view, shows its first 20 files and a Show more button.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>

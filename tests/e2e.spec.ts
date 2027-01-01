@@ -4881,6 +4881,22 @@ const leavePlace = async (page: Page) => {
 
 const TOO_LARGE = 64 * 1024 * 1024 + 1;
 
+/** How much of a message the toolbar cuts off. */
+const hiddenHeight = (message: Locator) => {
+  return message.evaluate((element) => {
+    return element.scrollHeight - element.clientHeight;
+  });
+};
+
+test('says how big a file over the limit is when no PDF is open', async ({ page }) => {
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await expect(page).toHaveURL(/\/guide$/);
+  await giveFile(page, TOO_LARGE + 1024 * 1024, 'drop');
+  await expect(page.getByRole('alert')).toHaveText('This file is 65.0 MiB, and the limit is 64 MiB. Export a few pages and open those.');
+  await expect(page.getByRole('button', { exact: true, name: 'Dismiss error' })).toBeVisible();
+  await expect(page).toHaveURL(/\/guide$/);
+});
+
 for (const width of [1440, 390]) {
   for (const how of ['picker', 'drop'] as const) {
     test(`keeps the place, pin and search when the next file from a ${how} can't be opened at ${width}px`, async ({ page }) => {
@@ -4892,10 +4908,12 @@ for (const width of [1440, 390]) {
 
       for (const [size, error] of [
         [0, 'That file is empty.'],
-        [TOO_LARGE, 'That file is over the 64 MiB limit.'],
+        [TOO_LARGE, 'This file is just over the 64 MiB limit. Export a few pages and open those.'],
+        [TOO_LARGE + 1024 * 1024, 'This file is 65.0 MiB, and the limit is 64 MiB. Export a few pages and open those.'],
       ] as const) {
         await giveFile(page, size, how);
         await expect(documentToolbar(page)).toContainText(error);
+        expect(await hiddenHeight(documentToolbar(page).locator('[title]', { hasText: error }))).toBe(0);
         await expect(page.getByRole('alert')).toContainText(error);
         await expectPlace();
         expect(await page.locator('[data-workspace]').boundingBox()).toEqual(panes);
@@ -5569,6 +5587,108 @@ for (const width of [1440, 390]) {
         await expect(inspector.getByRole('button').first()).toBeFocused();
       });
     }
+  });
+}
+
+const LOCKED_PDF = resolve('tests/fixtures/encryption/AES-256-password.pdf');
+
+const dropFile = async (page: Page, file: string) => {
+  await page.evaluate(
+    (bytes) => {
+      const dataTransfer = new DataTransfer();
+
+      dataTransfer.items.add(new File([new Uint8Array(bytes)], 'dropped.pdf', { type: 'application/pdf' }));
+      document.querySelector('main')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+    },
+    [...(await readFile(file))]
+  );
+};
+
+for (const width of [1440, 390]) {
+  test.describe(`keyboard focus when a locked PDF opens at ${width}px`, () => {
+    test.use({ viewport: { height: 900, width } });
+
+    for (const { how, open } of [
+      {
+        how: "the header's button",
+        open: (page: Page) => {
+          return chooseFile(page.getByRole('button', { exact: true, name: 'Open PDF' }), LOCKED_PDF);
+        },
+      },
+      {
+        how: 'a drop',
+        open: (page: Page) => {
+          return dropFile(page, LOCKED_PDF);
+        },
+      },
+    ]) {
+      test(`moves to the password field after ${how}`, async ({ page }) => {
+        const password = page.getByRole('textbox', { exact: true, name: 'PDF password' });
+
+        await open(page);
+        await expect(password).toBeFocused();
+        await expect(password).toBeInViewport({ ratio: 1 });
+        await page.keyboard.type('secret');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('status').filter({ hasText: 'Encrypted PDF unlocked locally' })).toBeVisible();
+      });
+    }
+
+    test('moves from the search box of the PDF it replaces after the shortcut', async ({ page }) => {
+      await openMinimal(page);
+      await page.getByRole('textbox', { exact: true, name: 'Search document' }).focus();
+      await openFromKeyboard(page, LOCKED_PDF);
+      await expect(page.getByLabel('PDF password', { exact: true })).toBeFocused();
+    });
+
+    test('stays where it is when the next file is turned away', async ({ page }) => {
+      await page.getByLabel('Open local PDF').setInputFiles(LOCKED_PDF);
+      await expect(page.getByLabel('PDF password', { exact: true })).toBeFocused();
+      const close = page.getByRole('button', { exact: true, name: 'Close PDF' });
+
+      await close.focus();
+      await giveFile(page, 'Meeting notes', 'drop');
+      await expect(documentToolbar(page)).toContainText('doesn’t look like a PDF');
+      await expect(close).toBeFocused();
+    });
+  });
+}
+
+test('scrolls the password field into view in a short window', async ({ page }) => {
+  await page.setViewportSize({ height: 360, width: 640 });
+  await page.getByLabel('Open local PDF').setInputFiles(LOCKED_PDF);
+  const password = page.getByLabel('PDF password', { exact: true });
+
+  await expect(password).toBeFocused();
+  await expect(password).toBeInViewport({ ratio: 1 });
+});
+
+test('leaves focus on what shows when a locked PDF opens while a phone shows another pane', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await openMinimal(page);
+  await page.getByRole('button', { exact: true, name: 'Original bytes' }).click();
+  await dropFile(page, LOCKED_PDF);
+  await expect(page.getByRole('contentinfo')).toContainText('Locked document');
+  await expect(page.locator('#pdf-password')).toBeHidden();
+  await expect(page.locator('#pdf-password')).not.toBeFocused();
+  await expect(page.locator('[data-pane][inert] *:focus')).toHaveCount(0);
+});
+
+for (const width of [1440, 390]) {
+  test(`lists what a file asks readers not to allow, and only once it's unlocked, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const facts = page.locator('[data-document-facts]');
+    const asked = page.locator('[data-restrictions]');
+
+    await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-128-empty.pdf'));
+    await expect(facts).toContainText('EncryptionEncrypted');
+    await expect(asked.getByRole('listitem')).toHaveText(['Copying text and images']);
+    await expect(asked).toContainText('This is a request. Each reader app decides whether to follow it.');
+
+    await page.getByLabel('Open local PDF').setInputFiles(LOCKED_PDF);
+    await expect(page.getByLabel('PDF password', { exact: true })).toBeVisible();
+    await expect(facts).toContainText('EncryptionEncrypted');
+    await expect(asked).toHaveCount(0);
   });
 }
 
@@ -9866,13 +9986,17 @@ test('previews the selected page after a page the page tree lists twice, and Iss
 });
 
 /** Opens a file with pages 3, 4 and 5, and returns its preview and the rows of its Pages list. Only page 5 is 500 points high. */
-const openCountedPages = async (page: Page, count: number | undefined, options: { kids?: string; nodes?: [number, string][] } = {}) => {
+const openCountedPages = async (
+  page: Page,
+  count: number | undefined,
+  { openTimeout, ...options }: { kids?: string; nodes?: [number, string][]; openTimeout?: number } = {}
+) => {
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(repeatedPagesPdf({ count, kids: '[3 0 R 4 0 R 5 0 R]', ...options }).bytes),
     mimeType: 'application/pdf',
     name: 'counted-pages.pdf',
   });
-  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed', { timeout: openTimeout });
   await page
     .getByRole('navigation', { name: 'Document sections' })
     .getByRole('button', { name: /^Pages/ })
@@ -10393,6 +10517,7 @@ test("says the preview can't show a page past the part of a /Kids array the insp
   const { expectImage, preview, rows, warning } = await openCountedPages(page, 2, {
     kids: `[3 0 R 4 0 R ${'5 0 R '.repeat(251000)}6 0 R]`,
     nodes: [[6, '<< /MediaBox [0 0 300 200] >>']],
+    openTimeout: 60000,
   });
 
   await rows.nth(1).click();
@@ -14872,8 +14997,9 @@ test('shows that one image takes nearly all of the oversized image sample', asyn
 
   await expect(sizes.getByRole('term')).toHaveText(['Fonts', 'Images']);
   await expect(sizes.getByRole('definition')).toHaveText(['No font files', '4.1 MiB of 4.1 MiB']);
-  await chooseSection(page, /^Resources/);
-  await page.getByRole('button', { exact: true, name: 'Largest first' }).click();
+  await expect(sizes.getByRole('button')).toHaveCount(1);
+  await sizes.getByRole('button', { name: /^Images/ }).click();
+  await expect(page.getByRole('button', { exact: true, name: 'Largest first' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('article').first()).toContainText('1200 × 1200 image');
   await expect(page.getByRole('article').first()).toContainText('Takes up 4.1 MiB in the PDF');
 });
@@ -14950,6 +15076,80 @@ test('orders resources with the largest first, with the filters and through Back
   await chooseSection(page, /^Resources/);
   await expect(order).toHaveAttribute('aria-pressed', 'false');
 });
+
+for (const width of [1440, 390]) {
+  test(`keeps each size in Overview level with its label in a row like the others at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    await openBytes(page, 'sizes.pdf', sizedResourcesPdf());
+
+    const rows = await page.locator('[data-document-facts] > div, [data-stored-sizes] > div').evaluateAll((elements) => {
+      return elements.map((row) => {
+        const middle = (element: Element) => {
+          const { bottom, top } = element.getBoundingClientRect();
+
+          return (top + bottom) / 2;
+        };
+
+        const link = row.querySelector('button');
+
+        return {
+          fromLabel: link ? Math.abs(middle(row.querySelector('dt')!) - middle(link)) : 0,
+          fromMiddle: Math.abs(middle(row) - middle(row.querySelector('dt')!)),
+          height: row.getBoundingClientRect().height,
+        };
+      });
+    });
+    const heights = rows.map(({ height }) => {
+      return height;
+    });
+
+    expect(rows).toHaveLength(10);
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(6);
+
+    for (const { fromLabel, fromMiddle } of rows) {
+      expect(fromLabel).toBeLessThanOrEqual(1);
+      expect(fromMiddle).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test(`opens each kind with the largest first from its size in Overview at ${width}px, from the keyboard`, async ({ page }) => {
+    await page.setViewportSize({ height: 844, width });
+    const resources = await openResources(page, sizedResourcesPdf(), /^All 6$/);
+    const cards = resources.getByRole('article').getByRole('button', { name: /^\d+ 0 obj$/ });
+    const sizes = page.locator('[data-stored-sizes]');
+
+    // Opened from the explorer, Resources has every kind in the file's order.
+    await expect(cards).toHaveText(['4 0 obj', '5 0 obj', '6 0 obj', '7 0 obj', '8 0 obj', '10 0 obj']);
+    // The link clears this, as it would hide what the size counts.
+    await resources.getByRole('textbox', { name: 'Filter resources' }).fill('no such resource');
+    await chooseSection(page, /^Overview/);
+
+    for (const [name, listed] of [
+      ['Fonts: 300 B of ', ['7 0 obj', '8 0 obj']],
+      ['Images: At least 410 B of ', ['5 0 obj', '4 0 obj', '10 0 obj']],
+      ['Forms: 200 B of ', ['6 0 obj']],
+    ] as const) {
+      const link = sizes.getByRole('button', { name });
+
+      await expect(link).toHaveAccessibleName(/, show the largest first in Resources$/);
+
+      if (width === 390) {
+        await centre(link);
+        expect.soft((await tapArea(link)).side, name).toBeGreaterThanOrEqual(TAP_AREA);
+      }
+
+      await pressButton(link);
+      await expect(cards).toHaveText([...listed]);
+      await expect(resources.getByRole('button', { exact: true, name: 'Largest first' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(resources.getByRole('textbox', { name: 'Filter resources' })).toHaveValue('');
+      await page.goBack();
+      await expect(link).toBeVisible();
+    }
+
+    await page.goForward();
+    await expect(cards).toHaveText(['6 0 obj']);
+  });
+}
 
 for (const width of [320, 390, 900]) {
   test(`gives a font's inner font and its only page 44px tap areas at ${width}px`, async ({ page }) => {
