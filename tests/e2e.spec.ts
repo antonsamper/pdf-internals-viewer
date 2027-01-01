@@ -12670,6 +12670,93 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('the app’s Back and Forward move one step when the browser takes over a second', async ({ page }) => {
+  await page.goto('/?sample=minimal');
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await takeThreeSteps(page);
+
+  // Every move lands 1.2 seconds late, in the order asked, as on a slow computer.
+  await page.evaluate(() => {
+    const go = window.history.go.bind(window.history);
+    const traverseTo = window.navigation.traverseTo.bind(window.navigation);
+    const { dataset } = document.documentElement;
+    let waiting = 0;
+    const late = (move: () => void) => {
+      dataset.moves = String(++waiting);
+      setTimeout(move, 1200);
+
+      // Leaves time for the page to hear of the last one.
+      setTimeout(() => {
+        dataset.moves = String(--waiting);
+      }, 1700);
+    };
+
+    window.history.go = (delta) => {
+      late(() => {
+        go(delta);
+      });
+    };
+
+    window.navigation.traverseTo = (key) => {
+      const finished = new Promise<NavigationHistoryEntry>((resolve, reject) => {
+        late(() => {
+          traverseTo(key).finished!.then(resolve, reject);
+        });
+      });
+
+      return { committed: finished, finished };
+    };
+  });
+
+  const expectStep = async (step: number, title: string) => {
+    await expect(page.locator('html')).toHaveAttribute('data-moves', '0');
+    await expectBrowserStep(page, step);
+    await expect(openedTitle(page)).toContainText(title);
+  };
+
+  await travelButton(page, 'Back').click();
+  await expectStep(2, '2 0 obj');
+  await travelButton(page, 'Forward').click();
+  await travelButton(page, 'Back').click();
+  await expectStep(2, '2 0 obj');
+
+  // The browser's own Back, pressed before the app's has landed.
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[data-document-toolbar] [aria-label="Back"]')!.click();
+
+    setTimeout(() => {
+      window.history.go(-1);
+    }, 500);
+  });
+
+  await expectStep(0, 'Document overview');
+});
+
+test('the browser’s Back counts soon after it dropped a move of the app', async ({ page }) => {
+  await page.goto('/?sample=minimal');
+  await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
+  await takeThreeSteps(page);
+
+  await page.evaluate(() => {
+    const go = window.history.go.bind(window.history);
+
+    window.history.go = () => {
+      window.history.go = go;
+    };
+  });
+
+  await travelButton(page, 'Back').click();
+  await expect(openedTitle(page)).toContainText('2 0 obj');
+  // The app asks again after a second.
+  await expectBrowserStep(page, 2);
+  await openReference(page, '3 0').click();
+  await expect(openedTitle(page)).toContainText('3 0 obj');
+  await page.goBack();
+  await expectBrowserStep(page, 2);
+  await expect(openedTitle(page)).toContainText('2 0 obj');
+  await expect(travelButton(page, 'Forward')).toBeEnabled();
+});
+
 test('the app’s Forward stays in the app after another page took the place of its later steps', async ({
   baseURL,
   browserName,

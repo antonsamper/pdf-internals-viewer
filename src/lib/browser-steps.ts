@@ -15,6 +15,15 @@ let room = 80;
 /** The entry a move is on its way to. WebKit makes one move out of two asked for together, so there is only ever one. */
 let heading: number | null = null;
 let isRetry = false;
+/** The entry last asked for twice, and until when the second request can still land there. */
+let askedTwice = { entry: -1, until: 0 };
+/** How many moves have landed, counted before any other listener hears of one. */
+let landings = 0;
+/**
+ * Whether the browser says the reader made the last move. Chromium says so for its own buttons. WebKit says so only for the page's
+ * moves within a second of a click, so the second request must wait longer than that.
+ */
+let isReaders = false;
 /** Whether the app is on its way to the page before the steps. */
 let isLeaving = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -45,11 +54,61 @@ const push = (entry: StepEntry, url?: string | URL) => {
   }, 10_000);
 };
 
-/** Chromium can drop a move when the reader presses Back at the same moment. Trying again changes nothing if it arrived. */
+/** An entry's name in the Navigation API, which Safari has from version 26.2 and Firefox from 147. */
+const keyOf = (entry: number) => {
+  const { navigation } = window as Partial<Window>;
+
+  return navigation?.entries()[(navigation.currentEntry?.index ?? NaN) + entry - current.entry]?.key;
+};
+
+/** Asks for an entry by name if it can. That changes nothing if the first move was only slow, but a second `go` would count from where that lands. */
+const askAgain = (entry: number) => {
+  const isStep = window.location.pathname === '/' && !current.away && entry >= oldestEntry() && entry <= kept;
+  const key = isStep && entry !== current.entry && keyOf(entry);
+
+  if (key) {
+    const { committed, finished } = window.navigation.traverseTo(key);
+    const asked = { entry, until: performance.now() + 3000 };
+    const before = landings;
+
+    askedTwice = asked;
+
+    // Both reject if the browser drops this move too. Chromium settles them just before the first move lands, with this one still to come.
+    void Promise.allSettled([committed, finished]).then(() => {
+      if (landings > before) {
+        setTimeout(() => {
+          asked.until = 0;
+        });
+      }
+    });
+  }
+
+  return Boolean(key);
+};
+
+/** Whether this is the second request for a move that had landed, after the reader went on from there. */
+const isSecondLanding = ({ away, entry }: StepEntry) => {
+  const isSecond = entry === askedTwice.entry && !away && !isReaders && performance.now() < askedTwice.until;
+
+  askedTwice.until = isSecond ? 0 : askedTwice.until;
+
+  return isSecond;
+};
+
+/** Chromium can drop a move when the reader presses Back at the same moment. */
 const tryLater = () => {
+  const wait = isRetry ? 3000 : 1100;
+
   clearTimeout(retry);
 
   retry = setTimeout(() => {
+    if (heading !== null && !isRetry && askAgain(heading)) {
+      isRetry = true;
+      tryLater();
+
+      return;
+    }
+
     // Lost twice, the entry may not exist, so the steps go on from this one.
     if (heading !== null && isRetry) {
       kept = Math.min(kept, current.entry);
@@ -59,7 +118,7 @@ const tryLater = () => {
     isRetry = heading !== null;
     heading = null;
     follow();
-  }, 1000);
+  }, wait);
 };
 
 /** Past the last entry kept, this one's step is gone, so it takes that one's place. */
@@ -157,7 +216,7 @@ const stepAt = (reached: StepEntry | undefined) => {
     return arrived ? step : step + moved;
   }
 
-  return reached.entry - first;
+  return isSecondLanding(reached) ? step : reached.entry - first;
 };
 
 /** Goes to the page before entry 0. There is no second try, as WebKit would count it from that page if it is slow to answer. */
@@ -242,6 +301,19 @@ export const connectBrowserSteps = (onShow: (step: number) => void) => {
   showStep = onShow;
   window.addEventListener('popstate', land);
   window.addEventListener('pageshow', restore);
+
+  window.addEventListener(
+    'popstate',
+    () => {
+      landings++;
+    },
+    true
+  );
+
+  (window as Partial<Window>).navigation?.addEventListener('navigate', ({ userInitiated }) => {
+    isReaders = userInitiated;
+  });
+
   // A reload keeps the entries but not the PDF, so this goes back to the first. Loading on a later entry isn't a move forward.
   current = readEntry() ?? current;
   land();
