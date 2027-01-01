@@ -14892,6 +14892,99 @@ test('names what each object is before its number, whatever the name holds', asy
   await expect(links.getByRole('button', { name: /1006 0 R/ })).toHaveText(/Unnamed font · 1006 0 R$/);
 });
 
+test('names form fields and tags in every list, and says what an opened field contains', async ({ page }) => {
+  const bytes = onePagePdf('/AcroForm << /Fields [4 0 R] >> /StructTreeRoot 7 0 R', [
+    [4, '<< /T (member) /Kids [5 0 R 6 0 R] >>'],
+    [5, '<< /Type /Annot /Subtype /Widget /FT /Tx /Parent 4 0 R /T (number) /Ff 1 /V (RRC-20418) /Rect [0 0 9 9] >>'],
+    [6, '<< /Type /Annot /Subtype /Widget /FT /Tx /Parent 4 0 R /T (code) /Ff 8192 /V (hunter2) /Rect [0 0 9 9] >>'],
+    [7, '<< /Type /StructTreeRoot /K [8 0 R 9 0 R] >>'],
+    [8, '<< /Type /StructElem /S /Figure /P 7 0 R /Alt (A cat) >>'],
+    [9, '<< /Type /StructElem /S /Figure /P 7 0 R >>'],
+  ]);
+
+  await openBytes(page, 'form.pdf', bytes);
+  await chooseSection(page, /^All objects/);
+  const rows = objectList(page).getByRole('button');
+
+  for (const [index, name] of [
+    [3, 'member Field · 4 0 obj'],
+    [4, 'member.number Field · 5 0 obj'],
+    [7, 'Figure Tag · 8 0 obj'],
+    [8, 'Figure, no alternative text Tag · 9 0 obj'],
+  ] as const) {
+    await expect(rows.nth(index)).toHaveAccessibleName(name);
+  }
+
+  const search = page.getByRole('textbox', { name: 'Search document' });
+  const results = page.locator('[data-search-result]');
+
+  await search.fill('no alternative');
+  await search.press('Enter');
+  await expect(results).toHaveText(['Figure, no alternative textStructElem · 9 0 obj']);
+  await search.fill('member.number');
+  await search.press('Enter');
+  await expect(results).toHaveText(['member.numberAnnot · Widget · 5 0 obj']);
+  await results.click();
+  await page.keyboard.press('Escape');
+
+  const inspection = documentInspection(page);
+  const explanation = inspection.locator('[data-object-explanation]');
+
+  await expect(inspection.getByRole('heading', { level: 1 })).toHaveText(/^member\.number\s*5 0 obj$/);
+  await expect(explanation).toHaveText(
+    'A text field named “member.number”. It contains “RRC-20418”. It is read-only, so readers won’t let people change it.'
+  );
+  await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+  await expect(savedBookmark(page)).toHaveText('member.number · Field · 5 0 obj');
+
+  // What a field contains stays on the opened object.
+  expect(await page.title()).not.toContain('RRC');
+  expect(page.url()).not.toMatch(/RRC|member/);
+  expect(
+    await page.evaluate(() => {
+      return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.history.state]);
+    })
+  ).not.toMatch(/RRC|member/);
+
+  await inspection.getByRole('button', { name: /4 0 R/ }).last().click();
+  await expect(page.getByRole('navigation', { name: 'Exploration trail' }).locator('[aria-current]')).toHaveText(/^member\s*4 0 obj$/);
+  await rows.nth(5).click();
+  await expect(explanation).toHaveText('A password field named “member.code”. What it contains isn’t repeated here.');
+});
+
+test('cuts a long field name at its start in the object list, where the names of its parents are', async ({ page }) => {
+  const field = (name: string) => {
+    return `<< /Type /Annot /Subtype /Widget /FT /Tx /Parent 4 0 R /T (${name}) /Rect [0 0 9 9] >>`;
+  };
+
+  await openBytes(
+    page,
+    'form.pdf',
+    onePagePdf('', [
+      [4, '<< /T (topmostSubform[0].Page1[0].AddressTable[0]) /Kids [5 0 R] >>'],
+      [5, field('street[0]')],
+    ])
+  );
+  await chooseSection(page, /^All objects/);
+  const name = objectList(page).getByRole('button').nth(4).locator('bdi').first();
+  const { cut, last, right } = await name.evaluate((element) => {
+    const text = element.querySelector('bdi')!.firstChild!;
+    const range = document.createRange();
+
+    range.setStart(text, text.textContent!.length - 1);
+    range.setEnd(text, text.textContent!.length);
+    const { right: end, width } = range.getBoundingClientRect();
+
+    return { cut: element.scrollWidth > element.clientWidth, last: { end, width }, right: element.getBoundingClientRect().right };
+  });
+
+  await expect(name).toHaveText('topmostSubform[0].Page1[0].AddressTable[0].street[0]');
+  expect(cut).toBe(true);
+  // The last character is drawn, at the end of the name's box.
+  expect(last.width).toBeGreaterThan(2);
+  expect(Math.abs(last.end - right)).toBeLessThan(2);
+});
+
 test('keeps the object list where it is when All objects is chosen again for its summary', async ({ page }) => {
   await openListedPages(page, 200);
   await chooseSection(page, /^All objects/);

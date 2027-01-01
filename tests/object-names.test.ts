@@ -55,8 +55,80 @@ describe('object names', () => {
     ['an attachment', '<< /Type /Filespec /F (a.txt) /UF (b.txt) /EF << /F 3 0 R >> >>', { name: 'b.txt', type: 'Attachment' }],
     ['an attachment without a filename', '<< /Type /Filespec /F () /EF << /F 3 0 R >> >>', { name: 'Filespec' }],
     ['a file outside the PDF', '<< /Type /Filespec /F (a.txt) >>', { name: 'Filespec' }],
+    ['a field', '<< /Type /Annot /Subtype /Widget /FT /Tx /T (email) /V (a@b.c) >>', { name: 'email', type: 'Field' }],
+    ['a field with hidden characters', '<< /Subtype /Widget /FT /Tx /T <FEFF0061202E0062> >>', { name: 'a⟨U+202E⟩b', type: 'Field' }],
+    ['a very long field name', `<< /FT /Tx /T (${'a'.repeat(5000)}) >>`, { name: `${'a'.repeat(200)}…`, type: 'Field' }],
+    ['a field without a name', '<< /Type /Annot /Subtype /Widget /FT /Tx /T ( ) >>', { name: 'Unnamed field' }],
+    ['a widget without a field', '<< /Type /Annot /Subtype /Widget >>', { name: 'Annot · Widget' }],
+    ['a comment with an author', '<< /Type /Annot /Subtype /Text /T (Sam) /Parent 3 0 R >>', { name: 'Annot · Text' }],
+    ['a parent that is its own parent', '<< /Subtype /Widget /T (loop) /Parent 4 0 R >>', { name: 'loop', type: 'Field' }],
+    ['a tag', '<< /Type /StructElem /S /H1 /T (Title) >>', { name: 'H1', type: 'Tag' }],
+    ['a tag without a kind', '<< /Type /StructElem >>', { name: 'StructElem' }],
+    ['a figure with a description', '<< /Type /StructElem /S /Figure /Alt (A cat) >>', { name: 'Figure', type: 'Tag' }],
+    ['a figure with its text', '<< /Type /StructElem /S /Figure /ActualText (1) >>', { name: 'Figure', type: 'Tag' }],
+    ['a figure without either', '<< /Type /StructElem /S /Figure >>', { name: 'Figure, no alternative text', type: 'Tag' }],
+    ['a figure with a blank one', '<< /Type /StructElem /S /Figure /Alt ( ) >>', { name: 'Figure, no alternative text', type: 'Tag' }],
+    [
+      'a figure whose description is missing from the file',
+      '<< /Type /StructElem /S /Figure /Alt 99 0 R >>',
+      { name: 'Figure', type: 'Tag' },
+    ],
+    ['a page label', '<< /S /D /P (A-) >>', { name: 'dict' }],
   ])('names %s', async (_, source, name) => {
     expect(linkedName('4 0', await openWith(source))).toEqual(name);
+  });
+
+  it('joins the names of the parents of a field, and gives its widgets the same name', async () => {
+    const lookup = await openWith(
+      '<< /T (address) /Kids [5 0 R] >>',
+      '<< /FT /Btn /Parent 4 0 R /T (type) /Kids [6 0 R 7 0 R] >>',
+      '<< /Type /Annot /Subtype /Widget /Parent 5 0 R >>',
+      '<< /Type /Annot /Subtype /Widget /Parent 5 0 R >>'
+    );
+
+    expect(
+      ['4 0', '5 0', '6 0', '7 0'].map((id) => {
+        return linkedName(id, lookup);
+      })
+    ).toEqual(
+      ['address', 'address.type', 'address.type', 'address.type'].map((name) => {
+        return { name, type: 'Field' };
+      })
+    );
+  });
+
+  it('gives a field one name, whichever field that shares its parents is named first', async () => {
+    const parents = Array.from({ length: 30 }, (_, index) => {
+      return `<< /T (${index}) /Kids [] ${index ? `/Parent ${index + 3} 0 R` : '/FT /Tx'} >>`;
+    });
+    const sources = [...parents, '<< /Subtype /Widget /T (a) /Parent 33 0 R >>', '<< /Subtype /Widget /T (b) /Parent 33 0 R >>'];
+    const names = async (ids: string[]) => {
+      const lookup = await openWith(...sources);
+
+      return ids.map((id) => {
+        return linkedName(id, lookup).name;
+      });
+    };
+
+    const path = [...parents.keys()].join('.');
+
+    expect(await names(['34 0', '35 0', '33 0', '4 0'])).toEqual([`${path}.a`, `${path}.b`, path, '0']);
+    expect(await names(['4 0', '33 0', '35 0', '34 0'])).toEqual(['0', path, `${path}.b`, `${path}.a`]);
+  });
+
+  it('gives a tag the kind the file maps it to, with or without a /Type', async () => {
+    const lookup = await openWith(
+      '<< /Type /StructTreeRoot /RoleMap << /Chart /Figure /P /P /Body /P >> >>',
+      '<< /S /Body /P 4 0 R >>',
+      '<< /S /Chart /P 5 0 R >>',
+      '<< /S /P /P 6 0 R >>'
+    );
+
+    expect(
+      ['5 0', '6 0', '7 0'].map((id) => {
+        return linkedName(id, lookup).name;
+      })
+    ).toEqual(['Body (P)', 'Chart (Figure), no alternative text', 'P']);
   });
 
   it('gives a page the number it was opened under', async () => {
@@ -154,6 +226,8 @@ describe('opened objects', () => {
     ['a font without a name', '<< /Type /Font /Subtype /Type3 >>', 'Unnamed font'],
     ['an image', image, '1200 × 800 image'],
     ['an attachment', '<< /Type /Filespec /UF (b.txt) /EF << /F 3 0 R >> >>', 'b.txt'],
+    ['a field', '<< /Subtype /Widget /FT /Tx /T (email) >>', 'email'],
+    ['a tag', '<< /Type /StructElem /S /Figure >>', 'Figure, no alternative text'],
     ['a form', '<< /Type /XObject /Subtype /Form /Length 1 >>\nstream\nq\nendstream', undefined],
     ['an annotation', '<< /Type /Annot /Subtype /Link >>', undefined],
   ])('heads %s with its name, if it has one', async (_, source, name) => {
@@ -213,5 +287,11 @@ describe('bookmark names', () => {
     const { objects, pages } = await openWith('<< /Type /Font /BaseFont /Georgia >>');
 
     expect(bookmarkName({ ...selection, ...change }, objects, pages)?.label).toBe(name);
+  });
+
+  it('names a bookmark saved before fields and tags had names', async () => {
+    const { objects, pages } = await openWith('<< /Subtype /Widget /FT /Tx /T (email) /V (private) >>');
+
+    expect(bookmarkName({ ...selection, trail: [{ id: '4 0', label: '4 0 obj' }] }, objects, pages)?.label).toBe('email · Field · 4 0 obj');
   });
 });

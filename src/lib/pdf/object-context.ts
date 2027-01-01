@@ -3,9 +3,11 @@ import type { PageLookup } from './page-listing';
 import type { PdfObjectRecord, PdfValue } from './types';
 
 import { pageNumberOf } from './exploration-trail.ts';
+import { fieldSummary } from './form-fields';
 import { hasSubtype, property } from './navigation';
 import { referencedPage } from './page-listing.ts';
 import { plural } from './plural';
+import { tagSummary } from './structure-tags';
 
 /** Paths listed in each direction, and referencing objects read for the incoming ones. */
 const MAX_PATHS = 200;
@@ -161,6 +163,8 @@ export const objectSummary = function objectSummary(
     pageTreeSummary(object, pages, trail) ??
     resourceObjectSummary(object) ??
     streamSummary(object, pages, incoming) ??
+    fieldSummary(object, objects) ??
+    tagSummary(object, objects) ??
     referencedSummary(object, pages, incoming, objects, trail)
   );
 };

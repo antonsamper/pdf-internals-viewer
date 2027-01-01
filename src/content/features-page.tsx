@@ -103,9 +103,10 @@ const StructureSection = function StructureSection() {
           Overview, Document catalogue, Pages, Resources, All objects, File structure, Issues and Actions. Pages, Resources, Issues and
           Actions show a count next to their name. Pages, Resources and All objects list their objects; select one to open it in the
           inspector. Pages also has a field that opens a page by its number. All objects counts the objects and can list only those of one
-          type, such as fonts. Rows start with a page’s number, a font’s or attachment’s name, an image’s size or the object’s type, and the
-          object number follows. The Resources list follows the type and search text chosen in the resource browser, and says how many of
-          the resources it shows. In each list, the arrow keys, Home, End, Page Up and Page Down move between rows, and Tab leaves the list.
+          type, such as fonts. Rows start with a page’s number, the name of a font, attachment or form field, an image’s size, the kind of
+          an accessibility tag or the object’s type, and the object number follows. A figure’s tag says when it has no alternative text. The
+          Resources list follows the type and search text chosen in the resource browser, and says how many of the resources it shows. In
+          each list, the arrow keys, Home, End, Page Up and Page Down move between rows, and Tab leaves the list.
         </dd>
         <dt>Page tree</dt>
         <dd>
@@ -133,8 +134,8 @@ const StructureSection = function StructureSection() {
         <dt>Exploration trail</dt>
         <dd>
           A clickable breadcrumb of the route you took, such as a page, its <code>/Resources</code>, its <code>/Font</code> and the font.
-          Pages, fonts, images and attachments have their names in it, with the object number after each, as in the heading of the open
-          object.
+          Pages, fonts, images, attachments, form fields and tags have their names in it, with the object number after each, as in the
+          heading of the open object.
         </dd>
         <dt>Back and Forward</dt>
         <dd>Retrace objects, inspector tabs, sections and byte ranges, here or in the browser, each with its scroll position.</dd>
@@ -178,7 +179,11 @@ const ObjectsSection = function ObjectsSection() {
           parser when the exact syntax is unavailable.
         </dd>
         <dt>Object summaries and warnings</dt>
-        <dd>A plain-language description of what each object is, plus warnings such as unresolved references.</dd>
+        <dd>
+          A plain-language description of what each object is, plus warnings such as unresolved references. For a form field, it gives the
+          kind of field, its name, what it contains, and whether it is read-only or required. It doesn’t repeat what a password field
+          contains.
+        </dd>
         <dt>Copy as Markdown</dt>
         <dd>
           Copy an object as one Markdown block to paste into an AI chat or an issue: its ID, type, properties, references in both
@@ -258,8 +263,8 @@ const SearchSection = function SearchSection() {
       <dl>
         <dt>Objects</dt>
         <dd>
-          Object numbers, labels, types and the names shown in the lists, such as <code>Helvetica</code>. <code>Page 12</code> finds page 12
-          by its number in Pages.
+          Object numbers, labels, types and the names shown in the lists, such as <code>Helvetica</code> or <code>Figure</code>.{' '}
+          <code>Page 12</code> finds page 12 by its number in Pages.
         </dd>
         <dt>Keys</dt>
         <dd>

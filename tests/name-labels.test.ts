@@ -9,7 +9,25 @@ describe('dictionary key explanations', () => {
   it('explains common keys', () => {
     expect(keyExplanation('MediaBox')).toBe('The page boundary rectangle, measured in PDF user-space units.');
     expect(keyExplanation('Type')).toBe('The kind of object this dictionary describes.');
-    for (const key of ['Contents', 'Filter', 'Font', 'Kids', 'Length', 'Pages', 'Parent', 'Prev', 'Resources', 'Root', 'XObject']) {
+    for (const key of [
+      'Contents',
+      'Filter',
+      'Font',
+      'Kids',
+      'Length',
+      'Pages',
+      'Parent',
+      'Prev',
+      'Resources',
+      'Root',
+      'XObject',
+      'FT',
+      'Ff',
+      'V',
+      'Subtype',
+      'BaseFont',
+      'Count',
+    ]) {
       expect(keyExplanation(key)).toMatch(/^[A-Z].+\.$/);
     }
   });

@@ -9,9 +9,11 @@ import type { PdfObjectRecord } from '@/lib/pdf/types';
 import { typeLabel } from '@/lib/object-types';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { pageNumberOf } from '@/lib/pdf/exploration-trail';
+import { fieldTitle } from '@/lib/pdf/form-fields';
 import { referencedPage } from '@/lib/pdf/page-listing';
 import { plural } from '@/lib/pdf/plural';
 import { resourceKind } from '@/lib/pdf/resource-tools';
+import { tagTitle } from '@/lib/pdf/structure-tags';
 import { attachmentName, resourceTitle, UNNAMED_FONT } from '@/lib/resource-list';
 
 type Objects = Map<string, PdfObjectRecord>;
@@ -29,7 +31,7 @@ const fileTitle = (object: PdfObjectRecord, objects: Objects): ObjectTitle | und
   return filename ? { name: visibleStoredName(filename), type: 'Attachment' } : undefined;
 };
 
-/** What a page, font, image or attachment is called. Undefined for an object that lists call by its type. */
+/** What a page, font, image, attachment, form field or tag is called. Undefined for an object that lists call by its type. */
 const ownTitle = (object: PdfObjectRecord, objects: Objects, page?: number): ObjectTitle | undefined => {
   if (page !== undefined) {
     return { name: `Page ${page}` };
@@ -43,7 +45,7 @@ const ownTitle = (object: PdfObjectRecord, objects: Objects, page?: number): Obj
     return kind === 'Form' ? undefined : kind === 'Font' && name !== UNNAMED_FONT && name !== kind ? { name, type: 'Font' } : { name };
   }
 
-  return fileTitle(object, objects);
+  return fileTitle(object, objects) ?? fieldTitle(object, objects) ?? tagTitle(object, objects);
 };
 
 /** Reads only values that are already parsed. `page` is the number to call a page by. */
