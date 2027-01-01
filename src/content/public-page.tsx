@@ -700,6 +700,25 @@ const ProcessingLimits = function ProcessingLimits() {
   );
 };
 
+const SignatureLimits = function SignatureLimits() {
+  return (
+    <>
+      <h2>Signatures</h2>
+      <p>
+        PDF Internals counts the signatures that form fields and the catalogue’s <code>/Perms</code> entry lead to, and lists any others it
+        finds as not in use. It doesn’t verify them or read their certificates, so it can’t tell who signed, or whether the signed part was
+        changed. “Nothing” after the last signature only means that nothing was added at the end of the file.
+      </p>
+      <p>
+        Which part of the file a signature covers comes from the numbers in its <code>/ByteRange</code>. The app uses them only when that
+        part starts at the first byte, ends at an <code>%%EOF</code> and leaves out nothing but the signature’s own <code>/Contents</code>.
+        Otherwise it says “Can’t tell”. It also says so when part of the file couldn’t be read and bytes follow the last signature it found.
+        White space at the end doesn’t count. A timestamp added after a signature counts as added bytes.
+      </p>
+    </>
+  );
+};
+
 /** Which words page text search finds without their bytes, and why. */
 const UnmappedWords = function UnmappedWords() {
   return (
@@ -995,6 +1014,7 @@ const Limitations = function Limitations() {
         that says part of a source wasn’t read, such as an outline cut off after 10,000 items, is always shown at the top when it is the
         first of its kind for that source. Later ones use the room left among the 200 notes, and a separate line counts the rest.
       </p>
+      <SignatureLimits />
       <h2>Page text search and source mapping</h2>
       <p>
         Page text search finds words extracted from pages that have a text layer. It runs locally in your browser, stops at 500 matches, and

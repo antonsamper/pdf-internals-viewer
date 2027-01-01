@@ -50,6 +50,8 @@ const summarise = (document: PdfDocumentInfo, actions?: PdfActionReport, gaps?: 
       return kind === 'Attachment';
     }).length,
     attachmentsPartial: (gaps ?? scan.gaps).length > 0 || (truncated ?? scan.truncated),
+    // Without a signature in the file, nothing is read from its bytes. signatures.test.ts covers the files that have one.
+    bytes: new Uint8Array(),
     document,
     objects,
   });
@@ -131,6 +133,7 @@ describe('triageSummary', () => {
     expect(counts(rows)).toEqual({
       additional: 4,
       'after-eof': 0,
+      approval: 0,
       attachments: 0,
       'form-data': 2,
       launch: 1,
@@ -146,6 +149,7 @@ describe('triageSummary', () => {
         return [row.key, row.target?.type, row.minimum];
       })
     ).toEqual([
+      ['approval', undefined, undefined],
       ['opening', 'actions', true],
       ['additional', 'actions', true],
       ['scripts', 'actions', true],
@@ -168,6 +172,7 @@ describe('triageSummary', () => {
         return [row.label, row.detail];
       })
     ).toEqual([
+      ['Signatures', 'Signed form fields. Empty ones aren’t counted'],
       ['Start when the document opens', '/OpenAction and document-level scripts'],
       ['Additional actions', '/AA entries'],
       ['Scripts', '/JavaScript actions and other /JS scripts'],
@@ -376,7 +381,7 @@ describe('triageSummary', () => {
     const rows = await rowsOf(concat(encryptedPdf().bytes, ascii('tail')));
 
     expect(rows).toEqual([
-      { detail: 'Actions, embedded files, XFA and object streams', key: 'locked', label: 'Structure counts', value: 'Locked' },
+      { detail: 'Actions, embedded files, signatures, XFA and object streams', key: 'locked', label: 'Structure counts', value: 'Locked' },
       expect.objectContaining({ bytes: true, count: 4, key: 'after-eof' }),
     ]);
   });

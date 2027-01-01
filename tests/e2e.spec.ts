@@ -46,6 +46,11 @@ import {
   streamPagePdf,
   unloadablePagePdf,
   withOffsets,
+  signatureFormPdf,
+  signatureObject,
+  signedOncePdf,
+  signedPdf,
+  updatedPdf,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits.ts';
 const upload = async (page: Page, name: string) => {
@@ -1092,11 +1097,11 @@ test('puts only the checks that found nothing in a disclosure, which works from 
   await openBytes(page, 'opening-scripts.pdf', onePagePdf(OPENING_SCRIPTS));
   const summary = emptyChecks(page).locator('summary');
 
-  await expect(summary).toHaveText('Show checks that found nothing (9)');
+  await expect(summary).toHaveText('Show checks that found nothing (10)');
   await expect(triageRow(page, 'opening')).toBeVisible();
   await expect(triageRow(page, 'scripts')).toBeVisible();
   await expect(triageRow(page, 'launch')).toBeHidden();
-  await expect(emptyChecks(page).locator('[data-triage]')).toHaveCount(9);
+  await expect(emptyChecks(page).locator('[data-triage]')).toHaveCount(10);
   expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await summary.focus();
   await page.keyboard.press('Enter');
@@ -1160,6 +1165,71 @@ test('never lists a check that was cut short or could not run with the ones that
   await expect(page.getByRole('heading', { exact: true, name: 'Document overview' })).toBeVisible();
   await expect(page.locator('[data-finding], [data-triage-summary]')).toHaveCount(0);
 });
+
+test('counts a signature and the bytes after it, and opens both', async ({ page }) => {
+  const signed = signedOncePdf();
+  const filled = updatedPdf(signed, [[4, '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (A) /Rect [72 700 300 720] >>']]);
+  const note = page.getByText('PDF Internals doesn’t verify signatures');
+  const after = triageRow(page, 'after-signature');
+
+  await page.goto('/');
+  await openBytes(page, 'unsigned.pdf', signatureFormPdf());
+  await expect(emptyChecks(page).locator('[data-triage="approval"]')).toHaveCount(1);
+  await expect(after).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+
+  await openBytes(page, 'signed.pdf', signed);
+  await expect(after.locator('dd')).toHaveText('Nothing');
+  await expect(after).toBeVisible();
+  await expect(note).toBeVisible();
+
+  await openBytes(page, 'filled.pdf', filled);
+  const count = after.getByRole('button');
+
+  await expect(count).toHaveAccessibleName(`After the last signature: ${filled.length - signed.length} B, show in the hex view`);
+  await count.click();
+  await expect(page.getByRole('button', { name: new RegExp(`^Offset ${signed.length}, byte`) })).toBeInViewport();
+
+  await page.getByRole('button', { name: 'Signatures: 1, open 10 0 obj' }).click();
+  await expect(page.getByRole('heading', { name: /10 0 obj/ })).toBeVisible();
+});
+
+for (const width of [320, 390]) {
+  test(`lists signatures without widening the page at ${width}px`, async ({ page }) => {
+    const fields = [20, 21, 22, 23, 24, 25].map((id) => {
+      return [id, `<< /FT /Sig /T (f${id}) /V ${id + 20} 0 R >>`];
+    });
+    const objects = fields.map(([id]) => {
+      return [Number(id) + 20, '<< /Type /Sig /Filter /Adobe.PPKLite /Contents <30> >>'];
+    });
+
+    await page.setViewportSize({ height: 844, width });
+    await page.goto('/');
+    await openBytes(
+      page,
+      'signatures.pdf',
+      signedPdf(signatureFormPdf(), [
+        ...fields,
+        ...objects,
+        [10, signatureObject()],
+        [5, '<< /FT /Sig /V 10 0 R >>'],
+        [6, '<< /T (second) /Kids [20 0 R 21 0 R 22 0 R 23 0 R 24 0 R 25 0 R] >>'],
+      ])
+    );
+    await expect(triageRow(page, 'approval').locator('dd')).toContainText('7');
+    await expect(triageRow(page, 'approval').getByRole('button')).toHaveCount(7);
+    await expect(triageRow(page, 'after-signature').getByRole('button')).toHaveAccessibleName(
+      /^After the last signature: Can’t tell, open \d+ 0 obj$/
+    );
+    expect(
+      await page.locator('[data-triage-summary]').evaluate((element) => {
+        const area = element.closest('[data-pane-scroll-area]')!;
+
+        return [area.scrollWidth - area.clientWidth, document.documentElement.scrollWidth - innerWidth];
+      })
+    ).toEqual([0, 0]);
+  });
+}
 
 test('says a check is incomplete, in words that fit a phone, when an entry leads to another object', async ({ page }) => {
   await page.setViewportSize({ height: 844, width: 390 });
