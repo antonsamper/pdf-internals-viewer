@@ -9,13 +9,17 @@ import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/t
 import { runDocumentSearch } from '@/lib/pdf/document-search';
 
 import type { Section, Selection } from './types';
+import type { usePreviewState } from './use-preview-state';
 import type { useSourceReveal } from './use-source-reveal';
 
 interface SearchDeps {
   bytes: Uint8Array;
   document: PdfDocumentInfo | null;
+  /** False while a phone shows another pane. The preview can still be open behind it. */
+  inspectorShown: boolean;
   objectMap: Map<string, PdfObjectRecord>;
   objects: PdfObjectRecord[];
+  preview: ReturnType<typeof usePreviewState>;
   previewPassword: string | undefined;
   reveal: ReturnType<typeof useSourceReveal>;
   navigate: (id: string | null, tab?: InspectorTab, section?: Section, page?: number) => void;
@@ -23,13 +27,11 @@ interface SearchDeps {
   readStream: (id: string, mode: 'raw' | 'decoded', purpose?: 'check') => Promise<StreamResult>;
   selectRange: (range: { start: number; end: number }) => void;
   setMobilePane: (pane: string) => void;
-  setPreview: (preview: boolean) => void;
-  setPreviewPage: (page: number) => void;
   visit: (next: Selection) => void;
 }
 
 export const useDocumentSearch = (deps: SearchDeps) => {
-  const { document, reveal, setMobilePane, setPreview, setPreviewPage } = deps;
+  const { document, preview, reveal, setMobilePane } = deps;
   const inputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const activeMatchRef = useRef<HTMLButtonElement | null>(null);
@@ -171,7 +173,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     });
     reveal.setTextSource(source);
     reveal.reveal();
-    setPreviewPage(location.pageNumber);
+    preview.setPage(location.pageNumber);
     setMobilePane('bytes');
   };
 
@@ -187,7 +189,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
         deps.navigate(location.pageId, 'properties', 'pages', location.pageNumber);
       }
 
-      setPreviewPage(location.pageNumber);
+      preview.setPage(location.pageNumber);
     } else if (result.id) {
       deps.navigate(result.id, resultScope === 'decoded' ? 'decoded' : 'properties', undefined, result.page);
     } else if (result.range) {
@@ -197,11 +199,27 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     reveal.reveal();
   };
 
+  const openResultPreview = (result: SearchResult, index: number) => {
+    selectResult(result, index);
+    preview.setPage(result.pageText!.pageNumber);
+    preview.setOpen(true);
+    setMobilePane('inspector');
+  };
+
+  /** Someone who searches page text from the preview, or steps through its matches there, stays in it. */
+  const chooseResult = (result: SearchResult, index: number, resultScope = resultsScope) => {
+    if (preview.open && deps.inspectorShown && result.pageText) {
+      openResultPreview(result, index);
+    } else {
+      selectResult(result, index, resultScope);
+    }
+  };
+
   // `search` completes asynchronously and must select with the latest closures.
-  const selectLatest = useRef(selectResult);
+  const chooseLatest = useRef(chooseResult);
 
   useLayoutEffect(() => {
-    selectLatest.current = selectResult;
+    chooseLatest.current = chooseResult;
   });
 
   const move = (direction: number) => {
@@ -211,7 +229,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
 
     const index = ((activeResult ?? (direction > 0 ? -1 : 0)) + direction + results.length) % results.length;
 
-    selectResult(results[index], index);
+    chooseResult(results[index], index);
   };
 
   /** Drops the results and any search still running, and keeps the query. */
@@ -288,7 +306,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     reveal.setTextSource(null);
     setActiveResult(null);
     if (found.length) {
-      selectLatest.current(found[0], 0, searchScope);
+      chooseLatest.current(found[0], 0, searchScope);
     }
 
     setMessage(note);
@@ -308,12 +326,22 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     setSearching(false);
   };
 
+  const isUnderWay = (searchScope: string, term: string) => {
+    return running && searchScope === searchingScope && term === searchingQuery;
+  };
+
   const run = async (nextScope?: string) => {
     const searchScope = nextScope ?? scope;
     const term = query.trim();
 
     if (!term) {
       clear();
+
+      return;
+    }
+
+    if (isUnderWay(searchScope, term)) {
+      setOpen(true);
 
       return;
     }
@@ -391,12 +419,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     message,
     move,
     open,
-    openResultPreview: (result: SearchResult, index: number) => {
-      selectResult(result, index);
-      setPreviewPage(result.pageText!.pageNumber);
-      setPreview(true);
-      setMobilePane('inspector');
-    },
+    openResultPreview,
     previewSearch,
     query,
     reset: () => {
@@ -416,7 +439,7 @@ export const useDocumentSearch = (deps: SearchDeps) => {
     searchedText,
     searching,
     searchingQuery,
-    selectResult,
+    selectResult: chooseResult,
     selectSource: (location: PageTextLocation, source: TextSource, index: number) => {
       setActiveResult(index);
       selectTextSource(location, source);

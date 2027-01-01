@@ -66,5 +66,5 @@ export const useMobilePane = () => {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- not read here, but panes hide and controls go away when it changes.
   }, [narrow]);
 
-  return { mobilePane, narrow, setMobilePane };
+  return { inspectorShown: !narrow || mobilePane === 'inspector', mobilePane, narrow, setMobilePane };
 };
