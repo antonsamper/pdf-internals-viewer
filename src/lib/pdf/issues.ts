@@ -435,6 +435,17 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
   },
   {
     effect: 'visible',
+    explanation:
+      "Each cross-reference entry gives the offset of an object, counted in bytes from the start of the file. Here some don't lead to their object, so a reader that follows them finds nothing there or another object. When all the wrong ones are 1 byte too high, the program that wrote the file probably counted from 1. Another amount can mean that text before the objects was added or removed after the offsets were written, and different amounts that the offsets are listed under the wrong object numbers. The file isn't changed, and the offsets shown with each object are where it really is.",
+    matches: matching(/^Wrong offsets: /),
+    severity: 'warning',
+    summary:
+      "This file's index gives wrong positions for objects, so the inspector scanned the file for them. Other readers may not open it. If your program wrote it, check the object numbers and positions it lists. Positions count from 0.",
+    technicalName: 'Wrong offsets in the cross-references',
+    title: "Wrong positions in the file's index",
+  },
+  {
+    effect: 'visible',
     matches: matching(/Recovered structure:/),
     severity: 'warning',
     summary:
@@ -1034,6 +1045,13 @@ const PARSER_WARNING: IssueText = {
       matches: /^(?:Normal parsing failed|Error parsing (?:xref|\/XRefStm)|Circular xref|No Catalog found)/,
       summary:
         "The inspector couldn't read part of the file's index, so some objects, pages or text may be missing here. Other readers may show less or more, or not open the file.",
+    },
+    {
+      effect: 'visible',
+      matches: /^Cross-reference sections: some offsets are wrong/,
+      pdfium: true,
+      summary:
+        "The inspector found this file's objects by scanning it, but can't tell whether Chrome does the same. Chrome may leave out pages, text or images listed here, or read other copies of some objects.",
     },
     {
       effect: 'readers',

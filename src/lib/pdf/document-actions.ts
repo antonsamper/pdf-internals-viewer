@@ -2272,6 +2272,19 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     addPartialNote(walk, 'xref:rebuild', rebuildNote(document.pdfiumRebuild));
   }
 
+  if (
+    document.recovered &&
+    document.warnings.some((warning) => {
+      return warning.startsWith('Cross-reference sections: some offsets are wrong');
+    })
+  ) {
+    addPartialNote(
+      walk,
+      'xref:rebuild',
+      'Some offsets in the cross-references are wrong, and the inspector found objects by scanning the file. PDFium may read fewer objects or different copies of them, so it may run actions that are not listed, or not run some that are.'
+    );
+  }
+
   const fallback = recoveredCatalogFallback(document.recoveredCatalog, document.catalogId, 'Actions');
 
   if (fallback) {

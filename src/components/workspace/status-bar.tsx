@@ -13,7 +13,11 @@ const documentStatus = (document: PdfDocumentInfo, objectCount: number) => {
     return 'Locked document';
   }
 
-  return document.recovered ? 'Recovered structure' : `${plural(objectCount, 'object')} indexed`;
+  if (document.recovered) {
+    return 'Recovered structure';
+  }
+
+  return `${document.pages.length ? '' : 'No pages found, '}${plural(objectCount, 'object')} indexed`;
 };
 
 export const StatusBar = ({
@@ -61,7 +65,11 @@ export const StatusBar = ({
           'Inspecting'
         ) : document ? (
           <>
-            {document.recovered ? <TriangleAlert size={12} aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}
+            {document.recovered || !(document.locked || document.pages.length) ? (
+              <TriangleAlert size={12} aria-hidden="true" />
+            ) : (
+              <Check size={12} aria-hidden="true" />
+            )}
             {documentStatus(document, objectCount)}
           </>
         ) : (

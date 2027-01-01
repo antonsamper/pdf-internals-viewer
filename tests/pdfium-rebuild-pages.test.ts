@@ -340,9 +340,13 @@ it('stops comparing the copies PDFium had read when many entries lead into one r
   const kids = ids.map((id) => {
     return `${id} 0 R`;
   });
+  // With as many right offsets, the inspector doesn't scan the file because most are wrong.
+  const others = ids.map((id) => {
+    return [`other ${id}`, id + 20, '(other)'];
+  });
   const table = Object.fromEntries(
-    ids.map((id) => {
-      return [id, `node ${id}`];
+    [...nodes, ...others].map(([name, id]) => {
+      return [id, name];
     })
   );
 
@@ -357,7 +361,7 @@ it('stops comparing the copies PDFium had read when many entries lead into one r
 
     return [
       {
-        objects: [['tree', 2, `<< /Type /Pages /Kids [${kids.join(' ')} 3 0 R] >>`], catalogue, ...nodes],
+        objects: [['tree', 2, `<< /Type /Pages /Kids [${kids.join(' ')} 3 0 R] >>`], catalogue, ...nodes, ...others],
         table: { 1: 'catalogue', 2: 'tree', ...table },
       },
       {

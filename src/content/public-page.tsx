@@ -719,6 +719,18 @@ const UnmappedWords = function UnmappedWords() {
   );
 };
 
+const WrongOffsetLimits = function WrongOffsetLimits() {
+  return (
+    <p>
+      The inspector also scans the file when the cross-reference offsets lead to no page, or when more than half of them are wrong. It keeps
+      the result if that finds missing objects, loses none and doesn’t replace one the offsets lead to with a later copy. Issues says how
+      many offsets are wrong, and by how much when they are all out by the same amount. PDFium doesn’t always scan such a file, so Issues
+      and Actions also say when it may read fewer objects or different copies of them. In other files with some wrong offsets, Issues lists
+      the objects the inspector can’t read. The next two paragraphs cover files with bytes before the header or a section.
+    </p>
+  );
+};
+
 const Limitations = function Limitations() {
   return (
     <>
@@ -860,6 +872,7 @@ const Limitations = function Limitations() {
         before it decrypts the file, so it misses the objects stored in object streams. When the catalogue or its page tree is in one,
         PDFium reads another copy or doesn’t open the file, and Issues and Actions say so.
       </p>
+      <WrongOffsetLimits />
       <p>
         Some files have bytes before the <code>%PDF</code> header. PDFium counts cross-reference offsets from the header, and the inspector
         does too when it can tell that PDFium finds a page that way. Otherwise it counts from the start of the file, or rebuilds the

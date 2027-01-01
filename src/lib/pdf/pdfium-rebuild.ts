@@ -4571,9 +4571,12 @@ const rebuildsAlike = (bytes: Uint8Array, parsed: ParsedDocument, records: PdfOb
   );
 };
 
-/** Why the inspector didn't use the sections PDFium may read: offsets that count from the header, or a gap that an offset leads to. */
+/**
+ * Why the inspector didn't use the sections PDFium may read: offsets that count from the header, a gap that an offset leads to, or
+ * offsets that don't lead to their objects.
+ */
 export interface UnusedChain {
-  cause: 'gap' | 'header';
+  cause: 'gap' | 'header' | 'offsets';
   use: ChainUse;
 }
 
@@ -4595,6 +4598,12 @@ export const unusedChainWarnings = (bytes: Uint8Array, parsed: ParsedDocument, r
 
     return [
       `Cross-reference sections: whitespace or a comment comes before a section, so the offset that leads there may be wrong. The inspector can't tell that PDFium reads the file by its sections, ${does}. PDFium may read different copies of objects.`,
+    ];
+  }
+
+  if (cause === 'offsets') {
+    return [
+      "Cross-reference sections: some offsets are wrong, and the inspector can't tell whether PDFium scans the file and finds the same objects. PDFium may read fewer objects, or different copies of them.",
     ];
   }
 

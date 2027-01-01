@@ -45,6 +45,7 @@ import {
   sharedKidsPdf,
   streamPagePdf,
   unloadablePagePdf,
+  withOffsets,
 } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { OPERATION_TIMEOUT_MS } from '../src/lib/pdf/limits.ts';
 const upload = async (page: Page, name: string) => {
@@ -1853,6 +1854,37 @@ test('keeps general coverage in a closed disclosure and notes about the file out
     await page.keyboard.press('Space');
     await expect(panel.getByText(general)).toBeHidden();
   }
+});
+
+test('opens the page of a file whose offsets are all 1 byte too high, and says when a file has no pages', async ({ page }) => {
+  const bytes = withOffsets(await readFile(samplePath('minimal.pdf')), (offset: number) => {
+    return offset + 1;
+  });
+  const status = page.getByRole('contentinfo');
+
+  await page.goto('/');
+  await openBytes(page, 'offsets.pdf', Buffer.from(bytes));
+  await expect(status).toContainText('Recovered structure');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Issues/ })
+    .click();
+  await expect(page.getByRole('region', { name: 'PDF issues' })).toContainText(
+    '5 of 5 offsets in the cross-references are 1 byte too high.'
+  );
+  await page.getByRole('button', { exact: true, name: 'Back' }).click();
+  await page.getByRole('button', { name: 'First page' }).click();
+  await expect(page.getByRole('heading', { name: 'Page 1' })).toBeVisible();
+
+  const pageless = classicPdf([
+    [1, '<< /Type /Catalog >>'],
+    [2, '<< /Producer (sample) >>'],
+  ]);
+
+  await openBytes(page, 'pageless.pdf', Buffer.from(pageless.bytes));
+  await expect(status).toContainText('No pages found, 2 objects indexed');
+  await expect(status.locator('.lucide-triangle-alert')).toBeVisible();
+  await expect(status.locator('.lucide-check')).toHaveCount(0);
 });
 
 test('says what PDFium is above a list that names it, and otherwise with what the list covers', async ({ page }) => {
