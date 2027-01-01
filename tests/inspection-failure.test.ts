@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { INCOMPLETE_FILE, MAYBE_INCOMPLETE_FILE, NOT_A_PDF, WORKER_FAILED, inspectionFailure, workerFailure } from '../src/lib/pdf/failure';
+import {
+  BASE64_PDF,
+  INCOMPLETE_FILE,
+  MAYBE_INCOMPLETE_FILE,
+  NOT_A_PDF,
+  SAVED_AS_TEXT,
+  WORKER_FAILED,
+  inspectionFailure,
+  workerFailure,
+} from '../src/lib/pdf/failure';
 
 describe('inspection failure hints', () => {
   it('explains timeouts and gives the actual processing limit', () => {
@@ -100,6 +109,18 @@ describe('inspection failure hints', () => {
     expect(inspectionFailure(`${MAYBE_INCOMPLETE_FILE} File end unclear: `)).toMatchObject({
       explanation: expect.stringContaining('The end of the file may be missing'),
       title: 'This file may be incomplete',
+    });
+  });
+
+  it('says when a program turned the PDF into text, and what to do', () => {
+    expect(inspectionFailure(`${BASE64_PDF} Decode it, then open the result.`)).toMatchObject({
+      suggestion: expect.stringContaining('Decode the base64'),
+      title: 'This file is a PDF encoded as base64',
+    });
+    expect(inspectionFailure(`${SAVED_AS_TEXT} Saved as text: `)).toMatchObject({
+      explanation: expect.stringContaining('can’t be restored'),
+      suggestion: expect.stringContaining('as binary data, not as text'),
+      title: 'This file looks as if it was saved as text',
     });
   });
 

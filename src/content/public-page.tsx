@@ -732,6 +732,17 @@ const WrongOffsetLimits = function WrongOffsetLimits() {
   );
 };
 
+const GeneratedPdfLimits = function GeneratedPdfLimits() {
+  return (
+    <p>
+      The inspector says a file looks as if it was saved as text when bytes in its compressed data, images or fonts were replaced with{' '}
+      <code>EF BF BD</code> and the whole file is valid UTF-8. It can’t bring the original bytes back. It doesn’t notice a file where only
+      part was damaged that way, or one without such data. A PDF encoded as base64 gets a message that says so, and you have to decode it
+      before you open it here. Issues reports pages without a <code>/MediaBox</code>, but not one with unusable values.
+    </p>
+  );
+};
+
 const DrawnSizeLimits = function DrawnSizeLimits() {
   return (
     <p>
@@ -821,6 +832,7 @@ const Limitations = function Limitations() {
         complete files that way. It can’t tell how much is missing, and it doesn’t notice a file whose middle is missing but whose end is
         there. A file cut off before the list of its pages may not open at all. You can still look at its bytes.
       </p>
+      <GeneratedPdfLimits />
       <p>
         Document details in the overview come from the document information dictionary that the newest trailer names in <code>/Info</code>.
         The overview doesn’t read XMP metadata, so a title or date stored only there isn’t shown, and one that differs isn’t mentioned. When

@@ -54,7 +54,7 @@ import { warnCutOffRows } from './cut-off-rows.ts';
 import { documentDetails } from './document-details.ts';
 import { noteEmptyEntries } from './empty-entries.ts';
 import { byteText, errorMessage, isStream, refId, streamFilters } from './engine-objects.ts';
-import { INCOMPLETE_FILE, MAYBE_INCOMPLETE_FILE, NOT_A_PDF } from './failure.ts';
+import { BASE64_PDF, INCOMPLETE_FILE, MAYBE_INCOMPLETE_FILE, NOT_A_PDF, SAVED_AS_TEXT } from './failure.ts';
 import {
   MAX_INPUT_BYTES,
   MAX_DISPLAY_BYTES,
@@ -75,6 +75,7 @@ import {
 } from './limits.ts';
 import { hasOnlyVector, lostData } from './lost-data.ts';
 import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
+import { pageSizeWarnings } from './page-sizes.ts';
 import { parsedTreeMembers } from './page-tree-members.ts';
 import { chainUse, followsCount, keepsSections, pdfiumReading, pdfiumRebuildReport, unusedChainWarnings } from './pdfium-rebuild.ts';
 import { checkPlainObject, syntaxBudget } from './plain-syntax.ts';
@@ -82,6 +83,7 @@ import { plural } from './plural.ts';
 import { preparePassword } from './prepared-password.ts';
 import { recoveredCatalogReport } from './recovered-catalog.ts';
 import { restrictions } from './restrictions.ts';
+import { isBase64Pdf, savedAsText } from './saved-as-text.ts';
 import { findHeader } from './start-xref.ts';
 import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
@@ -363,6 +365,16 @@ const NO_OBJECTS = 'Could not recover PDF structure: no objects found';
 
 /** Why a file the parser found nothing in can't be opened, when its bytes say more than the parser does. */
 const emptyFileError = (bytes: Uint8Array, error: unknown) => {
+  const textDamage = savedAsText(bytes);
+
+  if (textDamage) {
+    return new Error(`${SAVED_AS_TEXT} ${textDamage}`, { cause: error });
+  }
+
+  if (isBase64Pdf(bytes)) {
+    return new Error(`${BASE64_PDF} Decode it, then open the result.`, { cause: error });
+  }
+
   if (!errorMessage(error).includes(NO_OBJECTS)) {
     return error;
   }
@@ -903,7 +915,7 @@ const treeCertainty = (
 const pageTree = (
   bytes: Uint8Array,
   parsed: ParsedDocument,
-  { locked, reading, warnings }: { locked: boolean; reading: TreeReading; warnings: string[] }
+  { locked, objects, reading, warnings }: { locked: boolean; objects: ObjectIndex['objects']; reading: TreeReading; warnings: string[] }
 ): Pick<OpenedDocument, 'pageNodes' | 'pages' | 'repeatedKids' | 'uncountedPage'> => {
   if (locked) {
     return { pages: [] };
@@ -927,7 +939,8 @@ const pageTree = (
       ...repeatedPageWarnings(pages, repeated),
       ...kidsWarnings(walk, certain),
       ...emptyEntryWarnings(walk, isPlain),
-      ...pageCountWarnings(walk, pages, isCountCertain)
+      ...pageCountWarnings(walk, pages, isCountCertain),
+      ...pageSizeWarnings(pages, parsed.getCatalog()?.getRef('Pages'), objects)
     );
 
     if (pdfium) {
@@ -964,14 +977,19 @@ const headerCountField = (parsed: ParsedDocument) => {
   return !parsed.recoveredViaBruteForce && inspectionCountsFromHeader() ? { xrefFromHeader: true as const } : {};
 };
 
-/** A missing end can explain the other warnings, so its own comes first. */
+/** Data lost when the file was saved as text, or a missing end, can explain the other warnings, so its own comes first. */
 const endFields = (bytes: Uint8Array, warnings: string[]): Pick<PdfDocumentInfo, 'cutOff' | 'trailingData' | 'warnings'> => {
   const trailing = trailingData(bytes);
   const cut = cutOffFile(bytes, trailing);
 
-  return cut
-    ? { cutOff: { certain: cut.certain }, trailingData: trailing, warnings: [cut.warning, ...warnings] }
-    : { trailingData: trailing, warnings };
+  // Another download doesn't bring back what a file lost when it was saved as text, so that goes before a missing end.
+  const cause = savedAsText(bytes) ?? cut?.warning;
+
+  return {
+    ...(cut ? { cutOff: { certain: cut.certain } } : {}),
+    trailingData: trailing,
+    warnings: cause === undefined ? warnings : [cause, ...warnings],
+  };
 };
 
 const restrictionField = ({ encryption }: ParsedDocument, locked: boolean): Pick<PdfDocumentInfo, 'restrictions'> => {
@@ -1334,7 +1352,7 @@ export class PdfInspector {
       encryptionError: lockedReason,
       filename,
       locked,
-      ...pageTree(bytes, parsed, { locked, reading, warnings }),
+      ...pageTree(bytes, parsed, { locked, objects: index.objects, reading, warnings }),
       ...cutTreeMembers(index),
       parsed,
       pdfiumRebuild: rebuild.summary,

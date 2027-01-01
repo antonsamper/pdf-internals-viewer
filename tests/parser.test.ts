@@ -1458,7 +1458,7 @@ describe('page tree', () => {
     const fixture = classicPdf([
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
       [2, `<< /Type /Pages /Kids [${kids}] /Count 2 >>`],
-      [3, '<< /Type /Page /Parent 2 0 R >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>'],
     ]);
     const document = await new PdfInspector().open(fixture.bytes);
 
