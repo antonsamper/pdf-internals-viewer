@@ -18031,7 +18031,10 @@ const searchContentStream = async (page: Page, content: string, compressed: bool
       ]),
     ],
     [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
-    [6, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [32 /space] >> >>'],
+    [
+      6,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [2 /fi 87 /A 87 /W] >> >>',
+    ],
   ]);
 
   await page.getByLabel('Open local PDF').setInputFiles({
@@ -18054,6 +18057,15 @@ const searchContentStream = async (page: Page, content: string, compressed: bool
 
   return { matchOffset: Buffer.from(bytes).indexOf(`(${term})`) + 1, search };
 };
+
+test('opens a word with a joined letter on its bytes in a font with its own character codes', async ({ page }) => {
+  await searchContentStream(page, 'BT /F2 12 Tf 72 700 Td (\\002nd) Tj ET', false, 'find');
+  const selected = page.getByRole('region', { exact: true, name: 'Original file bytes' }).locator('button[data-selected]');
+
+  // The joined letter is the escape \002, four bytes, before n and d.
+  await expect(selected).toHaveCount(6);
+  await expect(selected.first()).toHaveAttribute('aria-label', /byte 5C/);
+});
 
 test('opens a page-text match on its original bytes, far from the start of their object', async ({ page }) => {
   const content = `%${'padding '.repeat(1000)}\nBT /F1 12 Tf 72 700 Td (Hello) Tj ET\n%${'padding '.repeat(1000)}`;
@@ -19070,7 +19082,10 @@ for (const width of [1440, 390]) {
     const objects: [number, string][] = [
       [1, '<< /Type /Catalog /Pages 2 0 R >>'],
       [2, '<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R] /Count 6 /Resources << /Font << /F1 5 0 R >> >> >>'],
-      [5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [32 /space] >> >>'],
+      [
+        5,
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [109 /A 109 /m] >> >>',
+      ],
     ];
 
     for (let id = 6; id <= 16; id += 2) {

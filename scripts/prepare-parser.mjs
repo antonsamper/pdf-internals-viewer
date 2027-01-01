@@ -7,6 +7,7 @@ import { readFile, mkdir, writeFile, copyFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const sourceFile = require.resolve('@libpdf/core');
 const sourceDir = dirname(sourceFile);
@@ -4589,4 +4590,42 @@ export function inspectionKeyGeneration(object:PdfObject):{ generation:number; i
 export function inspectionStringCiphertextFaults(object:PdfObject):{ bare:number; bytes:number; cut:number; empty:number; strings:number; unpadded:number }|undefined;
 export { PdfRef } from '@libpdf/core';
 `);
+
+/** A table literal from the bundle, whose closing bracket is the first one at the start of a line. */
+const bundledTable = function bundledTable(name) {
+  const start = source.indexOf(`\nconst ${name} = `);
+
+  if (start < 0) { throw new Error(`Missing pinned parser symbol: ${name}`); }
+
+  const from = source.indexOf('=', start) + 1;
+
+  return runInNewContext(`(${source.slice(from, source.slice(from).search(/^[\]}];$/m) + from + 1)})`);
+};
+
+/** A base encoding as 256 characters, with U+FFFD for the codes it leaves out. */
+const baseEncoding = function baseEncoding(name, changes = {}) {
+  return Object.assign([...bundledTable(name)], changes).map((code) => { return String.fromCharCode(code ?? 0xfffd); }).join('');
+};
+
+// Page text search reads these on the main thread, where the adapter is too large to load.
+const glyphs = Object.entries(bundledTable('GLYPH_TO_UNICODE')).filter(([name]) => {
+  // These names are only for ZapfDingbats. TeX's bitmap fonts number their glyphs the same way, with other meanings.
+  return !/^a\d+$/.test(name);
+});
+const winAnsiUnused = [0x7f, 0x81, 0x8d, 0x8f, 0x90, 0x9d];
+
+await writeFile(new URL('font-encodings.json', out), JSON.stringify({
+  encodings: {
+    // PDF keeps the currency sign where Mac OS later put the euro. 0xCA is a second space.
+    MacRomanEncoding: baseEncoding('MAC_ROMAN_TO_UNICODE', { 0xca: 0x20, 0xdb: 0xa4 }),
+    StandardEncoding: baseEncoding('STANDARD_TO_UNICODE'),
+    // The bundle has bullets for the codes WinAnsiEncoding doesn't use. 0xA0 is a second space and 0xAD a second hyphen.
+    WinAnsiEncoding: baseEncoding('WIN_ANSI_TO_UNICODE', {
+      ...Object.fromEntries(winAnsiUnused.map((code) => { return [code, 0xfffd]; })),
+      0xa0: 0x20,
+      0xad: 0x2d,
+    }),
+  },
+  glyphs: { ...Object.fromEntries(glyphs), dotlessj: 0x237, ff: 0xfb00, ffi: 0xfb03, ffl: 0xfb04 },
+}));
 console.log(`Prepared LibPDF 0.5.4 inspection adapter (sha256 ${digest})`);

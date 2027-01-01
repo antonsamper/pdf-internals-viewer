@@ -127,10 +127,12 @@ export const SearchGuide = function SearchGuide() {
         searches are labelled. File text treats the original bytes as Latin-1 text.
       </p>
       <p>
-        Page text source mapping currently supports common ASCII fonts and fixed-width ToUnicode character and range maps in direct page
-        content streams. Source locations may differ from rendered reading order. Compressed content has exact decoded ranges, with only its
-        containing stream highlighted in the original file. Scanned pages without text need OCR. For a step-by-step walkthrough, see{' '}
-        <a href="/examples/find-text-source">how to find the source bytes behind text</a>.
+        Page text source mapping needs a font that says which letter each character code stands for: with a Unicode map (
+        <code>/ToUnicode</code>), a standard encoding, or its own list of letter names (<code>/Differences</code>), which papers made with
+        LaTeX often use. Joined letters such as “fi” can be one code, so a match on part of them highlights the whole code. Mapping covers
+        text in the page’s own content streams. Source locations may differ from rendered reading order. Compressed content has exact
+        decoded ranges, with only its containing stream highlighted in the original file. Scanned pages without text need OCR. For a
+        step-by-step walkthrough, see <a href="/examples/find-text-source">how to find the source bytes behind text</a>.
       </p>
       <p>
         Decoded search checks only the first {MAX_DISPLAY_BYTES / 1024} KiB of each stream. It reads bytes as characters, rather than
@@ -143,10 +145,10 @@ export const SearchGuide = function SearchGuide() {
         search failed or the PDF is damaged.
       </p>
       <p>
-        Common causes include unsupported font encodings, text inside Form XObjects, spaces or reading order reconstructed from glyph
-        positions, and incomplete stream inspection. The message alone cannot identify which cause applies. Check other source locations for
-        Show bytes, or use Open page preview to inspect the page. Inspect content stream opens a candidate container; its highlight does not
-        identify the word.
+        Common causes include a font that doesn’t say which letter a code stands for, a letter name the app doesn’t know, text inside Form
+        XObjects, spaces or reading order reconstructed from glyph positions, and incomplete stream inspection. The message alone cannot
+        identify which cause applies. Check other source locations for Show bytes, or use Open page preview to inspect the page. Inspect
+        content stream opens a candidate container; its highlight does not identify the word.
       </p>
       <p>
         Compression or encryption alone does not prevent decoded byte mapping. When mapping succeeds, Decoded bytes highlights the matching

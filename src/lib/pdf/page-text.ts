@@ -5,6 +5,7 @@ import type { ResourceScope } from './navigation';
 import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from './types';
 
 import { contentInstructions, resolveValue } from './content-stream';
+import { codeCharacters, UNKNOWN } from './font-encoding';
 import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from './limits';
 import { property, resourceScopes } from './navigation';
 import { timeSlice } from './time-slice';
@@ -483,73 +484,23 @@ const mapDecoder = (map: CodeMap): Decoder => {
   };
 };
 
-const BASE_FONTS = [
-  'Helvetica',
-  'Helvetica-Bold',
-  'Helvetica-Oblique',
-  'Helvetica-BoldOblique',
-  'Times-Roman',
-  'Times-Bold',
-  'Times-Italic',
-  'Times-BoldItalic',
-  'Courier',
-  'Courier-Bold',
-  'Courier-Oblique',
-  'Courier-BoldOblique',
-];
-const SIMPLE_ENCODINGS = ['WinAnsiEncoding', 'MacRomanEncoding', 'StandardEncoding'];
-const isName = (value: PdfValue | undefined, names: string[]) => {
-  return value?.type === 'name' && names.includes(value.value);
-};
-
-const latinCharacter = (value: number, standardEncoding: boolean) => {
-  // StandardEncoding's quote glyphs differ even within the ASCII code range.
-  if (standardEncoding && value === 39) {
-    return '’';
-  }
-
-  if (standardEncoding && value === 96) {
-    return '‘';
-  }
-
-  return value >= 32 && value <= 126 ? String.fromCharCode(value) : '\ufffd';
-};
-
-/** Simple Type1 and TrueType fonts with a standard encoding, or a base font with none. */
-const simpleFontDecoder = (font: PdfValue): Decoder | undefined => {
-  const subtype = property(font, 'Subtype');
-  const encoding = property(font, 'Encoding');
-
-  if (property(font, 'ToUnicode') || !isName(subtype, ['Type1', 'TrueType'])) {
-    return undefined;
-  }
-
-  if (encoding ? !isName(encoding, SIMPLE_ENCODINGS) : !isName(property(font, 'BaseFont'), BASE_FONTS)) {
-    return undefined;
-  }
-
-  const standardEncoding = encoding ? isName(encoding, ['StandardEncoding']) : isName(subtype, ['Type1']);
-
+/** A font whose codes are one byte each. */
+const simpleDecoder = (characters: ArrayLike<string>): Decoder => {
   return (bytes) => {
-    return {
-      ranges: bytes.map(({ start, end }) => {
-        return { end, start };
-      }),
-      text: bytes
-        .map((byte) => {
-          return latinCharacter(byte.value, standardEncoding);
-        })
-        .join(''),
-    };
+    let text = '';
+    const ranges: ByteRange[] = [];
+
+    for (const { end, start, value } of bytes) {
+      const character = characters[value] ?? UNKNOWN;
+
+      text += character;
+      for (let i = 0; i < character.length; i++) {
+        ranges.push({ end, start });
+      }
+    }
+
+    return { ranges, text };
   };
-};
-
-const decoder = (font: PdfValue | undefined, map?: CodeMap): Decoder | undefined => {
-  if (map) {
-    return mapDecoder(map);
-  }
-
-  return font ? simpleFontDecoder(font) : undefined;
 };
 
 export const mergeRanges = (ranges: ByteRange[]): ByteRange[] => {
@@ -572,18 +523,28 @@ export const mergeRanges = (ranges: ByteRange[]): ByteRange[] => {
   return merged;
 };
 
-/** Keep offsets stable under case folding (including Unicode characters that expand). */
+/** Text with joined letters such as “ﬁ” as the separate letters people type. */
+const separated = (text: string) => {
+  return text.replace(/[\ufb00-\ufb06]/g, (letters) => {
+    return letters.normalize('NFKC');
+  });
+};
+
+/** Keep offsets stable under case folding and separated letters, which can expand a character. */
 const folded = (text: string, ranges: ByteRange[]) => {
   let value = '';
+  let at = 0;
   const positions: ByteRange[] = [];
 
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i].toLowerCase();
+  for (const char of text) {
+    const letters = (char < '\ufb00' ? char : separated(char)).toLowerCase();
 
-    value += char;
-    for (let j = 0; j < char.length; j++) {
-      positions.push(ranges[i]);
+    value += letters;
+    for (let i = 0; i < letters.length; i++) {
+      positions.push(ranges[at + Math.min(i, char.length - 1)]);
     }
+
+    at += char.length;
   }
 
   return { positions, value };
@@ -592,7 +553,7 @@ const folded = (text: string, ranges: ByteRange[]) => {
 const MAX_SOURCE_MATCHES = 500;
 /** Text decoded since the last text-breaking operator, with the source range of every character. */
 const textRun = (term: string) => {
-  const needle = term.toLowerCase();
+  const needle = separated(term).toLowerCase();
   const matches: ByteRange[][] = [];
   let run = '';
   let positions: ByteRange[] = [];
@@ -618,7 +579,12 @@ const textRun = (term: string) => {
         at >= 0 && matches.length < MAX_SOURCE_MATCHES;
         at = value.indexOf(needle, at + Math.max(1, needle.length))
       ) {
-        matches.push(mergeRanges(foldedPositions.slice(at, at + needle.length)));
+        const ranges = mergeRanges(foldedPositions.slice(at, at + needle.length));
+
+        // Both letters of a joined “ff” are the same code.
+        if (ranges[0]?.start !== matches.at(-1)?.[0]?.start) {
+          matches.push(ranges);
+        }
       }
     },
     matches,
@@ -806,6 +772,8 @@ type ReadDecoded = (id: string, mode: 'decoded') => Promise<StreamResult>;
 
 /** What one page-text search shares across the pages it maps. */
 export interface PageTextSearchState {
+  /** Decoders of fonts without a ToUnicode map, so a font that several pages use has its encoding read once. */
+  encodingDecoders: Map<PdfValue, Decoder | undefined>;
   /** Parsed ToUnicode maps by stream object id, so a map that several fonts or pages use is parsed once. */
   unicodeMaps: Map<string, Promise<CodeMap | undefined>>;
   /** Lets the browser handle input once the search has held the main thread for a while. */
@@ -829,6 +797,7 @@ export const pageTextSearchState = (
   const deadline = now() + PAGE_TEXT_MAPPING_MS;
 
   return {
+    encodingDecoders: new Map(),
     outOfTime: () => {
       return now() >= deadline;
     },
@@ -852,8 +821,8 @@ const readUnicodeMap = async (id: string, readStream: ReadDecoded) => {
   }
 };
 
-const toUnicodeMap = (font: PdfValue | undefined, readStream: ReadDecoded, state: PageTextSearchState) => {
-  const unicode = font && property(font, 'ToUnicode');
+const toUnicodeMap = (font: PdfValue, readStream: ReadDecoded, state: PageTextSearchState) => {
+  const unicode = property(font, 'ToUnicode');
 
   if (unicode?.type !== 'reference') {
     return undefined;
@@ -864,6 +833,31 @@ const toUnicodeMap = (font: PdfValue | undefined, readStream: ReadDecoded, state
   }
 
   return state.unicodeMaps.get(unicode.ref);
+};
+
+const encodingDecoder = (font: PdfValue, objects: Map<string, PdfObjectRecord>, { encodingDecoders }: PageTextSearchState) => {
+  if (!encodingDecoders.has(font)) {
+    const characters = codeCharacters(font, objects);
+
+    encodingDecoders.set(font, characters && simpleDecoder(characters));
+  }
+
+  return encodingDecoders.get(font);
+};
+
+const fontDecoder = async (
+  font: PdfValue | undefined,
+  objects: Map<string, PdfObjectRecord>,
+  readStream: ReadDecoded,
+  state: PageTextSearchState
+): Promise<Decoder | undefined> => {
+  if (!font) {
+    return undefined;
+  }
+
+  const map = await toUnicodeMap(font, readStream, state);
+
+  return map ? mapDecoder(map) : encodingDecoder(font, objects, state);
 };
 
 /** A decoder for each page font resource name; null when the search was cancelled or ran out of time. */
@@ -890,7 +884,7 @@ const pageFonts = async (
 
     const font = resolveValue(entry.value, objects);
 
-    fonts.set(`/${entry.key}`, decoder(font, await toUnicodeMap(font, readStream, state)));
+    fonts.set(`/${entry.key}`, await fontDecoder(font, objects, readStream, state));
   }
 
   return fonts;
