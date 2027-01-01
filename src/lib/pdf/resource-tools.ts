@@ -312,19 +312,57 @@ const numberOf = (value: PdfValue | undefined) => {
 
 const CHANNELS: Record<string, number> = { CalGray: 1, CalRGB: 3, DeviceCMYK: 4, DeviceGray: 1, DeviceRGB: 3 };
 
-/** An image's colour space and its channels. One with a colour profile has them in the profile. */
-const colourSpace = (object: PdfObjectRecord, objects: Objects) => {
-  const space = resolved(object.value, 'ColorSpace', objects);
-  const [family, profile] = space?.type === 'array' ? space.items : [space];
-  const name = family?.type === 'name' ? family.value : '';
-  const id = name === 'ICCBased' && profile?.type === 'reference' ? profile.ref : '';
-  const source = objects.get(id);
-
-  return { channels: source ? numberOf(resolved(source.value, 'N', objects)) : CHANNELS[name], name, profile: source && id };
+const refOf = (value: PdfValue | undefined) => {
+  return value?.type === 'reference' ? value.ref : '';
 };
 
-/** The `/Decode` that leaves colours as they are, by channels. Browsers take the ink values in a JPEG as inverted, so that needs one. */
-const PLAIN_DECODE: Record<number, string> = { 1: '0,1', 3: '0,1,0,1,0,1', 4: '1,0,1,0,1,0,1,0' };
+const target = (value: PdfValue | undefined, objects: Objects) => {
+  return refOf(value) ? objects.get(refOf(value))?.value : value;
+};
+
+/** Every byte as the parser keeps it in a string, which is as windows-1252 text. */
+const BYTE_TEXT = new TextDecoder('windows-1252').decode(new Uint8Array(new Uint8Array(256).keys()));
+
+const itemsOf = (space: PdfValue | undefined) => {
+  return space?.type === 'array' ? space.items : [space];
+};
+
+/** A colour space's channels. One with a colour profile has them in the profile. */
+const plainSpace = ([family, profile]: (PdfValue | undefined)[], objects: Objects): ColourSpace => {
+  const name = family?.type === 'name' ? family.value : '';
+  const id = name === 'ICCBased' ? refOf(profile) : '';
+  const source = objects.get(id);
+
+  return {
+    channels: source ? numberOf(resolved(source.value, 'N', objects)) : CHANNELS[name],
+    exact: ['DeviceGray', 'DeviceRGB'].includes(name),
+    profile: source && id,
+  };
+};
+
+/** An image's colour space. A palette's colours are in another space, which can't have a palette too. */
+const colourSpace = (object: PdfObjectRecord, objects: Objects): ColourSpace => {
+  const items = itemsOf(resolved(object.value, 'ColorSpace', objects));
+  const [family, base, last, table] = items;
+
+  if (family?.type !== 'name' || family.value !== 'Indexed') {
+    return plainSpace(items, objects);
+  }
+
+  const colours = target(table, objects);
+  // The parser keeps no bytes for a very long string, and a palette needs at most 768. An empty one is refused.
+  const bytes =
+    colours?.type === 'string'
+      ? Uint8Array.from(colours.bytes ?? (colours.value.length > 1024 ? '' : colours.value), (text) => {
+          return BYTE_TEXT.indexOf(text);
+        })
+      : undefined;
+
+  return {
+    ...plainSpace(itemsOf(target(base, objects)), objects),
+    palette: { bytes, id: refOf(table), last: numberOf(target(last, objects)) },
+  };
+};
 
 /** A value that isn't null, or a reference to an object that wasn't found, because other readers may find it. */
 const given = (object: PdfObjectRecord, key: string, objects: Objects) => {
@@ -342,30 +380,64 @@ const isRawJpeg = (object: PdfObjectRecord, objects: Objects) => {
   return settings && numberOf(resolved(settings, 'ColorTransform', objects)) === 0;
 };
 
-const isRecoloured = (object: PdfObjectRecord, objects: Objects, channels: number) => {
+/** The ranges in `/Decode`: those that leave colours as they are, those that swap each value for its opposite, and the image's own. */
+const decodeRanges = (object: PdfObjectRecord, objects: Objects, { channels, palette }: ColourSpace, bits: number) => {
   const decode = given(object, 'Decode', objects);
-  const ranges = decode?.type === 'array' ? decode.items.map(numberOf).join() : decode?.type;
+  const top = palette ? 2 ** bits - 1 : 1;
+  const [plain, opposite] = [`0,${top}`, `${top},0`].map((range) => {
+    return Array.from({ length: palette ? 1 : channels! })
+      .fill(range)
+      .join();
+  });
 
-  return (ranges || channels === 4) && ranges !== PLAIN_DECODE[channels];
+  return { opposite, plain, ranges: (decode?.type === 'array' ? decode.items.map(numberOf).join() : decode?.type) || plain };
 };
 
-const imageColours = (object: PdfObjectRecord, objects: Objects, jpeg: boolean) => {
-  const { channels, name, profile } = colourSpace(object, objects);
-  const bits = jpeg ? 8 : numberOf(resolved(object.value, 'BitsPerComponent', objects));
+/** Whether `/Decode` swaps each value for its opposite. The browser decodes a JPEG and can't be told to, but it inverts ink values itself. */
+const isSwapped = (object: PdfObjectRecord, objects: Objects, space: ColourSpace, bits: number, jpeg: boolean) => {
+  const { opposite, plain, ranges } = decodeRanges(object, objects, space, bits);
+  const inks = space.channels === 4;
 
-  if (!(channels in PLAIN_DECODE) || bits !== 8 || (channels === 4 && !jpeg)) {
+  if (inks && ranges !== opposite) {
+    throw new Error('its colours are meant for printing, and the browser would show them wrongly.');
+  }
+
+  if (![jpeg ? '' : opposite, inks ? opposite : plain].includes(ranges) || (jpeg && isRawJpeg(object, objects))) {
+    throw new Error('the PDF changes its colours when it draws it.');
+  }
+
+  return !jpeg && ranges === opposite;
+};
+
+const isShape = (object: PdfObjectRecord, objects: Objects) => {
+  const stencil = resolved(object.value, 'ImageMask', objects);
+
+  return stencil?.type === 'boolean' && stencil.value;
+};
+
+const isKnown = (space: ColourSpace, jpeg: boolean): space is ColourSpace & { channels: number } => {
+  const { channels = 0, palette = { last: 0 } } = space;
+
+  return [1, 3, jpeg ? 4 : 1].includes(channels) && !(jpeg && space.palette) && palette.last >= 0 && palette.last < 256;
+};
+
+const samplePlan = (object: PdfObjectRecord, objects: Objects, jpeg: boolean): SamplePlan => {
+  const size = imageDimensions(object, objects, jpeg);
+  const shape = isShape(object, objects);
+  const space = shape ? { channels: 1, exact: true } : colourSpace(object, objects);
+  const bits = jpeg ? 8 : numberOf(resolved(object.value, 'BitsPerComponent', objects)) || Number(shape);
+
+  if (!isKnown(space, jpeg) || !(shape ? [1] : [1, 2, 4, 8]).includes(bits)) {
     throw new Error("its colours are stored in a way this app can't convert.");
   }
 
-  if (isRecoloured(object, objects, channels) || (jpeg && isRawJpeg(object, objects))) {
-    throw new Error(
-      channels === 4
-        ? 'its colours are meant for printing, and the browser would show them wrongly.'
-        : 'the PDF changes its colours when it draws it.'
-    );
-  }
+  return { ...space, ...size, bits, id: object.id, jpeg, swapped: isSwapped(object, objects, space, bits, jpeg) };
+};
 
-  return { channels, exact: ['DeviceGray', 'DeviceRGB'].includes(name), profile };
+const checkSize = (width: number, height: number, jpeg = false) => {
+  if (jpeg ? width * height > MAX_JPEG_PIXELS : Math.max(width, height) > 4096 || width * height > 4_000_000) {
+    throw new Error("it's too large to open safely in the browser.");
+  }
 };
 
 const imageDimensions = (object: PdfObjectRecord, objects: Objects, jpeg: boolean) => {
@@ -377,52 +449,90 @@ const imageDimensions = (object: PdfObjectRecord, objects: Objects, jpeg: boolea
     throw new Error("its size isn't given, or isn't valid.");
   }
 
-  if (jpeg ? width * height > MAX_JPEG_PIXELS : Math.max(width, height) > 4096 || width * height > 4_000_000) {
-    throw new Error("it's too large to open safely in the browser.");
-  }
+  checkSize(width, height, jpeg);
 
   return { height, width };
 };
 
-/** How to show or convert an image. Throws why it can't be, in plain words. The browser decodes a JPEG, so that can be larger. */
-export const imagePlan = (object: PdfObjectRecord, objects: Objects, jpeg = false): ImagePlan => {
-  const size = imageDimensions(object, objects, jpeg);
-  const stencil = resolved(object.value, 'ImageMask', objects);
-  const transparent = ['Mask', 'SMask'].some((key) => {
-    return given(object, key, objects) !== undefined;
+/** A /Crypt filter doesn't change the image. Reading the stream fails when it names a crypt filter that isn't supported. */
+const PNG_FILTERS = new Set(['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85', 'Crypt']);
+
+export const isConvertible = ({ stream }: PdfObjectRecord) => {
+  return stream?.filters.every((filter) => {
+    return PNG_FILTERS.has(filter);
   });
-
-  if (stencil?.type === 'boolean' && stencil.value) {
-    throw new Error("it's only a shape, which the page fills with a colour.");
-  }
-
-  if (transparent && !jpeg) {
-    throw new Error("parts of it are transparent, which this app can't convert.");
-  }
-
-  const { channels, exact, profile } = imageColours(object, objects, jpeg);
-  const notes = [transparent && 'Transparency is left out.', !exact && 'Colours may differ from the page.'];
-
-  return { ...size, channels, note: notes.filter(Boolean).join(' '), profile };
 };
 
-export const imageRgba = (plan: ImagePlan, bytes: Uint8Array): Uint8ClampedArray => {
-  const expected = plan.width * plan.height * plan.channels;
+/** The image that makes another transparent, when this app can apply it. */
+const maskPlan = (value: PdfValue | undefined, objects: Objects) => {
+  const record = objects.get(refOf(value));
 
-  if (bytes.length !== expected) {
-    throw new Error("its data doesn't match its size.");
+  // `/Matte` says the colours were mixed with a background, which would have to be taken out again.
+  if (!record || !hasSubtype(record, 'Image') || !isConvertible(record) || given(record, 'Matte', objects)) {
+    return undefined;
   }
 
-  const rgba = new Uint8ClampedArray(plan.width * plan.height * 4);
+  const plan = samplePlan(record, objects, false);
 
-  for (let i = 0, p = 0; i < bytes.length; i += plan.channels, p += 4) {
-    rgba[p] = bytes[i];
-    rgba[p + 1] = bytes[i + (plan.channels === 3 ? 1 : 0)];
-    rgba[p + 2] = bytes[i + (plan.channels === 3 ? 2 : 0)];
-    rgba[p + 3] = 255;
+  // A shape paints where its samples are 0, and a soft mask where they are highest.
+  return plan.channels === 1 && plan.exact && !plan.palette ? { ...plan, swapped: plan.swapped !== isShape(record, objects) } : undefined;
+};
+
+/** Adds what makes parts of an image transparent: another image, or a range of its own colours. Its size counts towards the limits. */
+const withTransparency = (plan: ImagePlan, image: SamplePlan, value: PdfValue | undefined, objects: Objects): ImagePlan => {
+  const range = target(value, objects);
+  const key = range?.type === 'array' ? range.items.map(numberOf) : [];
+
+  // A JPEG's colours aren't exact enough to compare with a range.
+  if (!image.jpeg && key.length === (image.palette ? 2 : image.channels * 2) && key.every(Number.isInteger)) {
+    return { ...plan, key };
   }
 
-  return rgba;
+  const mask = maskPlan(value, objects);
+
+  if (!mask) {
+    throw new Error("parts of it are transparent in a way this app can't convert.");
+  }
+
+  const [height, width] = [Math.max(plan.height, mask.height), Math.max(plan.width, mask.width)];
+
+  checkSize(width, height);
+
+  return { ...plan, height, mask, note: image.jpeg ? `Only the PNG keeps the transparency. ${plan.note}`.trim() : plan.note, width };
+};
+
+/** How to show or convert an image. Throws why it can't be, in plain words. The browser decodes a JPEG, so that can be larger. `opaque` leaves out a JPEG's transparency. */
+export const imagePlan = (object: PdfObjectRecord, objects: Objects, jpeg = false, opaque?: boolean): ImagePlan => {
+  const image = samplePlan(object, objects, jpeg);
+  const { exact, height, swapped, width } = image;
+  const shape = isShape(object, objects);
+  // A soft mask comes first, as in PDF readers.
+  const key = ['SMask', 'Mask'].find((name) => {
+    return given(object, name, objects);
+  });
+
+  if (shape && !key) {
+    return {
+      height,
+      mask: { ...image, swapped: !swapped },
+      note: 'It has no colour of its own: the page gives it one. Here it is black.',
+      width,
+    };
+  }
+
+  const note = exact ? '' : 'Colours may differ from the page.';
+  const plan = { height, image, note, width };
+
+  try {
+    // A shape can't be transparent in a second way, and PDF readers differ on one that is.
+    return key ? withTransparency(plan, image, opaque || shape ? undefined : property(object.value, key), objects) : plan;
+  } catch (error) {
+    if (!jpeg) {
+      throw error;
+    }
+
+    return { ...plan, note: `Transparency is left out. ${note}`.trim() };
+  }
 };
 
 export interface ComparisonRow {
@@ -432,12 +542,36 @@ export interface ComparisonRow {
   status: 'same' | 'added' | 'removed' | 'changed';
 }
 type Objects = Map<string, PdfObjectRecord>;
-export type ImagePlan = {
-  width: number;
-  height: number;
-  channels: number;
-  /** How the result differs from the image on the page, or empty. */
-  note: string;
+type ColourSpace = {
+  /** How many the space has. With a palette, those of its colours. */
+  channels?: number;
+  /** Whether its colours need no colour profile. */
+  exact?: boolean;
+  /** The bytes of its colours, or the id of the stream that has them, and the last colour's number. */
+  palette?: { bytes?: Uint8Array; id: string; last: number };
   /** The id of its colour profile. */
   profile?: string;
+};
+/** How an image or a mask is stored. */
+export type SamplePlan = ColourSpace & {
+  bits: number;
+  channels: number;
+  height: number;
+  id: string;
+  jpeg: boolean;
+  /** Whether `/Decode` swaps each value for its opposite. */
+  swapped: boolean;
+  width: number;
+};
+export type ImagePlan = {
+  /** The size of the result, which is a mask's when that is larger. */
+  height: number;
+  width: number;
+  /** Left out for a shape. */
+  image?: SamplePlan;
+  /** The lowest and highest sample of each channel that stand for transparent. */
+  key?: number[];
+  mask?: SamplePlan;
+  /** How the result differs from the image on the page, or empty. */
+  note: string;
 };

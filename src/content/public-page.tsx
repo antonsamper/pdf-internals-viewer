@@ -511,15 +511,19 @@ const ResourcesGuide = function ResourcesGuide() {
       <h2>Image dimensions and page appearance differ</h2>
       <p>
         The sample’s 1 × 1 image is scaled by the page instructions. Download image exports the image at its stored pixel dimensions. It
-        does not apply the scaling, rotation, or positioning used on the page. Supported RGB or greyscale samples export as PNG; a JPEG can
-        be saved without re-encoding when <code>/DCTDecode</code> is its only filter, apart from <code>/Crypt</code>. A JPEG that also has
-        any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
+        does not apply the scaling, rotation, or positioning used on the page. Supported RGB, greyscale, 1-bit and palette images are
+        converted to PNG; a JPEG can be saved without re-encoding when <code>/DCTDecode</code> is its only filter, apart from{' '}
+        <code>/Crypt</code>. A JPEG that also has any other filter, such as <code>/ASCII85Decode</code>, can’t be previewed or saved.
       </p>
       <p>
-        Colour profiles aren’t applied, so the card says when colours may differ from the page. A JPEG is previewed and saved without its
-        transparency. Other images with transparency, 1-bit colour or a palette can’t be previewed or saved. A CMYK JPEG, made for printing,
-        can be saved, but has a preview only when the PDF marks its colours as inverted. JPEG previews are limited to{' '}
-        {MAX_JPEG_PIXELS / 1_000_000} megapixels, PNG conversion to 4 megapixels and 4096 pixels per side, and image data to 32 MiB.
+        Colour profiles aren’t applied, so the card says when colours may differ from the page. Transparency is kept in the PNG, which is as
+        large as the mask when the mask is larger than the image. A JPEG with a mask can be saved as a PNG with its transparency or as the
+        original JPEG without it. If the app can’t read the mask, or its colours were already mixed with a background, a JPEG is shown
+        without transparency and any other image is refused. An image that is only a shape is shown in black. A CMYK JPEG, made for
+        printing, can be saved, but has a preview only when the PDF marks its colours as inverted. A lossless, hierarchical or
+        arithmetic-coded JPEG, or one without exactly 8 bits per channel, can only be saved. JPEG previews are limited to{' '}
+        {MAX_JPEG_PIXELS / 1_000_000} megapixels. For PNG conversion, the image, its mask and the result are each limited to 4 megapixels
+        and 4096 pixels per side. Image data is limited to 32 MiB.
       </p>
       <h2>Attachments are separate resources</h2>
       <p>

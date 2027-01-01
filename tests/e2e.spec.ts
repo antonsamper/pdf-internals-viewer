@@ -12133,7 +12133,7 @@ test('extracts embedded JPEG bytes unchanged and explains unsupported image expo
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeDisabled();
   await expect(resources.getByText('parts of it are transparent')).toHaveCount(1);
   await expect(resources).toContainText(
-    "This image can't be previewed or saved: parts of it are transparent, which this app can't convert."
+    "This image can't be previewed or saved: parts of it are transparent in a way this app can't convert."
   );
   await expect(resources.getByRole('img', { exact: true, name: 'Image object 6 0' })).toHaveCount(0);
   await page.getByLabel('Open local PDF').setInputFiles({
@@ -14851,6 +14851,274 @@ test('previews a large photo with a colour profile and a mask, as the page shows
   expect(shown.right[2]).toBeGreaterThan(180);
 });
 
+const imageStream = (dictionary: string, data: Buffer) => {
+  return Buffer.concat([
+    Buffer.from(`<< /Type /XObject /Subtype /Image ${dictionary} /Length ${data.length} >>\nstream\n`),
+    data,
+    Buffer.from('\nendstream'),
+  ]);
+};
+
+const PNG_BUTTON = { exact: true, name: 'Download PNG with transparency' };
+const JPEG_BUTTON = { exact: true, name: 'Download original JPEG' };
+
+/** The file a button saves. */
+const savedFile = async (page: Page, button: Locator) => {
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of await download.createReadStream()) {
+    chunks.push(Buffer.from(chunk));
+  }
+
+  return { bytes: Buffer.concat(chunks), filename: download.suggestedFilename() };
+};
+
+/** A saved PNG's size, and its pixels at some places. */
+const pngPixels = (page: Page, png: Buffer, places: [number, number][]) => {
+  return page.evaluate(
+    async ([base64, points]) => {
+      const bytes = Uint8Array.from(atob(base64), (character) => {
+        return character.charCodeAt(0);
+      });
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext('2d')!;
+
+      context.drawImage(bitmap, 0, 0);
+
+      return {
+        pixels: points.map(([x, y]) => {
+          return [...context.getImageData(x, y, 1, 1).data];
+        }),
+        size: [bitmap.width, bitmap.height],
+      };
+    },
+    [png.toString('base64'), places] as const
+  );
+};
+
+test('previews and saves an image with the transparency of a larger mask', async ({ page }) => {
+  // Red and blue, in a palette, with a mask of three columns that are clear, half clear and opaque.
+  const resources = await openResources(
+    page,
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>'],
+      [
+        4,
+        imageStream(
+          '/Width 1 /Height 2 /ColorSpace [/Indexed /DeviceRGB 1 <c83232143cc8>] /BitsPerComponent 1 /SMask 5 0 R',
+          Buffer.from([0x00, 0x80])
+        ),
+      ],
+      [5, imageStream('/Width 3 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8', Buffer.from([0, 128, 255, 0, 128, 255]))],
+    ]).bytes,
+    /^Images 2$/
+  );
+  const card = resources.getByRole('article', { name: /\b4 0 obj$/ });
+
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByText('PNG · converted from the image in the PDF, and enlarged to 3 × 2 to fit its mask.')).toHaveCount(1);
+  const { bytes, filename } = await savedFile(page, card.getByRole('button', { exact: true, name: 'Download image' }));
+  const { pixels, size } = await pngPixels(page, bytes, [
+    [0, 0],
+    [1, 0],
+    [2, 0],
+    [2, 1],
+  ]);
+
+  expect(filename).toBe('image-4-0.png');
+  expect(size).toEqual([3, 2]);
+  // Canvases round the colour of a partly clear pixel, so only its transparency is exact.
+  expect([pixels[0][3], pixels[1][3]]).toEqual([0, 128]);
+  expect(pixels.slice(2)).toEqual([
+    [200, 50, 50, 255],
+    [20, 60, 200, 255],
+  ]);
+});
+
+const maskedJpeg = async (page: Page, maskData = Buffer.from([255, 0])) => {
+  const jpeg = await photo(page, 200, 100);
+  const mask = imageStream('/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', maskData);
+  const { bytes } = imageExportPdf({ data: jpeg, extra: '/SMask 7 0 R', filter: 'DCTDecode', height: 100, more: [[7, mask]], width: 200 });
+  const resources = await openResources(page, bytes, /^Images 2$/);
+
+  return { card: resources.getByRole('article', { name: /\b6 0 obj$/ }), jpeg };
+};
+
+test('saves a JPEG with a mask as a PNG with its transparency, or as the original', async ({ page }) => {
+  const { card, jpeg } = await maskedJpeg(page);
+
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByText('Only the PNG keeps the transparency.')).toBeVisible();
+  const png = await savedFile(page, card.getByRole('button', PNG_BUTTON));
+  const { pixels, size } = await pngPixels(page, png.bytes, [
+    [20, 50],
+    [180, 50],
+  ]);
+
+  expect(png.filename).toBe('image-6-0.png');
+  expect(size).toEqual([200, 100]);
+  expect(pixels[0][0]).toBeGreaterThan(180);
+  expect([pixels[0][3], pixels[1][3]]).toEqual([255, 0]);
+  expect(await savedFile(page, card.getByRole('button', JPEG_BUTTON))).toEqual({ bytes: jpeg, filename: 'image-6-0.jpg' });
+});
+
+test('shows and saves a JPEG without its transparency when its mask is damaged', async ({ page }) => {
+  const { card, jpeg } = await maskedJpeg(page, Buffer.from([255]));
+
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByText('Transparency is left out.')).toBeVisible();
+  await expect(card.getByRole('button', PNG_BUTTON)).toBeDisabled();
+  const saved = await savedFile(page, card.getByRole('button', JPEG_BUTTON));
+
+  expect(saved).toEqual({ bytes: jpeg, filename: 'image-6-0.jpg' });
+});
+
+/** Holds JPEGs back before the browser decodes them, so a mask isn't read until `releaseJpegs`. */
+const holdJpegs = async (page: Page) => {
+  await page.evaluate(() => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const { arrayBuffer } = Blob.prototype;
+
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      if (this.type === 'image/jpeg') {
+        await promise;
+      }
+
+      return arrayBuffer.call(this);
+    };
+
+    Object.assign(window, { release: resolve });
+  });
+};
+
+const releaseJpegs = (page: Page) => {
+  return page.evaluate(() => {
+    return (window as unknown as { release: () => void }).release();
+  });
+};
+
+test('keeps the buttons where they are when the mask turns out to be damaged', async ({ page }) => {
+  await holdJpegs(page);
+  const { card } = await maskedJpeg(page, Buffer.from([255]));
+  const button = card.getByRole('button', JPEG_BUTTON);
+
+  await expect(card.getByText('Only the PNG keeps the transparency.')).toBeVisible();
+  await button.focus();
+  const before = await button.boundingBox();
+
+  await releaseJpegs(page);
+  await expect(card.getByText('Transparency is left out.')).toBeVisible();
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(button).toBeFocused();
+  expect(await button.boundingBox()).toEqual(before);
+});
+
+test('leaves the mask out after a click for the PNG when it turns out to be damaged', async ({ page }) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  await holdJpegs(page);
+  const { card, jpeg } = await maskedJpeg(page, Buffer.from([255]));
+
+  const places = async () => {
+    return [await card.boundingBox(), await card.getByRole('button', JPEG_BUTTON).boundingBox()];
+  };
+
+  await centre(card.getByRole('button', PNG_BUTTON));
+  const before = await places();
+
+  await card.getByRole('button', PNG_BUTTON).click();
+  await expect(card.getByRole('button', { exact: true, name: 'Exporting image…' })).toBeVisible();
+  // The shorter label would leave room for the second button beside the first.
+  expect(await places()).toEqual(before);
+  await releaseJpegs(page);
+  await expect(card.getByText('Transparency is left out.')).toBeVisible();
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByRole('button', PNG_BUTTON)).toBeDisabled();
+  await expect(card).not.toContainText('Download failed');
+  expect((await savedFile(page, card.getByRole('button', JPEG_BUTTON))).bytes).toEqual(jpeg);
+});
+
+test('keeps both buttons and the size line after a one-off canvas failure', async ({ page }) => {
+  await page.evaluate(() => {
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    let failures = 1;
+
+    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, callback, ...rest) {
+      // Only the PNG of the whole image, so the photo can still be made.
+      if (this.width === 200 && !rest.includes('image/jpeg') && failures-- > 0) {
+        callback(null);
+
+        return;
+      }
+
+      toBlob.call(this, callback, ...rest);
+    };
+  });
+
+  const { card, jpeg } = await maskedJpeg(page);
+  const size = card.locator('[data-image-file-size]');
+
+  await expect(card).toContainText('No preview: The browser could not encode a PNG.');
+  expect((await savedFile(page, card.getByRole('button', JPEG_BUTTON))).bytes).toEqual(jpeg);
+  await expect(size).toContainText('Download size unavailable');
+  expect((await savedFile(page, card.getByRole('button', PNG_BUTTON))).filename).toBe('image-6-0.png');
+  await expect(size).toContainText('Download: ');
+});
+
+for (const width of [320, 390, 900]) {
+  test(`gives the two buttons of a JPEG with a mask 44px tap areas at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height: 900, width });
+    const { card } = await maskedJpeg(page);
+
+    await expect(card.getByRole('img')).toBeVisible();
+
+    for (const name of [PNG_BUTTON, JPEG_BUTTON]) {
+      const button = card.getByRole('button', name);
+
+      await centre(button);
+      expect.soft((await tapArea(button)).side).toBeGreaterThanOrEqual(TAP_AREA);
+      await expectWholeWidth(button);
+      const box = (await button.boundingBox())!;
+
+      expect.soft(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`shows a shape without colours against its background in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    const resources = await openResources(
+      page,
+      imageExportPdf({
+        more: [[7, imageStream('/Width 8 /Height 1 /ImageMask true', Buffer.from([0x0f]))]],
+      }).bytes,
+      /^Images 2$/
+    );
+    const card = resources.getByRole('article', { name: /\b7 0 obj$/ });
+
+    await expect(card.getByText('It has no colour of its own')).toHaveCount(1);
+    await expect(card.getByRole('img')).toHaveCSS('background-image', /repeating-conic-gradient/);
+    await expect(resources.getByRole('article', { name: /\b6 0 obj$/ }).getByRole('img')).toHaveCSS('background-image', 'none');
+    const { bytes } = await savedFile(page, card.getByRole('button', { exact: true, name: 'Download image' }));
+    const { pixels } = await pngPixels(page, bytes, [
+      [0, 0],
+      [7, 0],
+    ]);
+
+    expect(pixels).toEqual([
+      [0, 0, 0, 255],
+      [0, 0, 0, 0],
+    ]);
+  });
+}
+
 test('says an image cannot be saved when it has no preview and its data cannot be read', async ({ page }) => {
   const resources = await openResources(
     page,
@@ -16316,7 +16584,7 @@ test('reports an image that cannot be decoded and disables its download', async 
 
   await resources.getByRole('button', { name: /^Images 1$/ }).click();
   await expect(resources).toContainText("This image can't be previewed or saved: its data couldn't be read. invalid block type");
-  const saved = resources.getByText('PNG · saved at full size.');
+  const saved = resources.getByText('PNG · converted from the image in the PDF, at full size.');
 
   await expect(saved).toBeHidden();
   // The line keeps its space, so nothing below it moves.
@@ -16364,7 +16632,7 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   await expect(resources).toContainText('No preview: The browser could not encode a PNG.');
   await expect(resources.locator('[data-image-file-size]')).toContainText('Download size unavailable');
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
-  await expect(resources.getByText('PNG · saved at full size.')).toBeVisible();
+  await expect(resources.getByText('PNG · converted from the image in the PDF, at full size.')).toBeVisible();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
   const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
 
