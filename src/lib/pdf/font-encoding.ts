@@ -28,6 +28,9 @@ const BASE_FONTS = [
   'Courier-BoldOblique',
 ];
 
+/** Symbol, SymbolMT or ZapfDingbats, also as a subset (`ABCDEF+SymbolMT`) or in another style (`SymbolMT,Bold`). */
+const SYMBOL_FONT = /^(?:[A-Z]{6}\+)?(?:Symbol(?:MT)?|ZapfDingbats)(?:[,-]|$)/;
+
 const nameOf = (value: PdfValue | undefined) => {
   return value?.type === 'name' ? value.value : '';
 };
@@ -66,6 +69,11 @@ export const glyphText = (name: string) => {
 
 /** Gives a code the text of a glyph name. A code listed twice with different names could be either. */
 const addName = (listed: Map<number, string>, code: number, name: string) => {
+  // A code is one byte, and a list can go on far past the last one.
+  if (code < 0 || code > 255) {
+    return;
+  }
+
   const text = glyphText(name);
 
   listed.set(code, (listed.get(code) ?? text) === text ? text : UNKNOWN);
@@ -139,8 +147,8 @@ export const codeCharacters = (font: PdfValue, objects: Map<string, PdfObjectRec
   const subtype = nameOf(property(font, 'Subtype'));
   const baseFont = nameOf(property(font, 'BaseFont'));
 
-  // Symbol and ZapfDingbats keep their own codes, also when the file names an encoding for letters.
-  if (property(font, 'ToUnicode') || !['Type1', 'TrueType'].includes(subtype) || ['Symbol', 'ZapfDingbats'].includes(baseFont)) {
+  // These fonts keep their own codes, also when the file names an encoding for letters.
+  if (property(font, 'ToUnicode') || !['Type1', 'TrueType'].includes(subtype) || SYMBOL_FONT.test(baseFont)) {
     return undefined;
   }
 

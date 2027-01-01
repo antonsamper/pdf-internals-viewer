@@ -124,7 +124,7 @@ The mapper supports:
 - Type 1 and TrueType fonts with WinAnsi, MacRoman or Standard encoding, and codes 32 to 126 in the standard Helvetica, Times and Courier fonts without an encoding;
 - Type 1 and non-symbolic TrueType fonts with `/Differences` (`src/lib/pdf/font-encoding.ts`). Glyph names are read by the rules of the Adobe glyph list, so `uni0041`, `u1F600`, `A.sc` and `f_i` work. Codes that `/Differences` leaves out use `/BaseEncoding`. Without one, only the standard Helvetica, Times and Courier fonts with no font descriptor have a known base, StandardEncoding. An embedded font can have an encoding of its own, so its other codes stay unknown;
 - fixed-width `/ToUnicode` CMaps with `bfchar` and `bfrange` mappings, including multibyte codes and ligatures;
-- none of these for Symbol and ZapfDingbats, which keep their own codes whatever encoding the file names;
+- none of these for Symbol, SymbolMT and ZapfDingbats, subsets included, which keep their own codes whatever encoding the file names;
 - joined letters such as U+FB01, which match the separate letters. A match on part of one covers its whole code;
 - literal and hexadecimal strings, escapes, and strings split across `TJ` arrays, with large negative `TJ` adjustments treated as possible word spaces.
 

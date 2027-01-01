@@ -128,11 +128,12 @@ export const SearchGuide = function SearchGuide() {
       </p>
       <p>
         Page text source mapping needs a font that says which letter each character code stands for: with a Unicode map (
-        <code>/ToUnicode</code>), a standard encoding, or its own list of letter names (<code>/Differences</code>), which papers made with
-        LaTeX often use. Joined letters such as “fi” can be one code, so a match on part of them highlights the whole code. Mapping covers
-        text in the page’s own content streams. Source locations may differ from rendered reading order. Compressed content has exact
-        decoded ranges, with only its containing stream highlighted in the original file. Scanned pages without text need OCR. For a
-        step-by-step walkthrough, see <a href="/examples/find-text-source">how to find the source bytes behind text</a>.
+        <code>/ToUnicode</code>) whose codes all have one length, a standard encoding, or its own list of letter names (
+        <code>/Differences</code>), which papers made with LaTeX often use. Joined letters such as “fi” can be one code, so a match on part
+        of them highlights the whole code. Mapping covers text in the page’s own content streams. Source locations may differ from rendered
+        reading order. Compressed content has exact decoded ranges, with only its containing stream highlighted in the original file.
+        Scanned pages without text need OCR. For a step-by-step walkthrough, see{' '}
+        <a href="/examples/find-text-source">how to find the source bytes behind text</a>.
       </p>
       <p>
         Decoded search checks only the first {MAX_DISPLAY_BYTES / 1024} KiB of each stream. It reads bytes as characters, rather than

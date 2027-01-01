@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // @ts-expect-error shared plain JS fixture generator
 import { classicPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
@@ -124,6 +124,21 @@ describe('fonts with their own character codes', () => {
     }
   });
 
+  it('skips the names of codes past one byte without reading them', async () => {
+    const read = vi.spyOn(String.prototype, 'split');
+    const names = '/unread'.repeat(5000);
+
+    expect(
+      await highlighted('(\\377b)', 'ab', helvetica(`<< /BaseEncoding /WinAnsiEncoding /Differences [-1 /x 255 /a ${names}] >>`))
+    ).toEqual(['\\377b']);
+    const unread = read.mock.contexts.filter((name) => {
+      return String(name) === 'unread';
+    });
+
+    read.mockRestore();
+    expect(unread).toHaveLength(0);
+  });
+
   it('uses /ToUnicode first, also when it cannot be read', async () => {
     const font = latexFont('<< /BaseEncoding /WinAnsiEncoding /Differences [1 /a] >>', '/ToUnicode 6 0 R');
 
@@ -142,7 +157,7 @@ describe('fonts with their own character codes', () => {
   });
 
   it('never reads Symbol or ZapfDingbats codes as letters', async () => {
-    for (const name of ['Symbol', 'ZapfDingbats']) {
+    for (const name of ['Symbol', 'ZapfDingbats', 'SymbolMT', 'ABCDEF+Symbol', 'ABCDEF+SymbolMT', 'SymbolMT,Bold']) {
       const font = `<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [1 /x] >> >>`;
 
       expect(await highlighted('(abc)', 'abc', font)).toEqual([]);
