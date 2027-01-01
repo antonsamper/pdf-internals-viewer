@@ -16,6 +16,10 @@ const fileAt = (path: string) => {
 
 const MINIMAL = fileAt('../public/samples/minimal.pdf');
 
+const latin1 = (text: string) => {
+  return new Uint8Array(Buffer.from(text, 'latin1'));
+};
+
 const damaged = (change: Change, bytes = MINIMAL): Uint8Array => {
   return withOffsets(bytes, change);
 };
@@ -111,6 +115,62 @@ describe('files with wrong offsets in their cross-references', () => {
     expect(document).toMatchObject({ pages: ['12 0'], recovered: true });
     expect(idsOf(document)).toEqual(['1 0', '10 0', '11 0', '12 0']);
     expect(document.warnings).toHaveLength(1);
+  });
+
+  describe('in a file of more than ten objects with only its first offset right', () => {
+    const page = PAGE.replace('2 0 R', '11 0 R');
+    const text = Buffer.from(
+      classicPdf([
+        [1, '<< /Type /Catalog /Pages 11 0 R >>'],
+        [2, page],
+        [3, '(three)'],
+        [4, CONTENTS],
+        ...[5, 6, 7, 8, 9, 10].map((number) => {
+          return [number, `(${number})`];
+        }),
+        [11, '<< /Type /Pages /Kids [12 0 R 13 0 R 2 0 R] /Count 3 >>'],
+        [12, page],
+        [13, page],
+      ]).bytes
+    ).toString('latin1');
+    const table = text.indexOf('xref\n');
+    const allButFirst: Change = (offset, index) => {
+      return index ? offset + 1 : offset;
+    };
+
+    it.each([
+      // 1 byte into "11 0 obj" is "1 0 obj", so the entries lead to two of the pages.
+      ['the others 1 too high', damaged(allButFirst, latin1(text)), '12 of 13 offsets in the cross-references are 1 byte too high.'],
+      [
+        'its line endings changed from LF to CRLF before the table',
+        latin1(
+          text.slice(0, table).replaceAll('\n', '\r\n') +
+            text.slice(table).replace(`startxref\n${table}`, `startxref\n${table + text.slice(0, table).split('\n').length - 1}`)
+        ),
+        '12 of 13 offsets in the cross-references are wrong, by different amounts.',
+      ],
+    ])('finds every page with %s, as PDFium does', async (_case, bytes, says) => {
+      const document = await open(bytes);
+
+      expect(document).toMatchObject({ pages: ['12 0', '13 0', '2 0'], recovered: true });
+      expect(document.objects).toHaveLength(13);
+      expect(document.warnings[0]).toBe(`Wrong offsets: ${says} The inspector found the objects by scanning the file.`);
+      expect(await pdfiumPages(bytes)).toBe(3);
+    });
+
+    it('keeps the entries when a later copy would replace a page they lead to', async () => {
+      const document = await open(damaged(allButFirst, latin1(`${text}12 0 obj\n(later)\nendobj\n`)));
+
+      expect(document).toMatchObject({ pages: ['12 0', '13 0'], recovered: false });
+    });
+
+    it('takes the later copy when the first offset is wrong too, as PDFium does', async () => {
+      const bytes = damaged(tooHigh, latin1(`${text}12 0 obj\n${page.replace('200 200', '300 300')}\nendobj\n`));
+      const document = await open(bytes);
+
+      expect(document).toMatchObject({ pages: ['12 0', '13 0', '2 0'], recovered: true });
+      expect(await pdfiumPages(bytes)).toBe(3);
+    });
   });
 
   it('keeps the entries of a file that still has a page', async () => {

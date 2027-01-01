@@ -249,7 +249,7 @@ const recoversAsPdfium = ({ trailer }: ParsedDocument) => {
 };
 
 /**
- * Scans a file when its offsets lead to no page or are all wrong. Keeps the result only when it finds an object whose offset is wrong, has
+ * Scans a file when its offsets lead to no page or most are wrong. Keeps the result only when it finds an object whose offset is wrong, has
  * no fewer pages or objects, and has the catalogue and the same copy of each object the offsets lead to. Other files aren't scanned.
  */
 const scanWrongOffsets = (bytes: Uint8Array, password: string | undefined, result: ParsedFile): ParsedFile => {
@@ -263,7 +263,7 @@ const scanWrongOffsets = (bytes: Uint8Array, password: string | undefined, resul
 
   const pages = pagesIn(parsed);
 
-  if (pages && offsets.wrong.size < offsets.all.size) {
+  if (pages && offsets.wrong.size * 2 <= offsets.count) {
     return result;
   }
 
@@ -275,7 +275,7 @@ const scanWrongOffsets = (bytes: Uint8Array, password: string | undefined, resul
       !isLocked(scanned) &&
       recoversAsPdfium(scanned) &&
       keepsCatalog(parsed, read, scanned) &&
-      keepsPlaces(offsets, read, scanned) &&
+      keepsPlaces(offsets, read, pages, scanned) &&
       inUseEntries(scanned).length <= MAX_OBJECTS &&
       pagesIn(scanned) >= pages &&
       readEntries(scanned).length >= read.length

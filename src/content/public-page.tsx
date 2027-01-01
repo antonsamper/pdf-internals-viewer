@@ -722,10 +722,11 @@ const UnmappedWords = function UnmappedWords() {
 const WrongOffsetLimits = function WrongOffsetLimits() {
   return (
     <p>
-      The inspector also scans the file when the cross-reference offsets lead to no page, or when none of them leads to its object, and
-      keeps the result if it finds objects that were missing and loses none. Issues says how many offsets are wrong, and by how much when
-      they are all out by the same amount. PDFium doesn’t always scan such a file, so Issues and Actions also say when it may read fewer
-      objects or different copies of them. In other files with some wrong offsets, Issues lists the objects the inspector can’t read.
+      The inspector also scans the file when the cross-reference offsets lead to no page, or when more than half of them are wrong. It keeps
+      the result if that finds missing objects, loses none and doesn’t replace one the offsets lead to with a later copy. Issues says how
+      many offsets are wrong, and by how much when they are all out by the same amount. PDFium doesn’t always scan such a file, so Issues
+      and Actions also say when it may read fewer objects or different copies of them. In other files with some wrong offsets, Issues lists
+      the objects the inspector can’t read. The next two paragraphs cover files with bytes before the header or a section.
     </p>
   );
 };

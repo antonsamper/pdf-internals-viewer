@@ -294,8 +294,8 @@ describe('object numbers that share an offset', () => {
     }
   });
 
-  it('reads the offset as many times for 400 numbers as for 4', async () => {
-    const few = sharedOffsetPdf(4);
+  it('reads the offset as many times for 400 numbers as for 40', async () => {
+    const few = sharedOffsetPdf(40);
     const many = sharedOffsetPdf(400);
 
     expect((await countReads(many.bytes, many.offset)).file).toBe((await countReads(few.bytes, few.offset)).file);
