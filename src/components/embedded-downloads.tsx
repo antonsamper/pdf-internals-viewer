@@ -1,7 +1,7 @@
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 
-import { Download, LoaderCircle, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Download, LoaderCircle, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExtractStream, PdfObjectRecord } from '@/lib/pdf/types';
@@ -10,10 +10,14 @@ import type { ListExpansion } from '@/lib/use-list-expansion';
 
 import { DownloadSize } from '@/components/download-size';
 import { Note } from '@/components/inspector/notes';
+import { SeverityPill } from '@/components/inspector/severity-pill';
+import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { Warning } from '@/components/inspector/warning';
 import { StoredNameNote } from '@/components/stored-name-note';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { executableExtension } from '@/lib/executable-file';
+import { countFiles } from '@/lib/finding-details';
 import { saveFile } from '@/lib/save-file';
 import { useDownloadNotices } from '@/lib/use-download-notices';
 import { useListExpansion } from '@/lib/use-list-expansion';
@@ -84,7 +88,16 @@ const ExecutableFileWarning = ({
   );
 };
 
-const DownloadDetails = ({ asset }: { asset: EmbeddedDownload }) => {
+const RunsCodeBadge = ({ children }: { children: ReactNode }) => {
+  return (
+    <SeverityPill className={SEVERITY_TONE.warning} render={<Badge variant="outline" />}>
+      <ShieldAlert size={13} aria-hidden="true" />
+      {children}
+    </SeverityPill>
+  );
+};
+
+const DownloadDetails = ({ asset, runsCode }: { asset: EmbeddedDownload; runsCode: boolean }) => {
   return (
     <div className="flex min-w-0 flex-col gap-0.75">
       <strong className="text-small font-medium [overflow-wrap:anywhere]">{asset.filename}</strong>
@@ -92,6 +105,7 @@ const DownloadDetails = ({ asset }: { asset: EmbeddedDownload }) => {
       <span className="text-caption text-muted-foreground">
         {asset.kind === 'font' ? (asset.subset ? 'Embedded font · subset indicated' : 'Embedded font') : 'Embedded attachment'}
       </span>
+      {runsCode && <RunsCodeBadge>Can run code</RunsCodeBadge>}
     </div>
   );
 };
@@ -168,7 +182,7 @@ const DownloadRow = ({
         'focus-visible:rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
       )}
     >
-      <DownloadDetails asset={asset} />
+      <DownloadDetails asset={asset} runsCode={extension !== undefined} />
       <Button
         ref={button}
         variant="outline"
@@ -286,6 +300,10 @@ export const EmbeddedDownloads = ({
   const { store, update } = useListExpansion(expansion);
   const limit = store.downloads.get(object.id) ?? DOWNLOADS_SHOWN;
   const hidden = Math.max(0, assets.length - limit);
+  // Set while a file that can run code is among those not shown yet.
+  const programs = useMemo(() => {
+    return countFiles(assets.slice(limit)).programs && countFiles(assets).programs;
+  }, [assets, limit]);
   const focus = useRevealedItemFocus<HTMLDivElement>(limit, assets.length);
   const showMore = () => {
     const next = limit + DOWNLOADS_STEP;
@@ -303,6 +321,7 @@ export const EmbeddedDownloads = ({
 
   return (
     <section className={cn('mx-5.5 mb-4 rounded-md border bg-sidebar p-3', className)} aria-label="Embedded file downloads">
+      {programs > 0 && <RunsCodeBadge>{programs.toLocaleString('en-US')} of these files can run code</RunsCodeBadge>}
       {assets.slice(0, limit).map((asset, index) => {
         const key = rowKey(asset);
 

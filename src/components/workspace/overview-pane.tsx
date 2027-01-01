@@ -3,6 +3,7 @@ import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import { ArrowUpRight, FileCode2, FilePlus2, Files, FolderOpen, Image, LockKeyhole, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 
+import type { ActionKind } from '@/lib/pdf/action-kinds';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
@@ -64,6 +65,7 @@ export interface OverviewPaneProps {
   onEmptyChecksOpenChange: (open: boolean) => void;
   onFilterChange: (filter: string) => void;
   onChooseSection: (section: Section) => void;
+  onShowActions: (kind: ActionKind) => void;
   onFollowReference: (id: string, path?: string[]) => void;
   onNavigate: (id: string, tab?: 'properties', section?: Section) => void;
   onOpenFile: () => void;
@@ -519,23 +521,20 @@ const ResourceCounts = (props: DocumentProps & { onShowLargest: (kind: ResourceC
 
 /** The findings come first, then what to do next, then the file's details and the longer lists. */
 const DocumentOverview = (props: DocumentProps) => {
-  const { actionReport, attachmentGaps, document, downloadIndex, downloadsTruncated, objectMap, resourceEntries } = props;
+  const { actionReport, attachmentGaps, document, downloadsTruncated, objectMap, resourceEntries } = props;
   const rows = useMemo(() => {
     const counted = triageSummary({
       actions: actionReport,
-      attachmentGaps,
+      attachments: resourceEntries.filter(({ kind }) => {
+        return kind === 'Attachment';
+      }).length,
+      attachmentsPartial: downloadsTruncated || attachmentGaps.length > 0,
       document,
-      downloads: downloadIndex,
-      downloadsTruncated,
       objects: objectMap,
     });
 
     return !document.locked && mayMissObjects(document, objectMap) ? asMinimums(counted) : counted;
-  }, [actionReport, attachmentGaps, document, downloadIndex, downloadsTruncated, objectMap]);
-  const showActions = () => {
-    return props.onChooseSection('actions');
-  };
-
+  }, [actionReport, attachmentGaps, document, downloadsTruncated, objectMap, resourceEntries]);
   const showResources = (kind: ResourceCategory) => {
     // A filter typed earlier could hide everything the link counted.
     props.onFilterChange('');
@@ -550,12 +549,12 @@ const DocumentOverview = (props: DocumentProps) => {
   return (
     <>
       <OverviewFindings
-        actionTotal={actionReport.total}
+        actionReport={actionReport}
         issues={props.issues}
         locked={document.locked}
         resourceEntries={resourceEntries}
         rows={rows}
-        onShowActions={showActions}
+        onShowActions={props.onShowActions}
         onShowAttachments={showAttachments}
         onShowIssues={() => {
           return props.onChooseSection('issues');
@@ -590,7 +589,7 @@ const DocumentOverview = (props: DocumentProps) => {
           return props.onNavigate(id);
         }}
         onSelectRange={props.onSelectRange}
-        onShowActions={showActions}
+        onShowActions={props.onShowActions}
         onShowAttachments={showAttachments}
       />
     </>

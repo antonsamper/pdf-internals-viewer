@@ -72,12 +72,13 @@ const OpenSection = function OpenSection() {
         </dd>
         <dt>Document overview</dt>
         <dd>
-          Starts with the findings: how many issues, scripts and attachments the file has, each with a link to its list, and how many
-          actions run when the document opens. Shortcuts to the catalogue, the first page and the page preview follow, then the title,
-          author, producer, and creation and modification dates when the file has them, with a link to the object they come from. Dates keep
-          the time zone the file gives. Next come the PDF version, file size, page count and rotation, the number of indirect objects, the
-          cross-reference format (or “rebuilt” when the cross-references had to be rebuilt by scanning the file) and the encryption status.
-          The triage counts are below them. A locked file shows its password form above the findings, which say Locked until you unlock it.
+          Starts with the findings: how many issues, scripts, web links and attachments there are, each linked to its list, and what happens
+          when the PDF opens. Shortcuts to the catalogue, the first page and the page preview follow, then the title, author, producer, and
+          creation and modification dates when the file has them, with a link to the object they come from. Dates keep the time zone the
+          file gives. Next come the PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference
+          format (or “rebuilt” when the cross-references had to be rebuilt by scanning the file) and the encryption status. The triage
+          counts are below them. A locked file shows its password form above the findings, which say Locked until you unlock it. The
+          findings also give the first web address and how many attached files can run code.
         </dd>
       </dl>
       <p>
@@ -347,8 +348,8 @@ const ResourcesSection = function ResourcesSection() {
         <dt>Download attachment</dt>
         <dd>
           Save the decoded contents of an embedded file under a cleaned copy of its name. When cleaning changed the name, the row says so
-          and shows the stored name. A file that can run code when opened, such as an <code>.exe</code> or <code>.html</code> file, shows a
-          warning first, and Save anyway saves it unchanged.
+          and shows the stored name. A file that can run code when opened, such as an <code>.exe</code> or <code>.html</code> file, has a
+          badge and shows a warning first. Save anyway saves it unchanged.
         </dd>
         <dt>Cut-off data</dt>
         <dd>
@@ -390,13 +391,14 @@ const ActionsSection = function ActionsSection() {
           as an action or the page tree, and reads another copy of it, none, or one the inspector takes as free. Others say when the file
           has more than one catalogue and which one Actions reads, when a rebuilt file's last trailer names no usable catalogue, and when a
           rebuilt encrypted file keeps its catalogue or page tree in an encrypted object stream, which PDFium can’t read. A note says when a
-          source was read only in part, however many other notes the file causes.
+          source was read only in part, however many other notes the file causes. Filters narrow the list to one kind, such as scripts or
+          web links, with how many there are.
         </dd>
         <dt>Triage</dt>
         <dd>
-          Counts in the document overview of what to check in a file you don’t trust: actions that run when the document opens,{' '}
-          <code>/AA</code> entries, scripts, launch actions, form data actions, web links, links to other files, embedded files, an XFA
-          form, object streams and bytes after the last <code>%%EOF</code>. Each count links to Actions, the attachments in Resources, the
+          Counts in the document overview of what to check in a file you don’t trust: actions that start when the document opens,{' '}
+          <code>/AA</code> entries, scripts, launch actions, form data actions, web links, links to other files, attachments, an XFA form,
+          object streams and bytes after the last <code>%%EOF</code>. Each count links to what it counted in Actions or Resources, the
           object or the byte range. Checks that ran in full and found nothing are under “Show checks that found nothing”. When a source was
           only partly read, the structure was recovered, the end of the file may be missing or an object couldn’t be read, a count is shown
           as a minimum, and a zero reads “None found, check incomplete” and stays in view. The counts give no verdict.

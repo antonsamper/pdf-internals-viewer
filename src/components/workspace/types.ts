@@ -1,4 +1,5 @@
 import type { PageTreeState } from '@/components/page-tree';
+import type { ActionFilter } from '@/lib/pdf/action-kinds';
 import type { BookmarkSelection } from '@/lib/pdf/bookmark-storage';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
@@ -17,6 +18,7 @@ export const emptyPageTree = (): PageTreeState => {
 export const newViewports = () => {
   return {
     actionCoverageOpen: false,
+    actionFilter: 'all' as ActionFilter,
     actionLimit: ACTION_PAGE_SIZE,
     bytes: {} as ScrollPosition,
     documentBookmarks: emptyPageTree(),

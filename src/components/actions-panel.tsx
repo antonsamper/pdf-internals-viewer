@@ -1,13 +1,15 @@
 import type { ComponentProps, Ref } from 'react';
 
 import { ShieldAlert, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
+import type { ActionFilter, ListedAction } from '@/lib/pdf/action-kinds';
 import type { PdfAction, PdfActionReport, PdfActionTarget } from '@/lib/pdf/document-actions';
 import type { StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
 
 import { FileNote } from '@/components/inspector/file-note';
+import { FilterButton } from '@/components/inspector/filter-button';
 import { ListCoverage, PdfiumNote, RecoveredNote } from '@/components/inspector/list-coverage';
 import { IssueNote } from '@/components/inspector/notes';
 import { ObjectName } from '@/components/inspector/object-name';
@@ -18,23 +20,29 @@ import { Warning } from '@/components/inspector/warning';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { orderActions } from '@/lib/action-order';
+import { ACTION_KINDS, actionsOfKind } from '@/lib/pdf/action-kinds';
 import { ACTION_PAGE_SIZE, flattenActions, LINK_TRIGGER, scriptText } from '@/lib/pdf/document-actions';
 import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
+import { countText } from '@/lib/triage-view';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
 
 type ReadStream = (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
 type Navigate = (id: string, page?: number) => void;
 
+const markedCount = (actions: PdfAction[]) => {
+  return flattenActions(actions).filter((action) => {
+    return action.sensitive;
+  }).length;
+};
+
 const summary = ({ actions, notes }: PdfActionReport) => {
   const all = flattenActions(actions);
   const destinations = all.filter((action) => {
     return action.destination;
   }).length;
-  const sensitive = all.filter((action) => {
-    return action.sensitive;
-  }).length;
+  const sensitive = markedCount(actions);
   const noteCount =
     notes.length +
     all.reduce((total, action) => {
@@ -50,6 +58,10 @@ const summary = ({ actions, notes }: PdfActionReport) => {
   ]
     .filter(Boolean)
     .join(' · ');
+};
+
+const statusText = (report: PdfActionReport, filter: ActionFilter, count: number, partial: boolean) => {
+  return filter === 'all' ? summary(report) : `${ACTION_KINDS[filter].label}: ${countText({ count, minimum: partial || undefined })}`;
 };
 
 const namesPdfium = ({ actions, notes }: PdfActionReport) => {
@@ -283,6 +295,45 @@ const ActionNotes = ({ notes }: { notes: string[] }) => {
   });
 };
 
+/** Stands in for the rest of a chain, so it gives the reasons that its actions are marked. */
+const FollowingNote = ({ actions = [] }: { actions?: PdfAction[] }) => {
+  if (!actions.length) {
+    return null;
+  }
+
+  const reasons = new Set(
+    actions.flatMap(({ sensitive }) => {
+      return sensitive ? [sensitive] : [];
+    })
+  );
+
+  return (
+    <>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {[...reasons].map((reason) => {
+          return (
+            <SeverityPill key={reason} className={SEVERITY_TONE.warning} render={<Badge variant="outline" />}>
+              <ShieldAlert size={13} aria-hidden="true" />
+              Later in the chain: {reason}
+            </SeverityPill>
+          );
+        })}
+      </div>
+      <IssueNote>Followed by {plural(actions.length, 'more action')}. Choose All to see the whole chain.</IssueNote>
+    </>
+  );
+};
+
+/** Says that a narrowed list leaves out actions marked for review, as its own count may be 0. */
+const LeftOutNote = ({ count }: { count: number }) => {
+  return (
+    <Warning>
+      {plural(count, 'action')} marked for review {count === 1 ? 'isn’t' : 'aren’t'} in this list. Choose All to see{' '}
+      {count === 1 ? 'it' : 'them'}.
+    </Warning>
+  );
+};
+
 const ActionItem = ({
   ref,
   tabIndex,
@@ -293,7 +344,7 @@ const ActionItem = ({
 }: {
   ref?: Ref<HTMLLIElement>;
   tabIndex?: number;
-  action: PdfAction;
+  action: ListedAction;
   chained?: boolean;
   readStream: ReadStream;
   onNavigate: Navigate;
@@ -325,6 +376,7 @@ const ActionItem = ({
       </p>
       {action.target && <ActionTarget target={action.target} readStream={readStream} onNavigate={onNavigate} />}
       <ActionNotes notes={action.notes} />
+      <FollowingNote actions={action.following} />
       <ActionLinks action={action} onNavigate={onNavigate} />
       {action.next.length > 0 && (
         <ol
@@ -366,47 +418,120 @@ const ActionCoverage = ({ pdfiumShown }: { pdfiumShown: boolean }) => {
   );
 };
 
+/** The first four always show. The others show when the file has any. */
+const FILTERS: ActionFilter[] = ['all', 'scripts', 'web-links', 'internal', 'opening', 'additional', 'launch', 'form-data', 'other-files'];
+
+const ActionFilters = ({
+  actions,
+  filter,
+  mayMiss,
+  onChange,
+}: {
+  actions: PdfAction[];
+  filter: ActionFilter;
+  mayMiss: (kind: ActionFilter) => boolean;
+  onChange: (filter: ActionFilter) => void;
+}) => {
+  const choices = useMemo(() => {
+    return FILTERS.flatMap((kind, index) => {
+      const { length } = kind === 'all' ? flattenActions(actions) : actionsOfKind(actions, kind);
+
+      return index < 4 || length > 0 ? [{ count: length.toLocaleString('en-US'), kind }] : [];
+    });
+  }, [actions]);
+
+  return (
+    <div className="my-3.5 flex flex-wrap gap-1.5" role="group" aria-label="Kinds of action">
+      {choices.map(({ count, kind }) => {
+        return (
+          <FilterButton
+            key={kind}
+            active={filter === kind}
+            className="narrow:min-h-11"
+            count={mayMiss(kind) ? `${count}+` : count}
+            onClick={() => {
+              onChange(kind);
+            }}
+          >
+            {kind === 'all' ? 'All' : ACTION_KINDS[kind].label}
+          </FilterButton>
+        );
+      })}
+    </div>
+  );
+};
+
 export const ActionsPanel = ({
   coverageOpen,
+  filter,
   limit,
   locked,
+  partial,
   recovered,
   report,
   scrollPositionRef,
   readStream,
   onCoverageOpenChange,
-  onLimitChange,
   onNavigate,
+  onViewChange,
 }: {
   coverageOpen: boolean;
+  filter: ActionFilter;
   limit: number;
   locked: boolean;
+  /** Whether the file may hold actions that aren't listed. */
+  partial: boolean;
   recovered: boolean;
   report: PdfActionReport;
   scrollPositionRef: ScrollPosition;
   readStream: ReadStream;
   onCoverageOpenChange: (open: boolean) => void;
-  onLimitChange: (limit: number) => void;
   onNavigate: Navigate;
+  onViewChange: (view: { actionFilter?: ActionFilter; actionLimit?: number }) => void;
 }) => {
   const scroll = useScrollRestoration(scrollPositionRef);
-  const { actions, destinations } = orderActions(report.actions);
+  const { actions, destinations, leftOut } = useMemo(() => {
+    const listed: ListedAction[] = filter === 'all' ? report.actions : actionsOfKind(report.actions, filter);
+
+    return { ...orderActions(listed), leftOut: markedCount(report.actions) - markedCount(listed) };
+  }, [filter, report.actions]);
   // One limit covers both lists, so destinations show only once every action does.
   const total = actions.length + destinations.length;
   const shownDestinations = destinations.slice(0, Math.max(0, limit - actions.length));
   const focus = useRevealedItemFocus<HTMLLIElement>(limit, total);
   const pdfiumShown = namesPdfium(report);
-  const row = (action: PdfAction, index: number) => {
+
+  // The limit on destinations leaves out only links within the PDF, which All holds too.
+  const mayMiss = (kind: ActionFilter) => {
+    return partial || (report.destinationsFull === true && (kind === 'all' || kind === 'internal'));
+  };
+
+  const row = (action: ListedAction, index: number) => {
     return <ActionItem key={action.key} {...focus.itemProps(index)} action={action} readStream={readStream} onNavigate={onNavigate} />;
   };
 
   return (
     <PaneBody {...scroll} role="region" aria-label="PDF actions">
-      <PaneIntro icon={Zap} title="Actions">
-        <PaneSubtitle role="status" className="mb-2">
-          {locked ? 'Actions are unavailable while the document is locked. Unlock it from Overview.' : summary(report)}
+      <PaneIntro icon={Zap} title="Actions" />
+      {!locked && (
+        <ActionFilters
+          actions={report.actions}
+          filter={filter}
+          mayMiss={mayMiss}
+          onChange={(actionFilter) => {
+            onViewChange({ actionFilter, actionLimit: ACTION_PAGE_SIZE });
+          }}
+        />
+      )}
+      {/* Both are in one status, so a choice is announced with the note. Below the filters, the note doesn't move them. */}
+      <div role="status">
+        <PaneSubtitle className="mb-2">
+          {locked
+            ? 'Actions are unavailable while the document is locked. Unlock it from Overview.'
+            : statusText(report, filter, total, mayMiss(filter))}
         </PaneSubtitle>
-      </PaneIntro>
+        {leftOut > 0 && <LeftOutNote count={leftOut} />}
+      </div>
       <IssueNote className="text-small leading-[1.7]">An empty list doesn’t prove a PDF is safe.</IssueNote>
       <ListCoverage open={coverageOpen} onOpenChange={onCoverageOpenChange}>
         <ActionCoverage pdfiumShown={pdfiumShown} />
@@ -433,7 +558,7 @@ export const ActionsPanel = ({
           onClick={() => {
             focus.showMore(limit + ACTION_PAGE_SIZE);
 
-            onLimitChange(limit + ACTION_PAGE_SIZE);
+            onViewChange({ actionLimit: limit + ACTION_PAGE_SIZE });
           }}
         >
           Show more ({(total - limit).toLocaleString('en-US')} remaining)
