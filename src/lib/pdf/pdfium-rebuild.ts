@@ -2011,7 +2011,7 @@ const keepsAllEntries = (file: RebuildFile) => {
 /**
  * What PDFium reads through an in-use catalogue entry it keeps from a section the inspector parsed: the copy that entry gives
  * when its generation is higher than the inspector's, or a rebuild when the entry doesn't lead to the catalogue. PDFium also
- * reads the copy another entry gives when the inspector's comes from an `/XRefStm` stream it skips. Otherwise, equal
+ * reads the copy another entry gives when it skips the inspector's. Otherwise, equal
  * generations leave the inspector's entry in place. PDFium may then still keep another in-use entry, such as the table entry
  * of a hybrid section that the inspector passes over because it can't hold an object, which the conflict warnings cover.
  */
@@ -2023,7 +2023,7 @@ const outrankingEntry = (
 ): RebuildCheck | undefined => {
   const used = file.parsed.xref.get(catalogue) as UsedEntry;
 
-  if (inspectionReaderSkippedNumbers().includes(catalogue) && keptEntry(file, catalogue, kept)) {
+  if (skipsEntry(catalogue, used, kept) && !countsFromStart(file) && keptEntry(file, catalogue, kept)) {
     return keptCopy(file, catalogue, kept, { copyReason: 'skipped-entry', limited, reason: 'generation-root' });
   }
 
@@ -2089,12 +2089,22 @@ const outrankingOf = (used: XRefEntry, kept: XRefEntry | undefined): Outranking 
 };
 
 /**
- * The other in-use entry PDFium keeps for a number whose `/XRefStm` entry it skips. One from the same section as the inspector's leads
- * nowhere, and the conflict warnings cover it. An entry for the same place changes nothing, unless PDFium reads another copy of its object
- * stream, which `packedInOutranked` covers.
+ * Whether PDFium skips the inspector's entry, so the generations don't say why it keeps another: an `/XRefStm` entry, a stream's row
+ * that a later one replaces, or a packed one whose object stream has a higher number than PDFium has entries for.
  */
-const skippedOutranking = (used: XRefEntry, kept: ReaderEntry | undefined): Outranking | undefined => {
-  const isOther = kept && !kept.from && !sameOffset(kept.entry, used) && !samePackedPlace(kept.entry, used);
+const skipsEntry = (objectNumber: number, used: XRefEntry, kept?: XRefEntry, skipped = new Set(inspectionReaderSkippedNumbers())) => {
+  const outranks = used.skipped === 'late' ? outrankingOf(used, kept) : kept?.type === 'free';
+
+  return skipped.has(objectNumber) || (used.skipped !== undefined && !outranks);
+};
+
+/**
+ * The other in-use entry PDFium keeps for a number whose entry it skips. One from the same section's table or `/XRefStm` stream leads
+ * nowhere, and the conflict warnings cover it. An entry for the same place changes nothing, unless PDFium reads another copy of its object
+ * stream, which `packedInOutranked` covers. PDFium keeps no entries when it can't find them by their offsets.
+ */
+const skippedOutranking = (file: RebuildFile, used: XRefEntry, kept: ReaderEntry | undefined): Outranking | undefined => {
+  const isOther = kept && !countsFromStart(file) && !kept.from && !sameOffset(kept.entry, used) && !samePackedPlace(kept.entry, used);
 
   return used.type !== 'free' && isOther && kept.entry.type !== 'free'
     ? { copyReason: 'skipped-entry', pdfium: kept.entry, used }
@@ -2245,7 +2255,9 @@ const outrankings = (file: RebuildFile, catalogue: number, readers: ReaderEntrie
       return [];
     }
 
-    const outranking = skipped.has(objectNumber) ? skippedOutranking(used, kept) : outrankingOf(used, kept?.entry);
+    const outranking = skipsEntry(objectNumber, used, kept?.entry, skipped)
+      ? skippedOutranking(file, used, kept)
+      : outrankingOf(used, kept?.entry);
 
     return outranking ? [[objectNumber, outranking]] : [];
   });
@@ -2866,12 +2878,17 @@ const keepsEntries = ({ bytes }: RebuildFile, { complete, first }: ReaderEntries
   return !complete || !first || (first.entry.type === 'uncompressed' && startsWithNumber(bytes, first.entry.offset, first.objectNumber));
 };
 
+/** Whether the offsets count from the start of a file with bytes before its header, where PDFium finds no cross-references by them. */
+const countsFromStart = ({ bytes }: RebuildFile) => {
+  return !(startsWithHeader(bytes) || inspectionCountsFromHeader());
+};
+
 /**
  * Whether the file's layout hides which entries PDFium keeps. PDFium takes a packed first entry's stream number as an offset,
  * so `keepsEntries` can pass for one. It counts offsets from the header, which only matters when the parser didn't.
  */
-const hidesEntries = ({ bytes }: RebuildFile, { first, renumbered }: ReaderEntries) => {
-  return renumbered || !(startsWithHeader(bytes) || inspectionCountsFromHeader()) || first?.entry.type === 'compressed';
+const hidesEntries = (file: RebuildFile, { first, renumbered }: ReaderEntries) => {
+  return renumbered || countsFromStart(file) || first?.entry.type === 'compressed';
 };
 
 /** What PDFium reads through the entries in `kept`, or after it rebuilds, as far as the file's layout shows which it does. */
@@ -4728,7 +4745,7 @@ const refusal = (used: UsedEntry) => {
 };
 
 /** Why PDFium keeps another entry for a number, as the start of a sentence. */
-const SKIPPED_ENTRY = 'It skips the /XRefStm entry the inspector uses and keeps another in-use entry';
+const SKIPPED_ENTRY = 'It skips the entry the inspector uses and keeps another in-use entry';
 
 /** Why PDFium reads a copy of the catalogue without a rebuild, as a sentence without its full stop. */
 const copyCause = (reason: KeptCopyReason, used: UsedEntry, pdfium: RebuildEntry) => {

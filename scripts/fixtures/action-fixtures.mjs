@@ -796,8 +796,13 @@ export const KEPT_OBJECT_BODIES = {
  * An in-use row for `keptObjectPdf`: an object's key, a packed `key.number`, `[key, generation]` for an object's offset with
  * another generation, `stray`, generation 1 at an offset inside the header, which holds no object, or `zero`, generation 0 at
  * offset 0. `free` gives a free row with generation 0, `freed` one with generation 1 and `['freed', generation]` one with any other.
+ * An array of numbers is a stream row as it is.
  */
 const keptObjectRow = (target, at, packed) => {
+    if (typeof target[0] === 'number') {
+        return target;
+    }
+
     if (target[0] === 'freed') {
         return [0, 0, target[1]];
     }
@@ -827,6 +832,8 @@ const keptObjectTable = (writer, { format, id, rows, stmRows, trailer, unsized }
     return start;
 };
 
+const previousKey = (previous) => { return previous === undefined ? '' : ` /Prev ${previous}`; };
+
 /**
  * A file for the entries PDFium keeps for objects other than the catalogue. Catalogue 1 leads to page tree 2 and has the
  * /OpenAction 4; page 3 is 300 by 300 and page 5 is 612 by 792, and both name 2 as /Parent. `sections`, oldest first, give
@@ -835,24 +842,28 @@ const keptObjectTable = (writer, { format, id, rows, stmRows, trailer, unsized }
  * an object's key, a packed `key.number` (stream rows only), `[key, generation]`, `free`, `freed`, `['freed', generation]`, `stray` or `zero`.
  * With `wide` a stream section has room for a generation above 65535. A hybrid section's table takes `entries` and its /XRefStm stream takes `xrefStm`. With `unsized` that stream has no /Size, so
  * only PDFium reads it. A stream section with `xrefStm` names such a stream too, object `10 + i`, which PDFium never reads. The first section also writes and lists the catalogue and the pages. Section `i` uses object `20 + i`
- * for a stream. `tail` is appended after the last section.
+ * for a stream. `rows` adds `[number, target]` rows after the entries, so a number can be listed again, and `size` sets the trailer's /Size.
+ * `head` comes before the header, and the offsets count from the start of the file. `tail` is appended after the last section.
  */
-export const keptObjectPdf = ({ sections, tail = '' }) => {
+export const keptObjectPdf = ({ sections, tail = '', head = '' }) => {
     const writer = fileWriter();
+
+    writer.bytes = Buffer.concat([ascii(head), writer.bytes]);
+
     const at = new Map();
     const packed = new Map();
     const rowsOf = (entries = {}) => { return Object.entries(entries).map(([id, target]) => { return [Number(id), keptObjectRow(target, at, packed)]; }); };
 
     let previous;
 
-    sections.forEach(({ entries, format, objects = [], unsized, wide, xrefStm }, index) => {
+    sections.forEach(({ entries, format, objects = [], rows: added = [], size = 30, unsized, wide, xrefStm }, index) => {
         const id = 20 + index;
         const base = index === 0 ? KEPT_OBJECT_BASE : { entries: {}, objects: [] };
 
         layoutObjects(writer, [...base.objects, ...objects], at, packed);
 
-        const rows = [...(index === 0 ? [[0, [0, 0, 65535]]] : []), ...rowsOf({ ...base.entries, ...entries })];
-        const trailer = ` /Size 30 /Root 1 0 R${previous === undefined ? '' : ` /Prev ${previous}`}`;
+        const rows = [...(index === 0 ? [[0, [0, 0, 65535]]] : []), ...rowsOf({ ...base.entries, ...entries }), ...added.map(([number, target]) => { return [number, keptObjectRow(target, at, packed)]; })];
+        const trailer = ` /Size ${size} /Root 1 0 R${previousKey(previous)}`;
         const named = format === 'stream' && xrefStm ? ` /XRefStm ${addRowsStream(writer, 10 + index, rowsOf(xrefStm), ' /Size 30')}` : '';
         const start = format === 'stream'
             ? addRowsStream(writer, id, rows, `${trailer}${named}`, { generationWidth: wide ? 4 : 2 })

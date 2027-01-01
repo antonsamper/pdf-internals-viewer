@@ -103,7 +103,7 @@ const otherText = ({ alike, entry }: Extract<ConflictUse, { type: 'other' }>) =>
     return `PDFium uses neither entry. It ${kept} for this number, so it reads no object.`;
   }
 
-  return `PDFium uses neither entry. It keeps one from another section for this number, ${entryText(entry)}, ${readText(alike)}`;
+  return `PDFium uses neither entry. It keeps another one for this number, ${entryText(entry)}, ${readText(alike)}`;
 };
 
 /** What PDFium does when it doesn't use one of the two entries, or when that isn't known, as a sentence. */

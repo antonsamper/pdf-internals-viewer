@@ -591,12 +591,13 @@ it('checks the last copy when PDFium rebuilds before it reads the catalogue', as
   expect(rebuild).toMatchObject({ reason: 'first-entry', unusableAfterRebuild: 'copy', unusableCatalogue: 'certain' });
 });
 
-it('is not certain that PDFium cannot open the file when an xref table lists a number twice', async () => {
+it('says the check is incomplete when an xref table lists a number twice and frees it for good', async () => {
   // PDFium keeps the first row for object 0, which is free with generation 65535, and opens the file.
   const [section] = withoutPages as { table: object }[];
   const { rebuild, warnings } = await inspect([{ ...section, table: { ...section.table, 0: 'page' } }], object(1, '42', 5));
 
-  expect(rebuild).toMatchObject({ limited: true, unusableCatalogue: 'possible' });
+  expect(rebuild).toMatchObject({ limited: true });
+  expect(rebuild).not.toHaveProperty('unusableCatalogue');
   expect(warnings).toContain('a cross-reference section lists an object number more than once');
 });
 

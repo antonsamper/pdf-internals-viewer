@@ -867,8 +867,59 @@ const inspectionSectionEntries = [];
 let inspectionSectionFailed = false;
 /** Whether the engine renumbered a table's rows in the latest chain, so the sections above may number them otherwise than PDFium. */
 let inspectionRowsRenumbered = false;
-/** Whether a section of the latest chain lists a number twice. The sections above have one of the rows, and PDFium may keep the other. */
+/** Whether a section of the latest chain lists a number twice in a way that leaves open which row PDFium keeps. */
 let inspectionRowsRepeated = false;
+/**
+ * Whether PDFium lets a row replace the entry it has for a number. It ignores a table's free entry with generation 0 and a stream's
+ * in-use row with a generation above 65535, and an in-use row doesn't replace an entry with a higher generation.
+ */
+function inspectionReplaces(current, entry, table) {
+  if (entry.type === 'free') return !table || entry.generation !== 0;
+  if (!table && entry.generation > 0xffff) return false;
+  const generation = (row) => row.type === 'compressed' ? 0 : row.generation & 0xffff;
+  return !current || generation(current) <= generation(entry);
+}
+/**
+ * Adds a row to a section's entries, where a table's last row for a number wins and a stream's first. The map also gets what PDFium
+ * goes by: last, the highest number it has once it has read the section, and rows, for a number listed twice, the rows that count
+ * when it applies each in turn: the one it ends up with, after a table's last free one. end is where the /Index range of a stream's
+ * row ends. A packed row whose object stream comes after every number the stream has listed by then is marked as late, as PDFium skips
+ * it unless it has a number that high from elsewhere, and a stream's first row as replaced when PDFium ends up with a later one. Which
+ * row PDFium keeps is left open when a stream's rows for a number include a free one or such a packed one, or a table's one free for good.
+ */
+function inspectionAddRow(entries, number, entry, end) {
+  const table = end === undefined;
+  const earlier = entries.get(number);
+  if (table || !earlier) entries.set(number, entry);
+  if (!table || entry.type !== 'free' || entry.generation !== 0) entries.last = Math.max(entries.last ?? 0, table ? number : end - 1);
+  if (entry.type === 'compressed' && entry.streamObjNum > entries.last) entry.skipped = 'late';
+  if (!earlier) return;
+  entries.rows ??= new Map();
+  const known = entries.rows.get(number);
+  const rows = known ?? [];
+  const isOpen = (row) => row.skipped === 'late' || (row.type === 'free' && (!table || row.generation === 65535));
+  if (isOpen(entry) || isOpen(earlier)) inspectionRowsRepeated = true;
+  if (!table && (entry.type === 'free' || earlier.type === 'free')) {
+    // The engine's row stands in for the one PDFium keeps.
+    if (earlier.skipped === 'replaced') delete earlier.skipped;
+    entries.rows.set(number, []);
+    entries.freed = (entries.freed ?? new Set()).add(number);
+  }
+  if (entries.freed?.has(number)) return;
+  for (const row of known ? [entry] : [earlier, entry]) {
+    if (row.skipped === 'late' || !inspectionReplaces(rows.at(-1), row, table)) continue;
+    if (row.type === 'free') rows.length = 0;
+    else if (rows.length && rows.at(-1).type !== 'free') rows.pop();
+    rows.push(row);
+  }
+  entries.rows.set(number, rows);
+  if (!table && rows.length && rows[0] !== earlier) earlier.skipped = 'replaced';
+}
+/** The rows of a section's entries that count for a number: the one the engine uses, and those PDFium applies if it lists it twice. */
+function inspectionRowsOf(entries, number) {
+  const entry = entries?.get(number);
+  return entry ? [entry, ...(entries.rows?.get(number) ?? [])] : [];
+}
 /** Set while an /XRefStm stream the parser rejected is read again as PDFium reads it. */
 let inspectionPdfiumXRefStm = false;
 /**
@@ -1345,7 +1396,7 @@ function inspectionEncryption(newestTrailer, xref, scanner) {
 /**
  * The latest chain's sections for inspectionEntryReplay, oldest first. When sections share a stream, the newest xref table
  * section among them has its entries. Reading the stream there gives the same entries in the end as reading it for each
- * section, and replays it once however many sections name it.
+ * section, apart from packed rows PDFium skips the first time only, and replays it once however many sections name it.
  */
 function inspectionReplaySections() {
   const unread = new Map();
@@ -1416,7 +1467,8 @@ function inspectionReaderXRefStmFailure(bytes, objectStream, { decodedBytes }) {
  * /XRefStm stream and then its table, or its cross-reference stream. A free entry replaces the entry before it, except a
  * table's free entry with generation 0, which PDFium ignores. An in-use entry doesn't replace one with a higher generation, and
  * a packed one doesn't replace one with a non-zero generation. PDFium keeps the low 16 bits of a table's generation, and skips a
- * stream's in-use row with one above 65535. advance(stop) reads on to just before the /XRefStm stream of
+ * stream's in-use row with one above 65535. It also skips a packed row whose object stream has a higher number than any it has
+ * by then, starting from the newest trailer's /Size. advance(stop) reads on to just before the /XRefStm stream of
  * the section at position stop, where PDFium loads it, and returns the entries. Stops never go back, so each section is read
  * once.
  */
@@ -1424,26 +1476,23 @@ function inspectionEntryReplay(objectNumber, sections) {
   const last = sections.length - 1;
   const kept = new Map();
   let next = 0;
-  const generation = (entry) => entry.type === 'compressed' ? 0 : entry.generation & 0xffff;
+  const size = last < 0 ? 0 : inspectionPdfiumInteger(sections[last].trailer.get('Size'));
+  let highest = size > 0 && size <= INSPECTION_PDFIUM_MAX_XREF_SIZE ? size - 1 : 0;
   const apply = (number, entry, table, fromUnparsed) => {
-    const current = kept.get(number)?.entry;
-    if (entry.type === 'free') {
-      if (table && entry.generation === 0) return;
-    } else {
-      if (!table && entry.generation > 0xffff) return;
-      const floor = current ? generation(current) : 0;
-      if (entry.type === 'uncompressed' ? floor > generation(entry) : floor !== 0) return;
-    }
+    if (entry.skipped === 'late' && entry.streamObjNum > highest) return;
+    if (!inspectionReplaces(kept.get(number)?.entry, entry, table)) return;
     kept.set(number, fromUnparsed === true ? { entry, unparsed: true } : { entry });
+  };
+  const applyRows = (entries, number, entry, table, fromUnparsed) => {
+    const rows = entries.rows?.get(number);
+    if (rows?.length) for (const row of rows) apply(number, row, table, fromUnparsed);
+    else if (entry) apply(number, entry, table, fromUnparsed);
   };
   const read = (entries, table, fromUnparsed) => {
     if (!entries) return;
-    if (objectNumber !== undefined) {
-      const entry = entries.get(objectNumber);
-      if (entry) apply(objectNumber, entry, table, fromUnparsed);
-      return;
-    }
-    for (const [number, entry] of entries) apply(number, entry, table, fromUnparsed);
+    if (objectNumber !== undefined) applyRows(entries, objectNumber, entries.get(objectNumber), table, fromUnparsed);
+    else for (const [number, entry] of entries) applyRows(entries, number, entry, table, fromUnparsed);
+    highest = Math.max(highest, entries.last ?? 0);
   };
   if (last >= 0 && sections[last].kind === 'stream') read(sections[last].entries, false);
   for (let i = last - 1; i >= 0; i--) if (sections[i].kind === 'stream') read(sections[i].entries, false);
@@ -1476,8 +1525,7 @@ function inspectionReaderEntry(objectNumber) {
 /** Whether a section lists an object in an object stream other than a given one. */
 function inspectionListedInStream(objectNumber, container) {
   return inspectionReplaySections().some(({ entries, xrefStm }) => [entries, xrefStm].some((listed) => {
-    const entry = listed?.get(objectNumber);
-    return entry?.type === 'compressed' && entry.streamObjNum !== container;
+    return inspectionRowsOf(listed, objectNumber).some((entry) => entry.type === 'compressed' && entry.streamObjNum !== container);
   }));
 }
 /** The decoded data of an object stream, and where each object in it starts. */
@@ -1490,8 +1538,9 @@ function inspectionPackedNumbers(container) {
   const numbers = new Set();
   for (const { entries, xrefStm } of inspectionReplaySections()) {
     for (const listed of [entries, xrefStm]) {
-      for (const [objectNumber, entry] of listed ?? []) {
-        if (entry.type === 'compressed' && entry.streamObjNum === container) numbers.add(objectNumber);
+      for (const objectNumber of listed?.keys() ?? []) {
+        const isIn = (entry) => entry.type === 'compressed' && entry.streamObjNum === container;
+        if (inspectionRowsOf(listed, objectNumber).some(isIn)) numbers.add(objectNumber);
       }
     }
   }
@@ -3625,9 +3674,9 @@ for (const [shape, replacement] of [
   ['\t\t\tcorrectedFirstObjNum = 0;', '\t\t\tcorrectedFirstObjNum = 0;\n\t\t\tinspectionRowsRenumbered = true;'],
   [
     '\t\tfor (let i = 0; i < parsedEntries.length; i++) entries.set(correctedFirstObjNum + i, parsedEntries[i]);',
-    '\t\tfor (let i = 0; i < parsedEntries.length; i++) {\n\t\t\tif (entries.has(correctedFirstObjNum + i)) inspectionRowsRepeated = true;\n\t\t\tentries.set(correctedFirstObjNum + i, parsedEntries[i]);\n\t\t}',
+    '\t\tfor (let i = 0; i < parsedEntries.length; i++) inspectionAddRow(entries, correctedFirstObjNum + i, parsedEntries[i]);',
   ],
-  ['\t\t\tif (!entries.has(objNum)) entries.set(objNum, entry);', '\t\t\tif (entries.has(objNum)) inspectionRowsRepeated = true;\n\t\t\telse entries.set(objNum, entry);'],
+  ['\t\t\tif (!entries.has(objNum)) entries.set(objNum, entry);', '\t\t\tinspectionAddRow(entries, objNum, entry, range.first + range.count);'],
   [
     '\t\t\t\tif (this.options.lenient) {\n\t\t\t\t\tthis.warnings.push(`Error parsing xref at ${offset}: ${message}`);',
     '\t\t\t\tinspectionChainStopped(offset);\n\t\t\t\tif (this.options.lenient) {\n\t\t\t\t\tthis.warnings.push(`Error parsing xref at ${offset}: ${message}`);',
@@ -4516,7 +4565,7 @@ const relocated = browserSource.replace(/^(import .+? from )"([^".][^"]*)";/gm, 
 await writeFile(new URL('libpdf-inspection.mjs', out), relocated.replace(/\/\/# sourceMappingURL=.*$/m, '') + adapter);
 await writeFile(new URL('libpdf-inspection.d.mts', out), `
 import type { PdfDict, PdfObject, PdfRef, PdfStream } from '@libpdf/core';
-export type XRefEntry = { type:'free'; generation:number; nextFree:number } | { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number };
+export type XRefEntry = ({ type:'free'; generation:number; nextFree:number } | { type:'uncompressed'; generation:number; offset:number } | { type:'compressed'; streamObjNum:number; indexInStream:number }) & { skipped?:'late'|'replaced' };
 export interface ParsedDocument { version:string; trailer:PdfDict; xref:Map<number,XRefEntry>; warnings:string[]; recoveredViaBruteForce:boolean; isEncrypted:boolean; encryptEntry:EncryptEntry; encryption:{ revision:number }|null; isAuthenticated:boolean; securityHandler:object|null; authenticate(password:string):boolean; getObject(ref:PdfRef):PdfObject|null; getHeaderGeneration(objectNumber:number):number|undefined; getObjectRead(ref:PdfRef):{ result?:{ genNum:number; objNum:number; end?:number; stop?:number; dictEnd?:number } }|undefined; getCatalog():PdfDict|null; getPageCount():number; getPages():PdfRef[] }
 export interface EncryptEntry { value?:PdfObject; hasLaterStream:boolean; source?:{ offset:number; place:'section'|'stream'|'trailer'; end:number }; stored:(number|undefined)[] }
 export class InspectionScanner { constructor(bytes:Uint8Array); position:number }
