@@ -12,6 +12,7 @@ import { classicPdf, compressedPdf, embeddedFilesPdf, encryptedPdf, resourcesPdf
 import { documentActions } from '../src/lib/pdf/document-actions';
 import { attachmentScan } from '../src/lib/pdf/downloads';
 import { PdfInspector } from '../src/lib/pdf/inspector';
+import { resourceCatalog } from '../src/lib/pdf/resource-catalog';
 import { trailingData } from '../src/lib/pdf/trailing-data';
 import { MAX_TRIAGE_IDS, triageSummary } from '../src/lib/pdf/triage';
 
@@ -45,10 +46,11 @@ const summarise = (document: PdfDocumentInfo, actions?: PdfActionReport, gaps?: 
 
   return triageSummary({
     actions: actions ?? (document.locked ? { actions: [], bookmarks: [], notes: [], total: 0 } : documentActions(document, objects)),
-    attachmentGaps: gaps ?? scan.gaps,
+    attachments: resourceCatalog(objects, scan.downloads).filter(({ kind }) => {
+      return kind === 'Attachment';
+    }).length,
+    attachmentsPartial: (gaps ?? scan.gaps).length > 0 || (truncated ?? scan.truncated),
     document,
-    downloads: scan.downloads,
-    downloadsTruncated: truncated ?? scan.truncated,
     objects,
   });
 };
@@ -166,14 +168,14 @@ describe('triageSummary', () => {
         return [row.label, row.detail];
       })
     ).toEqual([
-      ['Run when the document opens', '/OpenAction and document-level scripts'],
+      ['Start when the document opens', '/OpenAction and document-level scripts'],
       ['Additional actions', '/AA entries'],
       ['Scripts', '/JavaScript actions and other /JS scripts'],
       ['Launch actions', '/Launch'],
       ['Form data actions', '/SubmitForm and /ImportData'],
       ['Web links', '/URI actions'],
       ['Links to other files', '/GoToR and /GoToE'],
-      ['Embedded files', 'Streams named by /EF or typed /EmbeddedFile'],
+      ['Attachments', 'Objects with files in /EF, and other /EmbeddedFile streams'],
       ['XFA form', '/AcroForm /XFA'],
       ['Object streams', '/Type /ObjStm'],
       ['Data after the end', 'Bytes past the last %%EOF, after whitespace'],
@@ -238,7 +240,7 @@ describe('triageSummary', () => {
     ]);
   });
 
-  it('counts embedded file streams once each and links them to Resources', async () => {
+  it('counts the attachment cards in Resources and links to them', async () => {
     const rows = byKey(await rowsOf(resourcesPdf().bytes));
 
     expect(rows.attachments).toMatchObject({ count: 1, target: { type: 'attachments' } });
@@ -257,7 +259,7 @@ describe('triageSummary', () => {
     expect(rows.attachments).toMatchObject({ count: 1, target: { type: 'attachments' } });
   });
 
-  it('counts a stream named by two file specifications once', async () => {
+  it('counts a stream named by two file specifications twice, as Resources has a card for each', async () => {
     const rows = byKey(
       await rowsOf(
         minimal('/Names << /EmbeddedFiles << /Names [(a.txt) 5 0 R (b.txt) 6 0 R] >> >>', [
@@ -268,7 +270,7 @@ describe('triageSummary', () => {
       )
     );
 
-    expect(rows.attachments.count).toBe(1);
+    expect(rows.attachments.count).toBe(2);
   });
 
   it('shows the embedded-file count as a minimum when the scan left objects out', async () => {

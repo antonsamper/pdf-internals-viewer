@@ -1,14 +1,14 @@
-import type { PdfAction, PdfActionReport } from './document-actions';
-import type { EmbeddedDownload } from './downloads';
+import type { ActionKind } from './action-kinds';
+import type { PdfActionReport } from './document-actions';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord, PdfValue, TrailingData } from './types';
 
+import { ACTION_KINDS, actionsOfKind } from './action-kinds';
 import { resolveValue } from './content-stream';
-import { flattenActions, RUNS_SCRIPT } from './document-actions';
 import { property } from './navigation';
 
 /** What a triage count links to. */
 export type TriageTarget =
-  | { type: 'actions' }
+  | { type: 'actions'; kind: ActionKind }
   | { type: 'attachments' }
   | { type: 'objects'; ids: string[] }
   | { type: 'range'; range: ByteRange };
@@ -75,66 +75,39 @@ const xfaRow = (document: PdfDocumentInfo, objects: Objects): TriageRow => {
     : row;
 };
 
-const isAdditional = (action: PdfAction) => {
-  return action.entry === '/AA' || action.entry.startsWith('/AA ');
-};
+const ACTION_ROWS: [ActionKind, string][] = [
+  ['opening', '/OpenAction and document-level scripts'],
+  ['additional', '/AA entries'],
+  ['scripts', '/JavaScript actions and other /JS scripts'],
+  ['launch', '/Launch'],
+  ['form-data', '/SubmitForm and /ImportData'],
+  ['web-links', '/URI actions'],
+  ['other-files', '/GoToR and /GoToE'],
+];
 
 const actionRows = (report: PdfActionReport): TriageRow[] => {
-  const all = flattenActions(report.actions);
-  const scripts = all.filter((action) => {
-    return action.sensitive === RUNS_SCRIPT;
-  }).length;
-  const ofType = (...types: string[]) => {
-    const wanted = new Set(types);
+  return ACTION_ROWS.map(([kind, detail]) => {
+    const count = actionsOfKind(report.actions, kind).length;
 
-    return all.filter((action) => {
-      return action.type !== undefined && wanted.has(action.type);
-    }).length;
-  };
-
-  const opening = report.actions.filter((action) => {
-    return action.trigger === 'When the document opens' && !action.destination;
-  }).length;
-  const rows: [string, string, string, number][] = [
-    ['opening', 'Run when the document opens', '/OpenAction and document-level scripts', opening],
-    ['additional', 'Additional actions', '/AA entries', report.actions.filter(isAdditional).length],
-    ['scripts', 'Scripts', '/JavaScript actions and other /JS scripts', scripts],
-    ['launch', 'Launch actions', '/Launch', ofType('Launch')],
-    ['form-data', 'Form data actions', '/SubmitForm and /ImportData', ofType('SubmitForm', 'ImportData')],
-    ['web-links', 'Web links', '/URI actions', ofType('URI')],
-    ['other-files', 'Links to other files', '/GoToR and /GoToE', ofType('GoToR', 'GoToE')],
-  ];
-
-  return rows.map(([key, label, detail, count]) => {
     return {
       count,
       detail,
-      key,
-      label,
+      key: kind,
+      label: ACTION_KINDS[kind].label,
       ...(report.partial ? { minimum: true as const } : {}),
-      ...(count ? { target: { type: 'actions' as const } } : {}),
+      ...(count ? { target: { kind, type: 'actions' as const } } : {}),
     };
   });
 };
 
-const attachmentRow = (downloads: Map<string, EmbeddedDownload[]>, gaps: string[], truncated: boolean): TriageRow => {
-  const streams = new Set<string>();
-
-  for (const list of downloads.values()) {
-    for (const item of list) {
-      if (item.kind === 'attachment') {
-        streams.add(item.streamId);
-      }
-    }
-  }
-
+const attachmentRow = (count: number, mayMiss: boolean): TriageRow => {
   return {
-    count: streams.size,
-    detail: 'Streams named by /EF or typed /EmbeddedFile',
+    count,
+    detail: 'Objects with files in /EF, and other /EmbeddedFile streams',
     key: 'attachments',
-    label: 'Embedded files',
-    ...(gaps.length || truncated ? { minimum: true as const } : {}),
-    ...(streams.size ? { target: { type: 'attachments' as const } } : {}),
+    label: 'Attachments',
+    ...(mayMiss ? { minimum: true as const } : {}),
+    ...(count ? { target: { type: 'attachments' as const } } : {}),
   };
 };
 
@@ -164,17 +137,16 @@ const trailingRow = (trailing: TrailingData | undefined): TriageRow => {
  */
 export const triageSummary = function triageSummary({
   actions,
-  attachmentGaps,
+  attachments,
+  attachmentsPartial,
   document,
-  downloads,
-  downloadsTruncated,
   objects,
 }: {
   actions: PdfActionReport;
-  attachmentGaps: string[];
+  /** How many attachment cards Resources has. */
+  attachments: number;
+  attachmentsPartial: boolean;
   document: PdfDocumentInfo;
-  downloads: Map<string, EmbeddedDownload[]>;
-  downloadsTruncated: boolean;
   objects: Objects;
 }): TriageRow[] {
   const trailing = trailingRow(document.trailingData);
@@ -197,7 +169,7 @@ export const triageSummary = function triageSummary({
 
   return [
     ...actionRows(actions),
-    attachmentRow(downloads, attachmentGaps, downloadsTruncated),
+    attachmentRow(attachments, attachmentsPartial),
     xfaRow(document, objects),
     objectRow('object-streams', 'Object streams', '/Type /ObjStm', objectStreams),
     trailing,

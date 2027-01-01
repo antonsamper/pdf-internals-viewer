@@ -10,7 +10,7 @@ import type { ScrollPosition } from '@/lib/scroll-restoration';
 import { Disclosure } from '@/components/inspector/disclosure';
 import { ListCoverage, PdfiumNote, RecoveredNote } from '@/components/inspector/list-coverage';
 import { IssueNote } from '@/components/inspector/notes';
-import { PaneBody, PaneIntro, PaneSubtitle } from '@/components/inspector/pane';
+import { PaneBody, PaneIntro, PaneSubtitle, SectionHeading } from '@/components/inspector/pane';
 import { SeverityPill } from '@/components/inspector/severity-pill';
 import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { Badge } from '@/components/ui/badge';
@@ -195,6 +195,13 @@ const TechnicalName = ({ children }: { children: string | undefined }) => {
   return children && <IssueNote>Technical name: {children}</IssueNote>;
 };
 
+/** Notes sit under a heading of their own. */
+const IssueTitle = ({ children, severity }: { children: string; severity: IssueSeverity }) => {
+  const Heading = severity === 'info' ? 'h3' : 'h2';
+
+  return <Heading className="w-full font-[550]">{children}</Heading>;
+};
+
 /** One issue, or one row for all the issues that read the same. */
 const IssueRow = ({
   detailsOpen,
@@ -236,7 +243,7 @@ const IssueRow = ({
         </SeverityPill>
         {issue.effect && <EffectBadge effect={issue.effect} />}
         {isRepeated && <Badge variant="outline">{plural(issues.length, 'issue')}</Badge>}
-        <h2 className="w-full font-[550]">{issue.title}</h2>
+        <IssueTitle severity={issue.severity}>{issue.title}</IssueTitle>
       </div>
       <p className="my-1.5">{issue.summary}</p>
       <SharedEvidence issues={issues} />
@@ -302,6 +309,15 @@ export const IssuesPanel = ({
     };
   }, [issues]);
   const focus = useRevealedItemFocus<HTMLLIElement>(limit, others.length);
+  const shown = others.slice(0, limit);
+  // The notes come last. They don't count as issues.
+  const firstNote = others.filter(({ issues: [{ severity }] }) => {
+    return severity !== 'info';
+  }).length;
+  const listed = (group: IssueGroup, index: number) => {
+    return <IssueRow key={group.id} group={group} {...row} {...focus.itemProps(index)} />;
+  };
+
   const pdfiumShown = issues.some(({ explanation, pdfium }) => {
     return pdfium || explanation?.includes('PDFium');
   });
@@ -333,11 +349,19 @@ export const IssuesPanel = ({
       </ListCoverage>
       {pdfiumShown && <PdfiumNote />}
       {recovered && <RecoveredNote />}
-      <ol>
-        {others.slice(0, limit).map((group, index) => {
-          return <IssueRow key={group.id} group={group} {...row} {...focus.itemProps(index)} />;
-        })}
-      </ol>
+      {firstNote > 0 && <ol>{shown.slice(0, firstNote).map(listed)}</ol>}
+      {shown.length > firstNote && (
+        <>
+          {!leading.length && !firstNote && <IssueNote className="text-small">No issues detected by these checks.</IssueNote>}
+          <SectionHeading>Information notes</SectionHeading>
+          <IssueNote className="text-small">These describe the file and don’t count as issues.</IssueNote>
+          <ol>
+            {shown.slice(firstNote).map((group, index) => {
+              return listed(group, firstNote + index);
+            })}
+          </ol>
+        </>
+      )}
       <ShowMore
         limit={limit}
         total={others.length}

@@ -1,3 +1,4 @@
+import type { ActionKind } from '@/lib/pdf/action-kinds';
 import type { TriageRow, TriageTarget } from '@/lib/pdf/triage';
 import type { ByteRange } from '@/lib/pdf/types';
 
@@ -10,7 +11,7 @@ import { countText, splitTriage } from '@/lib/triage-view';
 export interface TriageHandlers {
   onNavigate: (id: string) => void;
   onSelectRange: (range: ByteRange) => void;
-  onShowActions: () => void;
+  onShowActions: (kind: ActionKind) => void;
   onShowAttachments: () => void;
 }
 
@@ -52,7 +53,7 @@ const RowValue = ({ handlers, row }: { handlers: TriageHandlers; row: TriageRow 
     } else if (target.type === 'attachments') {
       handlers.onShowAttachments();
     } else {
-      handlers.onShowActions();
+      handlers.onShowActions(target.kind);
     }
   };
 

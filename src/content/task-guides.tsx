@@ -209,12 +209,12 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
       </Lead>
       <h2>1. See what was found</h2>
       <p>
-        Open the PDF and start with <strong>Findings</strong>, at the top of the overview. It counts issues, scripts and attachments, and
-        says how many actions run when the document opens. <strong>Triage</strong>, further down, has a count for each of these checks.
-        Select a count to see what it found.
+        Open the PDF and start with <strong>Findings</strong>, at the top of the overview. It counts issues, scripts, web links and
+        attachments, and says what happens when the document opens. <strong>Triage</strong>, further down, has a count for each of these
+        checks. Select a count to see what it found.
       </p>
       <dl>
-        <dt>Run when the document opens</dt>
+        <dt>Start when the document opens</dt>
         <dd>Actions and scripts that need no click. Some only go to a page.</dd>
         <dt>Additional actions</dt>
         <dd>Actions tied to other events, such as opening a page or entering a form field. Some of these need no click either.</dd>
@@ -226,8 +226,8 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         <dd>Requests to send form data somewhere, or load it from a file.</dd>
         <dt>Web links and links to other files</dt>
         <dd>Web addresses, other PDFs and embedded PDFs that the file can open, usually when someone clicks.</dd>
-        <dt>Embedded files</dt>
-        <dd>Files stored inside the PDF. The pages may not mention them.</dd>
+        <dt>Attachments</dt>
+        <dd>Files stored inside the PDF. The pages may not mention them. Findings says how many can run code.</dd>
         <dt>XFA form</dt>
         <dd>A kind of form that can hold scripts Actions doesn’t list.</dd>
         <dt>Object streams</dt>

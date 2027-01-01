@@ -12,6 +12,7 @@ import type { ListExpansion } from '@/lib/use-list-expansion';
 import { AttachmentGapNote, AttachmentNote, DownloadLimitText } from '@/components/attachment-gap-note';
 import { EmbeddedDownloads } from '@/components/embedded-downloads';
 import { ImageDownload } from '@/components/image-download';
+import { FilterButton } from '@/components/inspector/filter-button';
 import { PaneScrollArea } from '@/components/inspector/pane';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { ResourcePages } from '@/components/resource-pages';
@@ -125,6 +126,7 @@ export const ResourceBrowser = function ResourceBrowser({
   extractImage,
   resources,
   attachmentGaps,
+  incomplete,
   downloadsTruncated,
   category,
   onCategoryChange,
@@ -145,6 +147,8 @@ export const ResourceBrowser = function ResourceBrowser({
   resources: ResourceEntry[];
   /** Objects where attachments may be missing. See `AttachmentScan`. */
   attachmentGaps: string[];
+  /** Whether the file may hold attachments that aren't listed, when the list shows only those. */
+  incomplete: boolean;
   downloadsTruncated: boolean;
   category: ResourceCategory;
   onCategoryChange: (category: ResourceCategory) => void;
@@ -183,28 +187,24 @@ export const ResourceBrowser = function ResourceBrowser({
             ['Image', 'Images', ImageIcon],
             ['Form', 'Forms', Shapes],
           ] as const
-        ).map(([value, label, Icon]) => {
+        ).map(([value, label, icon]) => {
           return (
-            <Button
+            <FilterButton
               key={value}
-              variant={category === value ? 'secondary' : 'outline'}
-              size="sm"
-              aria-pressed={category === value}
+              active={category === value}
+              count={resources
+                .filter((entry) => {
+                  return value === 'All' || entry.kind === value;
+                })
+                .length.toLocaleString('en-US')}
+              icon={icon}
               onClick={() => {
                 onCategoryChange(value);
                 onLimitChange(50);
               }}
             >
-              <Icon aria-hidden="true" size={14} />
-              {label}{' '}
-              <span className="rounded-[4px] bg-muted px-1.25 text-caption text-muted-foreground tabular-nums">
-                {resources
-                  .filter((entry) => {
-                    return value === 'All' || entry.kind === value;
-                  })
-                  .length.toLocaleString('en-US')}
-              </span>
-            </Button>
+              {label}
+            </FilterButton>
           );
         })}
       </div>
@@ -232,6 +232,7 @@ export const ResourceBrowser = function ResourceBrowser({
       <div className="my-3 flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground" role="status">
           {plural(matching.length, 'resource')}
+          {incomplete && ' · Check incomplete, so there may be more'}
           {access.incomplete
             ? ' · Some page-resource links may be missing: an inspection limit was reached or references were unavailable.'
             : ''}

@@ -1,10 +1,11 @@
 import type { ComponentProps, CSSProperties, MouseEvent, ReactNode } from 'react';
 
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 
 import type { Pin as PinnedObject } from '@/components/object-comparison';
 import type { PdfPreviewProps } from '@/components/pdf-preview';
+import type { ActionFilter } from '@/lib/pdf/action-kinds';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
@@ -25,6 +26,7 @@ import { ResourceBrowser } from '@/components/resource-browser';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { loadAppFile } from '@/lib/app-files';
+import { mayMissObjects } from '@/lib/triage-view';
 import { cn } from '@/lib/utils';
 
 import type { Section } from './types';
@@ -58,6 +60,7 @@ export interface InspectorPaneProps {
   issues: PdfIssue[];
   limits: {
     actionCoverageOpen: boolean;
+    actionFilter: ActionFilter;
     actionLimit: number;
     issueCoverageOpen: boolean;
     issueDetailsOpen: ReadonlySet<string>;
@@ -98,7 +101,7 @@ export interface InspectorPaneProps {
   onDismissNotice: () => void;
   onFilterChange: (filter: string) => void;
   onActionCoverageOpenChange: (open: boolean) => void;
-  onActionLimitChange: (limit: number) => void;
+  onActionsViewChange: ComponentProps<typeof ActionsPanel>['onViewChange'];
   onIssueCoverageOpenChange: (open: boolean) => void;
   onIssueDetailsOpenChange: (id: string, open: boolean) => void;
   onIssueLimitChange: (limit: number) => void;
@@ -338,7 +341,11 @@ const PreviewView = ({
 
 /** The issues, actions or resources section, or null for a section without its own view. */
 const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) => {
-  const { document, filename, issues, limits, objectMap, section, scrollPositionRef } = props;
+  const { attachmentGaps, document, downloadsTruncated, filename, issues, limits, objectMap, section, scrollPositionRef } = props;
+  // Overview shows its counts as minimums for the same reasons.
+  const mayMiss = useMemo(() => {
+    return mayMissObjects(document, objectMap);
+  }, [document, objectMap]);
 
   if (section === 'issues') {
     return (
@@ -369,10 +376,12 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         locked={document.locked}
         recovered={document.recovered}
         report={props.actionReport}
+        partial={mayMiss || Boolean(props.actionReport.partial)}
         coverageOpen={limits.actionCoverageOpen}
         onCoverageOpenChange={props.onActionCoverageOpenChange}
+        filter={limits.actionFilter}
         limit={limits.actionLimit}
-        onLimitChange={props.onActionLimitChange}
+        onViewChange={props.onActionsViewChange}
         scrollPositionRef={scrollPositionRef}
         readStream={props.readStream}
         onNavigate={props.onNavigate}
@@ -392,8 +401,9 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         extractStream={props.extractStream}
         extractImage={props.extractImage}
         resources={props.resourceEntries}
-        attachmentGaps={props.attachmentGaps}
-        downloadsTruncated={props.downloadsTruncated}
+        attachmentGaps={attachmentGaps}
+        incomplete={props.resourceCategory === 'Attachment' && (mayMiss || downloadsTruncated || attachmentGaps.length > 0)}
+        downloadsTruncated={downloadsTruncated}
         category={props.resourceCategory}
         onCategoryChange={props.onCategoryChange}
         filter={props.resourceFilter}

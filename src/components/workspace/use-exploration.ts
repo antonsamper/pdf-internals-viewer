@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 
 import type { InspectorTab } from '@/components/object-inspector';
+import type { ActionFilter } from '@/lib/pdf/action-kinds';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
@@ -100,13 +101,16 @@ export const useExploration = ({ attachments, document, objectMap, objects, onAr
     });
   };
 
-  const visit = (next: Selection) => {
+  /** `actionFilter` is what a visit to Actions starts narrowed to. Another choice than the one showing is a step of its own. */
+  const visit = (next: Selection, actionFilter?: ActionFilter) => {
     onArrive(next, section);
-    if (sameSelection(selection, next)) {
+    const filter = actionFilter ?? viewports.actionFilter;
+
+    if (sameSelection(selection, next) && filter === viewports.actionFilter) {
       return;
     }
 
-    const entry = newViewports();
+    const entry = { ...newViewports(), ...(actionFilter && { actionFilter }) };
 
     // Changing section or byte range keeps the same object in the inspector, so its expanded lists and scroll position carry over.
     if (next.id && next.id === selection.id) {
@@ -125,6 +129,7 @@ export const useExploration = ({ attachments, document, objectMap, objects, onAr
     // The same view stays on the page, so its download notices do too. Without an object, that is the section's own view.
     if (next.id === selection.id && (next.id || next.section === section)) {
       entry.downloadNotices = viewports.downloadNotices;
+      entry.actionFilter = filter;
     }
 
     setViewportHistory(viewportHistory.slice(0, historyIndex + 1).concat(entry));
@@ -224,10 +229,17 @@ export const useExploration = ({ attachments, document, objectMap, objects, onAr
     }
   };
 
+  const showActions = (filter: ActionFilter) => {
+    visit({ id: null, section: 'actions', tab: 'properties' }, filter);
+    setMobilePane('inspector');
+  };
+
   const chooseSection = (next: Section) => {
     if (next === 'pages' || next === 'objects') {
       // The explorer lists these, so a small screen stays on it. The inspector has the summary.
       visit({ id: null, section: next, tab: 'properties' });
+    } else if (next === 'actions') {
+      showActions('all');
     } else if (next !== 'catalog') {
       navigate(null, 'properties', next);
     } else if (document?.catalogId) {
@@ -271,6 +283,7 @@ export const useExploration = ({ attachments, document, objectMap, objects, onAr
     selected,
     selectedRange,
     selection,
+    showActions,
     /** What the selected object is headed with. */
     title,
     /** The selection's trail, with the names to show. */

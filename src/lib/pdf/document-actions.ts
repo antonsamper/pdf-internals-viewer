@@ -92,6 +92,8 @@ export interface PdfActionReport {
   total: number;
   /** Set when a source was only partly read or a walk limit was reached, so the list may miss actions. */
   partial?: true;
+  /** Set when the list stopped at its destination limit, so it may miss links within the PDF but no actions. */
+  destinationsFull?: true;
 }
 
 type Objects = Map<string, PdfObjectRecord>;
@@ -2294,6 +2296,7 @@ export const documentActions = function documentActions(document: PdfDocumentInf
     notes: reportNotes(walk),
     total: walk.total,
     ...(partlyRead(walk) ? { partial: true as const } : {}),
+    ...(walk.destinationsFull && { destinationsFull: true as const }),
     ...documentBookmarks(walk),
   };
 };

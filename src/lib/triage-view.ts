@@ -66,7 +66,7 @@ export const asMinimums = (rows: TriageRow[]): TriageRow[] => {
   });
 };
 
-export const countText = (row: TriageRow) => {
+export const countText = (row: Pick<TriageRow, 'bytes' | 'count' | 'minimum' | 'value'>) => {
   if (row.value !== undefined) {
     return row.value;
   }

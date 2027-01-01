@@ -150,6 +150,7 @@ export const WorkspaceInspector = ({
         preview.setOpen(true);
       }}
       onSelectRange={exploration.selectRange}
+      onShowActions={exploration.showActions}
       onShowBytes={() => {
         exploration.selectRange({ end: Math.min(bytes.length, 1), start: 0 });
         onMobilePane('bytes');
@@ -273,9 +274,7 @@ export const WorkspaceInspector = ({
       onActionCoverageOpenChange={(actionCoverageOpen) => {
         return exploration.updateViewports({ actionCoverageOpen });
       }}
-      onActionLimitChange={(actionLimit) => {
-        return exploration.updateViewports({ actionLimit });
-      }}
+      onActionsViewChange={exploration.updateViewports}
       onIssueCoverageOpenChange={(issueCoverageOpen) => {
         return exploration.updateViewports({ issueCoverageOpen });
       }}

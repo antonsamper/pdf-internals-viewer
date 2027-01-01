@@ -122,7 +122,7 @@ const attachmentCards = (page: Page) => {
 };
 
 /** The link on one of the overview's findings. */
-const overviewFinding = (page: Page, finding: 'issues' | 'scripts' | 'attachments') => {
+const overviewFinding = (page: Page, finding: 'issues' | 'scripts' | 'web links' | 'attachments') => {
   return page.locator(`[data-finding="${finding}"]`).getByRole('button');
 };
 
@@ -946,6 +946,7 @@ for (const [width, height] of [
     for (const [finding, name, region] of [
       ['issues', 'Issues: 0, show in Issues', 'PDF issues'],
       ['scripts', 'Scripts: 2, show in Actions', 'PDF actions'],
+      ['web links', 'Web links: 0, show in Actions', 'PDF actions'],
       ['attachments', 'Attachments: 0, show in Resources', 'Visual resource browser'],
     ] as const) {
       const link = overviewFinding(page, finding);
@@ -957,7 +958,7 @@ for (const [width, height] of [
       await page.getByRole('button', { exact: true, name: 'Back' }).click();
     }
 
-    await expect(page.locator('[data-finding="scripts"]')).toContainText('2 actions · 2 run when the document opens');
+    await expect(page.locator('[data-finding="scripts"]')).toContainText('2 actions · 2 scripts run when the document opens');
     await expect(page.getByText('A check that finds nothing doesn’t prove a PDF is safe.')).toBeInViewport({ ratio: 1 });
   });
 }
@@ -975,10 +976,10 @@ test('gives the same counts in the findings, the explorer and each panel', async
   // Scripts are some of the actions, so the detail gives the explorer's number.
   await openBytes(page, 'actions.pdf', actionsPdf().bytes);
   await expect(overviewFinding(page, 'scripts')).toHaveText('At least 4');
-  await expect(page.locator('[data-finding="scripts"]')).toContainText('15 actions · 2 run when the document opens');
+  await expect(page.locator('[data-finding="scripts"]')).toContainText('15 actions · 2 scripts run when the document opens');
   await expect(sections.getByRole('button', { name: /^Actions/ })).toHaveText('Actions15');
 
-  // Two file specifications name one stream. Resources lists both, and Triage counts the stream.
+  // Two file specifications name one stream. Resources has a card for each, and both counts are of cards.
   await openBytes(
     page,
     'two-names.pdf',
@@ -989,8 +990,8 @@ test('gives the same counts in the findings, the explorer and each panel', async
     ])
   );
   await expect(overviewFinding(page, 'attachments')).toHaveText('2');
-  await expect(triageRow(page, 'attachments').locator('dd')).toHaveText('1');
-  await expect(page.locator('[data-finding="attachments"]')).toContainText('1 stored file, listed under 2 names');
+  await expect(triageRow(page, 'attachments').locator('dd')).toHaveText('2');
+  await expect(page.locator('[data-finding="attachments"]')).toContainText('1 file stored inside the PDF');
   await overviewFinding(page, 'attachments').click();
   await expect(attachmentCards(page)).toHaveCount(2);
 
@@ -1006,7 +1007,7 @@ test('gives the same counts in the findings, the explorer and each panel', async
 
 const embeddedFile = '<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream';
 
-for (const { attached, detail, files, layout, listed } of [
+for (const { attached, cards, detail, layout, listed } of [
   {
     attached: {
       catalogue: `/Names << /EmbeddedFiles << /Names [${[4, 5, 6, 7, 8]
@@ -1018,8 +1019,8 @@ for (const { attached, detail, files, layout, listed } of [
         return [id, embeddedFile];
       }),
     },
-    detail: 'Files stored inside the PDF',
-    files: '5',
+    cards: 1,
+    detail: '5 files stored inside the PDF · 5 can run code',
     layout: 'five files described in the catalogue itself',
     listed: 5,
   },
@@ -1032,8 +1033,8 @@ for (const { attached, detail, files, layout, listed } of [
         [6, embeddedFile],
       ] as [number, string][],
     },
-    detail: 'Files stored inside the PDF',
-    files: '2',
+    cards: 1,
+    detail: '2 files stored inside the PDF',
     layout: 'two files under one file specification',
     listed: 2,
   },
@@ -1049,8 +1050,8 @@ for (const { attached, detail, files, layout, listed } of [
         [5, embeddedFile],
       ] as [number, string][],
     },
-    detail: '2 stored files, listed under 3 names',
-    files: '2',
+    cards: 1,
+    detail: '2 files stored inside the PDF',
     layout: 'two files under three names in one object',
     listed: 3,
   },
@@ -1064,19 +1065,20 @@ for (const { attached, detail, files, layout, listed } of [
         [7, '<< /Type /Filespec /F (b.txt) /EF << /F 4 0 R >> >>'],
       ] as [number, string][],
     },
-    detail: '2 stored files, listed 3 times',
-    files: '2',
+    cards: 2,
+    detail: 'Files stored inside the PDF',
     layout: 'two files that share a name, one of them under another name too',
     listed: 3,
   },
 ]) {
-  test(`counts every attachment that Resources lists: ${layout}`, async ({ page }) => {
+  test(`counts the attachment cards in Resources: ${layout}`, async ({ page }) => {
     await page.goto('/');
     await openBytes(page, 'attached.pdf', onePagePdf(attached.catalogue, attached.objects));
-    await expect(overviewFinding(page, 'attachments')).toHaveText(String(listed));
+    await expect(overviewFinding(page, 'attachments')).toHaveText(String(cards));
     await expect(page.locator('[data-finding="attachments"] dt')).toHaveText(`Attachments${detail}`);
-    await expect(triageRow(page, 'attachments').locator('dd')).toHaveText(files);
+    await expect(triageRow(page, 'attachments').locator('dd')).toHaveText(String(cards));
     await overviewFinding(page, 'attachments').click();
+    await expect(attachmentCards(page)).toHaveCount(cards);
     await expect(page.getByRole('button', { name: /^Download attachment/ })).toHaveCount(listed);
   });
 }
@@ -1199,7 +1201,7 @@ test('puts the password form of a locked file above findings that were not check
   await openBytes(page, 'locked.pdf', encryptedPdf().bytes);
   await expect(page.getByRole('button', { exact: true, name: 'Unlock PDF' })).toBeInViewport({ ratio: 1 });
 
-  for (const finding of ['issues', 'scripts', 'attachments']) {
+  for (const finding of ['issues', 'scripts and web links', 'attachments']) {
     const row = page.locator(`[data-finding="${finding}"]`);
 
     await expect(row).toBeInViewport({ ratio: 1 });
@@ -1207,13 +1209,304 @@ test('puts the password form of a locked file above findings that were not check
     await expect(row).toContainText('not checked', { ignoreCase: true });
   }
 
-  await expect(overviewFinding(page, 'scripts')).toHaveCount(0);
+  await expect(page.locator('[data-finding="scripts and web links"]').getByRole('button')).toHaveCount(0);
   await expect(page.locator('[data-triage="locked"]')).toBeVisible();
   await expect(emptyChecks(page).locator('[data-triage]')).toHaveCount(1);
   await overviewFinding(page, 'issues').click();
   await expect(page.getByRole('region', { name: 'PDF issues' }).getByRole('status')).toHaveText(
     'Structure checks unavailable while the document is locked.'
   );
+});
+
+/** A page with `internal` links to its own page, then `web` web links, the last of which runs a script next. */
+const linksPdf = (internal: number, web: number, catalogue = ''): Uint8Array => {
+  const annots = [
+    ...Array.from({ length: internal }, () => {
+      return '<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A << /S /GoTo /D [3 0 R /Fit] >> >>';
+    }),
+    ...Array.from({ length: web }, (_, index) => {
+      const next = index === web - 1 ? '/Next << /S /JavaScript /JS (chained;) >>' : '';
+
+      return `<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A << /S /URI /URI (https://example.com/${index + 1}) ${next} >> >>`;
+    }),
+  ];
+
+  return classicPdf([
+    [1, `<< /Type /Catalog /Pages 2 0 R ${catalogue} >>`],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [${annots.join(' ')}] >>`],
+  ]).bytes;
+};
+
+const actionFilter = (page: Page, name: string) => {
+  return page.getByRole('group', { name: 'Kinds of action' }).getByRole('button', { name: new RegExp(`^${name} `) });
+};
+
+const actionRows = (page: Page) => {
+  return page.getByRole('region', { name: 'PDF actions' }).getByRole('list', { exact: true, name: 'Actions' }).locator(':scope > li');
+};
+
+test('opens the web links a count counted, and Back returns to each choice and place', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(page, 'links.pdf', linksPdf(120, 30, '/OpenAction [3 0 R /Fit]'));
+  await expect(page.locator('[data-finding="web links"] dt')).toHaveText('Web linkshttps://example.com/1 and 29 other addresses');
+  await expect(page.locator('[data-finding="scripts"] dt')).toHaveText('Scripts151 actions · Opens at page 1');
+
+  const panel = page.getByRole('region', { name: 'PDF actions' });
+  const status = panel.getByRole('status').getByRole('paragraph').first();
+  const sections = page.getByRole('navigation', { name: 'Document sections' });
+  const back = page.getByRole('button', { exact: true, name: 'Back' });
+  const top = (locator: Locator) => {
+    return locator.evaluate((element) => {
+      return element.getBoundingClientRect().top;
+    });
+  };
+
+  await overviewFinding(page, 'web links').click();
+  await expect(status).toHaveText('Web links: 30');
+  await expect(actionRows(page)).toHaveCount(30);
+  await expect(actionFilter(page, 'Web links')).toHaveAttribute('aria-pressed', 'true');
+  // The script after the last link isn't one of the links, so the link comes first and says what it leads to.
+  await expect(actionRows(page).filter({ hasText: 'Followed by 1 more action.' })).toHaveCount(1);
+  await expect(actionRows(page).first()).toContainText('Link to https://example.com/30');
+  await expect(actionRows(page).first()).toContainText('Later in the chain: Runs a script');
+  // A byte outside every object is a step that leaves the list as it is.
+  await page.getByRole('button', { exact: true, name: 'Offset 0, byte 25' }).click();
+  await expect(page.getByText('Byte 0x0 has no known containing object')).toBeVisible();
+  await expect(status).toHaveText('Web links: 30');
+  await back.click();
+
+  const inspect = actionRows(page).nth(20).getByRole('button', { name: 'Inspect holder 3 0 obj' });
+
+  await inspect.scrollIntoViewIfNeeded();
+  const before = await top(inspect);
+
+  await inspect.click();
+  await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+
+  // The explorer opens everything, as a step of its own, and narrowing that list leaves the earlier step alone.
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  await expect(status).toHaveText('151 actions · 1 destination · 1 marked for review');
+  await actionFilter(page, 'Scripts').click();
+  await expect(status).toHaveText('Scripts: 1');
+  await expect(actionRows(page).getByRole('heading')).toHaveText('After another action, when the link is clicked');
+  await sections.getByRole('button', { name: /^Actions/ }).click();
+  await expect(actionFilter(page, 'All')).toHaveAttribute('aria-pressed', 'true');
+
+  await back.click();
+  await expect(status).toHaveText('Scripts: 1');
+  await back.click();
+  await back.click();
+  await expect(status).toHaveText('Web links: 30');
+  await expect
+    .poll(async () => {
+      return Math.abs((await top(inspect)) - before);
+    })
+    .toBeLessThan(2);
+});
+
+test('narrows Actions from the keyboard on a phone, with long addresses inside the page', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto('/');
+
+  const long = `https://example.com/${'a'.repeat(400)}`;
+
+  await openBytes(
+    page,
+    'long-address.pdf',
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [
+        3,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [
+          << /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A << /S /URI /URI ${utf16String(`\u202e${long}`)} >> >>
+          << /Type /Annot /Subtype /Link /Rect [0 0 9 9] /Dest [3 0 R /Fit] >> ] >>`,
+      ],
+    ]).bytes
+  );
+
+  const overflow = (locator: Locator) => {
+    return locator.evaluate((element) => {
+      const area = element.closest('[data-pane-scroll-area]')!;
+
+      return area.scrollWidth - area.clientWidth;
+    });
+  };
+
+  const finding = page.locator('[data-finding="web links"]');
+
+  await expect(finding).toContainText('⟨U+202E⟩https://example.com/aaa');
+  await expect(finding.getByRole('link')).toHaveCount(0);
+  await expect(overviewFinding(page, 'web links')).toBeInViewport({ ratio: 1 });
+  expect(await overflow(finding)).toBe(0);
+
+  await overviewFinding(page, 'web links').click();
+  await expect(actionRows(page)).toContainText(`⟨U+202E⟩${long}`);
+  expect(await overflow(actionRows(page))).toBe(0);
+
+  const internal = actionFilter(page, 'Links within the PDF');
+
+  await internal.focus();
+  await page.keyboard.press('Enter');
+  await expect(internal).toBeFocused();
+  await expect(internal).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('region', { name: 'PDF actions' }).getByRole('status')).toHaveText('Links within the PDF: 1');
+  await expect(actionRows(page)).toHaveCount(0);
+  expect((await internal.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
+
+test('says in each narrowed list that a count from a damaged file is a minimum', async ({ page }) => {
+  const whole = onePagePdf(
+    `${OPENING_SCRIPTS.replace('/JavaScript <<', '/EmbeddedFiles << /Names [(a) 5 0 R] >> /JavaScript <<')} /AA << /WC << /S /URI /URI (https://example.com/) >> >>`,
+    [
+      [4, '<< /Type /EmbeddedFile /Length 1 >>\nstream\nx\nendstream'],
+      [5, '<< /Type /Filespec /F (setup.exe) /EF << /F 4 0 R >> >>'],
+    ]
+  );
+  const text = Buffer.from(whole).toString('latin1');
+  const leftOut = '2 actions marked for review aren’t in this list. Choose All to see them.';
+
+  await page.goto('/');
+
+  for (const [name, damaged] of [
+    ['bad-offset.pdf', text.replace(/startxref\s+\d+/, 'startxref\n7')],
+    ['cut-off.pdf', text.slice(0, text.lastIndexOf('xref\n0'))],
+  ]) {
+    await openBytes(page, name, Buffer.from(damaged, 'latin1'));
+
+    for (const [finding, count, listed] of [
+      ['scripts', 'At least 2', 'Scripts: At least 2'],
+      ['web links', 'At least 1', `Web links: At least 1${leftOut}`],
+      ['attachments', 'At least 1', '1 resource · Check incomplete, so there may be more'],
+    ] as const) {
+      await expect(overviewFinding(page, finding)).toHaveText(count);
+      await overviewFinding(page, finding).click();
+      await expect(page.getByRole('region', { name: /^(PDF actions|Visual resource browser)$/ }).getByRole('status')).toHaveText(listed);
+      await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    }
+
+    await triageRow(page, 'opening').getByRole('button').click();
+    await expect(actionFilter(page, 'Scripts')).toHaveText('Scripts 2+');
+    await expect(page.getByRole('region', { name: 'PDF actions' }).getByRole('status')).toHaveText(
+      'Start when the document opens: At least 2'
+    );
+    await expect(actionRows(page)).toHaveCount(2);
+  }
+});
+
+test('says that a narrowed list leaves out a program that starts on opening', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(page, 'launch.pdf', onePagePdf('/OpenAction << /S /Launch /F (setup.exe) >>'));
+  await expect(page.locator('[data-finding="scripts"] dt')).toContainText('1 launch action runs when the document opens');
+  await overviewFinding(page, 'scripts').click();
+
+  // The note is in the status, so it is announced with the count.
+  const status = page.getByRole('region', { name: 'PDF actions' }).getByRole('status');
+
+  await expect(actionRows(page)).toHaveCount(0);
+  await expect(status).toHaveText('Scripts: 01 action marked for review isn’t in this list. Choose All to see it.');
+  await actionFilter(page, 'Launch actions').click();
+  await expect(status).toHaveText('Launch actions: 1');
+  await actionFilter(page, 'All').click();
+  await expect(status).toHaveText('1 action · 1 marked for review');
+  await expect(actionRows(page)).toHaveCount(1);
+});
+
+test('marks an attachment that can run code before it is downloaded', async ({ page }) => {
+  await page.goto('/');
+  await openBytes(
+    page,
+    'program.pdf',
+    onePagePdf('/Names << /EmbeddedFiles << /Names [(a) 5 0 R (b) 6 0 R] >> >>', [
+      [4, embeddedFile],
+      [5, '<< /Type /Filespec /F (notes.txt) /EF << /F 4 0 R >> >>'],
+      [6, '<< /Type /Filespec /F (setup.exe) /EF << /F 7 0 R >> >>'],
+      [7, embeddedFile],
+    ])
+  );
+  await expect(page.locator('[data-finding="attachments"] dt')).toHaveText('AttachmentsFiles stored inside the PDF · 1 can run code');
+  await overviewFinding(page, 'attachments').click();
+  await expect(attachmentCards(page)).toHaveCount(2);
+  await expect(attachmentCards(page).filter({ hasText: 'Can run code' })).toHaveCount(1);
+  await expect(attachmentCards(page).filter({ hasText: 'Can run code' })).toContainText('setup.exe');
+});
+
+test('says on a card that a program is among the files it does not show yet', async ({ page }) => {
+  const ids = Array.from({ length: 22 }, (_, index) => {
+    return index + 10;
+  });
+  const specifications = ids.map((id) => {
+    return `(f${id}) << /Type /Filespec /F (${id === 31 ? 'setup.exe' : `notes-${id}.txt`}) /EF << /F ${id} 0 R >> >>`;
+  });
+
+  await page.goto('/');
+  await openBytes(
+    page,
+    'hidden-program.pdf',
+    onePagePdf('/Names << /EmbeddedFiles 5 0 R >>', [
+      [5, `<< /Names [${specifications.join(' ')}] >>`],
+      ...ids.map((id): [number, string] => {
+        return [id, embeddedFile];
+      }),
+    ])
+  );
+  await expect(page.locator('[data-finding="attachments"] dt')).toContainText('1 can run code');
+  await overviewFinding(page, 'attachments').click();
+
+  const card = attachmentCards(page).filter({ hasText: 'notes-10.txt' });
+  const warning = card.getByText('1 of these files can run code');
+
+  await expect(warning).toBeVisible();
+  await expect(card.getByText('setup.exe')).toHaveCount(0);
+  await expect(card.getByText('Can run code', { exact: true })).toHaveCount(0);
+
+  await card.getByRole('button', { name: 'Show more downloads (2 remaining)' }).click();
+  await expect(card.getByText('Can run code', { exact: true })).toBeVisible();
+  await expect(warning).toHaveCount(0);
+});
+
+test('shows links within the PDF as a minimum when the destination list was cut short', async ({ page }) => {
+  const destination = '<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /Dest [3 0 R /Fit] >>';
+  const web = '<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A << /S /URI /URI (https://example.com/) >> >>';
+
+  await page.goto('/');
+  await openBytes(
+    page,
+    'many-destinations.pdf',
+    classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+      [3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [${destination.repeat(5001)} ${web}] >>`],
+    ]).bytes
+  );
+  await overviewFinding(page, 'web links').click();
+
+  const status = page.getByRole('region', { name: 'PDF actions' }).getByRole('status');
+
+  // The limit leaves out destinations only, so the other counts stay exact.
+  await expect(status).toHaveText('Web links: 1');
+  await expect(actionFilter(page, 'Web links')).toHaveText('Web links 1');
+  await expect(actionFilter(page, 'All')).toHaveText('All 5,001+');
+  await expect(actionFilter(page, 'Links within the PDF')).toHaveText('Links within the PDF 5,000+');
+  await actionFilter(page, 'Links within the PDF').click();
+  await expect(status).toHaveText('Links within the PDF: At least 5,000');
+});
+
+test('lists information notes under a heading of their own, apart from the issues that are counted', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Open local PDF').setInputFiles(resolve('tests/fixtures/encryption/AES-256-password.pdf'));
+  await page.getByLabel('PDF password').fill('secret');
+  await page.getByRole('button', { exact: true, name: 'Unlock PDF' }).click();
+  await expect(overviewFinding(page, 'issues')).toHaveText('0');
+  await expect(page.locator('[data-finding="issues"]')).toContainText('1 information note');
+  await overviewFinding(page, 'issues').click();
+
+  const panel = page.getByRole('region', { name: 'PDF issues' });
+
+  await expect(panel.getByText('No issues detected by these checks.')).toBeVisible();
+  await expect(panel.getByRole('heading', { level: 2 })).toHaveText(['Information notes']);
+  await expect(panel.getByRole('heading', { level: 3 })).toHaveText(['Document unlocked locally']);
 });
 
 /** UTF-16 with a byte order mark, as a hexadecimal PDF string. */

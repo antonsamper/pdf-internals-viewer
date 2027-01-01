@@ -55,7 +55,7 @@ export const PaneBody = ({ className, ...props }: ComponentProps<'div'>) => {
   return <PaneScrollArea className={cn('p-5.5 max-w480:p-4.5', className)} {...props} />;
 };
 
-export const PaneIntro = ({ children, icon: Icon, title }: { children: ReactNode; icon: LucideIcon; title: ReactNode }) => {
+export const PaneIntro = ({ children, icon: Icon, title }: { children?: ReactNode; icon: LucideIcon; title: ReactNode }) => {
   return (
     <div>
       <Icon size={25} className="mb-4 text-brand-purple" aria-hidden="true" />

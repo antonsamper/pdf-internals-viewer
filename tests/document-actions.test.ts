@@ -1373,6 +1373,7 @@ describe('link and outline /Dest entries', () => {
     expect(report.total).toBe(1);
     // No action was left out, so triage counts stay exact.
     expect(report.partial).toBeUndefined();
+    expect(report.destinationsFull).toBe(true);
     expect(report.notes).toEqual(['The list stops at 5,000 destinations. Later /Dest entries are not listed.']);
   });
 

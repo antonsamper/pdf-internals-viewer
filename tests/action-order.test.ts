@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { PdfAction } from '../src/lib/pdf/document-actions';
 
 import { orderActions } from '../src/lib/action-order';
+import { actionsOfKind } from '../src/lib/pdf/action-kinds';
+import { RUNS_SCRIPT } from '../src/lib/pdf/document-actions';
 
 const action = (key: string, fields: Partial<PdfAction> = {}): PdfAction => {
   return { context: 'Page 1', entry: '/A', key, next: [], notes: [], trigger: 'When the link is clicked', ...fields };
@@ -34,5 +36,11 @@ describe('orderActions', () => {
     const chained = action('chained', { next: [action('next', { next: [action('script', { sensitive: 'Runs a script' })] })] });
 
     expect(keys(orderActions([action('link'), chained]).actions)).toEqual(['chained', 'link']);
+  });
+
+  it('counts an action in a narrowed list as flagged when one that follows it is', () => {
+    const rows = [action('link', { type: 'URI' }), action('chained', { next: [action('run', { sensitive: RUNS_SCRIPT })], type: 'URI' })];
+
+    expect(keys(orderActions(actionsOfKind(rows, 'web-links')).actions)).toEqual(['chained', 'link']);
   });
 });
