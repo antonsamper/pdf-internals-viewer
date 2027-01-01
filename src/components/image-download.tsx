@@ -320,7 +320,12 @@ export const ImageDownload = ({
         }
       });
     } catch (reason) {
-      if (request.current === token) {
+      if (request.current === token && label === TRANSPARENT && !(reason instanceof ImageCanvasError)) {
+        // The card loads again without the mask, and says that it did.
+        started.current = undefined;
+        setState({});
+        setOpaque(object);
+      } else if (request.current === token) {
         notices.setError(IMAGE_ROW, message(reason));
       }
     } finally {

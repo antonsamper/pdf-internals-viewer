@@ -42,7 +42,7 @@ Transparency comes from one of these, and a soft mask is used first:
 - A 1-bit mask (`/Mask` with a stream).
 - A range of the image's own colours (`/Mask` with an array). This is left out of a JPEG, because decoded JPEG colours aren't exact enough to compare.
 
-The PNG takes the larger width and the larger height of the image and its mask, because a 2 × 2 image can get its whole shape from a mask of 1264 × 273. Pixels are repeated to fill it. PDFium smooths them when one size isn't a multiple of the other, so edges can then differ from the page.
+The PNG takes the larger width and the larger height of the image and its mask, because a 2 × 2 image can get its whole shape from a mask of 1264 × 273. Pixels are repeated to fill it. PDFium smooths them when one size isn't a multiple of the other, and the browser smooths a JPEG that it enlarges, so edges can then differ from the page.
 
 The image, its mask and the result must each fit in 4 megapixels and 4096 pixels per side. All three sizes are checked from the dictionaries, before any data is read. Each stream is also limited to 32 MiB of decoded data.
 

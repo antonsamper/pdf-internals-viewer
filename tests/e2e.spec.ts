@@ -14729,8 +14729,8 @@ test('shows and saves a JPEG without its transparency when its mask is damaged',
   expect(saved).toEqual({ bytes: jpeg, filename: 'image-6-0.jpg' });
 });
 
-test('keeps the buttons where they are when the mask turns out to be damaged', async ({ page }) => {
-  // Holds the JPEG back, so the card can be measured before the mask is read.
+/** Holds JPEGs back before the browser decodes them, so a mask isn't read until `releaseJpegs`. */
+const holdJpegs = async (page: Page) => {
   await page.evaluate(() => {
     const { promise, resolve } = Promise.withResolvers<void>();
     const { arrayBuffer } = Blob.prototype;
@@ -14745,7 +14745,16 @@ test('keeps the buttons where they are when the mask turns out to be damaged', a
 
     Object.assign(window, { release: resolve });
   });
+};
 
+const releaseJpegs = (page: Page) => {
+  return page.evaluate(() => {
+    return (window as unknown as { release: () => void }).release();
+  });
+};
+
+test('keeps the buttons where they are when the mask turns out to be damaged', async ({ page }) => {
+  await holdJpegs(page);
   const { card } = await maskedJpeg(page, Buffer.from([255]));
   const button = card.getByRole('button', JPEG_BUTTON);
 
@@ -14753,14 +14762,25 @@ test('keeps the buttons where they are when the mask turns out to be damaged', a
   await button.focus();
   const before = await button.boundingBox();
 
-  await page.evaluate(() => {
-    return (window as unknown as { release: () => void }).release();
-  });
-
+  await releaseJpegs(page);
   await expect(card.getByText('Transparency is left out.')).toBeVisible();
   await expect(card.getByRole('img')).toBeVisible();
   await expect(button).toBeFocused();
   expect(await button.boundingBox()).toEqual(before);
+});
+
+test('leaves the mask out after a click for the PNG when it turns out to be damaged', async ({ page }) => {
+  await holdJpegs(page);
+  const { card, jpeg } = await maskedJpeg(page, Buffer.from([255]));
+
+  await card.getByRole('button', PNG_BUTTON).click();
+  await expect(card.getByRole('button', { name: 'Exporting image…' })).toBeVisible();
+  await releaseJpegs(page);
+  await expect(card.getByText('Transparency is left out.')).toBeVisible();
+  await expect(card.getByRole('img')).toBeVisible();
+  await expect(card.getByRole('button', PNG_BUTTON)).toBeDisabled();
+  await expect(card).not.toContainText('Download failed');
+  expect((await savedFile(page, card.getByRole('button', JPEG_BUTTON))).bytes).toEqual(jpeg);
 });
 
 test('keeps both buttons and the size line after a one-off canvas failure', async ({ page }) => {

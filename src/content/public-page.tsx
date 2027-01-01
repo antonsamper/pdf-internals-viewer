@@ -519,9 +519,10 @@ const ResourcesGuide = function ResourcesGuide() {
         large as the mask when the mask is larger than the image. A JPEG with a mask can be saved as a PNG with its transparency or as the
         original JPEG without it. If the app can’t read the mask, or its colours were already mixed with a background, a JPEG is shown
         without transparency and any other image is refused. An image that is only a shape is shown in black. A CMYK JPEG, made for
-        printing, can be saved, but has a preview only when the PDF marks its colours as inverted. JPEG previews are limited to{' '}
-        {MAX_JPEG_PIXELS / 1_000_000} megapixels. For PNG conversion, the image, its mask and the result are each limited to 4 megapixels
-        and 4096 pixels per side. Image data is limited to 32 MiB.
+        printing, can be saved, but has a preview only when the PDF marks its colours as inverted. A JPEG with arithmetic coding or more
+        than 8 bits per channel can only be saved. JPEG previews are limited to {MAX_JPEG_PIXELS / 1_000_000} megapixels. For PNG
+        conversion, the image, its mask and the result are each limited to 4 megapixels and 4096 pixels per side. Image data is limited to
+        32 MiB.
       </p>
       <h2>Attachments are separate resources</h2>
       <p>
