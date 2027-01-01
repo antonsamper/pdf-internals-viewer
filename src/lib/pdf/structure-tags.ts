@@ -35,12 +35,12 @@ const isTag = ({ kind, value }: PdfObjectRecord, objects: Objects) => {
   );
 };
 
-/** Text that is there but can't be read counts, as "no alternative text" has to be true. */
+/** Text that is there but can't be read counts, as "no alternative text" has to be true. Text with only invisible characters doesn't. */
 const hasAlternative = ({ value }: PdfObjectRecord, objects: Objects) => {
   return ['Alt', 'ActualText'].some((key) => {
     const text = resolved(value, key, objects);
 
-    return text?.type === 'string' ? /\S/.test(text.value) : property(value, key) !== undefined && text?.type !== 'null';
+    return text?.type === 'string' ? /[^\s\p{Cf}]/u.test(text.value) : property(value, key) !== undefined && text?.type !== 'null';
   });
 };
 

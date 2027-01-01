@@ -124,13 +124,24 @@ const buttonValue = (value: PdfValue | undefined, options: PdfValue | undefined)
   return option || text;
 };
 
+/** A choice can be stored as a code, with the text people see in `/Opt`. That text is given when only one option has the code. */
+const choiceText = (value: PdfValue | undefined, options: PdfValue | undefined) => {
+  const code = textOf(value);
+  const chosen = (options?.type === 'array' && !options.omitted ? options.items : []).filter((option) => {
+    return textOf(option.type === 'array' ? option.items[0] : option) === code;
+  });
+  const shown = code && chosen.length === 1 && chosen[0].type === 'array' ? textOf(chosen[0].items[1]) : '';
+
+  return shown && shown !== code ? `It contains ${quoted(shown)}, stored as ${quoted(code)}.` : contentsText(value);
+};
+
 /** What a field is, and a sentence for what it contains. */
 const fieldText = (type: string, flags: number, state: string | undefined, value?: PdfValue, options?: PdfValue) => {
   switch (type) {
     case 'Btn':
       return flags & FLAGS.pushButton ? ['button'] : buttonText(flags, buttonValue(value, options), state);
     case 'Ch':
-      return [flags & FLAGS.combo ? 'choice field' : 'list', contentsText(value)];
+      return [flags & FLAGS.combo ? 'choice field' : 'list', choiceText(value, options)];
     case 'Sig':
       return ['signature field', signatureText(value)];
     case 'Tx':
@@ -151,9 +162,11 @@ export const fieldSummary = (object: PdfObjectRecord, objects: Objects) => {
     return undefined;
   }
 
+  const chain = withParents(object.value, objects);
+
   /** The field's own value for a key, or that of the nearest parent with one. */
   const inherited = (key: string) => {
-    return withParents(object.value, objects)
+    return chain
       .map((dictionary) => {
         return stored(dictionary, key, objects);
       })
@@ -161,14 +174,16 @@ export const fieldSummary = (object: PdfObjectRecord, objects: Objects) => {
   };
 
   const settings = inherited('Ff');
+  const lastParent = stored(chain[chain.length - 1], 'Parent', objects);
+  // Without all the flags, it could be a password field. They can also be in a parent that can't be read.
+  const hasFlags = settings ? settings.type === 'number' : !lastParent || lastParent.type === 'dictionary';
   const flags = Number(textOf(settings));
   const state = hasSubtype(object, 'Widget') ? textOf(resolved(object.value, 'AS', objects)) : undefined;
   const [kind, contents] = fieldText(textOf(inherited('FT')), flags, state, inherited('V'), inherited('Opt'));
 
   return [
     `A ${kind} ${name ? `named ${quoted(name)}` : 'without a name'}.`,
-    // Without the flags, it could be a password field.
-    settings && settings.type !== 'number' ? UNSHOWN : contents,
+    hasFlags ? contents : UNSHOWN,
     flags & FLAGS.readOnly && 'It is read-only, so readers won’t let people change it.',
     flags & FLAGS.required && 'It is required: it has to be filled in before the form is sent.',
   ]

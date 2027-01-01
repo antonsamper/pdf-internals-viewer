@@ -845,6 +845,36 @@ describe('opened form fields and tags', () => {
     );
   });
 
+  it('gives the text people see for a choice stored as a code, when only one option has that code', async () => {
+    const choice = (entries: string) => {
+      return `<< /T (country) /FT /Ch /Ff ${1 << 17} ${entries} >>`;
+    };
+
+    expect(
+      await summaries(
+        choice('/V (3) /Opt [[(2) (France)] [(3) (Ireland)]]'),
+        choice('/V (3) /Opt [[(3) (France)] [(3) (Ireland)]]'),
+        choice('/V (3) /Opt [(3) [(3) (Ireland)]]'),
+        choice('/V (Ireland) /Opt [[(Ireland) (Ireland)]]'),
+        choice('/V (Ireland) /Opt [(France) (Ireland)]'),
+        choice('/V (9) /Opt [[(3) (Ireland)]]'),
+        choice('/V () /Opt [[() (Choose one)]]')
+      )
+    ).toEqual(
+      [
+        'It contains “Ireland”, stored as “3”.',
+        'It contains “3”.',
+        'It contains “3”.',
+        'It contains “Ireland”.',
+        'It contains “Ireland”.',
+        'It contains “9”.',
+        'It is empty.',
+      ].map((contents) => {
+        return `A choice field named “country”. ${contents}`;
+      })
+    );
+  });
+
   it('does not show a value when it cannot tell whether the field is for a password', async () => {
     const [own, child] = await summaries(
       '<< /Subtype /Widget /T (login) /FT /Tx /Ff 99 0 R /V (hunter2) >>',
@@ -853,6 +883,22 @@ describe('opened form fields and tags', () => {
 
     expect(own).toBe('A text field named “login”. What it contains can’t be shown here.');
     expect(child).toBe(own);
+  });
+
+  it('does not show a value when a parent that could say the field is for a password cannot be read', async () => {
+    const [child, field, settled, loop, damaged] = await summaries(
+      '<< /Subtype /Widget /Parent 5 0 R /V (hunter2) >>',
+      '<< /T (login) /FT /Tx /Parent 99 0 R /V (hunter3) >>',
+      '<< /T (city) /FT /Tx /Ff 0 /Parent 99 0 R /V (Girona) >>',
+      '<< /T (town) /FT /Tx /Parent 7 0 R /V (Olot) >>',
+      '<< /T (login) /FT /Tx /Parent 3 /V (hunter4) >>'
+    );
+
+    expect(field).toBe('A text field named “login”. What it contains can’t be shown here.');
+    expect(child).toBe(field);
+    expect(damaged).toBe(field);
+    expect(settled).toBe('A text field named “city”. It contains “Girona”.');
+    expect(loop).toBe('A text field named “town”. It contains “Olot”.');
   });
 
   it('finds a password field however far up the flag is set', async () => {

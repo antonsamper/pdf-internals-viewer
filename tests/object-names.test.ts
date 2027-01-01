@@ -69,6 +69,11 @@ describe('object names', () => {
     ['a figure without either', '<< /Type /StructElem /S /Figure >>', { name: 'Figure, no alternative text', type: 'Tag' }],
     ['a figure with a blank one', '<< /Type /StructElem /S /Figure /Alt ( ) >>', { name: 'Figure, no alternative text', type: 'Tag' }],
     [
+      'a figure with an invisible one',
+      '<< /Type /StructElem /S /Figure /Alt <FEFF200B200B> >>',
+      { name: 'Figure, no alternative text', type: 'Tag' },
+    ],
+    [
       'a figure whose description is missing from the file',
       '<< /Type /StructElem /S /Figure /Alt 99 0 R >>',
       { name: 'Figure', type: 'Tag' },
