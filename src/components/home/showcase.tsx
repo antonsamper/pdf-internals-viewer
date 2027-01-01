@@ -157,8 +157,8 @@ export const Showcase = () => {
 
 const QUESTIONS = [
   {
-    alt: 'The Actions panel for a PDF that opens on page 1, with the action, its holder and the page it leads to.',
-    height: 610,
+    alt: 'The Actions panel for a PDF that opens on page 1, with filters above the action, its holder and the page it leads to.',
+    height: 952,
     href: '/guides/investigate-suspicious-features',
     image: 'home/actions.webp',
     label: '% /OpenAction',
