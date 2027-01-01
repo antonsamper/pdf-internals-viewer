@@ -43,6 +43,14 @@ export const classicPdf = (objects, options = {}) => {
     return { bytes: new Uint8Array(result), offsets, ranges, size, xref };
 };
 
+/** A file with each in-use offset in its xref tables replaced by what `change` gives for it and its place among them, from 0. */
+export const withOffsets = (bytes, change) => {
+    let index = 0;
+    const text = Buffer.from(bytes).toString('latin1').replaceAll(/\d{10}(?= \d{5} n)/g, (offset) => { return String(change(Number(offset), index++)).padStart(10, '0'); });
+
+    return new Uint8Array(ascii(text));
+};
+
 export const resourcesPdf = () => {
     const objects = baseObjects();
 

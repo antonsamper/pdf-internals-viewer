@@ -313,6 +313,18 @@ describe('issue openings', () => {
       'PDFium rebuild: 3 more object numbers that PDFium reads differently are not listed.',
     ],
     [
+      "Wrong positions in the file's index",
+      'visible',
+      "This file's index gives wrong positions for objects, so the inspector scanned the file for them.",
+      'Wrong offsets: 5 of 5 offsets in the cross-references are 1 byte too high. The inspector found the objects by scanning the file.',
+    ],
+    [
+      'Something unexpected in the file',
+      'visible',
+      "The inspector found this file's objects by scanning it, but can't tell whether Chrome does the same.",
+      "Cross-reference sections: some offsets are wrong, and the inspector can't tell whether PDFium scans the file and finds the same objects. PDFium may read fewer objects, or different copies of them.",
+    ],
+    [
       'Damaged index rebuilt',
       'visible',
       "The file's index was damaged, and the inspector couldn't read all the data it needed to rebuild it.",

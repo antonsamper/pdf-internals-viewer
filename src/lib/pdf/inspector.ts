@@ -82,6 +82,7 @@ import { restrictions } from './restrictions.ts';
 import { findHeader } from './start-xref.ts';
 import { trailingData } from './trailing-data.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
+import { indexOffsets, keepsCatalog, keepsPlaces, readEntries, wrongOffsetsWarning } from './wrong-offsets.ts';
 import { xrefConflictReport } from './xref-conflicts.ts';
 
 export { MAX_INPUT_BYTES } from './limits.ts';
@@ -101,6 +102,8 @@ interface ParsedFile {
   preparedPassword: PreparedPasswordForm | undefined;
   /** Set when PDFium may read the file by sections the inspector left out. */
   unused?: UnusedChain;
+  /** Says which offsets are wrong, when the file was scanned because of them. */
+  wrongOffsets?: string;
 }
 
 /** Details of one opening operation that end up in the document summary. */
@@ -235,15 +238,79 @@ const parseByScanning = (bytes: Uint8Array, password: string | undefined) => {
 };
 
 /**
+ * Whether what Issues says about a recovery holds for a file PDFium read entries from. PDFium keeps those, so it can still open the file
+ * without the last trailer's catalogue, and read objects in encrypted object streams.
+ */
+const recoversAsPdfium = ({ trailer }: ParsedDocument) => {
+  const recovery = inspectionRecoveryReport();
+  const root = trailer.getRef('Root');
+
+  return !recovery?.decryptedStreams && !recoveredCatalogReport(recovery, root && refId(root)).warnings.length;
+};
+
+/**
+ * Scans a file when its offsets lead to no page or are all wrong. Keeps the result only when it finds an object whose offset is wrong, has
+ * no fewer pages or objects, and has the catalogue and the same copy of each object the offsets lead to. Other files aren't scanned.
+ */
+const scanWrongOffsets = (bytes: Uint8Array, password: string | undefined, result: ParsedFile): ParsedFile => {
+  const { parsed } = result;
+  // A file with too many objects is refused later, so it isn't worth the work.
+  const offsets = isLocked(parsed) || inUseEntries(parsed).length > MAX_OBJECTS ? undefined : indexOffsets(bytes, parsed);
+
+  if (!offsets?.wrong.size) {
+    return result;
+  }
+
+  const pages = pagesIn(parsed);
+
+  if (pages && offsets.wrong.size < offsets.all.size) {
+    return result;
+  }
+
+  const read = readEntries(parsed);
+  const unused: UnusedChain = { cause: 'offsets', use: gapUse(bytes, parsed) };
+
+  const isBetter = (scanned: ParsedDocument) => {
+    return (
+      !isLocked(scanned) &&
+      recoversAsPdfium(scanned) &&
+      keepsCatalog(parsed, read, scanned) &&
+      keepsPlaces(offsets, read, scanned) &&
+      inUseEntries(scanned).length <= MAX_OBJECTS &&
+      pagesIn(scanned) >= pages &&
+      readEntries(scanned).length >= read.length
+    );
+  };
+
+  resetParserState();
+
+  const scanned = parseByScanning(bytes, password);
+  const wrongOffsets = scanned && wrongOffsetsWarning(offsets, scanned.parsed);
+
+  if (wrongOffsets && isBetter(scanned.parsed)) {
+    return { ...scanned, unused, wrongOffsets };
+  }
+
+  resetParserState();
+
+  return parseWithPassword(bytes, password);
+};
+
+/**
  * Parses a file by offsets that count from its start. One that leads to whitespace or a comment before a section can be slightly wrong, and
  * the offsets in the section with it. So such a file is scanned, unless PDFium is known to use its sections.
  */
 const parseFromStart = (bytes: Uint8Array, password: string | undefined): ParsedFile => {
   const result = parseWithPassword(bytes, password);
-  const gap = result.parsed.recoveredViaBruteForce ? undefined : inspectionSectionGap();
+
+  if (result.parsed.recoveredViaBruteForce) {
+    return result;
+  }
+
+  const gap = inspectionSectionGap();
 
   if (!gap) {
-    return result;
+    return scanWrongOffsets(bytes, password, result);
   }
 
   const use = gapUse(bytes, result.parsed);
@@ -355,7 +422,7 @@ const encryptEntryWarnings = ({ encryptEntry: { source }, securityHandler }: Par
     : [];
 };
 
-const documentWarnings = (parsed: ParsedDocument, locked: boolean, lockedReason: string | undefined) => {
+const documentWarnings = (parsed: ParsedDocument, locked: boolean, lockedReason: string | undefined, wrongOffsets?: string) => {
   const warnings = [...parsed.warnings, ...encryptEntryWarnings(parsed)];
 
   if (locked) {
@@ -371,7 +438,9 @@ const documentWarnings = (parsed: ParsedDocument, locked: boolean, lockedReason:
   }
 
   if (parsed.recoveredViaBruteForce) {
-    warnings.push('Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.');
+    warnings.push(
+      wrongOffsets ?? 'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.'
+    );
   }
 
   return warnings;
@@ -1180,13 +1249,13 @@ export class PdfInspector {
     this.streams.clear();
     this.rawStreams.clear();
     resetParserState();
-    const { parsed, preparedPassword, unused } = parseFile(bytes, password);
+    const { parsed, preparedPassword, unused, wrongOffsets } = parseFile(bytes, password);
 
     this.encrypted = parsed.isEncrypted;
     const startXref = findStartXref(bytes);
     const locked = isLocked(parsed);
     const lockedReason = encryptionError(parsed, locked);
-    const warnings = documentWarnings(parsed, locked, lockedReason);
+    const warnings = documentWarnings(parsed, locked, lockedReason, wrongOffsets);
     // A recovered file's object index comes from a scan, not from the cross-reference sections the conflicts were read from.
     const conflictList = parsed.recoveredViaBruteForce ? [] : inspectionXRefConflictList();
     const conflictsAt = warnings.length;
