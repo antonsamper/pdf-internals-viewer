@@ -15475,7 +15475,8 @@ for (const width of [320, 390, 1440]) {
     const waiting = card.getByText('Working out its drawn size…', { exact: true });
     const below = card.getByText(/bits\/component/);
 
-    await below.scrollIntoViewIfNeeded();
+    // The image loads only in view, and must do so without scrolling later.
+    await centre(card);
     await expect(waiting).toBeVisible();
     await expect.poll(drawings.count).toBe(1);
     await expect(waiting.locator('xpath=ancestor-or-self::*[@role="status" or @aria-live]')).toHaveCount(0);
@@ -15765,10 +15766,12 @@ for (const { height, kind, width } of [
     const resources = await openResources(page, brokenDownloadsPdf(), kind === 'font' ? /^Fonts 2$/ : /^Attachments 2$/);
     const buttons = resources.getByRole('button', { exact: true, name: `Download ${kind}` });
 
+    const rows = resources.getByRole('region', { name: 'Embedded file downloads' });
+
     // A size loads once its row is in view.
-    await buttons.first().scrollIntoViewIfNeeded();
+    await rows.first().scrollIntoViewIfNeeded();
     await expect(resources.getByText(/^Download size unavailable/)).toHaveCount(1);
-    await resources.getByRole('region', { name: 'Embedded file downloads' }).last().scrollIntoViewIfNeeded();
+    await rows.last().scrollIntoViewIfNeeded();
     await expect(resources.getByText('Download: 3 B')).toHaveCount(1);
     await holdStreams(page, 'download');
     await buttons.first().click();
@@ -16269,6 +16272,7 @@ for (const width of [320, 390, 900]) {
     await page.setViewportSize({ height: 900, width });
     const { card } = await maskedJpeg(page);
 
+    await centre(card);
     await expect(card.getByRole('img')).toBeVisible();
 
     for (const name of [PNG_BUTTON, JPEG_BUTTON]) {
@@ -16301,7 +16305,9 @@ test.describe('on a screen with three pixels to a point', () => {
       const card = resources.getByRole('article', { name: /\b7 0 obj$/ });
 
       await expect(card.getByText('It has no colour of its own')).toHaveCount(1);
-      // The picture is one row across the middle, so above it there are only the two colours of the squares.
+      // The picture loads once it's in view.
+      await centre(card);
+      // It's one row across the middle, so above it there are only the two colours of the squares.
       await centre(card.getByRole('img'));
       const { height, width, x, y } = (await card.getByRole('img').boundingBox())!;
       const squares = await page.screenshot({ clip: { height: height / 3, width: width - 32, x: x + 16, y: y + 16 } });
