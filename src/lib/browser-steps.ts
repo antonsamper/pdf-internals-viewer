@@ -15,6 +15,8 @@ let room = 80;
 /** The entry a move is on its way to. WebKit makes one move out of two asked for together, so there is only ever one. */
 let heading: number | null = null;
 let isRetry = false;
+/** Whether the app is on its way to the page before the steps. */
+let isLeaving = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let onArrival: (() => void) | undefined;
 /** The workspace's address. Entries left from before can have another. */
@@ -62,7 +64,7 @@ const tryLater = () => {
 
 /** Past the last entry kept, this one's step is gone, so it takes that one's place. */
 const startFromHere = () => {
-  first += current.entry - kept;
+  first = Math.min(first + current.entry - kept, current.entry);
   kept = current.entry;
 };
 
@@ -85,7 +87,7 @@ const addEntries = () => {
 
 /** A move the reader made that `land` hasn't heard of yet, because another listener for it ran first. */
 const hasMoved = () => {
-  const { away, entry } = readEntry() ?? current;
+  const { away, entry } = readEntry() ?? { away: 0, entry: 0 };
 
   return entry + away !== current.entry + current.away;
 };
@@ -96,6 +98,12 @@ const arrive = (inWorkspace: boolean) => {
     onArrival?.();
     onArrival = undefined;
     address = inWorkspace ? window.location.href : address;
+
+    // Steps can start on a home page from before the others, and the entries after it aren't theirs.
+    if (inWorkspace && step > 0 && !readEntry()) {
+      first = 0;
+      kept = 0;
+    }
 
     if (inWorkspace && Math.max(first + step, current.entry) > kept) {
       addEntries();
@@ -112,7 +120,8 @@ const follow = (inWorkspace = window.location.pathname === '/') => {
     return;
   }
 
-  const target = Math.max(Math.min(first + step, kept), oldestEntry());
+  // No step has an entry without a number, and a move from there would hold up the reader's Back.
+  const target = readEntry() ? Math.max(Math.min(first + step, kept), oldestEntry()) : current.entry;
 
   if (inWorkspace && (target !== current.entry || current.away)) {
     heading = target;
@@ -130,11 +139,8 @@ const stepAt = (reached: StepEntry | undefined) => {
     clearTimeout(retry);
   }
 
-  // From before the first step. New steps can start on the home page, and the entries after it aren't theirs.
+  // From before the first step.
   if (!reached) {
-    kept = window.location.pathname === '/' ? 0 : kept;
-    first = Math.min(first, kept);
-    newest = kept;
     heading = null;
 
     return 0;
@@ -151,23 +157,21 @@ const stepAt = (reached: StepEntry | undefined) => {
     return arrived ? step : step + moved;
   }
 
-  const wanted = reached.entry - first;
-
-  // An entry from before the first step takes its place, so the next Back goes on from here if the browser can't leave.
-  if (wanted < 0) {
-    first = reached.entry;
-    kept = first;
-    newest = Math.min(newest, first + window.history.length - 1);
-  }
-
-  return wanted;
+  return reached.entry - first;
 };
 
 /** Goes to the page before entry 0. There is no second try, as WebKit would count it from that page if it is slow to answer. */
 const leave = () => {
   heading = null;
   clearTimeout(retry);
-  window.history.go(-1 - current.entry);
+
+  // With no page there, Forward works again.
+  retry = setTimeout(() => {
+    isLeaving = false;
+  }, 1000);
+
+  // Chromium keeps the PDF in memory for the entry it was left from, and Forward returns to entry 0.
+  window.history.go(first > 0 && current.entry > 0 ? -current.entry : -1 - current.entry);
 };
 
 /** Goes on past an entry left from before a reload. A page the reader opened may come after them. */
@@ -193,24 +197,24 @@ const showReached = (shown: number) => {
   }
 };
 
-const land = (travel?: PopStateEvent) => {
+const land = () => {
   const entry = readEntry();
   const reached = entry ?? { away: 0, entry: 0 };
-  const isForward = reached.entry > current.entry;
+  const moved = reached.entry - current.entry;
   const wanted = stepAt(entry);
   const shown = Math.max(0, Math.min(last, wanted));
-  // Back from the first step. Pressed just as step 1 opens, Back can pass that step's entry as well, and then the PDF stays.
-  const isLeaving = wanted < 0 && step === 0 && travel !== undefined;
 
+  // Back from the first step. Pressed just as step 1 opens, Back can pass that step's entry as well, and then the PDF stays.
+  isLeaving = wanted < 0 && step === 0 && (moved < 0 || isLeaving);
   current = reached;
-  newest = Math.max(newest, reached.entry + reached.away);
+  newest = Math.min(Math.max(newest, reached.entry + reached.away), reached.entry + reached.away + window.history.length - 1);
   kept = Math.max(kept, Math.min(reached.entry, first + shown));
 
   showReached(shown);
 
   if (isLeaving) {
     leave();
-  } else if (isForward && heading === null && !reached.away && reached.entry > first + last) {
+  } else if (moved > 0 && heading === null && !reached.away && reached.entry > first + last) {
     skipForward();
   } else {
     follow();
@@ -221,6 +225,7 @@ const land = (travel?: PopStateEvent) => {
 const restore = ({ persisted }: PageTransitionEvent) => {
   if (persisted) {
     heading = null;
+    isLeaving = false;
     land();
     kept = Math.min(kept, current.entry);
   }
@@ -243,7 +248,7 @@ export const setStep = (shown: number, isNew = false) => {
   kept = isNew ? Math.min(kept, first + Math.max(0, shown - 1)) : kept;
 
   // Going back first to add the step there could leave the PDF, as a Back pressed meanwhile makes that move end a page too far.
-  if (isNew && shown > 0 && heading === null && !hasMoved() && !current.away && current.entry > kept) {
+  if (isNew && shown > 0 && heading === null && !hasMoved() && !current.away && current.entry !== kept) {
     startFromHere();
   }
 

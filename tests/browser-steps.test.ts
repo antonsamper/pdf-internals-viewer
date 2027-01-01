@@ -32,7 +32,7 @@ const fakeBrowser = () => {
         index += delta;
 
         // WebKit counts from a page as soon as it asks for it, and the workspace stays until the page answers.
-        if (faults.slow) {
+        if (faults.slow && entries[index]!.url.pathname !== '/') {
           return;
         }
 
@@ -78,8 +78,21 @@ const fakeBrowser = () => {
     faults,
     first,
     go,
+    /** A press for which the browser chose the entry before the app's last move landed. */
+    goTo: (entry: number) => {
+      index = entries.findIndex(({ state }) => {
+        return (state as { entry: number } | null)?.entry === entry;
+      });
+
+      listeners.get('popstate')!({ persisted: false });
+    },
     now: () => {
       return { state: entries[index]!.state, url: entries[index]!.url.pathname };
+    },
+    /** Forward from the page before the steps, with the workspace kept in memory. */
+    returnToFirst: () => {
+      index++;
+      listeners.get('pageshow')!({ persisted: true });
     },
   };
 };
@@ -358,7 +371,7 @@ test('keeps the PDF when Back was on its way before the step opened', async () =
   steps.setStep(1, true);
   browser.go(-2);
   vi.advanceTimersByTime(5000);
-  expect(browser.now()).toEqual({ state: { away: 0, entry: 4 }, url: '/' });
+  expect(browser.now()).toEqual({ state: { away: 0, entry: 5 }, url: '/' });
   expect(shown).toEqual([0]);
   browser.go(-1);
   vi.advanceTimersByTime(5000);
@@ -376,6 +389,155 @@ test('asks only once for the page before the steps when it is slow to answer', a
   browser.faults.slow = true;
   vi.advanceTimersByTime(5000);
   expect(browser.now().url).toBe('/before');
+});
+
+/** Presses the browser's buttons one at a time, and gives the entry and step after each. */
+const press = (browser: ReturnType<typeof fakeBrowser>, shown: number[], moves: number[]) => {
+  return moves.map((move) => {
+    browser.go(move);
+    vi.advanceTimersByTime(5000);
+    const { state, url } = browser.now();
+
+    return [url, (state as { entry: number } | null)?.entry, shown.at(-1)];
+  });
+};
+
+test('returns to the first step on Forward after leaving from a later entry', async () => {
+  const { browser, shown, steps } = await openOnLaterEntry();
+
+  steps.setStep(1, true);
+
+  expect(press(browser, shown, [-1, -1, -1, 1, 1, 1, -1, -1])).toEqual([
+    ['/', 5, 0],
+    ['/before', undefined, 0],
+    ['/earlier', undefined, 0],
+    ['/before', undefined, 0],
+    ['/', 5, 0],
+    ['/', 6, 1],
+    ['/', 5, 0],
+    ['/before', undefined, 0],
+  ]);
+});
+
+test('goes on leaving when a second Back lands on an old entry', async () => {
+  const { browser, shown, steps } = await openOnLaterEntry();
+
+  steps.setStep(1, true);
+  press(browser, shown, [-1]);
+  browser.go(-1);
+  vi.advanceTimersByTime(2);
+  expect(browser.now().state).toEqual({ away: 0, entry: 0 });
+  browser.goTo(3);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().url).toBe('/before');
+});
+
+test('returns to the first step when the browser kept the PDF in memory', async () => {
+  const { browser, shown, steps } = await openOnLaterEntry();
+
+  steps.setStep(1, true);
+  press(browser, shown, [-1]);
+  // The workspace never hears of a page that replaces it.
+  browser.faults.slow = true;
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().url).toBe('/before');
+  browser.faults.slow = false;
+  browser.returnToFirst();
+  vi.advanceTimersByTime(5000);
+  expect(browser.now()).toEqual({ state: { away: 0, entry: 5 }, url: '/' });
+  expect(press(browser, shown, [1, -1, -1])).toEqual([
+    ['/', 6, 1],
+    ['/', 5, 0],
+    ['/before', undefined, 0],
+  ]);
+});
+
+test('keeps the later entries when the move to the first step is lost', async () => {
+  const { browser, shown, steps } = await openOnLaterEntry();
+
+  steps.setStep(1, true);
+  press(browser, shown, [-1]);
+  browser.faults.slow = true;
+  browser.go(-1);
+  vi.advanceTimersByTime(5000);
+  browser.faults.slow = false;
+  browser.faults.lostMoves = 1;
+  browser.returnToFirst();
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 0 });
+  browser.go(6);
+  vi.advanceTimersByTime(1);
+  expect(browser.now().state).toEqual({ away: 0, entry: 6 });
+});
+
+test('goes forward again when there is no page before the steps', async () => {
+  const { browser, shown, steps } = await openOnLaterEntry();
+
+  steps.setStep(1, true);
+  press(browser, shown, [-1]);
+  browser.go(-1);
+  vi.advanceTimersByTime(1);
+  // As when the browser ignores the move from entry 0.
+  browser.faults.lostMoves = 1;
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 0 });
+  expect(press(browser, shown, [1, 1])).toEqual([
+    ['/', 5, 0],
+    ['/', 6, 1],
+  ]);
+});
+
+/** A PDF with two steps, opened after the home page and then the guide. */
+const openAfterHome = async () => {
+  const browser = fakeBrowser();
+  const steps = await import('../src/lib/browser-steps.ts');
+  const shown: number[] = [];
+
+  steps.connectBrowserSteps((step) => {
+    shown.push(step);
+  });
+
+  steps.openPage('/guide');
+  steps.openPage('/');
+  steps.setStep(1, true);
+  steps.setStep(2, true);
+
+  return { browser, shown, steps };
+};
+
+test('keeps the later entries on the way back to the home page from before the steps', async () => {
+  const { browser, shown, steps } = await openAfterHome();
+
+  steps.openPage('/guide');
+  // The page's own listener comes first and names the sample.
+  browser.first.listener = () => {
+    steps.onStepEntry(() => {
+      return undefined;
+    });
+  };
+
+  expect(press(browser, shown, [-5, 1, 1, 1, 1])).toEqual([
+    ['/', undefined, 0],
+    ['/guide', undefined, 0],
+    ['/', 0, 0],
+    ['/', 1, 1],
+    ['/', 2, 2],
+  ]);
+});
+
+test('adds the steps again at the home page from before them', async () => {
+  const { browser, shown, steps } = await openAfterHome();
+
+  press(browser, shown, [-4]);
+  // The app's own Forward.
+  steps.setStep(1);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 1 });
+  expect(press(browser, shown, [-1, -1])).toEqual([
+    ['/', 0, 0],
+    ['/before', undefined, 0],
+  ]);
 });
 
 test('never reloads the page when Back passes the first step during a move', async () => {
