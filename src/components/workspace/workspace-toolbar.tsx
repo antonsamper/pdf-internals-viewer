@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { ArrowLeft, ArrowRight, TriangleAlert } from 'lucide-react';
 
-import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
+import type { NamedStep } from '@/lib/object-names';
 
 import { LoadingMessage } from '@/components/inspector/loading-message';
 import { Button } from '@/components/ui/button';
@@ -63,7 +63,7 @@ const ToolbarStatus = ({
   error: string | null;
   opening: boolean;
   section: Section;
-  trail: ExplorationStep[] | undefined;
+  trail: NamedStep[] | undefined;
   onCancelOpening: () => void;
   onDismissError: () => void;
   onSelectStep: (index: number) => void;
@@ -133,7 +133,7 @@ export const WorkspaceToolbar = ({
   opening: boolean;
   search: ReturnType<typeof useDocumentSearch>;
   section: Section;
-  trail: ExplorationStep[] | undefined;
+  trail: NamedStep[] | undefined;
   onCancelOpening: () => void;
   onDismissError: () => void;
   onSelectStep: (index: number) => void;

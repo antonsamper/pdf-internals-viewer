@@ -213,6 +213,7 @@ export const WorkspaceInspector = ({
       selected={selected}
       tab={selection.tab}
       textSource={textSource}
+      title={exploration.title}
       trail={selection.trail}
       extractImage={loader.extractImage}
       extractStream={loader.extractStream}

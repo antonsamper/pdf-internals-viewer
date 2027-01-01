@@ -548,12 +548,27 @@ const stepWithArrows = (search: Search) => {
   };
 };
 
-const ResultsBody = ({ search, textSource }: { search: Search; textSource: TextSource | null }) => {
-  const { interrupted, message, resultsQuery, resultsScope, searching, showPrevious } = search;
+const Matches = ({ search, textSource }: { search: Search; textSource: TextSource | null }) => {
   const results = search.results ?? [];
   const keys = uniqueKeys(results, (result) => {
     return result.label;
   });
+
+  if (!results.length) {
+    return null;
+  }
+
+  return (
+    <div className="flex flex-col gap-3 bg-muted p-3 group-data-searching/results:opacity-55" data-search-matches="">
+      {results.map((result, index) => {
+        return <ResultItem key={keys[index]} index={index} result={result} search={search} textSource={textSource} />;
+      })}
+    </div>
+  );
+};
+
+const ResultsBody = ({ search, textSource }: { search: Search; textSource: TextSource | null }) => {
+  const { interrupted, message, resultsQuery, resultsScope, searching, showPrevious } = search;
   const settled = !searching && !interrupted;
 
   return (
@@ -564,12 +579,8 @@ const ResultsBody = ({ search, textSource }: { search: Search; textSource: TextS
         </ResultsNote>
       )}
       {interrupted === 'failed' && message && <SearchFailure message={message} />}
-      <div className="flex flex-col gap-3 bg-muted p-3 group-data-searching/results:opacity-55" data-search-matches="">
-        {results.map((result, index) => {
-          return <ResultItem key={keys[index]} index={index} result={result} search={search} textSource={textSource} />;
-        })}
-      </div>
-      {settled && !results.length && <EmptyResults search={search} />}
+      <Matches search={search} textSource={textSource} />
+      {settled && !search.results?.length && <EmptyResults search={search} />}
       {settled && message && <CoverageNote message={message} resultsScope={resultsScope} />}
     </div>
   );

@@ -1,7 +1,7 @@
-import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
 import { ArrowUpRight, Braces, FileCode2, LoaderCircle } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { ObjectTitle } from '@/lib/object-names';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
@@ -23,6 +23,7 @@ import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { SourceCode } from '@/components/inspector/source-code';
 import { Warning } from '@/components/inspector/warning';
+import { StoredSize } from '@/components/resource-browser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -35,6 +36,7 @@ import { MAX_FILTER_CHAIN } from '@/lib/pdf/limits';
 import { hasSubtype } from '@/lib/pdf/navigation';
 import { INCOMPLETE_RELATIONSHIPS_NOTE, objectRelationships, objectSummary } from '@/lib/pdf/object-context';
 import { plural } from '@/lib/pdf/plural';
+import { storedSize } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useListExpansion } from '@/lib/use-list-expansion';
 import { useListFocus } from '@/lib/use-list-focus';
@@ -102,22 +104,36 @@ const Relationships = ({ children, count, empty, title }: { children: ReactNode;
   );
 };
 
+/** The object's name, then its number, or only the number of an object without a name. */
+const ObjectHeading = ({ id, name }: { id: string; name: string | undefined }) => {
+  return (
+    <h1 className="min-w-0 text-heading font-medium [overflow-wrap:anywhere]">
+      {name !== undefined && <ObjectName>{name}</ObjectName>}{' '}
+      <span className={cn('font-mono whitespace-nowrap', name !== undefined && 'ml-1 text-small text-muted-foreground')}>
+        {id} <span className="text-muted-foreground">obj</span>
+      </span>
+    </h1>
+  );
+};
+
 const ObjectHeader = ({
   copy,
   object,
   summary,
+  title,
 }: {
   copy: Omit<ComponentProps<typeof CopyMarkdownButton>, 'object' | 'summary'>;
   object: PdfObjectRecord;
   summary: string;
+  title: ObjectTitle | undefined;
 }) => {
   return (
     <header className="px-5.5 pt-5.75 pb-3.75 max-w480:px-4.5 max-w480:pt-5 max-w480:pb-3">
       <div className="flex flex-wrap items-center gap-2.75">
-        <Braces size={19} />
-        <h1 className="font-mono text-heading font-medium">
-          {object.id} <span className="text-muted-foreground">obj</span>
-        </h1>
+        <div className="flex max-w-full gap-2.75">
+          <Braces size={19} className="mt-1 shrink-0" />
+          <ObjectHeading id={object.id} name={title?.name} />
+        </div>
         <Badge variant="secondary" className="rounded-[4px] text-caption leading-[calc(4/3)]">
           {object.kind}
         </Badge>
@@ -520,7 +536,15 @@ const ObjectDownloads = ({
     <>
       {object.stream && hasSubtype(object, 'Image') && (
         <div className="mx-5.5 mb-4">
-          <ImageDownload key={object.id} object={object} objects={objects} extractImage={extractImage} extractStream={extractStream} />
+          <StoredSize shared={0} size={storedSize({ downloads: [], kind: 'Image', object }, objects)} />
+          <ImageDownload
+            showPreview
+            key={object.id}
+            object={object}
+            objects={objects}
+            extractImage={extractImage}
+            extractStream={extractStream}
+          />
         </div>
       )}
       {assets.length > 0 && (
@@ -585,6 +609,8 @@ const PropertiesContent = ({
 
 interface ObjectInspectorProps {
   object: PdfObjectRecord;
+  /** What lists call the object, when it has a name of its own. */
+  title?: ObjectTitle;
   scrollPositionRef: ScrollPosition;
   /** How far long arrays and the warning list are expanded in this visit. */
   listExpansion?: ListExpansion;
@@ -670,19 +696,42 @@ const ObjectWarnings = ({ expansion, warnings }: { expansion?: ListExpansion; wa
   );
 };
 
+/** Keys that scroll a tab's content. A field uses all of them itself. A button, a link or a summary uses only Space. */
+const scrollsTab = ({ altKey, ctrlKey, defaultPrevented, key, metaKey, shiftKey, target }: KeyboardEvent) => {
+  const control = (target as Element).closest('button, a, summary, input, select, textarea, [contenteditable]');
+
+  return (
+    ['PageDown', 'ArrowDown', ' ', 'End'].includes(key) &&
+    !(altKey || ctrlKey || defaultPrevented || metaKey || shiftKey) &&
+    (!control || (key !== ' ' && control.matches('button, a, summary')))
+  );
+};
+
 /**
- * Restores how far the whole object view is scrolled, which only happens in a pane too short for the heading and tabs. Page Down
- * scrolls the tab content while focus is in it, so that content then comes into view, whatever position was restored.
+ * Restores how far the whole object view is scrolled, which only happens in a pane too short for the heading and tabs. An object
+ * opens at its heading even when focus is in a tab, so the first key that would scroll the tab's content brings the tabs into view.
  */
 const useObjectViewScroll = (position: ScrollPosition) => {
   const scroll = useScrollRestoration(position);
-  const { ref } = scroll;
 
-  useLayoutEffect(() => {
-    ref.current?.querySelector('[role="tabpanel"]:focus-within')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [position, ref]);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const view = event.currentTarget;
+    const before = view.scrollTop;
+    const tab = scrollsTab(event) && (event.target as Element).closest('[role="tabpanel"]');
 
-  return scroll;
+    if (tab) {
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+      // Part of a pixel isn't worth a key press.
+      if (view.scrollTop - before >= 1) {
+        event.preventDefault();
+        // End still goes to the end of the content. Chromium can drop its own scroll while this one runs.
+        tab.scrollTop = event.key === 'End' ? tab.scrollHeight : tab.scrollTop;
+      }
+    }
+  };
+
+  return { ...scroll, 'data-object-view': '', onKeyDown };
 };
 
 export const ObjectInspector = function ObjectInspector({
@@ -703,6 +752,7 @@ export const ObjectInspector = function ObjectInspector({
   downloadsTruncated,
   pages = EMPTY_PAGES,
   repeatedKids,
+  title,
   trail,
   textMatchRanges,
   onFollowLink,
@@ -726,7 +776,12 @@ export const ObjectInspector = function ObjectInspector({
 
   return (
     <section {...viewScroll} className="flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto" aria-label="Object inspector">
-      <ObjectHeader copy={{ objects: known, pages, readStream, relationships, repeatedKids, trail }} object={object} summary={summary} />
+      <ObjectHeader
+        copy={{ objects: known, pages, readStream, relationships, repeatedKids, trail }}
+        object={object}
+        summary={summary}
+        title={title}
+      />
       <ObjectDownloads
         attachmentGaps={attachmentGaps}
         downloadIndex={downloadIndex}

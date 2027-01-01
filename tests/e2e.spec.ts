@@ -117,6 +117,10 @@ const openMinimal = async (page: Page) => {
   await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
 };
 
+const attachmentCards = (page: Page) => {
+  return page.getByRole('article').filter({ has: page.getByRole('button', { exact: true, name: 'Download attachment' }) });
+};
+
 /** The link on one of the overview's findings. */
 const overviewFinding = (page: Page, finding: 'issues' | 'scripts' | 'attachments') => {
   return page.locator(`[data-finding="${finding}"]`).getByRole('button');
@@ -883,7 +887,7 @@ test('counts features to check in the overview and links each count to what it c
     'true'
   );
   await expect(page.getByLabel('Filter resources')).toHaveValue('');
-  await expect(page.getByRole('article', { name: /^Attachment / }).first()).toBeVisible();
+  await expect(attachmentCards(page).first()).toBeVisible();
 
   await page.getByLabel('Open local PDF').setInputFiles({
     buffer: Buffer.from(encryptedPdf().bytes),
@@ -988,15 +992,15 @@ test('gives the same counts in the findings, the explorer and each panel', async
   await expect(triageRow(page, 'attachments').locator('dd')).toHaveText('1');
   await expect(page.locator('[data-finding="attachments"]')).toContainText('1 stored file, listed under 2 names');
   await overviewFinding(page, 'attachments').click();
-  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(2);
+  await expect(attachmentCards(page)).toHaveCount(2);
 
   // A filter left on would hide attachments in Resources and in the explorer's list.
   await page.getByLabel('Filter resources').fill('b.txt');
-  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(1);
+  await expect(attachmentCards(page)).toHaveCount(1);
   await sections.getByRole('button', { name: /^Overview/ }).click();
   await overviewFinding(page, 'attachments').click();
   await expect(page.getByLabel('Filter resources')).toHaveValue('');
-  await expect(page.getByRole('article', { name: /^Attachment / })).toHaveCount(2);
+  await expect(attachmentCards(page)).toHaveCount(2);
   await expect(page.getByRole('complementary', { name: 'Structure explorer' }).locator('code')).toHaveText(['5 0 obj', '6 0 obj']);
 });
 
@@ -3450,7 +3454,7 @@ test('renders pdf syntax, references, bytes and code in the monospace token', as
 
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
-  await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toHaveCSS('font-family', monospace);
+  await expect(page.getByRole('heading', { name: /3 0\s+obj/ }).getByText('3 0 obj', { exact: true })).toHaveCSS('font-family', monospace);
   const reference = page.getByRole('button', { exact: true, name: '4 0 R' }).first();
 
   await expect(reference).toHaveCSS('font-family', monospace);
@@ -3748,7 +3752,7 @@ for (const width of [390, 320]) {
     if (width === 390) {
       await button('First page').click();
       await button('4 0 R').first().click();
-      const step = page.getByRole('navigation', { name: 'Exploration trail' }).getByRole('button', { exact: true, name: 'Page 1' });
+      const step = page.getByRole('navigation', { name: 'Exploration trail' }).getByRole('button', { exact: true, name: 'Page 1 3 0 obj' });
 
       await expectTapAreas([...travel, step], []);
       expect((await toolbar.boundingBox())!.height).toBe(height);
@@ -5743,7 +5747,7 @@ for (const width of [1440, 390]) {
       await openMinimal(page);
       await openFirstPage(page).click();
       await openReference(page, '2 0').click();
-      await pressButton(toolbar.getByRole('button', { exact: true, name: 'Page 1' }));
+      await pressButton(toolbar.getByRole('button', { exact: true, name: 'Page 1 3 0 obj' }));
       await expect(heading).toContainText('3 0 obj');
       await expect(documentInspection(page).locator('[tabindex="-1"]:focus')).toHaveText('Object inspector');
 
@@ -5801,6 +5805,40 @@ const scrollTopOf = (area: Locator) => {
   });
 };
 
+/**
+ * How much of an object's tabs its heading leaves out of view, apart from what the pane is too low for in any case. A section and
+ * the bytes have no such heading.
+ */
+const clippedTabs = (view: Locator) => {
+  return view.evaluate((element) => {
+    const object = element.closest('[data-object-view]');
+
+    if (!object) {
+      return 0;
+    }
+
+    const tooTall = Math.max(0, (element as HTMLElement).offsetHeight - object.clientHeight);
+
+    return object.scrollHeight - object.clientHeight - object.scrollTop - tooTall;
+  });
+};
+
+/** When an object's tabs don't fit below its heading, the first press brings them into view and leaves their content where it was. */
+const expectFirstPressToShowTabs = async (page: Page, view: Locator, key = 'PageDown') => {
+  const before = await scrollTopOf(view);
+
+  await page.keyboard.press(key);
+  await waitFrames(page);
+  expect(await clippedTabs(view)).toBeLessThanOrEqual(1);
+  expect(await scrollTopOf(view)).toBe(before);
+};
+
+/** In a 360px high window at 390px the pane is lower than the heading's line, so there only part of it fits. */
+const expectHeadingInView = async (page: Page, ratio = 1) => {
+  await expect(documentInspection(page).getByRole('heading', { level: 1 })).toBeInViewport({ ratio });
+  expect(await scrollTopOf(documentInspection(page).locator('[data-object-view]'))).toBe(0);
+};
+
 for (const width of [1440, 390]) {
   test.describe(`Page Down after a mouse click opens an object at ${width}px`, () => {
     // Short enough that every object opened here has to scroll.
@@ -5823,8 +5861,11 @@ for (const width of [1440, 390]) {
 
         const panel = inspector.getByRole('tabpanel');
 
+        await expectHeadingInView(page, width === 390 ? 0.3 : 1);
+        expect(await clippedTabs(panel)).toBeGreaterThan(1);
         expect(await scrollTopOf(panel)).toBe(0);
         await expect(panel).toHaveCSS('outline-style', 'none');
+        await expectFirstPressToShowTabs(page, panel);
         await page.keyboard.press('PageDown');
         await expect
           .poll(() => {
@@ -5883,15 +5924,149 @@ test('leaves focus alone when a clicked link stays on the page, so Page Down scr
   await inspector.getByRole('button', { name: /^Pages · 2 0 obj/ }).click();
   await expect(inspector.getByRole('heading', { level: 1 })).toContainText('2 0 obj');
   await expect(inspector.locator('[tabindex="-1"]:focus')).toHaveCount(0);
-  await expect(async () => {
-    await page.keyboard.press('PageDown');
-    expect(
-      await inspector.getByRole('tabpanel').evaluate((panel) => {
-        return panel.scrollTop;
-      })
-    ).toBeGreaterThan(0);
-  }).toPass();
-  await expect(inspector.getByRole('tabpanel')).toBeInViewport();
+  await expectHeadingInView(page);
+  expect(await clippedTabs(inspector.getByRole('tabpanel'))).toBeGreaterThan(1);
+  await expectPageDownToScroll(page, inspector.getByRole('tabpanel'));
+});
+
+/** As long as a finger holds a key. WebKit sometimes scrolls nothing for an arrow key that is released at once. */
+const KEY_HOLD = { delay: 100 };
+
+const openFirstImage = async (page: Page) => {
+  await page.goto('/?sample=resources');
+  await expect(openFirstPage(page)).toBeVisible();
+  await chooseSection(page, /^Resources/);
+  await documentInspection(page).getByRole('button', { exact: true, name: '6 0 obj' }).click();
+  await expect(documentInspection(page).getByRole('img', { name: /^Image object/ })).toBeVisible();
+};
+
+for (const viewport of [
+  { height: 800, width: 1440 },
+  { height: 844, width: 390 },
+]) {
+  test.describe(`an image opened with the mouse at ${viewport.width}px`, () => {
+    test.use({ viewport });
+
+    for (const key of ['PageDown', 'Space', 'ArrowDown']) {
+      test(`opens at its name and picture, and ${key} then shows its tabs before it scrolls them`, async ({ page }) => {
+        const panel = documentInspection(page).getByRole('tabpanel');
+
+        await openFirstImage(page);
+        await expectHeadingInView(page);
+        await expect(documentInspection(page).getByRole('img', { name: /^Image object/ })).toBeInViewport({ ratio: 1 });
+        await expect(panel).toBeFocused();
+        expect(await clippedTabs(panel)).toBeGreaterThan(1);
+        await expectFirstPressToShowTabs(page, panel, key);
+        await page.keyboard.press(key, KEY_HOLD);
+        await expect
+          .poll(() => {
+            return scrollTopOf(panel);
+          })
+          .toBeGreaterThan(0);
+      });
+    }
+
+    test('goes to the end with End, and back up with the keys that scroll up', async ({ page }) => {
+      const panel = documentInspection(page).getByRole('tabpanel');
+      const untilEnd = () => {
+        return panel.evaluate((element) => {
+          return Math.round(element.scrollHeight - element.clientHeight - element.scrollTop);
+        });
+      };
+
+      await openFirstImage(page);
+      await page.keyboard.press('Shift+Space');
+      await page.keyboard.press('PageUp');
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('Home');
+      await settledScrollTop(panel);
+      await expectHeadingInView(page);
+
+      for (const key of ['Shift+Space', 'PageUp', 'ArrowUp', 'Home']) {
+        // WebKit can drop a key pressed while it still scrolls.
+        await settledScrollTop(panel);
+        await page.keyboard.press('End');
+        await expect.poll(untilEnd, key).toBeLessThanOrEqual(1);
+        expect(await clippedTabs(panel), key).toBeLessThanOrEqual(1);
+        await settledScrollTop(panel);
+        await page.keyboard.press(key, KEY_HOLD);
+        await expect.poll(untilEnd, key).toBeGreaterThan(1);
+      }
+    });
+
+    test('keeps its place through Back, Forward, another tab and a resize across 900px', async ({ page }) => {
+      const panel = documentInspection(page).getByRole('tabpanel');
+      const object = documentInspection(page).locator('[data-object-view]');
+
+      await openFirstImage(page);
+      await page.keyboard.press('PageDown');
+      const place = await scrollTopOf(object);
+
+      expect(place).toBeGreaterThan(1);
+      await documentInspection(page).getByRole('tab', { exact: true, name: 'Source' }).click();
+      await expect(panel.and(page.locator(':not([inert])'))).toContainText('/Subtype');
+      expect(await scrollTopOf(object)).toBe(place);
+      await toolbarButton(page, 'Back').click();
+      await toolbarButton(page, 'Forward').click();
+      await expect(documentInspection(page).getByRole('img', { name: /^Image object/ })).toBeVisible();
+      await expect
+        .poll(() => {
+          return scrollTopOf(object);
+        })
+        .toBe(place);
+      await crossTo(page, viewport.width === 390 ? 1440 : 390);
+      await crossTo(page, viewport.width);
+      await expect
+        .poll(() => {
+          return scrollTopOf(object);
+        })
+        .toBe(place);
+    });
+  });
+}
+
+test('leaves a field in a tab all of its keys, and a button Space', async ({ page }) => {
+  // Two pages share the stream, so its Decoded tab has a field to choose one.
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents 4 0 R >>'],
+    [4, '<< /Length 3 >>\nstream\nq Q\nendstream'],
+    [5, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Contents 4 0 R >>'],
+  ]);
+
+  await page.setViewportSize({ height: 360, width: 1440 });
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'shared.pdf' });
+  await openFirstPage(page).click();
+  const inspector = documentInspection(page);
+  const object = inspector.locator('[data-object-view]');
+  // Focus from a script can scroll to the control, so this goes back to the heading before the key press.
+  const pressAtHeading = async (control: Locator, key: string) => {
+    await control.evaluate((element) => {
+      element.focus({ preventScroll: true });
+    });
+
+    await object.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+
+    await page.keyboard.press(key);
+    await waitFrames(page);
+  };
+
+  await pressAtHeading(openReference(page, '4 0'), 'Space');
+  await expect(inspector.getByRole('heading', { level: 1 })).toContainText('4 0 obj');
+
+  await inspector.getByRole('tab', { exact: true, name: 'Decoded' }).click();
+  const field = inspector.getByRole('combobox', { name: 'Content resource context' });
+
+  await expect(field).toBeVisible();
+
+  for (const key of ['PageDown', 'End', 'ArrowDown']) {
+    await pressAtHeading(field, key);
+    expect(await clippedTabs(field), key).toBeGreaterThan(1);
+    expect(await scrollTopOf(object), key).toBe(0);
+  }
 });
 
 const phonePane = (page: Page, name: string) => {
@@ -6320,6 +6495,11 @@ const expectPageDownToScroll = async (page: Page, view: Locator) => {
   const outline = await outlineOf(view);
 
   await expect(outline).toHaveCSS('outline-style', 'none');
+
+  if ((await clippedTabs(view)) > 1) {
+    await expectFirstPressToShowTabs(page, view);
+  }
+
   await page.keyboard.press('PageDown');
   await expect
     .poll(() => {
@@ -6363,7 +6543,7 @@ const viewOpeners: {
   },
   {
     control: (page) => {
-      return toolbarButton(page, 'Page 1');
+      return toolbarButton(page, 'Page 1 3 0 obj');
     },
     heading: '3 0 obj',
     kind: 'a trail step for an object',
@@ -8113,8 +8293,140 @@ test('keeps exploration paths and expands cyclic references without leaving the 
   await expect(trail).not.toContainText('/Contents');
   await page.getByRole('button', { exact: true, name: 'Forward' }).click();
   await expect(trail).toContainText('/Contents');
-  await trail.getByRole('button', { exact: true, name: 'Page 1' }).click();
+  await trail.getByRole('button', { exact: true, name: 'Page 1 3 0 obj' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
+});
+
+test('heads opened objects and their trail steps with their names, on one line at 390px', async ({ page }) => {
+  const arabic = 'خط عربي طويل جدا للاختبار والتجربة';
+  const text = (value: string) => {
+    return `<FEFF${Array.from(value, (character) => {
+      return character.charCodeAt(0).toString(16).padStart(4, '0');
+    }).join('')}>`;
+  };
+
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> >>'],
+    [4, `<< /Type /Font /Subtype /Type1 /BaseFont ${text(arabic)} >>`],
+    [5, `<< /Type /Font /Subtype /Type1 /BaseFont ${text(`inv\u202E${'A'.repeat(300)}`)} >>`],
+  ]);
+
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'names.pdf' });
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+  const trail = page.getByRole('navigation', { name: 'Exploration trail' });
+  const step = trail.locator('[aria-current]');
+  const { height } = (await documentToolbar(page).boundingBox())!;
+
+  await expect(inspector.getByRole('heading', { exact: true, level: 1, name: 'Page 1 3 0 obj' })).toBeVisible();
+
+  for (const [id, name] of [
+    ['4 0', arabic],
+    ['5 0', `inv⟨U+202E⟩${'A'.repeat(196)}…`],
+  ]) {
+    await inspector
+      .getByRole('button', { exact: true, name: `${id} R` })
+      .first()
+      .click();
+    await expect(inspector.getByRole('heading', { exact: true, level: 1, name: `${name} ${id} obj` })).toBeVisible();
+    await expect(step).toHaveText(`${name} ${id} obj`);
+
+    // The open step is in view, with its whole number, and the toolbar is no taller.
+    for (const part of [step, step.getByText(`${id} obj`, { exact: true })]) {
+      const [box, area] = [(await part.boundingBox())!, (await trail.boundingBox())!];
+
+      expect(box.x).toBeGreaterThanOrEqual(area.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width + 1);
+    }
+
+    expect((await documentToolbar(page).boundingBox())!.height).toBe(height);
+    await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+    await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    await expect(step).toHaveText('Page 1 3 0 obj');
+  }
+
+  await page.goForward();
+  await expect(step).toContainText('5 0 obj');
+  await trail.getByRole('button', { exact: true, name: '/Font' }).click();
+  await expect(inspector.getByRole('heading', { level: 1, name: 'Page 1 3 0 obj' })).toBeVisible();
+
+  // Names from the file stay out of the browser's storage, its history and the address.
+  const kept = await page.evaluate(() => {
+    return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.history.state, window.location.href, document.title]);
+  });
+
+  expect(kept).toContain('5 0 obj');
+  expect(kept).not.toMatch(/خط|inv|AAAA/);
+});
+
+test('heads an attachment with its filename on its card and once opened', async ({ page }) => {
+  await upload(page, 'hidden-attachment.pdf');
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { name: /^Resources/ })
+    .click();
+  const card = page.getByRole('article').filter({ hasText: 'Filespec' });
+  const name = (await card.getByRole('heading').textContent())!;
+
+  expect(name).toMatch(/\.\w+$/);
+  await expect(card).toHaveAccessibleDescription('Attachment · Filespec');
+  await card.getByRole('button', { name: / obj$/ }).click();
+  await expect(page.getByRole('region', { name: 'Object inspector' }).getByRole('heading', { level: 1 })).toHaveText(`${name} 6 0 obj`);
+  await expect(page.getByRole('navigation', { name: 'Exploration trail' })).toHaveText(`${name} 6 0 obj`);
+});
+
+test('shows the same preview or reason in an opened image as on its card', async ({ page }) => {
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
+  const openImage = async () => {
+    await page
+      .getByRole('navigation', { name: 'Document sections' })
+      .getByRole('button', { name: /^Resources/ })
+      .click();
+    const card = page
+      .getByRole('article')
+      .filter({ has: page.locator('[data-image-file-size]') })
+      .first();
+    const shown = card.getByRole('img', { name: /^Image object/ }).or(card.getByText(/^This image can't be previewed or saved: /));
+
+    await expect(shown).toBeVisible();
+    const texts = [await shown.textContent(), await card.getByText(/^Takes up/).textContent()];
+
+    await card.getByRole('button', { name: / obj$/ }).click();
+
+    return texts;
+  };
+
+  await upload(page, 'resources.pdf');
+  const [, size] = await openImage();
+
+  await expect(inspector.getByRole('img', { name: /^Image object/ })).toBeVisible();
+  await expect(inspector.getByText(size!, { exact: true })).toBeVisible();
+
+  const { bytes } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Resources << /XObject << /Im1 4 0 R >> >> >>'],
+    [4, '<< /Type /XObject /Subtype /Image /Width 9 /Height 9 /Filter /JPXDecode /Length 1 >>\nstream\nx\nendstream'],
+  ]);
+
+  await page.getByLabel('Open local PDF').setInputFiles({ buffer: Buffer.from(bytes), mimeType: 'application/pdf', name: 'jpx.pdf' });
+  await expect(page.locator('[data-filename]')).toContainText('jpx.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('4 objects indexed');
+  const [reason] = await openImage();
+
+  await expect(inspector.getByText(reason!, { exact: true })).toBeVisible();
+  await expect(inspector.getByRole('heading', { exact: true, level: 1, name: '9 × 9 image 4 0 obj' })).toBeVisible();
+});
+
+test('leaves no empty strip above a search without results', async ({ page }) => {
+  await openMinimal(page);
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('zzzz');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('No results for “zzzz”')).toBeVisible();
+  await expect(page.locator('[data-search-matches]')).toHaveCount(0);
 });
 
 test('saves objects and byte ranges with notes and restores them for the same PDF', async ({ page }) => {
@@ -8167,6 +8479,16 @@ test('saves objects and byte ranges with notes and restores them for the same PD
   // Saved places load before indexing ends, so a count of 0 earlier could pass before they load.
   await expect(page.getByRole('contentinfo')).toContainText('10 objects indexed');
   await expect(bookmarks.getByRole('textbox')).toHaveCount(0);
+});
+
+test('writes offsets in the comparison with capitals', async ({ page }) => {
+  await openMinimal(page);
+  await page
+    .getByRole('navigation', { name: 'Document sections' })
+    .getByRole('button', { exact: true, name: 'Document catalogue' })
+    .click();
+  await page.getByRole('button', { exact: true, name: 'Pin to compare' }).click();
+  await expect(page.getByRole('region', { name: 'Object comparison' })).toContainText('Original file · 0xF ·');
 });
 
 test('pins an object and compares typed dictionary differences', async ({ page }) => {
@@ -9817,7 +10139,7 @@ const openObjectRow = async (page: Page, id: string) => {
     .getByRole('complementary', { exact: true, name: 'Structure explorer' })
     .getByRole('button', { name: new RegExp(`\\b${id} obj`) })
     .click();
-  await expect(page.getByRole('heading', { name: new RegExp(`^${id}\\s+obj`) })).toBeVisible();
+  await expect(page.getByRole('heading', { name: new RegExp(`\\b${id}\\s+obj`) })).toBeVisible();
 };
 
 for (const [name, target, options] of [
@@ -16056,12 +16378,7 @@ test('shows the object clicked in the Explorer when a resize crosses 900px', asy
   const panel = documentInspection(page).getByRole('tabpanel');
 
   // The clicked button is hidden now, so Page Down scrolls the object it opened.
-  await page.keyboard.press('PageDown');
-  await expect
-    .poll(() => {
-      return scrollTopOf(panel);
-    })
-    .toBeGreaterThan(0);
+  await expectPageDownToScroll(page, panel);
 });
 
 const paneDivider = (page: Page, position: 'first' | 'last') => {
@@ -16175,12 +16492,7 @@ for (const { control, from, name, position, to } of [
     // WebKit on macOS doesn't focus a button that is clicked.
     await control(page).focus();
     await crossTo(page, to);
-    await page.keyboard.press('PageDown');
-    await expect
-      .poll(() => {
-        return scrollTopOf(documentInspection(page).getByRole('tabpanel'));
-      })
-      .toBeGreaterThan(0);
+    await expectPageDownToScroll(page, documentInspection(page).getByRole('tabpanel'));
   });
 }
 
@@ -16540,8 +16852,10 @@ test('reports an image that cannot be decoded and disables its download', async 
   // The line keeps its space, so nothing below it moves.
   expect(await saved.boundingBox()).not.toBeNull();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
-  // The inspector prepares the export as soon as it opens, so the error shows before any click.
-  await expect(page.getByRole('alert').filter({ hasText: 'invalid block type' })).toBeVisible();
+  // The inspector prepares the preview as soon as it opens, so the reason shows before any click.
+  await expect(
+    page.getByRole('region', { name: 'Object inspector' }).getByRole('status').filter({ hasText: 'invalid block type' })
+  ).toBeVisible();
   const saves = await countSaves(page);
 
   // The same bytes fail the same way again, so a click could only repeat the error.
@@ -16584,9 +16898,9 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   await expect(resources.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
   await expect(resources.getByText('PNG · converted from the image in the PDF, at full size.')).toBeVisible();
   await resources.getByRole('button', { exact: true, name: '6 0 obj' }).click();
-  const alert = page.getByRole('alert').filter({ hasText: 'The browser could not encode a PNG.' });
+  const inspector = page.getByRole('region', { name: 'Object inspector' });
 
-  await expect(alert).toBeVisible();
+  await expect(inspector.getByRole('status').filter({ hasText: 'No preview: The browser could not encode a PNG.' })).toBeVisible();
   await expect(page.getByRole('button', { exact: true, name: 'Download image' })).toBeEnabled();
 
   await page.evaluate(() => {
@@ -16599,7 +16913,7 @@ test('keeps Download image enabled after a one-off canvas failure', async ({ pag
   ]);
 
   expect(download.suggestedFilename()).toBe('image-6-0.png');
-  await expect(alert).toHaveCount(0);
+  await expect(inspector.locator('[data-image-file-size]')).toContainText('Download: ');
 });
 
 test('lists and downloads inline attachment file specifications', async ({ page }) => {

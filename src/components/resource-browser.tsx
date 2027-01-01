@@ -18,20 +18,12 @@ import { ResourcePages } from '@/components/resource-pages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fileSize } from '@/lib/file-size';
+import { resourceName } from '@/lib/object-names';
 import { visibleStoredName } from '@/lib/pdf/downloads';
 import { property } from '@/lib/pdf/navigation';
 import { plural } from '@/lib/pdf/plural';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
-import {
-  fontEmbedding,
-  imageSize,
-  isImageMask,
-  matchingResources,
-  resourceTitle,
-  sharedWith,
-  storedSize,
-  storedTotals,
-} from '@/lib/resource-list';
+import { fontEmbedding, imageSize, isImageMask, matchingResources, sharedWith, storedSize, storedTotals } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
 import { cn } from '@/lib/utils';
@@ -57,7 +49,7 @@ const ResourceTitle = ({ id, title }: { id: string; title: string }) => {
 };
 
 /** The same words on every card, so the size in the PDF isn't taken for that of a download. */
-const StoredSize = ({ shared, size }: { shared: number; size: ReturnType<typeof storedSize> }) => {
+export const StoredSize = ({ shared, size }: { shared: number; size: ReturnType<typeof storedSize> }) => {
   if (size === undefined) {
     return null;
   }
@@ -277,7 +269,7 @@ export const ResourceBrowser = function ResourceBrowser({
               )}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <ResourceTitle id={heading} title={resourceTitle(entry, objectMap)} />
+                <ResourceTitle id={heading} title={resourceName(entry, objectMap).name} />
                 <ReferenceButton
                   id={`${heading}-number`}
                   onClick={() => {
@@ -289,6 +281,7 @@ export const ResourceBrowser = function ResourceBrowser({
               </div>
               {kind === 'Font' && <p className="mt-1 text-small">{fontEmbedding(object, objectMap)}</p>}
               <p id={`${heading}-label`} className="mt-1 text-xs break-words text-muted-foreground">
+                {kind === 'Attachment' && 'Attachment · '}
                 {visibleStoredName(object.label)}
               </p>
               <StoredSize shared={sharedWith(entry, objectMap, users)} size={storedSize(entry, objectMap)} />

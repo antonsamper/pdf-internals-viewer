@@ -70,7 +70,8 @@ export const scrollOpenedView = (bringIntoView = true) => {
   view.focus({ preventScroll: true });
 
   if (bringIntoView) {
-    view.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // An object opens at its heading. The first key that scrolls its tab brings the tab into view.
+    (view.closest('[data-object-view]') ?? view).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   view.dataset.scrollTarget = '';
@@ -92,7 +93,7 @@ export const scrollOpenedView = (bringIntoView = true) => {
   view.addEventListener('blur', release);
 };
 
-/** A view that has focus scrolls into sight as its content changes. In a short pane that hides the title above it. */
+/** For the browser's own Back and Forward, which replace the view's content. `scrollOpenedView` then focuses the new view. */
 export const releaseOpenedView = () => {
   document.querySelector<HTMLElement>('[data-scroll-target]')?.blur();
 };

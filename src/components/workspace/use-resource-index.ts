@@ -38,5 +38,14 @@ export const useResourceIndex = (document: PdfDocumentInfo | null, objectMap: Ma
     return order.largestFirst ? largestFirst(resourceEntries, objectMap) : resourceEntries;
   }, [order.largestFirst, resourceEntries, objectMap]);
 
-  return { attachmentGaps, downloadIndex, downloadsTruncated, order, resourceEntries: ordered };
+  // What Resources lists as an attachment, by object.
+  const attachments = useMemo(() => {
+    return new Map(
+      resourceEntries.flatMap(({ downloads, kind, object }) => {
+        return kind === 'Attachment' ? [[object.id, downloads]] : [];
+      })
+    );
+  }, [resourceEntries]);
+
+  return { attachmentGaps, attachments, downloadIndex, downloadsTruncated, order, resourceEntries: ordered };
 };

@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 
 import type { InspectorTab } from '@/components/object-inspector';
+import type { ObjectTitle } from '@/lib/object-names';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { TextSource } from '@/lib/pdf/page-text';
@@ -25,6 +26,7 @@ export const SelectedObjectPane = ({
   selected,
   tab,
   textSource,
+  title,
   trail,
   extractImage,
   extractStream,
@@ -45,6 +47,7 @@ export const SelectedObjectPane = ({
   selected: PdfObjectRecord;
   tab: InspectorTab;
   textSource: TextSource | null;
+  title: ObjectTitle | undefined;
   trail: ExplorationStep[] | undefined;
   extractImage: (id: string) => Promise<StreamResult>;
   extractStream: ExtractStream;
@@ -65,6 +68,7 @@ export const SelectedObjectPane = ({
       scrollPositionRef={scrollPositionRef}
       listExpansion={listExpansion}
       tab={tab}
+      title={title}
       resources={isPage ? effectiveResources(selected, objectMap) : undefined}
       onTabChange={onTabChange}
       onNavigate={onFollowReference}
