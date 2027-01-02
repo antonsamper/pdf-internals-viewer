@@ -32,6 +32,7 @@ const stream = (keys: string, data: string, length: number | string = data.lengt
 
 const PACKED = '/Type /ObjStm /N 2 /First 8';
 const ROWS = '/Type /XRef /Size 2 /W [1 2 1]';
+const WIDE_ROW = '1\0\x0023451';
 
 describe('checkPlainFile', () => {
   it.each([
@@ -44,6 +45,7 @@ describe('checkPlainFile', () => {
     ['a stream', stream('/Filter /DCTDecode', 'any ) data >>')],
     ['an object stream', stream(PACKED, '7 0 8 3 42 << /A 7 0 R >>')],
     ['a cross-reference stream', stream(ROWS, '12341234')],
+    ['a cross-reference stream with a wide field that starts with zeros', stream('/Type /XRef /Size 2 /W [1 6 1]', WIDE_ROW.repeat(2))],
     ['a cross-reference stream PDFium cannot load', stream('/Type /XRef /Size 2 /W [1 2]', '12341234')],
   ])('accepts %s', (_, parts) => {
     expect(check(fileOf(parts))).toBe('plain');
@@ -103,6 +105,7 @@ describe('checkPlainFile', () => {
       stream(`${ROWS} /DecodeParms << /Predictor 12 /Columns 4 /EarlyChange 9 0 R >>`, '12341234'),
     ],
     ['a cross-reference stream with a wide field', stream('/Type /XRef /Size 1 /W [1 5 1]', '1234567')],
+    ['a cross-reference stream with a wide field in its last row', stream('/Type /XRef /Size 2 /W [1 6 1]', `${WIDE_ROW}1\0\x0123451`)],
     ['a cross-reference stream with a very long /W', stream(`/Type /XRef /Size 1 /W [${'1 '.repeat(150_000)}]`, '1')],
     ['a cross-reference stream with half a range', stream(`${ROWS} /Index [0 2 5]`, '12341234')],
     ['a cross-reference stream without a /Type', stream('/Size 2 /W [1 2 1]', '12341234')],

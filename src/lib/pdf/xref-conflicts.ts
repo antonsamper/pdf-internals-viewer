@@ -25,20 +25,26 @@ export type PdfiumEntryUse =
 type ConflictUse =
   | { type: 'table'; alike: boolean }
   | { type: 'stream'; alike: boolean }
-  | { type: 'other'; entry?: XRefEntry; alike: boolean }
+  /** `cut` says that the stream's entry has a value above 32 bits, so PDFium may have read this one from it. */
+  | { type: 'other'; entry?: XRefEntry; alike: boolean; cut?: boolean }
   | Exclude<PdfiumEntryUse, { type: 'kept' }>;
+
+/** A value of a cross-reference entry. The parser gives one that a number can't hold exactly as the highest it can. */
+export const rowValueText = (value: number) => {
+  return value < Number.MAX_SAFE_INTEGER ? String(value) : `${Number.MAX_SAFE_INTEGER} or more`;
+};
 
 /** Where an entry points, such as "offset 120" or "index 0 of object stream 4". */
 export const entryText = (entry: XRefEntry | RebuildEntry) => {
   if (entry.type === 'compressed') {
-    return `index ${entry.indexInStream} of object stream ${entry.streamObjNum}`;
+    return `index ${rowValueText(entry.indexInStream)} of object stream ${rowValueText(entry.streamObjNum)}`;
   }
 
   if (entry.type === 'free') {
     return 'a free entry';
   }
 
-  return `offset ${entry.offset}${entry.generation ? `, generation ${entry.generation}` : ''}`;
+  return `offset ${rowValueText(entry.offset)}${entry.generation ? `, generation ${rowValueText(entry.generation)}` : ''}`;
 };
 
 const entryGeneration = (entry: XRefEntry) => {
@@ -57,6 +63,13 @@ const sameEntry = (a: XRefEntry, b: XRefEntry) => {
   return a.type === 'uncompressed' && b.type === 'uncompressed' && a.offset === b.offset && a.generation === b.generation;
 };
 
+/** Whether an entry has a value above 32 bits. PDFium reads only the last four bytes of one in a cross-reference stream. */
+const isCut = (entry: XRefEntry) => {
+  return Object.values(entry).some((value) => {
+    return typeof value === 'number' && value > 0xffffffff;
+  });
+};
+
 const conflictUse = ({ objectNumber, stream, table, used }: XRefConflict, use: PdfiumEntryUse): ConflictUse => {
   if (use.type !== 'kept') {
     return use;
@@ -72,7 +85,7 @@ const conflictUse = ({ objectNumber, stream, table, used }: XRefConflict, use: P
   const inspector = used === 'table' ? table : stream;
   const alike = sameEntry(entry, inspector) || use.leadsAlike(objectNumber, inspector, entry);
 
-  return from ? { alike, type: from } : { alike, entry, type: 'other' };
+  return from ? { alike, type: from } : { alike, cut: isCut(stream), entry, type: 'other' };
 };
 
 /** Names for the section's main entries and its /XRefStm stream. A cross-reference stream can carry /XRefStm too. */
@@ -96,11 +109,15 @@ const readText = (alike: boolean) => {
 };
 
 /** What PDFium reads through an entry from another section, as a sentence. */
-const otherText = ({ alike, entry }: Extract<ConflictUse, { type: 'other' }>) => {
+const otherText = ({ alike, cut, entry }: Extract<ConflictUse, { type: 'other' }>) => {
   if (!entry || entry.type === 'free') {
     const kept = entry ? `keeps a free entry with generation ${entry.generation}` : 'has no entry';
 
     return `PDFium uses neither entry. It ${kept} for this number, so it reads no object.`;
+  }
+
+  if (cut) {
+    return `PDFium uses neither entry as given here. It keeps ${entryText(entry)} for this number, ${readText(alike)}`;
   }
 
   return `PDFium uses neither entry. It keeps another one for this number, ${entryText(entry)}, ${readText(alike)}`;

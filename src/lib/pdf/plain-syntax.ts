@@ -16,7 +16,7 @@ const MAX_DEPTH = 30;
 /** Readers differ on integers that need more than 32 bits. */
 const MAX_INTEGER = 2 ** 31 - 1;
 const MAX_DIGITS = 10;
-/** The widest field of a cross-reference stream that every reader reads whole. */
+/** The widest field of a cross-reference stream that every reader reads whole. PDFium drops the bytes before the last four of a wider one. */
 const MAX_FIELD_BYTES = 4;
 /** Below the lengths at which PDFium cuts words and strings. */
 const MAX_WORD_BYTES = 200;
@@ -802,8 +802,13 @@ const checkCrossReferenceStream = (reader: Reader, entries: Entries, decode: Dec
   let rowBytes = 0;
   let rows = size ?? 0;
 
+  const dropped: { bytes: number; start: number }[] = [];
+
   const widths = visitIntegers(tokens, entries.get('W'), (width) => {
-    requireThat(width <= MAX_FIELD_BYTES);
+    if (width > MAX_FIELD_BYTES) {
+      dropped.push({ bytes: width - MAX_FIELD_BYTES, start: rowBytes });
+    }
+
     rowBytes += width;
   });
 
@@ -823,6 +828,15 @@ const checkCrossReferenceStream = (reader: Reader, entries: Entries, decode: Dec
   const data = decode(entries.has('DecodeParms') ? rowBytes : undefined);
 
   requireThat(widths < 3 || size === undefined || rows * rowBytes === data.length);
+
+  for (const { bytes, start } of dropped) {
+    tokens.spend(data.length);
+    requireThat(
+      data.every((byte, at) => {
+        return byte === 0 || at % rowBytes < start || at % rowBytes >= start + bytes;
+      })
+    );
+  }
 };
 
 const STREAM_CHECKS = [
