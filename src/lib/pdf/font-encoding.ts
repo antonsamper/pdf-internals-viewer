@@ -31,7 +31,7 @@ const BASE_FONTS = [
 /** Symbol, SymbolMT or ZapfDingbats, also as a subset (`ABCDEF+SymbolMT`) or in another style (`SymbolMT,Bold`). */
 const SYMBOL_FONT = /^(?:[A-Z]{6}\+)?(?:Symbol(?:MT)?|ZapfDingbats)(?:[,-]|$)/;
 
-const nameOf = (value: PdfValue | undefined) => {
+export const nameOf = (value: PdfValue | undefined) => {
   return value?.type === 'name' ? value.value : '';
 };
 

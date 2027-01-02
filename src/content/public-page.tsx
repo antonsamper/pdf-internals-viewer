@@ -731,8 +731,10 @@ const UnmappedWords = function UnmappedWords() {
       </p>
       <p>
         Other words that are found but cannot be mapped: text inside Form XObjects, <code>/ActualText</code> replacement text, phrases that
-        span content streams, and inherited or variable-width character maps. These results link to a candidate stream and highlight no word
-        bytes. The <a href="/guides/search-bookmark-compare">search guide</a> explains the causes and byte representations.
+        span content streams, and inherited or variable-width character maps. The same goes for a word drawn in pieces when the font gives
+        no letter widths, or when a piece isn’t right after the last one on the same line, and for Hebrew and Arabic words drawn in pieces.
+        These results link to a candidate stream and highlight no word bytes. The <a href="/guides/search-bookmark-compare">search guide</a>{' '}
+        explains the causes and byte representations.
       </p>
     </>
   );

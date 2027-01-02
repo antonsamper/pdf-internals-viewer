@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
-import type { PdfObjectRecord } from '../src/lib/pdf/types';
+import type { PdfObjectRecord, StreamResult } from '../src/lib/pdf/types';
 
 // @ts-expect-error shared plain JS fixture generator
 import { classicPdf, digitToUnicodePdf } from '../scripts/fixtures/pdf-fixtures.mjs';
@@ -440,6 +440,219 @@ describe('page text source mapping', () => {
     const { bytes, results } = await sources('BT /F1 12 Tf 14 TL 1 2 (Hello) " ET', 'Hello');
 
     expect(selected(bytes, results[0].originalRanges!)).toEqual(['Hello']);
+  });
+});
+
+/** A font whose codes 32 to 122 are all half as wide as the font size, so “Hel” ends 18 to the right at size 12. */
+const evenFont = (subtype = 'Type1', width = 500, more = '') => {
+  return `<< /Type /Font /Subtype /${subtype} /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 122 /Widths [${`${width} `.repeat(91)}] ${more} >>`;
+};
+
+/** The bytes “Hello” leads to on a page that draws `content`, one list for each match. */
+const helloIn = async (content: string, font = evenFont(), cmap?: string) => {
+  const { results } = await sources(content, 'Hello', false, font, cmap);
+
+  return results
+    .filter(({ ranges }) => {
+      return ranges.length;
+    })
+    .map(({ bytes, ranges }) => {
+      return selected(bytes, ranges);
+    });
+};
+
+describe('words drawn in pieces', () => {
+  it('follows a word through each operator that moves along the line', async () => {
+    for (const move of [
+      '17.5 0 Td',
+      '17.5 0 TD',
+      '1 0 0 1 117.5 700 Tm',
+      '14 TL T* 17.5 14 Td',
+      '0 -14 TD T* 17.5 28 Td',
+      '5 0 Td 1 0 0 1 12.5 0 cm',
+      '[] TJ 30 9 Td -12.5 -9 Td',
+    ]) {
+      expect(await helloIn(`BT /F1 12 Tf 1 0 0 1 100 700 Tm (Hel) Tj ${move} (lo) Tj ET`), move).toEqual([['Hel', 'lo']]);
+    }
+  });
+
+  it('follows a word in the fonts Chrome writes', async () => {
+    const cmap = '1 beginbfrange <0001> <0005> [<0048> <0065> <006C> <006C> <006F>] endbfrange';
+    const composite = (widths: string, encoding = 'Identity-H') => {
+      return `<< /Type /Font /Subtype /Type0 /Encoding /${encoding} /ToUnicode 6 0 R /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 ${widths} >>] >>`;
+    };
+
+    const content = 'BT /F1 16 Tf 1 0 0 -1 8 54 Tm <0001> Tj 11.2 0 Td <000200030004> Tj 16 0 Td <0005> Tj ET';
+    const pieces = [['0001', '000200030004', '0005']];
+
+    expect(await helloIn(content, composite('/W [1 [722] 2 [500 250] 4 5 250]'), cmap)).toEqual(pieces);
+    expect(await helloIn(content, composite('/DW 250 /W [1 [722] 2 2 500]'), cmap)).toEqual(pieces);
+    // Vertical writing, and a list that can't be read.
+    expect(await helloIn(content, composite('/W [1 [722] 2 [500 250] 4 5 250]', 'Identity-V'), cmap)).toEqual([]);
+    expect(await helloIn(content, composite('/DW 250 /W [1 [722] 2 [500 250] /x [250]]'), cmap)).toEqual([]);
+    expect(await helloIn(content, composite('/W [0 4294967295 500]'), cmap)).toEqual([]);
+
+    const type3 = evenFont('Type3', 1024, '/FontMatrix [0.00048828125 0 0 -0.00048828125 0 0] /ToUnicode 6 0 R');
+    const letters = '4 beginbfchar <48> <0048> <65> <0065> <6C> <006C> <6F> <006F> endbfchar';
+
+    expect(await helloIn('BT /F1 12 Tf (H) Tj 6 0 Td (ell) Tj 18 0 Td (o) Tj ET', type3, letters)).toEqual([['H', 'ell', 'o']]);
+  });
+
+  it('counts spacing, scaling and TJ numbers in the width of a piece', async () => {
+    for (const [pieces, ranges] of [
+      ['1 Tc (Hel) Tj 21 0 Td (lo) Tj', ['Hel', 'lo']],
+      ['50 Tz (Hel) Tj 9 0 Td (lo) Tj', ['Hel', 'lo']],
+      ['9 Tw (a Hel) Tj 39 0 Td (lo) Tj', ['Hel', 'lo']],
+      ['[(He) 400 (l)] TJ 13.2 0 Td (lo) Tj', ['He', 'l', 'lo']],
+      ['18.1 0 Td (Hel) Tj 24 0 Td [500 (lo)] TJ', ['Hel', 'lo']],
+      ['(Hel) Tj 9 18 0 Td (lo) Tj', ['Hel', 'lo']],
+      ['q 50 Tz Q (Hel) Tj 18 0 Td (lo) Tj', ['Hel', 'lo']],
+      ['14 TL 9 1 (a Hel) " 44 0 Td (lo) Tj', ['Hel', 'lo']],
+    ] as const) {
+      expect(await helloIn(`BT /F1 12 Tf ${pieces} ET`), pieces).toEqual([ranges]);
+    }
+
+    for (const pieces of [
+      '1 Tc (Hel) Tj 18 0 Td (lo) Tj',
+      '3 Tc (Hel) Tj 27 0 Td (lo) Tj',
+      '50 Tz (Hel) Tj 18 0 Td (lo) Tj',
+      '(Hel) Tj 19 0 Td [-150 (lo)] TJ',
+      '[(Hel) -170] TJ 21.2 0 Td (lo) Tj',
+    ]) {
+      expect(await helloIn(`BT /F1 12 Tf ${pieces} ET`), pieces).toEqual([]);
+    }
+  });
+
+  it('never joins the end of a line to the start of the next', async () => {
+    for (const move of [
+      '0 -14 Td',
+      '18 -14 Td',
+      '18 -2 TD',
+      '14 TL T*',
+      '14 TL T* 18 0 Td',
+      '1 0 0 1 118 686 Tm',
+      '18 0 Td 1 0 0 1 0 -14 cm',
+    ]) {
+      expect(await helloIn(`BT /F1 12 Tf 1 0 0 1 100 700 Tm (Hel) Tj ${move} (lo) Tj ET`), move).toEqual([]);
+    }
+  });
+
+  it('never joins two columns', async () => {
+    const columns =
+      'BT /F1 12 Tf 1 0 0 1 72 700 Tm (say Hel) Tj 1 0 0 1 120 700 Tm (lo there) Tj 1 0 0 1 72 686 Tm (Hel) Tj 1 0 0 1 120 686 Tm (lo) Tj ET';
+
+    expect(await helloIn(columns)).toEqual([]);
+  });
+
+  it('never joins two table cells with 0.12 of the font size or more between them', async () => {
+    for (const space of [1.5, 2, 3, 8]) {
+      expect(await helloIn(`BT /F1 12 Tf (Hel) Tj ${18 + space} 0 Td (lo) Tj ET`), `${space}`).toEqual([]);
+    }
+  });
+
+  it('never joins text set higher, in another size, drawn twice or after a piece it cannot measure', async () => {
+    for (const pieces of [
+      '(Hel) Tj 18 4 Td (lo) Tj',
+      '(Hel) Tj 4 Ts 18 0 Td (lo) Tj',
+      '(Hel) Tj /F1 8 Tf 18 0 Td (lo) Tj',
+      '(Hello) Tj 0.3 0 Td (Hel) Tj 0 0 Td (lo) Tj',
+      '/Unknown 12 Tf (xx) Tj /F1 12 Tf (Hel) Tj 18 0 Td (lo) Tj',
+      '(Hel) Tj 18 Td (lo) Tj',
+      "(Hel) Tj (lo) '",
+    ]) {
+      const whole = pieces.startsWith('(Hello)') ? [['Hello']] : [];
+
+      expect(await helloIn(`BT /F1 12 Tf ${pieces} ET`), pieces).toEqual(whole);
+    }
+  });
+
+  it('gives up when the font has no widths, as the standard fonts often do', async () => {
+    const plain = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+
+    expect(await helloIn('BT /F1 12 Tf (Hel) Tj 17.3 0 Td (lo) Tj ET', plain)).toEqual([]);
+    expect(await helloIn('BT /F1 12 Tf (Hel) Tj (lo) Tj 0 -14 Td (Hello) Tj ET', plain)).toEqual([['Hel', 'lo'], ['Hello']]);
+  });
+
+  it('follows rotated, mirrored and scaled text along its own direction', async () => {
+    for (const matrix of ['0 1 -1 0 300 300', '0.866 0.5 -0.5 0.866 300 300', '-1 0 0 -1 300 300', '2 0 0 -3 300 300']) {
+      expect(await helloIn(`BT /F1 12 Tf ${matrix} Tm (Hel) Tj 17.5 0 Td (lo) Tj ET`), matrix).toEqual([['Hel', 'lo']]);
+      // The same place on the page, but across the direction of the text.
+      expect(await helloIn(`BT /F1 12 Tf ${matrix} Tm (Hel) Tj 0 17.5 Td (lo) Tj ET`), matrix).toEqual([]);
+    }
+
+    expect(await helloIn('BT /F1 12 Tf 0 1 -1 0 300 300 Tm (Hel) Tj 1 0 0 1 300 318 Tm (lo) Tj ET')).toEqual([]);
+  });
+
+  it('does not take a narrow letter drawn twice for two', async () => {
+    const { results } = await sources('BT /F1 12 Tf (l) Tj 0.3 0 Td (l) Tj ET', 'll', false, evenFont('Type1', 222));
+
+    expect(results[0].ranges).toEqual([]);
+  });
+
+  it('stops reading widths at a limit for the whole search', async () => {
+    const { objects } = await sources('BT ET', 'Hello', false, evenFont());
+    const state = pageTextSearchState(objects);
+    const mapped = async () => {
+      const { sources: results } = await pageTextSourceList(
+        objects.get('3 0')!,
+        objects,
+        'Hello',
+        async () => {
+          return { bytes: new Uint8Array(), filters: [], text: 'BT /F1 12 Tf (Hel) Tj 18 0 Td (lo) Tj ET' } as unknown as StreamResult;
+        },
+        false,
+        () => {
+          return false;
+        },
+        state
+      );
+
+      return results[0].ranges.length;
+    };
+
+    state.widths.codes = 90;
+    expect(await mapped()).toBe(0);
+    state.decoders.clear();
+    state.widths.codes = 91;
+    expect(await mapped()).toBe(2);
+    expect(state.widths.codes).toBe(0);
+  });
+
+  describe('with Hebrew letters, which Chrome draws from left to right', () => {
+    // A is alef and B is lamed.
+    const font = evenFont('Type1', 500, '/ToUnicode 6 0 R');
+    const cmap =
+      '2 beginbfchar <41> <05D0> <42> <05DC> endbfchar 1 beginbfrange <20> <39> <0020> endbfrange 1 beginbfrange <61> <7A> <0061> endbfrange';
+    const found = async (content: string, term: string) => {
+      const { results } = await sources(`BT /F1 12 Tf ${content} ET`, term, false, font, cmap);
+
+      return results.flatMap(({ bytes, ranges }) => {
+        return ranges.length ? [selected(bytes, ranges)] : [];
+      });
+    };
+
+    it('never joins the letters, which would spell another word', async () => {
+      // The page shows “אל”, drawn as lamed, then alef.
+      expect(await found('(B) Tj 6 0 Td (A) Tj', 'לא')).toEqual([]);
+      expect(await found('(B) Tj 6 0 Td (A) Tj', 'אל')).toEqual([]);
+    });
+
+    it('never joins them to numbers, full stops or English words on a mixed line', async () => {
+      const mixed =
+        '(.) Tj 3 0 Td (12) Tj 12 0 Td (A) Tj 6 0 Td (12) Tj 12 0 Td (BA) Tj 12 0 Td (.) Tj 12 0 Td (w) Tj 6 0 Td (alk) Tj 18 0 Td (A) Tj';
+
+      for (const term of ['12א', 'א12', 'לא.', 'walkא']) {
+        expect(await found(mixed, term), term).toEqual([]);
+      }
+
+      expect(await found(mixed, 'walk')).toEqual([['w', 'alk']]);
+      // The letters stay known through a string that follows without a move.
+      expect(await found('(A) Tj (1) Tj 12 0 Td (2) Tj', 'א12')).toEqual([]);
+    });
+  });
+
+  it('never joins pieces drawn from right to left', async () => {
+    expect(await helloIn('BT /F1 12 Tf 1 0 0 1 100 700 Tm (Hel) Tj -12 0 Td (lo) Tj ET')).toEqual([]);
   });
 });
 

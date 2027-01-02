@@ -6,8 +6,9 @@ import type { ByteRange, PdfObjectRecord, PdfValue, StreamResult } from './types
 
 import { contentInstructions, resolveValue } from './content-stream';
 import { codeCharacters, UNKNOWN } from './font-encoding';
-import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from './limits';
+import { MAX_CONTENT_REFERENCES, MAX_LETTER_WIDTHS, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from './limits';
 import { property, resourceScopes } from './navigation';
+import { codeWidths, TextPosition } from './text-position';
 import { timeSlice } from './time-slice';
 const hexStringBytes = (text: string, start: number): EncodedByte[] => {
   const digits = [...text.matchAll(/[\da-f]/gi)].map((match) => {
@@ -451,7 +452,7 @@ export const unicodeMap = (source: string): Map<string, string> | undefined => {
   return hasOneCodeWidth(text, result) ? result : undefined;
 };
 
-const mapDecoder = (map: CodeMap): Decoder => {
+const mapDecoder = (map: CodeMap): Decode => {
   // Every key has the same width, and a map can hold 65,536 of them.
   const width = map.keys().next().value!.length / 2;
 
@@ -485,7 +486,7 @@ const mapDecoder = (map: CodeMap): Decoder => {
 };
 
 /** A font whose codes are one byte each. */
-const simpleDecoder = (characters: ArrayLike<string>): Decoder => {
+const simpleDecoder = (characters: ArrayLike<string>): Decode => {
   return (bytes) => {
     let text = '';
     const ranges: ByteRange[] = [];
@@ -593,7 +594,7 @@ const textRun = (term: string) => {
 
 type TextRun = ReturnType<typeof textRun>;
 const TEXT_SHOWING = ['Tj', 'TJ', "'", '"'];
-const TEXT_BREAKING = ['BT', 'ET', 'Td', 'TD', 'Tm', 'T*', 'Do', 'BI'];
+const TEXT_BREAKING = ['BT', 'ET', 'Do', 'BI'];
 /** The tokens a text-showing operator draws. TJ arrays reuse the PDF lexer for their string and numeric members. */
 const shownParts = (operator: string, token: ContentToken): ContentToken[] => {
   return operator === 'TJ'
@@ -607,10 +608,18 @@ const shownParts = (operator: string, token: ContentToken): ContentToken[] => {
     : [token];
 };
 
-const appendShown = (run: TextRun, current: Decoder, parts: ContentToken[]) => {
+/** Hebrew, Arabic and other scripts read from right to left. Chrome draws their letters from left to right, so joined pieces would spell the word backwards. */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+const appendShown = (run: TextRun, position: TextPosition, { decode, widths }: Decoder, parts: ContentToken[]) => {
   for (const part of parts) {
+    position.advance(part.kind === 'number' ? -Number(part.text) / 1000 : 0);
     if (part.text[0] === '(' || part.text[0] === '<') {
-      const decoded = current(stringBytes(part.text, part.start));
+      const bytes = stringBytes(part.text, part.start);
+      const decoded = decode(bytes);
+
+      if (!position.draw(bytes, widths, RIGHT_TO_LEFT.test(decoded.text))) {
+        run.flush();
+      }
 
       run.append(decoded.text, decoded.ranges);
     } else if (part.kind === 'number' && Number(part.text) <= -180) {
@@ -620,27 +629,26 @@ const appendShown = (run: TextRun, current: Decoder, parts: ContentToken[]) => {
   }
 };
 
-const showText = (run: TextRun, current: Decoder | undefined, operator: string, tokens: ContentToken[]) => {
-  if (operator === "'" || operator === '"') {
-    run.flush();
-  }
-
+const showText = (run: TextRun, position: TextPosition, current: Decoder | undefined, operator: string, tokens: ContentToken[]) => {
   const token = tokens[operator === '"' ? 2 : 0];
 
   if (!token || !current) {
     run.flush();
+    position.advance(NaN);
   } else {
-    appendShown(run, current, shownParts(operator, token));
+    appendShown(run, position, current, shownParts(operator, token));
   }
 };
 
 export const sourceTextMatches = (text: string, fonts: Map<string, Decoder | undefined>, term: string): ByteRange[][] => {
   const parsed = contentInstructions(text);
   const run = textRun(term);
+  const position = new TextPosition();
   let current: Decoder | undefined;
   const stack: (Decoder | undefined)[] = [];
 
   for (const { operator, tokens } of parsed.instructions) {
+    position.read(operator, tokens);
     if (operator === 'q') {
       stack.push(current);
     } else if (operator === 'Q') {
@@ -649,7 +657,7 @@ export const sourceTextMatches = (text: string, fonts: Map<string, Decoder | und
     } else if (operator === 'Tf') {
       current = fonts.get(tokens[0]?.text);
     } else if (operator && TEXT_SHOWING.includes(operator)) {
-      showText(run, current, operator, tokens);
+      showText(run, position, current, operator, tokens);
     } else if (operator && TEXT_BREAKING.includes(operator)) {
       run.flush();
     }
@@ -772,8 +780,10 @@ type ReadDecoded = (id: string, mode: 'decoded') => Promise<StreamResult>;
 
 /** What one page-text search shares across the pages it maps. */
 export interface PageTextSearchState {
-  /** Decoders of fonts without a ToUnicode map, so a font that several pages use has its encoding read once. */
-  encodingDecoders: Map<PdfValue, Decoder | undefined>;
+  /** What each font says about its codes, so a font that several pages use is read once. */
+  decoders: Map<PdfValue, Decoder | undefined>;
+  /** How many more letter widths the search reads. */
+  widths: { codes: number };
   /** Parsed ToUnicode maps by stream object id, so a map that several fonts or pages use is parsed once. */
   unicodeMaps: Map<string, Promise<CodeMap | undefined>>;
   /** Lets the browser handle input once the search has held the main thread for a while. */
@@ -797,13 +807,14 @@ export const pageTextSearchState = (
   const deadline = now() + PAGE_TEXT_MAPPING_MS;
 
   return {
-    encodingDecoders: new Map(),
+    decoders: new Map(),
     outOfTime: () => {
       return now() >= deadline;
     },
     pause: timeSlice(now),
     scopeOf: resourceScopes(objects),
     unicodeMaps: new Map(),
+    widths: { codes: MAX_LETTER_WIDTHS },
   };
 };
 
@@ -835,16 +846,6 @@ const toUnicodeMap = (font: PdfValue, readStream: ReadDecoded, state: PageTextSe
   return state.unicodeMaps.get(unicode.ref);
 };
 
-const encodingDecoder = (font: PdfValue, objects: Map<string, PdfObjectRecord>, { encodingDecoders }: PageTextSearchState) => {
-  if (!encodingDecoders.has(font)) {
-    const characters = codeCharacters(font, objects);
-
-    encodingDecoders.set(font, characters && simpleDecoder(characters));
-  }
-
-  return encodingDecoders.get(font);
-};
-
 const fontDecoder = async (
   font: PdfValue | undefined,
   objects: Map<string, PdfObjectRecord>,
@@ -855,9 +856,15 @@ const fontDecoder = async (
     return undefined;
   }
 
-  const map = await toUnicodeMap(font, readStream, state);
+  if (!state.decoders.has(font)) {
+    const map = await toUnicodeMap(font, readStream, state);
+    const characters = map ? undefined : codeCharacters(font, objects);
+    const decode = map ? mapDecoder(map) : characters && simpleDecoder(characters);
 
-  return map ? mapDecoder(map) : encodingDecoder(font, objects, state);
+    state.decoders.set(font, decode && { decode, widths: codeWidths(font, objects, state.widths) });
+  }
+
+  return state.decoders.get(font);
 };
 
 /** A decoder for each page font resource name; null when the search was cancelled or ran out of time. */
@@ -1034,7 +1041,8 @@ type EncodedByte = {
   start: number;
   end: number;
 };
-type Decoder = (bytes: EncodedByte[]) => {
+type Decode = (bytes: EncodedByte[]) => {
   text: string;
   ranges: ByteRange[];
 };
+type Decoder = { decode: Decode; widths: ReturnType<typeof codeWidths> };
