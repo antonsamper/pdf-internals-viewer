@@ -1,22 +1,38 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-type Entry = { state: unknown; url: URL };
+type Entry = { key: string; state: unknown; url: URL };
 
 /** A tab's history that lands each move in a later task, as browsers do. */
 const fakeBrowser = () => {
-  let entries: Entry[] = ['/earlier', '/before', '/'].map((path) => {
-    return { state: null, url: new URL(path, 'https://example.test') };
+  let keys = 0;
+  const entryAt = (url: URL, state: unknown = null): Entry => {
+    return { key: `key-${keys++}`, state, url };
+  };
+
+  let entries = ['/earlier', '/before', '/'].map((path) => {
+    return entryAt(new URL(path, 'https://example.test'));
   });
   let index = 2;
   const listeners = new Map<string, (event: { persisted: boolean }) => void>();
 
-  const faults = { lostMoves: 0, moves: 0, reloads: 0, slow: false, throttled: false };
+  const faults = { delay: 1, isChromium: false, isUnmarked: false, lostMoves: 0, moves: 0, reloads: 0, slow: false, throttled: false };
   const first = {
     listener: () => {
       return undefined as void;
     },
   };
-  const go = (delta: number) => {
+  /** The moves by name on their way, each with what settles its promises. */
+  const named = new Map<string, () => void>();
+  let onCapture = () => {
+    return undefined as void;
+  };
+
+  let onNavigate: (event: { userInitiated: boolean }) => void = () => {
+    return undefined;
+  };
+
+  /** `target` is worked out when the move lands. */
+  const move = (target: () => number, { isReaders = false, settle }: { isReaders?: boolean; settle?: () => void } = {}) => {
     faults.moves++;
 
     if (faults.lostMoves) {
@@ -25,27 +41,100 @@ const fakeBrowser = () => {
       return;
     }
 
-    if (!delta) {
+    setTimeout(() => {
+      if (!entries[target()]) {
+        settle?.();
+
+        return;
+      }
+
+      onNavigate({ userInitiated: faults.isChromium && isReaders && !faults.isUnmarked });
+      index = target();
+
+      // WebKit counts from a page as soon as it asks for it, and the workspace stays until the page answers.
+      if (faults.slow && entries[index]!.url.pathname !== '/') {
+        return;
+      }
+
+      const land = () => {
+        first.listener();
+        listeners.get('popstate')!({ persisted: false });
+      };
+
+      // Chromium settles a move by name once any move reaches its entry, and sends the event after that. WebKit settles only the
+      // move that landed, once the event's first listener has run.
+      if (faults.isChromium) {
+        named.get(entries[index]!.key)?.();
+
+        setTimeout(() => {
+          onCapture();
+          land();
+        });
+      } else {
+        onCapture();
+
+        if (settle) {
+          settle();
+          setTimeout(land);
+        } else {
+          land();
+        }
+      }
+    }, faults.delay);
+  };
+
+  const go = (delta: number, isReaders = false) => {
+    if (!delta && !faults.lostMoves) {
       faults.reloads++;
     }
 
-    setTimeout(() => {
-      if (entries[index + delta]) {
-        index += delta;
+    move(
+      () => {
+        return index + delta;
+      },
+      { isReaders }
+    );
+  };
 
-        // WebKit counts from a page as soon as it asks for it, and the workspace stays until the page answers.
-        if (faults.slow && entries[index]!.url.pathname !== '/') {
-          return;
-        }
+  const navigation = {
+    addEventListener: (_: string, listener: typeof onNavigate) => {
+      onNavigate = listener;
+    },
+    get currentEntry() {
+      return { index };
+    },
+    entries: () => {
+      return entries;
+    },
+    traverseTo: (key: string) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
 
-        first.listener();
-        listeners.get('popstate')!({ persisted: false });
-      }
-    }, 1);
+      named.set(key, resolve);
+
+      move(
+        () => {
+          const target = entries.findIndex((entry) => {
+            return entry.key === key;
+          });
+
+          // A move to the entry the browser is on does nothing.
+          return target === index ? -1 : target;
+        },
+        { settle: resolve }
+      );
+
+      return { committed: promise, finished: promise };
+    },
   };
 
   vi.stubGlobal('window', {
-    addEventListener: listeners.set.bind(listeners),
+    addEventListener: (type: string, listener: (event: { persisted: boolean }) => void, capture = false) => {
+      if (capture) {
+        onCapture = listener as () => void;
+      } else {
+        listeners.set(type, listener);
+      }
+    },
     history: {
       go,
       get length() {
@@ -56,7 +145,7 @@ const fakeBrowser = () => {
           throw new Error('SecurityError');
         }
 
-        entries = [...entries.slice(0, index + 1), { state, url: new URL(url ?? entries[index]!.url, entries[index]!.url) }].slice(-50);
+        entries = [...entries.slice(0, index + 1), entryAt(new URL(url ?? entries[index]!.url, entries[index]!.url), state)].slice(-50);
         index = entries.length - 1;
       },
       replaceState: (state: unknown) => {
@@ -69,17 +158,21 @@ const fakeBrowser = () => {
     get location() {
       return entries[index]!.url;
     },
+    navigation,
   });
 
   return {
     /** Back from another page that took the place of the entries after this one, with the workspace kept in memory. */
     comeBack: () => {
-      entries = [...entries.slice(0, index + 1), { state: null, url: new URL('https://other.test/') }];
+      entries = [...entries.slice(0, index + 1), entryAt(new URL('https://other.test/'))];
       listeners.get('pageshow')!({ persisted: true });
     },
     faults,
     first,
-    go,
+    /** The browser's own Back or Forward. */
+    go: (delta: number) => {
+      go(delta, true);
+    },
     /** A press for which the browser chose the entry before the app's last move landed. */
     goTo: (entry: number) => {
       index = entries.findIndex(({ state }) => {
@@ -98,7 +191,7 @@ const fakeBrowser = () => {
     },
     /** An address with a `#` typed by hand, which stays on the page and starts the entry numbers again. */
     typeHash: () => {
-      entries = [...entries.slice(0, index + 1), { state: null, url: new URL('#x', entries[index]!.url) }];
+      entries = [...entries.slice(0, index + 1), entryAt(new URL('#x', entries[index]!.url))];
       index++;
       listeners.get('popstate')!({ persisted: false });
     },
@@ -151,6 +244,105 @@ test('keeps both presses when the reader goes back while a move is on its way', 
   vi.advanceTimersByTime(5000);
   expect(browser.now().state).toEqual({ away: 0, entry: 2 });
   expect(shown).toEqual([2]);
+});
+
+test.each([1200, 2500])('moves once when the browser takes %i ms', async (delay) => {
+  const { browser, shown, steps } = await open();
+
+  browser.faults.delay = delay;
+  steps.setStep(4);
+  vi.advanceTimersByTime(10_000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  expect(shown).toEqual([]);
+});
+
+describe.each([
+  { engine: 'Chromium', isChromium: true },
+  { engine: 'WebKit', isChromium: false },
+])('a Back pressed in $engine', ({ isChromium }) => {
+  test('counts while a move takes over a second', async () => {
+    const { browser, shown, steps } = await open();
+
+    Object.assign(browser.faults, { delay: 1200, isChromium });
+    steps.setStep(4);
+    await vi.advanceTimersByTimeAsync(500);
+    browser.go(-1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(browser.now().state).toEqual({ away: 0, entry: 3 });
+    expect(shown).toEqual([3]);
+  });
+
+  test.each([
+    { delay: 1, fault: 'dropped', lostMoves: 1 },
+    { delay: 1200, fault: 'slow', lostMoves: 0 },
+  ])('counts soon after a $fault move and a new step', async ({ delay, lostMoves }) => {
+    const { browser, shown, steps } = await open();
+
+    Object.assign(browser.faults, { delay, isChromium, lostMoves });
+    steps.setStep(4);
+    await vi.advanceTimersByTimeAsync(2300);
+    expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+    steps.setStep(5, true);
+    browser.go(-1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+    expect(shown).toEqual([4]);
+  });
+});
+
+test('counts the second Back after a dropped move when the browser never marks a press', async () => {
+  const { browser, shown, steps } = await open();
+
+  Object.assign(browser.faults, { isChromium: true, isUnmarked: true, lostMoves: 1 });
+  steps.setStep(4);
+  await vi.advanceTimersByTimeAsync(2300);
+  steps.setStep(5, true);
+  // Taken for the second request, so the step stays.
+  browser.go(-1);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+  expect(shown).toEqual([]);
+  browser.go(-1);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  expect(shown).toEqual([4]);
+});
+
+test('keeps a Back pressed in the app while its Forward takes over a second', async () => {
+  const { browser, shown, steps } = await open();
+
+  steps.setStep(3);
+  vi.advanceTimersByTime(5000);
+  browser.faults.delay = 1200;
+  steps.setStep(4);
+  steps.setStep(3);
+  vi.advanceTimersByTime(10_000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 3 });
+  expect(shown).toEqual([]);
+});
+
+test('keeps a Back pressed soon after a dropped move was tried again', async () => {
+  const { browser, shown, steps } = await open();
+
+  browser.faults.lostMoves = 1;
+  steps.setStep(4);
+  vi.advanceTimersByTime(1200);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  browser.go(-1);
+  vi.advanceTimersByTime(10_000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 3 });
+  expect(shown).toEqual([3]);
+});
+
+test('asks again for a dropped move in a browser without the Navigation API', async () => {
+  const { browser, shown, steps } = await open();
+
+  vi.stubGlobal('window', { ...window, history: window.history, location: window.location, navigation: undefined });
+  browser.faults.lostMoves = 1;
+  steps.setStep(4);
+  vi.advanceTimersByTime(5000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  expect(shown).toEqual([]);
 });
 
 test('adds the entries the browser refused once it takes them again', async () => {
