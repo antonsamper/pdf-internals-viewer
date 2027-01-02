@@ -6,6 +6,7 @@ import type { SitePath } from '@/lib/site-content';
 import { AboutPage } from '@/components/about-page';
 import { SiteLinks } from '@/components/site-links';
 import { PublicPage } from '@/content/public-page';
+import { PdfOpenContext } from '@/lib/pdf-open-context';
 import { sitePage } from '@/lib/site-content';
 
 import { StatusBar } from './status-bar';
@@ -28,12 +29,12 @@ export const WorkspaceContent = ({
   showWorkspace: boolean;
   workspace: ReactNode;
 }) => {
-  if (about) {
-    return <AboutPage onFollowLink={onFollowLink} />;
-  }
-
   if (path !== '/') {
-    return <PublicPage key={path} page={sitePage(path)!} onFollowLink={onFollowLink} />;
+    return (
+      <PdfOpenContext value={showWorkspace}>
+        {about ? <AboutPage onFollowLink={onFollowLink} /> : <PublicPage key={path} page={sitePage(path)!} onFollowLink={onFollowLink} />}
+      </PdfOpenContext>
+    );
   }
 
   return showWorkspace ? workspace : empty;
