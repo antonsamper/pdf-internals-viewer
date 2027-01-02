@@ -173,7 +173,7 @@ export const SearchGuide = function SearchGuide() {
         </li>
         <li>Add a note describing what you found.</li>
         <li>
-          To return to it, select it under <strong>Saved places</strong> in the explorer. Its trash button deletes it.
+          To return to it, select it under <strong>Saved places</strong> in the explorer. Its trash button removes it. Undo brings it back.
         </li>
       </ol>
       <p>

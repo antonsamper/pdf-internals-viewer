@@ -198,8 +198,7 @@ const PdfWorkspace = ({
     <PanelBoundary label="the explorer" resetKey={`${filename} ${section}`} moveOn={showOverview}>
       <ExplorerPane
         actionTotal={document && !document.locked ? actionReport.total : undefined}
-        bookmarks={bookmarks.bookmarks}
-        bookmarksSaved={bookmarks.saved}
+        bookmarks={bookmarks}
         document={document}
         issues={loader.issues}
         issueSeverity={loader.issueSeverity}
@@ -219,13 +218,11 @@ const PdfWorkspace = ({
         onNavigate={(id) => {
           return navigate(id);
         }}
-        onNoteBookmark={bookmarks.setNote}
         onPageNavigate={(id, trail) => {
           exploration.visit({ id, section: 'pages', tab: 'properties', trail });
           setMobilePane('inspector');
         }}
         onPageTreeChange={setPageTreeState}
-        onRemoveBookmark={bookmarks.remove}
         onScroll={setObjectScroll}
         onVisitBookmark={(saved: Selection, page) => {
           exploration.visit(saved);

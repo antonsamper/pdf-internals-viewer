@@ -451,6 +451,7 @@ const CompareSection = function CompareSection() {
         <dd>
           Save an object or a byte range and add a note. A saved place is named after its page, font, image or other object. Selecting it
           returns to the same object, tab and selection. Saved places are restored when you reopen the same PDF, even under another name.
+          Undo brings back the last one you removed.
         </dd>
         <dt>Pin to compare</dt>
         <dd>

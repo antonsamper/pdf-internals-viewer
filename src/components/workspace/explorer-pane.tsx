@@ -4,7 +4,6 @@ import { Braces, ChevronRight, FileCode2, FileWarning, Files, FolderOpen, Layers
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PageTreeState, RevealedPage } from '@/components/page-tree';
-import type { SessionBookmark } from '@/components/session-bookmarks';
 import type { ObjectTitle } from '@/lib/object-names';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PdfIssue } from '@/lib/pdf/issues';
@@ -24,6 +23,7 @@ import { matchingResources } from '@/lib/resource-list';
 import { cn } from '@/lib/utils';
 
 import type { Section, Selection } from './types';
+import type { useBookmarks } from './use-bookmarks';
 
 // The object list is virtualised: rows are positioned from this pixel height, so it also sets each row's height.
 const OBJECT_ROW_HEIGHT = 42;
@@ -565,8 +565,7 @@ const emptyListText = (locked: boolean | undefined, filtered: boolean) => {
 
 interface ExplorerPaneProps {
   actionTotal: number | undefined;
-  bookmarks: SessionBookmark<Selection>[];
-  bookmarksSaved: boolean;
+  bookmarks: ReturnType<typeof useBookmarks>;
   document: PdfDocumentInfo | null;
   issues: PdfIssue[];
   issueSeverity: 'error' | 'warning' | undefined;
@@ -586,10 +585,8 @@ interface ExplorerPaneProps {
   selection: Selection;
   onChooseSection: (section: Section) => void;
   onNavigate: (id: string) => void;
-  onNoteBookmark: (key: number, note: string) => void;
   onPageNavigate: (id: string, trail: ExplorationStep[]) => void;
   onPageTreeChange: (state: PageTreeState) => void;
-  onRemoveBookmark: (key: number) => void;
   onScroll: (top: number) => void;
   /** `page` is the number of the page the bookmark is on, which can be the one already open. */
   onVisitBookmark: (saved: Selection, page: number | undefined) => void;
@@ -600,7 +597,6 @@ const NO_PAGES: string[] = [];
 export const ExplorerPane = ({
   actionTotal,
   bookmarks,
-  bookmarksSaved,
   document,
   issues,
   issueSeverity,
@@ -618,10 +614,8 @@ export const ExplorerPane = ({
   selection,
   onChooseSection,
   onNavigate,
-  onNoteBookmark,
   onPageNavigate,
   onPageTreeChange,
-  onRemoveBookmark,
   onScroll,
   onVisitBookmark,
 }: ExplorerPaneProps) => {
@@ -639,10 +633,10 @@ export const ExplorerPane = ({
   const { focusedRef, paneRef } = useListReplacedFocus(key, document);
   // A saved label has only the object's number, so names from the file aren't kept in the browser's storage.
   const namedBookmarks = useMemo(() => {
-    return bookmarks.map((bookmark) => {
+    return bookmarks.rows.map((bookmark) => {
       return { ...bookmark, ...bookmarkName(bookmark.selection, objectMap, pages) };
     });
-  }, [bookmarks, objectMap, pages]);
+  }, [bookmarks.rows, objectMap, pages]);
 
   return (
     <aside ref={paneRef} className="flex h-full min-h-0 flex-col overflow-y-auto bg-sidebar" aria-label="Structure explorer">
@@ -701,12 +695,13 @@ export const ExplorerPane = ({
       )}
       <SessionBookmarks
         bookmarks={namedBookmarks}
-        saved={bookmarksSaved}
+        saved={bookmarks.saved}
         onVisit={(saved) => {
           return onVisitBookmark(saved, pageNumberOf(saved.id, pages, saved.trail));
         }}
-        onNote={onNoteBookmark}
-        onRemove={onRemoveBookmark}
+        onNote={bookmarks.setNote}
+        onRemove={bookmarks.remove}
+        onUndo={bookmarks.undoRemove}
       />
     </aside>
   );
