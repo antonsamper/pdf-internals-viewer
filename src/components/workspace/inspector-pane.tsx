@@ -119,7 +119,7 @@ export interface InspectorPaneProps {
   /** Runs once the preview's code has loaded and its scroll area is on the page. */
   onPreviewShow: () => void;
   onResourceLimitChange: (limit: number) => void;
-  onStructure: () => void;
+  onStructure: ComponentProps<typeof IssuesPanel>['onStructure'];
 }
 
 const paneTitle = ({ busy, preview, section, selected }: Pick<InspectorPaneProps, 'busy' | 'preview' | 'section' | 'selected'>) => {

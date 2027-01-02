@@ -976,7 +976,9 @@ test('gives the same counts in the findings, the explorer and each panel', async
   await page.getByLabel('Open local PDF').setInputFiles(samplePath('broken-xref.pdf'));
   await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
   await expect(overviewFinding(page, 'issues')).toHaveText('2');
-  await expect(page.locator('[data-finding="issues"]')).toContainText('1 error · 1 warning');
+  await expect(page.locator('[data-finding="issues"]')).toContainText(
+    "The file's index gives the wrong place for an object, so the inspector can't read it.1 error · 1 warning"
+  );
   await expect(sections.getByRole('button', { name: /^Issues/ })).toHaveText('Issues2');
 
   // Scripts are some of the actions, so the detail gives the explorer's number.
@@ -12264,6 +12266,9 @@ test('asks for the password of an encrypted PDF whose last update left out its e
   await expect(page.getByText('This PDF is encrypted')).toBeVisible();
   await expect(details).toContainText('Locked. Unlock the PDF');
   await expect(page.getByRole('button', { exact: true, name: 'First page' })).toBeDisabled();
+  await expect(page.locator('[data-finding="issues"]')).toContainText(
+    'The newest part of this file leaves out its encryption settings, so anything saved there may look garbled or empty.1 warning'
+  );
   await password.fill('secret');
   await password.press('Enter');
   await expect(password).toHaveCount(0);
@@ -19722,6 +19727,86 @@ test('preserves later issues and scroll position when returning from evidence', 
   await target.click();
   await page.getByRole('button', { exact: true, name: 'Back' }).click();
   await expect(panel.getByRole('button', { name: 'Inspect 57 0 obj' })).toBeInViewport();
+});
+
+for (const [screen, width, height] of [
+  ['a laptop', 1440, 900],
+  ['a phone', 390, 844],
+] as const) {
+  test(`says what is wrong with a file that lost objects, and leads to where they should be, on ${screen}`, async ({ page }) => {
+    const { bytes, offsets, ranges } = classicPdf([
+      [1, '<< /Type /Catalog /Pages 2 0 R /A 5 0 R /B 5 0 R >>'],
+      [2, '<< /Type /Pages /Kids [5 0 R] /Count 1 >>'],
+      [3, '<< /A 5 0 R >>'],
+      [4, '<< /A 5 0 R >>'],
+      [5, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+      [6, '<< /A 1 >>'],
+    ]);
+
+    for (const id of [5, 6]) {
+      bytes.fill(0x20, ranges.get(id).start, ranges.get(id).end);
+    }
+
+    await page.setViewportSize({ height, width });
+    await page.goto('/');
+    await openBytes(page, 'lost-objects.pdf', bytes);
+    await expect(page.locator('[data-finding="issues"]')).toContainText(
+      "The inspector found no pages. 2 objects couldn't be read, so pages, text or images may be missing."
+    );
+    await expect(page.getByRole('button', { name: 'First page' })).toBeDisabled();
+    const reason = page.getByText('First page can’t be used, because the inspector found no pages in this file.');
+
+    await expect(page.locator('[data-finding="issues"]')).toBeInViewport({ ratio: 1 });
+    await reason.scrollIntoViewIfNeeded();
+    await expect(reason).toBeInViewport({ ratio: 1 });
+
+    await overviewFinding(page, 'issues').click();
+    const panel = page.getByRole('region', { name: 'PDF issues' });
+    const selected = page.locator('[data-hex-byte][data-selected]');
+
+    await expect(panel.getByRole('heading', { name: 'Object could not be read' })).toHaveCount(1);
+    await expect(panel).toContainText('have the same cause: object 5 0 can’t be found or read.');
+    await panel.getByText('Show all 2', { exact: true }).click();
+    await panel.getByRole('button', { exact: true, name: `Show offset ${offsets.get(6)}` }).click();
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toBeInViewport();
+    await expect(selected).toHaveAccessibleName(new RegExp(`^Offset ${offsets.get(6)},`));
+
+    // The list stays open beside the bytes, for the next object.
+    if (width > 900) {
+      await expect(panel.getByRole('button', { exact: true, name: `Show offset ${offsets.get(6)}` })).toBeFocused();
+    }
+  });
+}
+
+test('opens Issues at the top after an object opened from it was scrolled', async ({ page }) => {
+  const { bytes, ranges } = classicPdf([
+    [1, '<< /Type /Catalog /Pages 2 0 R /A 9 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
+    [9, '<< /A 1 >>'],
+  ]);
+
+  bytes.fill(0x20, ranges.get(9).start, ranges.get(9).end);
+  await page.setViewportSize({ height: 480, width: 1440 });
+  await page.goto('/');
+  await openBytes(page, 'lost-object.pdf', bytes);
+  await chooseSection(page, /^Issues/);
+
+  const panel = page.getByRole('region', { name: 'PDF issues' });
+
+  await panel.getByRole('button', { exact: true, name: 'Inspect 1 0 obj' }).click();
+  await expect(panel).toHaveCount(0);
+  const object = documentInspection(page).getByRole('tabpanel');
+
+  await object.evaluate((node) => {
+    node.scrollTop = 100;
+  });
+
+  expect(await settledScrollTop(object)).toBe(100);
+  await chooseSection(page, /^Issues/);
+  await expect(panel).toBeVisible();
+  expect(await settledScrollTop(panel)).toBe(0);
 });
 
 test('opens the broken cross-reference example and follows both findings to evidence', async ({ page }) => {

@@ -419,6 +419,9 @@ const ExploreSection = ({ document, narrow, onNavigate, onOpenFile, onPreview }:
           </ActionButton>
         )}
       </ActionRow>
+      {!document.locked && !document.pages.length && (
+        <OverviewText className="mt-4">First page can’t be used, because the inspector found no pages in this file.</OverviewText>
+      )}
       <OverviewText className="mt-4">
         Follow a reference such as <code>4 0 R</code> to inspect another object. Its source bytes highlight in the hex view.
       </OverviewText>
@@ -553,6 +556,7 @@ const DocumentOverview = (props: DocumentProps) => {
         actionReport={actionReport}
         issues={props.issues}
         locked={document.locked}
+        noPages={!document.pages.length}
         resourceEntries={resourceEntries}
         rows={rows}
         onShowActions={props.onShowActions}

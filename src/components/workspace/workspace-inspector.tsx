@@ -320,9 +320,7 @@ export const WorkspaceInspector = ({
       onResourceLimitChange={(resourceLimit) => {
         return exploration.updateViewports({ resourceLimit });
       }}
-      onStructure={() => {
-        return exploration.chooseSection('structure');
-      }}
+      onStructure={exploration.showIssuePlace}
     />
   );
 };

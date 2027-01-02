@@ -76,13 +76,13 @@ const OpenSection = function OpenSection() {
         </dd>
         <dt>Document overview</dt>
         <dd>
-          Starts with the findings: how many issues, scripts, web links and attachments there are, each linked to its list, and what happens
-          when the PDF opens. Shortcuts to the catalogue, the first page and the page preview follow, then the title, author, producer, and
-          creation and modification dates when the file has them, with a link to the object they come from. Dates keep the time zone the
-          file gives. Next come the PDF version, file size, page count and rotation, the number of indirect objects, the cross-reference
-          format (or “rebuilt” when the cross-references had to be rebuilt by scanning the file) and the encryption status. The triage
-          counts are below them. A locked file shows its password form above the findings, which say Locked until you unlock it. The
-          findings also give the first web address and how many attached files can run code.
+          Starts with the findings: how many issues, scripts, web links and attachments there are, each linked to its list, the most
+          important issue in plain words, and what happens when the PDF opens. Shortcuts to the catalogue, the first page and the page
+          preview follow, then the title, author, producer, and creation and modification dates when the file has them, with a link to the
+          object they come from. Dates keep the time zone the file gives. Next come the PDF version, file size, page count and rotation, the
+          number of indirect objects, the cross-reference format (or “rebuilt” when the cross-references had to be rebuilt by scanning the
+          file) and the encryption status. The triage counts are below them. A locked file shows its password form above the findings, which
+          say Locked until you unlock it. The findings also give the first web address and how many attached files can run code.
         </dd>
       </dl>
       <p>
@@ -427,9 +427,10 @@ const ActionsSection = function ActionsSection() {
         <dt>Issues</dt>
         <dd>
           Parser errors, warnings and inspection limits, each with a plain title, a short explanation, its technical name and a link to the
-          affected object or to the file structure. Labels mark the issues that may affect what you see and those where readers may differ.
-          Many issues have a section to open for the full account, such as how PDFium decides what to read. Issues that say the same about
-          several objects share one row, which opens to list each object. “What this list covers” says what the inspector does not check.
+          affected object, to the place in the file where a missing object should be, or to the file structure. Labels mark the issues that
+          may affect what you see and those where readers may differ. Many issues have a section to open for the full account, such as how
+          PDFium decides what to read. Issues that say the same about several objects share one row, which opens to list each object. “What
+          this list covers” says what the inspector does not check.
         </dd>
       </dl>
       <p>

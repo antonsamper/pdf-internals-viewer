@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 
+import { useMemo } from 'react';
+
 import type { ActionKind } from '@/lib/pdf/action-kinds';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
 import type { PdfIssue } from '@/lib/pdf/issues';
@@ -11,7 +13,7 @@ import { Note } from '@/components/inspector/notes';
 import { ObjectName } from '@/components/inspector/object-name';
 import { SectionHeading } from '@/components/inspector/pane';
 import { attachmentDetail, linkDetail, scriptDetail } from '@/lib/finding-details';
-import { issueSummary } from '@/lib/pdf/issues';
+import { issueSummary, mainIssueText } from '@/lib/pdf/issues';
 import { countText } from '@/lib/triage-view';
 
 const Finding = ({
@@ -60,7 +62,11 @@ const LockedFindings = ({ issues, onShowIssues }: { issues: PdfIssue[]; onShowIs
     <>
       <Finding
         count="Locked"
-        detail={`${issueSummary(issues)} · structure not checked`}
+        detail={
+          <>
+            <IssuesDetail issues={issues} locked noPages={false} /> · structure not checked
+          </>
+        }
         label="Issues"
         where="Issues"
         onShow={onShowIssues}
@@ -71,11 +77,35 @@ const LockedFindings = ({ issues, onShowIssues }: { issues: PdfIssue[]; onShowIs
   );
 };
 
+/** The most important issue in words, then how many there are of each severity. Notes above Findings already say that a file is locked. */
+const IssuesDetail = ({ issues, locked, noPages }: { issues: PdfIssue[]; locked?: boolean; noPages: boolean }) => {
+  const main = useMemo(() => {
+    return mainIssueText(
+      issues.filter(({ severity }) => {
+        return !locked || severity === 'error' || severity === 'warning';
+      })
+    );
+  }, [issues, locked]);
+
+  return (
+    <>
+      {main && (
+        <span className="block text-foreground">
+          {noPages && 'The inspector found no pages. '}
+          {main}
+        </span>
+      )}
+      {issueSummary(issues)}
+    </>
+  );
+};
+
 /** What the checks found, each count with a link to its list. It describes the file and never rates it. */
 export const OverviewFindings = ({
   actionReport,
   issues,
   locked,
+  noPages,
   resourceEntries,
   rows,
   onShowActions,
@@ -85,6 +115,7 @@ export const OverviewFindings = ({
   actionReport: PdfActionReport;
   issues: PdfIssue[];
   locked: boolean;
+  noPages: boolean;
   resourceEntries: ResourceEntry[];
   rows: TriageRow[];
   onShowActions: (kind: ActionKind) => void;
@@ -120,7 +151,7 @@ export const OverviewFindings = ({
           <>
             <Finding
               count={issueCount.toLocaleString('en-US')}
-              detail={issueSummary(issues)}
+              detail={<IssuesDetail issues={issues} noPages={noPages} />}
               label="Issues"
               where="Issues"
               onShow={onShowIssues}

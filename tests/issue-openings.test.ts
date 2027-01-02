@@ -327,13 +327,13 @@ describe('issue openings', () => {
     [
       'Chrome reads some objects differently',
       'readers',
-      'Chrome reads other copies of more objects in this file than this list names one by one,',
+      "Chrome reads other copies of some objects in this file, so it may show other content or run actions that aren't listed here.",
       'PDFium rebuild: 3 more object numbers that PDFium reads differently are not listed.',
     ],
     [
       "Wrong positions in the file's index",
       'visible',
-      "This file's index gives wrong positions for objects, so the inspector scanned the file for them.",
+      "This file's index gives wrong positions for objects, so other readers may not open it.",
       'Wrong offsets: 5 of 5 offsets in the cross-references are 1 byte too high. The inspector found the objects by scanning the file.',
     ],
     [
@@ -351,7 +351,7 @@ describe('issue openings', () => {
     [
       'Damaged index rebuilt',
       'visible',
-      "The file's index was damaged, so the inspector rebuilt it by scanning the file.",
+      "The file's index was damaged and had to be rebuilt, so objects or pages may be missing here.",
       'Recovered structure: cross-reference information was invalid. Object locations and relationships may be incomplete.',
     ],
     [
@@ -375,7 +375,7 @@ describe('issue openings', () => {
     [
       "Refers to more objects the inspector can't read",
       'visible',
-      "This object refers to more objects the inspector can't find or read than the list names one by one",
+      "This object refers to at least one other object that the inspector can't find or read, so some content may be missing.",
       'Dangling or unresolved references not listed: 1. Warnings list the first 1,000 of each object and 10,000 in all.',
     ],
     [
@@ -615,13 +615,13 @@ describe('issue openings', () => {
     [
       'More blocks with bytes left over',
       'visible',
-      'More blocks of data end partway through than this list names one by one.',
+      'Some blocks of data in this file end partway through.',
       'Cut-off rows not listed: 3 more streams have one.',
     ],
     [
       "Chrome can't read this block of objects",
       'visible',
-      "Chrome can't read this block of objects.",
+      "Chrome can't read a block of objects in this file.",
       "PDFium can't read this object stream because of its /Crypt filter, so it reads none of the objects packed in it and may use other copies of them.",
     ],
     [
@@ -639,7 +639,7 @@ describe('issue openings', () => {
     [
       'More objects from damaged blocks',
       'visible',
-      'More objects come from damaged blocks of data than this list names, so what you see for them may be wrong.',
+      'Some objects come from damaged blocks of data, so what you see for them may be wrong.',
       'More packed objects may be damaged: 700 more objects are in object streams whose data is cut off or damaged. Issues lists the first 100.',
     ],
     [
@@ -655,7 +655,12 @@ describe('issue openings', () => {
       "Encrypted string padding invalid: the AES ciphertext of 1 string in this object doesn't end in valid padding, so the data may be cut off or damaged. All the decrypted blocks are shown.",
     ],
     ['Object cut off or damaged', 'visible', 'This object looks cut off or damaged.', 'Object 5 0 appears corrupted or truncated'],
-    ['Object could not be read', 'visible', "The inspector couldn't read an object in this file.", 'Object 3 0 could not be resolved.'],
+    [
+      'Object could not be read',
+      'visible',
+      "The inspector couldn't read an object in this file, so any page, text or image that needs it may be missing here.",
+      'Object 3 0 could not be resolved.',
+    ],
     [
       'Something unexpected in the file',
       'visible',
@@ -665,7 +670,7 @@ describe('issue openings', () => {
     [
       'Something unexpected in the file',
       'visible',
-      'More objects look cut off or damaged than this list names one by one.',
+      'Some objects in this file look cut off or damaged.',
       'Corrupted or truncated objects not listed: 3 more objects run into the next one.',
     ],
     [
@@ -690,13 +695,13 @@ describe('issue openings', () => {
     [
       'Something unexpected in the file',
       'visible',
-      "The file doesn't start the way a PDF should.",
+      "The file doesn't start the way a PDF should, so other readers may not open it.",
       'PDF header found at offset 5 (expected 0)',
     ],
     [
       'Something unexpected in the file',
       'visible',
-      'The file gives the wrong length for some data, so the inspector searched for its end.',
+      'The file gives the wrong length for some data, so content may be cut short.',
       'Object parse warning at offset 361: Stream /Length 7 does not point at endstream, scanning for actual end',
     ],
     [

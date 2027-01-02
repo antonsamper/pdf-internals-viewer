@@ -1055,7 +1055,7 @@ describe('streams that share one /Length object', () => {
       documentIssues(document).map((issue) => {
         return issue.evidence;
       })
-    ).toContain(broken);
+    ).toContain(`${broken}\nObject 4 0 could not be resolved.`);
     for (const id of [10, 11, 12]) {
       expect(object(document, `${id} 0`).provenance).toEqual({ range: ranges.get(id), type: 'file' });
       expect(inspector.readStream(`${id} 0`, 'raw').text).toBe('abc');

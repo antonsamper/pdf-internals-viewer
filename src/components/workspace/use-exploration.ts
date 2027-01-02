@@ -4,6 +4,7 @@ import type { InspectorTab } from '@/components/object-inspector';
 import type { ActionFilter } from '@/lib/pdf/action-kinds';
 import type { EmbeddedDownload } from '@/lib/pdf/downloads';
 import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
+import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { ByteRange, PdfDocumentInfo, PdfObjectRecord } from '@/lib/pdf/types';
 
@@ -44,6 +45,18 @@ interface ExplorationDeps {
   setMobilePane: (pane: string) => void;
   setNotice: (notice: string | null) => void;
 }
+
+/** Issues stays beside the bytes one of its buttons selects, so its open lists and scroll position stay too. */
+const keptIssues = (next: Selection, { id, section }: Selection, viewports: ReturnType<typeof newViewports>) => {
+  const { inspector, issueCoverageOpen, issueDetailsOpen, issueLimit, issueListLimits } = viewports;
+
+  return (
+    !id &&
+    !next.id &&
+    section === 'issues' &&
+    next.section === section && { inspector: { ...inspector }, issueCoverageOpen, issueDetailsOpen, issueLimit, issueListLimits }
+  );
+};
 
 /** Back/forward history of what the user has inspected, plus per-visit scroll positions. */
 export const useExploration = ({ attachments, document, objectMap, objects, onArrive, setMobilePane, setNotice }: ExplorationDeps) => {
@@ -110,7 +123,7 @@ export const useExploration = ({ attachments, document, objectMap, objects, onAr
       return;
     }
 
-    const entry = { ...newViewports(), ...(actionFilter && { actionFilter }) };
+    const entry = { ...newViewports(), ...keptIssues(next, selection, viewports), ...(actionFilter && { actionFilter }) };
 
     // Changing section or byte range keeps the same object in the inspector, so its expanded lists and scroll position carry over.
     if (next.id && next.id === selection.id) {
@@ -284,6 +297,14 @@ export const useExploration = ({ attachments, document, objectMap, objects, onAr
     selectedRange,
     selection,
     showActions,
+    /** Shows the place in the file where an object should be, or the file structure when it isn't known. */
+    showIssuePlace: (place: PdfIssue['place']) => {
+      if (place) {
+        selectRange({ end: place.offset + 1, start: place.offset }, `Object ${place.id} should be here. It couldn’t be read.`);
+      } else {
+        chooseSection('structure');
+      }
+    },
     /** What the selected object is headed with. */
     title,
     /** The selection's trail, with the names to show. */

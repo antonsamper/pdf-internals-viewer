@@ -61,7 +61,11 @@ const matching = (pattern: RegExp) => {
   };
 };
 
+const UNREAD_TITLE = 'Object could not be read';
 const PACKED_DAMAGE = 'Packed object may be damaged: ';
+
+/** The object's index entry leads to another object, so this one couldn't be read from it. */
+const LEADS_ELSEWHERE = /different object identity: the entry leads to object/;
 
 /** Checked in order; the first match classifies the diagnostic. */
 const DIAGNOSTIC_RULES: DiagnosticRule[] = [
@@ -425,7 +429,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
         effect: 'readers',
         matches: /PDFium reads differently (?:is|are) not listed\.$/,
         summary:
-          "Chrome reads other copies of more objects in this file than this list names one by one, so it may show other content or run actions that aren't listed here.",
+          "Chrome reads other copies of some objects in this file, so it may show other content or run actions that aren't listed here. This list doesn't name them all.",
       },
       {
         effect: 'visible',
@@ -471,7 +475,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/^Wrong offsets: /),
     severity: 'warning',
     summary:
-      "This file's index gives wrong positions for objects, so the inspector scanned the file for them. Other readers may not open it. If your program wrote it, check the object numbers and positions it lists. Positions count from 0.",
+      "This file's index gives wrong positions for objects, so other readers may not open it. The inspector scanned the file for them. If your program wrote it, check the object numbers and positions it lists. Positions count from 0.",
     technicalName: 'Wrong offsets in the cross-references',
     title: "Wrong positions in the file's index",
   },
@@ -480,7 +484,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/Recovered structure:/),
     severity: 'warning',
     summary:
-      "The file's index was damaged, so the inspector rebuilt it by scanning the file. Objects or pages may be missing here, and other readers may not open it. If you trust where it came from, ask for a fresh copy.",
+      "The file's index was damaged and had to be rebuilt, so objects or pages may be missing here. Other readers may not open the file. If you trust where it came from, ask for a fresh copy.",
     technicalName: 'Damaged cross-references recovered',
     title: 'Damaged index rebuilt',
     variants: [
@@ -519,7 +523,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     variants: [
       {
         effect: 'visible',
-        matches: /different object identity: the entry leads to object/,
+        matches: LEADS_ELSEWHERE,
         pdfium: true,
         summary:
           "What you see here may be wrong or missing, because the file's index leads to a different object. Chrome can't load this one from there, so it may leave it out.",
@@ -551,7 +555,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/Dangling or unresolved references not listed:/),
     severity: 'warning',
     summary:
-      "This object refers to more objects the inspector can't find or read than the list names one by one, so some content may be missing. The message below says how many more.",
+      "This object refers to at least one other object that the inspector can't find or read, so some content may be missing. This list doesn't name them all, and the message below says how many it leaves out.",
     technicalName: 'More unresolved object references',
     title: "Refers to more objects the inspector can't read",
   },
@@ -955,7 +959,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/^Cut-off rows not listed:/),
     severity: 'warning',
     summary:
-      'More blocks of data end partway through than this list names one by one. Objects at the end of them may be missing. The message below says how many more.',
+      "Some blocks of data in this file end partway through. Objects at the end of them may be missing. This list doesn't name all the blocks, and the message below says how many it leaves out.",
     technicalName: 'More streams end partway through a row',
     title: 'More blocks with bytes left over',
   },
@@ -967,7 +971,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     pdfium: true,
     severity: 'warning',
     summary:
-      "Chrome can't read this block of objects. If the main record or a page is in it, Chrome may show another copy or not open the file.",
+      "Chrome can't read a block of objects in this file. If the main record or a page is in it, Chrome may show another copy or not open the file.",
     technicalName: "PDFium can't read this object stream",
     title: "Chrome can't read this block of objects",
   },
@@ -1000,7 +1004,7 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/^More packed objects may be damaged:/),
     severity: 'warning',
     summary:
-      'More objects come from damaged blocks of data than this list names, so what you see for them may be wrong. Each one shows its own warning when you open it.',
+      "Some objects come from damaged blocks of data, so what you see for them may be wrong. This list doesn't name them all, but each one shows its own warning when you open it.",
     technicalName: 'More objects in damaged object streams',
     title: 'More objects from damaged blocks',
   },
@@ -1041,16 +1045,16 @@ const DIAGNOSTIC_RULES: DiagnosticRule[] = [
     matches: matching(/could not be resolved|container is unavailable/),
     severity: 'warning',
     summary:
-      "The inspector couldn't read an object in this file. Any page, text or image that needs it may be missing here. Other readers may still show it.",
+      "The inspector couldn't read an object in this file, so any page, text or image that needs it may be missing here. Other readers may still show it.",
     technicalName: 'Indirect object that could not be resolved',
-    title: 'Object could not be read',
+    title: UNREAD_TITLE,
   },
 ];
 
 const PARSER_WARNING: IssueText = {
   severity: 'warning',
   summary:
-    "The inspector found something it didn't expect in the file, and can't tell whether it changes what you see. If something looks wrong, start with the message below.",
+    "The inspector found something it didn't expect in the file, and can't tell whether it changes what you see. If something looks wrong, this may be the cause.",
   technicalName: 'Parser warning',
   title: 'Something unexpected in the file',
   variants: [
@@ -1064,12 +1068,13 @@ const PARSER_WARNING: IssueText = {
       effect: 'visible',
       matches: /^(?:Failed to (?:parse|extract) object|Object stream \d+ not found|Object stream index does not match|Object \d+ \d+: )/,
       summary:
-        'The inspector had trouble reading an object in this file, so any page, text or image that needs it may be missing or wrong. The message below says which object, when that is known.',
+        'The inspector had trouble reading an object in this file, so any page, text or image that needs it may be missing or wrong.',
     },
     {
       effect: 'visible',
       matches: /^Corrupted or truncated objects not listed/,
-      summary: 'More objects look cut off or damaged than this list names one by one. Content that needs them may be missing or wrong.',
+      summary:
+        "Some objects in this file look cut off or damaged. Content that needs them may be missing or wrong. This list doesn't name them all.",
     },
     {
       effect: 'visible',
@@ -1106,13 +1111,13 @@ const PARSER_WARNING: IssueText = {
     {
       effect: 'visible',
       matches: /^PDF header (?:found at offset|not found)/,
-      summary: "The file doesn't start the way a PDF should. The inspector read it anyway, but other readers may not open it.",
+      summary: "The file doesn't start the way a PDF should, so other readers may not open it. The inspector read it anyway.",
     },
     {
       effect: 'visible',
       matches: /Stream \/Length \S+ does not point at endstream/,
       summary:
-        "The file gives the wrong length for some data, so the inspector searched for its end. If that isn't the right place, content may be cut short. Other readers may show less of it.",
+        'The file gives the wrong length for some data, so content may be cut short. The inspector searched for the end of the data instead. Other readers may show less of it.',
     },
   ],
 };
@@ -1223,6 +1228,39 @@ const objectWarnings = function* objectWarnings(document: PdfDocumentInfo): Gene
   }
 };
 
+/** Names an object that couldn't be read. Evidence about PDFium can give the offset of another copy, so it isn't included. */
+const UNREAD_ID =
+  /^(?:Failed to parse object |Dangling or unresolved reference: |Object (?=\d+ \d+(?: could not be resolved| is unavailable|: Cross-reference target)))(\d+ \d+)/;
+const READ_FAILURE = /^Failed to parse object (\d+ \d+): /;
+const UNREAD = /^Object (\d+ \d+) could not be resolved\.$/;
+
+/** The parser gives an object it can't read two warnings, one for the reason and one for the outcome. This makes them one. */
+const joinReadFailures = (warnings: string[]) => {
+  const unread = new Map(
+    warnings.flatMap((warning) => {
+      const id = UNREAD.exec(warning)?.[1];
+
+      return id ? [[id, warning] as const] : [];
+    })
+  );
+  const joined = new Set<string>();
+  const issues = warnings.map((warning) => {
+    const id = READ_FAILURE.exec(warning)?.[1];
+
+    if (!id || !unread.has(id) || joined.has(id)) {
+      return warning;
+    }
+
+    joined.add(id);
+
+    return `${warning}\n${unread.get(id)}`;
+  });
+
+  return issues.filter((warning) => {
+    return !joined.has(UNREAD.exec(warning)?.[1] ?? '');
+  });
+};
+
 export const documentIssues = function documentIssues(document: PdfDocumentInfo): PdfIssue[] {
   const available = new Set(
     document.objects.map((object) => {
@@ -1254,6 +1292,13 @@ export const documentIssues = function documentIssues(document: PdfDocumentInfo)
     return longText === undefined ? place() : (placeOfLongText[longText] ??= place());
   };
 
+  const placeOf = (evidence: string) => {
+    const id = UNREAD_ID.exec(evidence)?.[1];
+    const offset = id && document.unreadOffsets?.get(id);
+
+    return offset ? { id, offset } : undefined;
+  };
+
   const addIssue = (evidence: string, objectId?: string, longText?: number) => {
     const texts = listed.get(objectId) ?? new Set();
     const key = keyOf(evidence, longText);
@@ -1263,12 +1308,17 @@ export const documentIssues = function documentIssues(document: PdfDocumentInfo)
     }
 
     // The id leaves the evidence out, as every issue has its own copy of it.
-    issues.push({ ...classify(evidence, longText), id: JSON.stringify([objectId ?? null, texts.size]), objectId });
+    issues.push({
+      ...classify(evidence, longText),
+      id: JSON.stringify([objectId ?? null, texts.size]),
+      objectId,
+      place: placeOf(evidence),
+    });
     listed.set(objectId, texts.add(key));
   };
 
-  for (const evidence of document.warnings) {
-    const id = /^Object (\d+ \d+)(?::| )/.exec(evidence)?.[1];
+  for (const evidence of joinReadFailures(document.warnings)) {
+    const id = /^(?:Object|Failed to parse object) (\d+ \d+)(?::| )/.exec(evidence)?.[1];
 
     addIssue(evidence, id && available.has(id) ? id : undefined);
   }
@@ -1315,6 +1365,8 @@ export interface PdfIssue {
   /** What someone who knows PDFs calls the issue, when the title is in plain words. */
   technicalName?: string;
   objectId?: string;
+  /** Where the index puts the object the evidence names, when the inspector couldn't read it there. */
+  place?: { id: string; offset: number };
 }
 /** Issues that say the same about different evidence, so a list can say it once. */
 export interface IssueGroup {
@@ -1334,6 +1386,68 @@ export const leadingIssue = (issues: PdfIssue[]): PdfIssue | undefined => {
   return issues.find(({ leads }) => {
     return leads;
   });
+};
+
+/** The most important issue in one sentence: how many objects were lost, or the start of the issue's opening. */
+export const mainIssueText = (issues: PdfIssue[]): string | undefined => {
+  const leading = leadingIssue(issues);
+
+  if (leading) {
+    return `${leading.title}.`;
+  }
+
+  const unread = issues.some(({ title }) => {
+    return title === UNREAD_TITLE;
+  });
+  const lost = new Set(
+    issues.flatMap(({ evidence, objectId, severity }) => {
+      // An issue with an object of its own is about one that could be read, unless its index entry leads to another object.
+      if (objectId) {
+        return LEADS_ELSEWHERE.test(evidence) ? objectId : [];
+      }
+
+      return (severity !== 'limitation' && UNREAD_ID.exec(evidence)?.[1]) || [];
+    })
+  ).size;
+
+  if (unread && lost) {
+    return `${plural(lost, 'object')} couldn't be read, so pages, text or images may be missing.`;
+  }
+
+  const importance = ({ effect, severity }: PdfIssue) => {
+    return issueOrder.indexOf(severity) + (effect === 'visible' ? 0 : issueOrder.length);
+  };
+
+  const [issue] = issues.toSorted((a, b) => {
+    return importance(a) - importance(b);
+  });
+
+  if (!issue || issue.severity === 'info') {
+    return undefined;
+  }
+
+  // "This object" means nothing away from the issue's own row.
+  return issue.summary
+    .replace(/(?<=\.) .*/, '')
+    .replace('This object', 'An object')
+    .replace('this object', 'an object');
+};
+
+/** The missing object that the most references in a row lead to, when at least three do. */
+export const sharedCause = (issues: PdfIssue[]) => {
+  const counts = new Map<string, number>();
+  let cause: { count: number; id: string; place: PdfIssue['place'] } | undefined;
+
+  for (const { evidence, place } of issues) {
+    // Numbers with more digits may have been rounded, so different ones can look the same.
+    const id = /^Dangling or unresolved reference: (\d{1,15} \d{1,15}) R$/.exec(evidence)?.[1] ?? '';
+    const count = (counts.get(id) ?? 0) + 1;
+
+    counts.set(id, count);
+    cause = id && count > Math.max(2, cause?.count ?? 0) ? { count, id, place } : cause;
+  }
+
+  return cause;
 };
 
 const rank = ({ issues: [{ leads, severity }] }: IssueGroup) => {
