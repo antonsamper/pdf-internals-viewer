@@ -156,9 +156,10 @@ export const SearchGuide = function SearchGuide() {
       </p>
       <p>
         Common causes include a font that doesn’t say which letter a code stands for, a letter name the app doesn’t know, text inside Form
-        XObjects, spaces or reading order reconstructed from glyph positions, and incomplete stream inspection. The message alone cannot
-        identify which cause applies. Check other source locations for Show bytes, or use Open page preview to inspect the page. Inspect
-        content stream opens a candidate container; its highlight does not identify the word.
+        XObjects, spaces or reading order reconstructed from glyph positions, a word drawn in pieces with a font that gives no letter
+        widths, and incomplete stream inspection. The message alone cannot identify which cause applies. Check other source locations for
+        Show bytes, or use Open page preview to inspect the page. Inspect content stream opens a candidate container; its highlight does not
+        identify the word.
       </p>
       <p>
         Compression or encryption alone does not prevent decoded byte mapping. When mapping succeeds, Decoded bytes highlights the matching

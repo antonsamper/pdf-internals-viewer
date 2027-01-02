@@ -12,6 +12,8 @@ export const MAX_MARKDOWN_WARNINGS = 50;
 export const MARKDOWN_HEX_BYTES = 256;
 /** Text source locations listed for one page of page-text search results. */
 export const MAX_TEXT_SOURCES = 100;
+/** Letter widths one page-text search reads from fonts, about 40 MB of them. Words drawn in pieces in the fonts after that aren't mapped. */
+export const MAX_LETTER_WIDTHS = 1_000_000;
 /** /Contents references followed for one page of page-text search results. */
 export const MAX_CONTENT_REFERENCES = 10_000;
 export const MAX_OBJECTS = 100_000;
