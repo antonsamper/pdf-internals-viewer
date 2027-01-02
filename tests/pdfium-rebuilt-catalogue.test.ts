@@ -362,9 +362,20 @@ describe.each([...REBUILDS, ['pages', withoutPages] as [string, Sections]])('the
   );
 });
 
+const OTHER_LANGUAGE = '<< /Type /Catalog /Pages 2 0 R /Lang (en) >>';
+
+it.each([
+  ['names the catalogue', '% note >>\n', 'PDFium reads object 9 0 as the catalogue, because the last trailer in the file names it'],
+  ['is not certain of the catalogue', '% /Root 1 0 R\n', 'the file has another /Root that the inspector does not read as the last trailer'],
+])('%s of a last trailer with the comment %j between its entries', async (_, comment, expected) => {
+  const tail = `${object(9, USABLE)}${object(1, OTHER_LANGUAGE)}trailer\n<< /Root 9 0 R ${comment}>>\n`;
+
+  expect((await inspect(freed, tail)).warnings).toContain(expected);
+});
+
 it('names no catalogue when the last trailer has unusual syntax and names another object', async () => {
   // PDFium reads the trailer in spite of the comment, and object 9 as the catalogue.
-  const tail = `${object(9, USABLE)}${object(1, '<< /Type /Catalog /Pages 2 0 R /Lang (en) >>')}trailer\n<< /Root 9 0 R % note\n>>\n`;
+  const tail = `${object(9, USABLE)}${object(1, OTHER_LANGUAGE)}trailer\n<< /Root 9 0 R /X [ % note\n] >>\n`;
   const { rebuild, warnings } = await inspect(freed, tail);
 
   expect(rebuild).toMatchObject({ limited: true, reason: 'freed-root' });
@@ -377,7 +388,7 @@ it('names no catalogue when the last trailer has unusual syntax and names anothe
 it('still names another copy of the catalogue when the last trailer has unusual syntax but every trailer names one object', async () => {
   const { rebuild } = await inspect(
     freed,
-    `${object(1, '<< /Type /Catalog /Pages 2 0 R /Lang (en) >>')}trailer\n<< /Root 1 0 R % note\n>>\n`
+    `${object(1, '<< /Type /Catalog /Pages 2 0 R /Lang (en) >>')}trailer\n<< /Root 1 0 R /X [ % note\n] >>\n`
   );
 
   expect(rebuild).toEqual({ catalogue: '1 0', count: 0, ids: [], reason: 'freed-root' });

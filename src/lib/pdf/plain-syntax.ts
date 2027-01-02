@@ -13,8 +13,10 @@ import { MAX_PLAIN_FILE_STEPS, MAX_PLAIN_KEYS, MAX_PLAIN_PART_STEPS } from './li
 const MAX_OBJECT_NUMBER = 24 * 1024 * 1024;
 const MAX_GENERATION = 65_535;
 const MAX_DEPTH = 30;
-/** Readers differ on integers that need more than 32 bits. */
+/** PDFium reads a larger integer as negative for some keys and as written for others. One that needs more than 32 bits is 0. */
 const MAX_INTEGER = 2 ** 31 - 1;
+/** The highest integer that is plain for a key whose number no check relies on, such as an encrypted file's /P without its sign. */
+const MAX_UNSIGNED_INTEGER = 2 ** 32 - 1;
 const MAX_DIGITS = 10;
 /** The widest field of a cross-reference stream that every reader reads whole. PDFium drops the bytes before the last four of a wider one. */
 const MAX_FIELD_BYTES = 4;
@@ -63,6 +65,9 @@ const READ_KEYS = [
  * refers to, even when it then rebuilds them.
  */
 const LOADED_KEYS = ['Index', 'Prev', 'Size', 'Type', 'W', 'XRefStm'] as const;
+
+/** The keys whose numbers a check relies on, here or in the page count, and those that say how a file is encrypted. */
+const RELIED_ON_KEYS = [...READ_KEYS, 'Count', 'R', 'V'];
 
 /** Where the values of a dictionary's `READ_KEYS` start. */
 type Entries = Map<(typeof READ_KEYS)[number], number>;
@@ -373,13 +378,30 @@ const isSignedOrDecimal = ({ bytes, digits }: Tokens, from: number, to: number) 
   return (point > start || point + 1 < to) && isDigits(start, point) && isDigits(point + 1, to) && digits(start, point) < MAX_INTEGER;
 };
 
-const readWord = (tokens: Tokens) => {
+const isNamed = (tokens: Tokens, offset: number | undefined, name: string) => {
+  const end = (offset ?? 0) + 1 + name.length;
+
+  return offset !== undefined && tokens.spells(`/${name}`, offset) && BYTE_KINDS[tokens.bytes[end]] !== REGULAR;
+};
+
+/** Whether no check relies on the number of a key, which starts at an offset after its slash. */
+const isUnrelatedKey = (tokens: Tokens, key: number | undefined) => {
+  return (
+    key !== undefined &&
+    !RELIED_ON_KEYS.some((name) => {
+      return isNamed(tokens, key - 1, name);
+    })
+  );
+};
+
+/** Reads a number, a reference or a literal. `key` is where the key it belongs to starts, if it is in a dictionary. */
+const readWord = (tokens: Tokens, key?: number) => {
   const from = tokens.word();
   const to = tokens.position();
   const value = tokens.digits(from, to);
 
   if (value >= 0) {
-    requireThat(value <= MAX_INTEGER);
+    requireThat(value <= MAX_INTEGER || (value <= MAX_UNSIGNED_INTEGER && isUnrelatedKey(tokens, key)));
     readReference(tokens, value);
 
     return;
@@ -430,6 +452,20 @@ const requireDistinct = (tokens: Tokens, names: number[], first: number) => {
   }
 };
 
+/** Moves to the end of the comment that starts here. */
+const skipComment = (tokens: Tokens) => {
+  const { bytes } = tokens;
+  const from = tokens.position();
+  let at = from;
+
+  while (at < bytes.length && bytes[at] !== 0x0a && bytes[at] !== 0x0d) {
+    at++;
+  }
+
+  tokens.spend(at - from);
+  tokens.seek(at);
+};
+
 /** Reads values, whose dictionaries share one list of where the keys start in those still open. */
 const valueReader = (tokens: Tokens, budget: SyntaxBudget) => {
   const keys: number[] = [];
@@ -444,12 +480,12 @@ const valueReader = (tokens: Tokens, budget: SyntaxBudget) => {
     tokens.symbol(']');
   };
 
-  const readDictionary = (depth: number, visit?: (key: number, keyEnd: number) => void) => {
+  const readDictionary = (depth: number, visit?: (key: number, keyEnd: number) => void, skip = tokens.skipSpace) => {
     const first = keys.length;
 
     tokens.symbol('<<');
 
-    for (tokens.skipSpace(); !tokens.spells('>>'); tokens.skipSpace()) {
+    for (skip(); !tokens.spells('>>'); skip()) {
       keys.push(readName(tokens, false));
       budget.heldKeys = Math.max(budget.heldKeys, keys.length);
       requireBudget(keys.length <= MAX_PLAIN_KEYS);
@@ -478,7 +514,7 @@ const valueReader = (tokens: Tokens, budget: SyntaxBudget) => {
     } else if (byte === 0x28) {
       readString(tokens);
     } else if (byte !== 0x3c) {
-      readWord(tokens);
+      readWord(tokens, keys.at(-1));
     } else if (tokens.spells('<<')) {
       readDictionary(depth);
     } else {
@@ -486,11 +522,11 @@ const valueReader = (tokens: Tokens, budget: SyntaxBudget) => {
     }
   };
 
-  /** Reads a dictionary that isn't inside another value. */
-  const readEntries = () => {
+  /** Reads a dictionary that isn't inside another value. `skip` moves past what may come before a key. */
+  const readEntries = (skip?: () => void) => {
     const entries: Entries = new Map();
 
-    readDictionary(0, (from, end) => {
+    const visit = (from: number, end: number) => {
       const key = READ_KEYS.find((name) => {
         return name.length === end - from && tokens.spells(name, from);
       });
@@ -498,7 +534,9 @@ const valueReader = (tokens: Tokens, budget: SyntaxBudget) => {
       if (key) {
         entries.set(key, tokens.position());
       }
-    });
+    };
+
+    readDictionary(0, visit, skip);
 
     return entries;
   };
@@ -524,12 +562,6 @@ const readAt = (tokens: Tokens, offset: number | undefined, read: () => void) =>
   tokens.seek(offset ?? from);
   read();
   tokens.seek(from);
-};
-
-const isNamed = (tokens: Tokens, offset: number | undefined, name: string) => {
-  const end = (offset ?? 0) + 1 + name.length;
-
-  return offset !== undefined && tokens.spells(`/${name}`, offset) && BYTE_KINDS[tokens.bytes[end]] !== REGULAR;
 };
 
 const integerAt = (tokens: Tokens, offset: number | undefined) => {
@@ -647,11 +679,18 @@ const readObject = (tokens: Tokens, values: Values): Part => {
   return { entries, stream: { dataBytes, dictionaryBytes, objectNumber, offset } };
 };
 
+/** Reads a trailer. ReportLab writes a comment between two of its entries, and every reader skips one there. */
 const readTrailer = (tokens: Tokens, values: Values): Part => {
+  const skip = () => {
+    for (tokens.skipSpace(); tokens.spells('%'); tokens.skipSpace()) {
+      skipComment(tokens);
+    }
+  };
+
   tokens.keyword('trailer');
   tokens.skipSpace();
 
-  return { entries: values.readEntries() };
+  return { entries: values.readEntries(skip) };
 };
 
 /** Reads an xref table row, such as `0000000015 00000 n` and a two-byte line end. */
@@ -689,20 +728,7 @@ const readTable = (tokens: Tokens, values: Values) => {
   return readTrailer(tokens, values);
 };
 
-const skipComment = (tokens: Tokens) => {
-  const { bytes } = tokens;
-  const from = tokens.position();
-  let at = from;
-
-  while (at < bytes.length && bytes[at] !== 0x0a && bytes[at] !== 0x0d) {
-    at++;
-  }
-
-  tokens.spend(at - from);
-  tokens.seek(at);
-};
-
-/** Reads one of the parts a file is made of. Comments are plain only between them. */
+/** Reads one of the parts a file is made of. Comments are plain only between them, and between the entries of a trailer. */
 const readPart = (tokens: Tokens, values: Values): Part => {
   if (tokens.spells('xref')) {
     return readTable(tokens, values);
