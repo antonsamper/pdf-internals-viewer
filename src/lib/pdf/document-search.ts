@@ -4,6 +4,7 @@ import type { PagesRead, PageTextHit } from '@/lib/pdf/page-text-search';
 import type { SearchSnippet } from '@/lib/pdf/search-snippet';
 import type { PdfDocumentInfo, PdfObjectRecord, PdfValue, StreamResult } from '@/lib/pdf/types';
 
+import { loadAppFile } from '@/lib/app-files';
 import { objectTitle } from '@/lib/object-names';
 import { typeLabel } from '@/lib/object-types';
 import { startAwakeTimer } from '@/lib/pdf/awake-timer';
@@ -311,14 +312,12 @@ const loadPageTextSearch = async (signal: AbortSignal) => {
         { once: true }
       );
     });
-    const module = await withTimeout(
-      Promise.race([import('@/lib/pdf/page-text-search'), stopped]),
-      ENGINE_LOAD_TIMEOUT_MS,
-      ENGINE_LOAD_SLOW,
-      () => {
-        timedOut = true;
-      }
-    );
+    const code = loadAppFile(() => {
+      return import('@/lib/pdf/page-text-search');
+    });
+    const module = await withTimeout(Promise.race([code, stopped]), ENGINE_LOAD_TIMEOUT_MS, ENGINE_LOAD_SLOW, () => {
+      timedOut = true;
+    });
 
     return module.searchPageText;
   } catch (error) {

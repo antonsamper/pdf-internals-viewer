@@ -3837,50 +3837,63 @@ test('keeps the rest of the workspace working when one panel fails', async ({ pa
   expect(logged.length).toBeGreaterThan(0);
 });
 
-test('offers a reload when a deploy has removed the preview code, and the reload reopens the sample', async ({ page }) => {
-  // The built chunk, or the source module on the dev server.
-  const missing = /\/(?:assets\/pdf-preview-[\w-]+\.js|src\/components\/pdf-preview\.tsx)(?:\?|$)/;
-
-  await cacheEngineAssets(page);
-
-  // A tab opened before a deploy asks for the previous build's file names, which no longer exist.
-  await page.route(missing, (route) => {
-    return route.fulfill({ body: 'Not found', status: 404 });
+/**
+ * What Cloudflare answers once a deploy has replaced the release that the page runs: a page that says 404, or the app's main
+ * script from a cache unless the address has a query string.
+ */
+const removeRelease = (page: Page, answer: { body?: string; contentType?: string; status?: number } = {}) => {
+  return page.route(/\/assets\/[^/]+\.(?:js|wasm)(?:\?|$)/, (route) => {
+    return /\/main-[^/?]+$/.test(route.request().url())
+      ? route.fulfill({ body: '', contentType: 'application/javascript' })
+      : route.fulfill({ body: 'Not found', contentType: 'text/html', status: 404, ...answer });
   });
+};
 
-  await page.getByRole('button', { name: 'Open invoice example' }).click();
-  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
-  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+const RELEASE_ANSWERS = [
+  { answer: { status: 404 }, name: 'a 404' },
+  { answer: { body: '<!doctype html><title>Home</title>', status: 200 }, name: 'a web page in place of the file' },
+];
+
+for (const { answer, name } of RELEASE_ANSWERS) {
+  test(`offers a reload when a deploy has removed the preview code, and the server sends ${name}`, async ({ page }) => {
+    await cacheEngineAssets(page);
+    await page.getByRole('button', { name: 'Open invoice example' }).click();
+    await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+    await removeRelease(page, answer);
+    await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+    const failure = page.getByRole('alert', { exact: true, name: "Couldn't load this view" });
+    const reload = failure.getByRole('button', { exact: true, name: 'Reload page' });
+
+    await expect(failure).toContainText('PDF Internals may have been updated since this page opened.');
+    await expect(failure).toContainText('The sample opens again after the reload.');
+    await expect(failure.getByRole('button', { exact: true, name: 'Try again' })).toHaveCount(0);
+    await failure.getByRole('button', { exact: true, name: 'Show overview' }).click();
+    await expect(page.locator('[data-panel-failure]')).toHaveCount(0);
+    await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+    await expect(reload).toBeVisible();
+    await page.unrouteAll({ behavior: 'wait' });
+    await reload.click();
+    await expect(page).toHaveURL(/\?sample=find-text-source$/);
+    await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
+    await page.getByRole('button', { exact: true, name: 'Preview' }).click();
+    await expect(page.getByRole('img', { exact: true, name: 'find-text-source.pdf, page 1' })).toBeVisible();
+  });
+}
+
+test('offers a reload when a deploy has removed the preview engine, and says a local file must be opened again', async ({ page }) => {
+  await upload(page, 'minimal.pdf');
+  const open = page.getByRole('button', { exact: true, name: 'Preview' });
+  const close = page.getByRole('button', { exact: true, name: 'Inspect' });
+
+  // The preview's own code is there, so only the engine, which starts each time the preview opens, is missing.
+  await open.click();
+  await expect(page.getByRole('img', { exact: true, name: 'minimal.pdf, page 1' })).toBeVisible();
+  await close.click();
+  await removeRelease(page);
+  await open.click();
   const failure = page.getByRole('alert', { exact: true, name: "Couldn't load this view" });
 
   await expect(failure).toContainText('PDF Internals may have been updated since this page opened.');
-  await expect(failure).toContainText('The sample opens again after the reload.');
-  await expect(failure.getByRole('button', { exact: true, name: 'Try again' })).toHaveCount(0);
-  await failure.getByRole('button', { exact: true, name: 'Show overview' }).click();
-  await expect(page.locator('[data-panel-failure]')).toHaveCount(0);
-  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
-  // React.lazy keeps the failed load, so the preview offers the reload again.
-  await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toBeVisible();
-  await page.unroute(missing);
-  await failure.getByRole('button', { exact: true, name: 'Reload page' }).click();
-  await expect(page).toHaveURL(/\?sample=find-text-source$/);
-  await expect(page.locator('[data-filename]')).toContainText('find-text-source.pdf');
-  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
-  await expect(page.getByRole('img', { exact: true, name: 'find-text-source.pdf, page 1' })).toBeVisible();
-});
-
-test('offers a reload when the preview engine cannot start, and says a local file must be opened again', async ({ page }) => {
-  // Matches the built worker in /assets/ and the package's own file on the dev server.
-  await page.route('**/embedpdf-worker*.js', (route) => {
-    return route.fulfill({ body: 'Not found', status: 404 });
-  });
-
-  await page.getByLabel('Open local PDF').setInputFiles(samplePath('minimal.pdf'));
-  await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
-  await page.getByRole('button', { exact: true, name: 'Preview' }).click();
-  const failure = page.getByRole('alert').filter({ hasText: 'Page preview unavailable' });
-
-  await expect(failure).toContainText("The preview couldn't start. PDF Internals may have been updated since this page opened.");
   await expect(failure).toContainText('You will need to open your PDF again.');
   await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toBeVisible();
   // The engine's message is for developers, so it stays folded away until asked for.
@@ -3890,6 +3903,139 @@ test('offers a reload when the preview engine cannot start, and says a local fil
   await failure.getByText('Technical details', { exact: true }).click();
   await expect(details).toContainText('engine failed to boot');
 });
+
+/**
+ * Files that the preview and page-text search load when they are first used. Browsers differ in which failed imports they
+ * remember until a reload, so each kind is lost on its own.
+ */
+const LATER_FILES = {
+  'a file that the engine imports': /\/assets\/library-[^/]+\.js$/,
+  'the engine': /\/assets\/embedpdf-worker-[^/]+\.js$/,
+  'the file that the preview and the search both import': /\/assets\/unloadable-page-[^/]+\.js$/,
+  'the preview': /\/assets\/pdf-preview-[^/]+\.js$/,
+  'the search': /\/assets\/page-text-search-[^/]+\.js$/,
+};
+
+/** Loses the connection for one file, or for everything. Gives a function that brings it back. */
+const loseConnection = async (page: Page, file?: RegExp) => {
+  if (!file) {
+    await page.context().setOffline(true);
+
+    return () => {
+      return page.context().setOffline(false);
+    };
+  }
+
+  let lost = 0;
+
+  await page.route(file, (route) => {
+    lost += 1;
+
+    return route.abort('connectionreset');
+  });
+
+  return async () => {
+    expect(lost).toBeGreaterThan(0);
+    await page.unroute(file);
+  };
+};
+
+const CONNECTION_LOST = 'Your connection may be down. Check it, then try again. Your PDF stays open.';
+
+for (const [name, file] of Object.entries({ everything: undefined, ...LATER_FILES })) {
+  test(`previews the same page after losing the connection for ${name}, without a reload`, async ({ page }) => {
+    await upload(page, 'repeated-logo.pdf');
+    await openFirstPage(page).click();
+    await page.getByRole('button', { exact: true, name: 'Save place' }).click();
+    const note = page.getByRole('region', { name: 'Saved places' }).getByRole('textbox', { name: /^Note for/ });
+
+    await note.fill('Ask about this page');
+    await chooseSection(page, /^Pages/);
+    await page.getByRole('textbox', { exact: true, name: 'Go to page' }).fill('2');
+    await page.getByRole('textbox', { exact: true, name: 'Go to page' }).press('Enter');
+    const heading = documentInspection(page).getByRole('heading', { level: 1 });
+    const object = await heading.innerText();
+
+    await page.locator('[data-workspace]').evaluate((workspace) => {
+      workspace.setAttribute('data-kept', '');
+    });
+
+    const reconnect = await loseConnection(page, file);
+
+    await page.getByRole('button', { exact: true, name: 'Preview' }).press('Enter');
+    const failure = page.getByRole('alert', { exact: true, name: "Couldn't load this view" });
+    const again = failure.getByRole('button', { exact: true, name: 'Try again' });
+    const title = documentInspection(page).locator('[data-inspector-title]');
+
+    await expect(failure).toContainText(CONNECTION_LOST);
+    await expect(failure.getByRole('button', { exact: true, name: 'Reload page' })).toHaveCount(0);
+
+    // The connection is still down. A new alert is announced again, so the old one has to go first.
+    await failure.evaluate((element) => {
+      element.setAttribute('data-first', '');
+    });
+
+    await again.press('Enter');
+    await expect(page.locator('[data-panel-failure]:not([data-first])')).toContainText(CONNECTION_LOST);
+    await expect(title).toBeFocused();
+
+    await reconnect();
+    await again.press('Enter');
+    await expect(page.getByRole('img', { exact: true, name: 'repeated-logo.pdf, page 2' })).toBeVisible();
+    await expect(title).toBeFocused();
+    await expect(page.locator('[data-workspace][data-kept]')).toBeVisible();
+    await expect(note).toHaveValue('Ask about this page');
+    await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
+    await expect(heading).toHaveText(object, { useInnerText: true });
+  });
+}
+
+test('scrolls the preview with Page Down after a click on Try again', async ({ page }) => {
+  await openMinimal(page);
+  const reconnect = await loseConnection(page, LATER_FILES['the preview']);
+
+  await documentInspection(page).getByRole('button', { exact: true, name: 'Page preview' }).click();
+  const again = page.getByRole('alert').getByRole('button', { exact: true, name: 'Try again' });
+
+  await expect(again).toBeVisible();
+  await reconnect();
+  await again.click();
+  await expect(documentInspection(page).getByRole('img', { name: /page 1/i })).toBeVisible();
+  await expectScrollTarget(page, previewArea(page));
+});
+
+for (const [name, file] of Object.entries({ everything: undefined, ...LATER_FILES })) {
+  for (const press of ['a key', 'a click'] as const) {
+    test(`searches page text after losing the connection for ${name}, with ${press} on Try again`, async ({ page }) => {
+      await upload(page, 'minimal.pdf');
+      const reconnect = await loseConnection(page, file);
+      const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
+      const results = page.getByRole('region', { exact: true, name: 'Search results' });
+      const again = results.getByRole('button', { exact: true, name: 'Try again' });
+
+      await selectSearchScope(page, 'pageText');
+      await search.fill('internals');
+      await search.press('Enter');
+      const reason = results.getByRole('status').filter({ hasText: 'could not load' });
+
+      await expect(reason).toHaveText('The page text engine could not load. Check your connection and search again.');
+      await expect(results.getByRole('button', { exact: true, name: 'Reload page' })).toHaveCount(0);
+      await reconnect();
+
+      if (press === 'a key') {
+        await again.press('Enter');
+        await expect(search).toBeFocused();
+      } else {
+        await again.click();
+        await expect(documentToolbar(page).locator('[data-search-show]')).toBeFocused();
+      }
+
+      await expect(results).toContainText('1 page · page text');
+      await expect(reason).toHaveCount(0);
+      await expect(page.locator('[data-filename]')).toContainText('minimal.pdf');
+    });
+  }
+}
 
 const previewPageField = (page: Page) => {
   return page.getByRole('textbox', { exact: true, name: 'Preview page number' });
@@ -4121,12 +4267,10 @@ test('leads back to the overview when the preview can no longer show the page th
   await expect(page.getByRole('button', { exact: true, name: 'Inspect page 2' })).toBeVisible();
 
   // The first page doesn't stop drawing, and the engine that replaces it can't start.
-  await page.route('**/embedpdf-worker*.js', (route) => {
-    return route.fulfill({ body: 'Not found', status: 404 });
-  });
+  await loseConnection(page, LATER_FILES['the engine']);
 
   await page.clock.runFor(5000);
-  await expect(preview.getByRole('alert')).toContainText('Page preview unavailable');
+  await expect(page.getByRole('alert', { exact: true, name: "Couldn't load this view" })).toContainText(CONNECTION_LOST);
   await page.getByRole('button', { exact: true, name: 'Inspect' }).click();
   await expect(page.getByRole('heading', { name: 'Document overview' })).toBeVisible();
 });
@@ -21312,6 +21456,31 @@ test('page text search waits for a slow engine download before its time limit st
   await expect(results).not.toContainText('exceeded 15 seconds');
 });
 
+test('searches page text on another try when the first download never ended', async ({ page }) => {
+  await page.clock.install();
+  await openMinimal(page);
+  const search = LATER_FILES['the search'];
+
+  // Never answered, as when a phone changes network.
+  await page.route(search, () => {
+    return undefined;
+  });
+
+  const loading = page.waitForRequest(search);
+
+  await selectSearchScope(page, 'pageText');
+  await page.getByRole('textbox', { exact: true, name: 'Search document' }).fill('internals');
+  await page.getByRole('button', { exact: true, name: 'Run search' }).click();
+  await loading;
+  await page.clock.runFor(121_000);
+  const results = page.getByRole('region', { exact: true, name: 'Search results' });
+
+  await expect(results).toContainText('did not load within 2 minutes');
+  await page.unroute(search);
+  await results.getByRole('button', { exact: true, name: 'Try again' }).click();
+  await expect(results).toContainText('1 page · page text');
+});
+
 test('cancelling page text search or opening another pdf cancels the engine download', async ({ page }) => {
   await openMinimal(page);
 
@@ -21392,11 +21561,8 @@ for (const width of [1440, 390]) {
   test(`shows why a page text search failed above results that were scrolled down at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
 
-    await page.route('**/embedpdf-worker*.js', (route) => {
-      return route.fulfill({ body: 'Not found', status: 404 });
-    });
-
     await upload(page, 'resources.pdf');
+    await removeRelease(page);
     const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
     const results = page.getByRole('region', { exact: true, name: 'Search results' });
     const body = results.locator('[data-search-results-body]');
@@ -21440,10 +21606,6 @@ for (const { opens, reopens, width } of [
   test(`offers a reload when a deploy has removed the page text engine, with ${opens} open at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
 
-    await page.route('**/embedpdf-worker*.js', (route) => {
-      return route.fulfill({ body: 'Not found', status: 404 });
-    });
-
     if (opens === 'a sample') {
       await page.goto('/?sample=minimal');
       await expect(page.getByRole('contentinfo')).toContainText('5 objects indexed');
@@ -21451,6 +21613,7 @@ for (const { opens, reopens, width } of [
       await upload(page, 'minimal.pdf');
     }
 
+    await removeRelease(page);
     const search = page.getByRole('textbox', { exact: true, name: 'Search document' });
     const results = page.getByRole('region', { exact: true, name: 'Search results' });
 
@@ -21466,6 +21629,7 @@ for (const { opens, reopens, width } of [
     const reload = results.getByRole('button', { exact: true, name: 'Reload page' });
 
     await expect(reload).toBeInViewport({ ratio: 1 });
+    await page.unrouteAll({ behavior: 'wait' });
     await Promise.all([page.waitForEvent('framenavigated'), reload.click()]);
     await expect(search).toHaveCount(opens === 'a sample' ? 1 : 0);
   });

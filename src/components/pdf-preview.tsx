@@ -12,7 +12,7 @@ import type { PreviewRenderPlan } from '@/lib/pdf/preview-render';
 import { PaneScrollArea, ScrollFocusRing } from '@/components/inspector/pane';
 import { PreviewPageField } from '@/components/preview-page-field';
 import { Button } from '@/components/ui/button';
-import { isEngineStartFailure, reloadAdvice } from '@/lib/app-files';
+import { AppFileError, isBuildGone, isEngineStartFailure } from '@/lib/app-files';
 import { plural } from '@/lib/pdf/plural';
 import { PREVIEW_DRAW_TIMEOUT_MS, startPreview } from '@/lib/pdf/preview-engine';
 import { loadedPages, pageNotLoadedMessage, previewPosition, shownPage } from '@/lib/pdf/preview-page';
@@ -54,12 +54,12 @@ const openFailure = (error: unknown) => {
 /** The opened document, if it belongs to these bytes. A new file shows as opening until its own document arrives. */
 const currentDocument = (openedPreview: OpenedPreview | null, bytes: Uint8Array) => {
   if (openedPreview?.bytes !== bytes) {
-    return { engineFailed: false, error: null, nextObjectNumber: null, opening: true, pages: EMPTY_PAGES, preview: null, technical: null };
+    return { error: null, nextObjectNumber: null, opening: true, pages: EMPTY_PAGES, preview: null, technical: null };
   }
 
-  const { engineFailed, error, nextObjectNumber, pages, preview, technical } = openedPreview;
+  const { error, nextObjectNumber, pages, preview, technical } = openedPreview;
 
-  return { engineFailed, error, nextObjectNumber, opening: false, pages, preview, technical };
+  return { error, nextObjectNumber, opening: false, pages, preview, technical };
 };
 
 /** The rendered image, if it is for the current document, page and zoom. */
@@ -221,31 +221,6 @@ const ReducedResolution = () => {
   );
 };
 
-/**
- * The engine's own message is written for developers, so it sits under Technical details. Its worker or wasm file may
- * belong to a build that a deploy has since replaced, so the way forward is a reload.
- */
-const EngineStartError = ({ error }: { error: string }) => {
-  return (
-    <div role="alert" className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
-      <FileWarning className="size-6 text-muted-foreground" aria-hidden="true" />
-      <p className="text-sm font-medium">Page preview unavailable</p>
-      <p className="text-xs leading-relaxed text-muted-foreground">The preview couldn't start. {reloadAdvice(window.location.search)}</p>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => {
-          window.location.reload();
-        }}
-      >
-        Reload page
-      </Button>
-      <p className="text-xs leading-relaxed text-muted-foreground">You can continue exploring the objects and original bytes.</p>
-      <TechnicalDetails>{error}</TechnicalDetails>
-    </div>
-  );
-};
-
 const PreviewImage = ({
   alt,
   firstHighlight,
@@ -304,7 +279,6 @@ const PreviewImage = ({
 };
 
 const PreviewBody = ({
-  engineFailed,
   error,
   image,
   notLoaded,
@@ -314,7 +288,6 @@ const PreviewBody = ({
   problem,
   technical,
 }: {
-  engineFailed: boolean;
   error: string | null;
   image: ReactNode;
   /** Why PDFium has no page to show for the selected one. */
@@ -327,7 +300,7 @@ const PreviewBody = ({
   technical: string | null;
 }) => {
   if (error) {
-    return engineFailed ? <EngineStartError error={error} /> : <PreviewError error={error} technical={technical} />;
+    return <PreviewError error={error} technical={technical} />;
   }
 
   if (notLoaded) {
@@ -564,7 +537,7 @@ export const PdfPreview = ({
   const [localPage, setLocalPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const firstHighlight = useRef<SVGPolygonElement | null>(null);
-  const { engineFailed, error: openError, nextObjectNumber, opening, pages, preview, technical } = currentDocument(openedPreview, bytes);
+  const { error: openError, nextObjectNumber, opening, pages, preview, technical } = currentDocument(openedPreview, bytes);
   const requested = page ?? localPage;
   const { position, requestedPage } = useMemo(() => {
     const loaded = loadedPages(pages, nextObjectNumber);
@@ -638,17 +611,25 @@ export const PdfPreview = ({
   useEffect(() => {
     let active = true;
 
-    const fail = (reason: unknown) => {
+    const fail = async (reason: unknown) => {
+      const notLoaded = isEngineStartFailure(reason) && new AppFileError(reason, await isBuildGone());
+
       if (active) {
         reportPages([]);
         setOpenedPreview({
           bytes,
-          engineFailed: isEngineStartFailure(reason),
           ...openFailure(reason),
           nextObjectNumber: null,
           pages: EMPTY_PAGES,
           preview: null,
         });
+
+        if (notLoaded) {
+          // The pane shows this as it does for the preview's own code, and trying again there starts a new engine.
+          setOpenedPreview(() => {
+            throw notLoaded;
+          });
+        }
       }
     };
 
@@ -666,7 +647,6 @@ export const PdfPreview = ({
         reportPages(loadedPages(listed, nextNumber));
         setOpenedPreview({
           bytes,
-          engineFailed: false,
           error: listed.length === 0 ? 'This PDF has no renderable pages.' : null,
           nextObjectNumber: nextNumber,
           pages: listed,
@@ -689,7 +669,6 @@ export const PdfPreview = ({
 
       <PageScrollArea busy={opening || rendering} content={imageUrl}>
         <PreviewBody
-          engineFailed={engineFailed}
           error={error}
           notLoaded={notLoaded}
           opening={opening}
@@ -720,7 +699,6 @@ export const PdfPreview = ({
 
 type OpenedPreview = {
   bytes: Uint8Array;
-  engineFailed: boolean;
   /** The lowest object number PDFium can make up for a page. Null when the document didn't open. */
   nextObjectNumber: number | null;
   pages: PreviewPages;

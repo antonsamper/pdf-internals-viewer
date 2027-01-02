@@ -71,8 +71,9 @@ const OpenSection = function OpenSection() {
           as if it was saved as text, which loses data for good. A file that isn’t a PDF at all gets an error that says so, and a PDF still
           encoded as base64 gets one that tells you to decode it. Issues lists an object whose <code>stream</code> keyword is damaged. In a
           recovered file, it also lists objects that are broken or cut off. If one view fails on part of a file, it says so in place with
-          Try again, and the other panels keep working. If PDF Internals was updated after you opened the page, it asks you to reload
-          instead.
+          Try again, and the other panels keep working. If you lose your connection before the page preview or page text search has loaded,
+          Try again loads it once you are back online, and your PDF stays open. If PDF Internals was updated after you opened the page, it
+          asks you to reload instead.
         </dd>
         <dt>Document overview</dt>
         <dd>

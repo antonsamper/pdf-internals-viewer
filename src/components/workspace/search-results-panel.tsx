@@ -4,14 +4,14 @@ import { ChevronDown, ChevronRight, ChevronUp, Eye, FileCode2, Search } from 'lu
 
 import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 
-import { ActionButton, ActionRow } from '@/components/inspector/actions';
+import { ActionRow, LoadAgainButton } from '@/components/inspector/actions';
 import { ObjectName } from '@/components/inspector/object-name';
 import { PanelBoundary } from '@/components/inspector/panel-boundary';
 import { SearchResultsPopover } from '@/components/search-results-popover';
 import { Button } from '@/components/ui/button';
-import { reloadAdvice } from '@/lib/app-files';
+import { loadAdvice } from '@/lib/app-files';
 import { PAGE_TEXT_COVERAGE } from '@/lib/pdf/document-search';
-import { ENGINE_LOAD_FAILED } from '@/lib/pdf/engine-load';
+import { ENGINE_GONE, ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW } from '@/lib/pdf/engine-load';
 import { MAX_CONTENT_REFERENCES, MAX_TEXT_SOURCES, PAGE_TEXT_MAPPING_MS } from '@/lib/pdf/limits';
 import { plural } from '@/lib/pdf/plural';
 import { cn } from '@/lib/utils';
@@ -514,27 +514,32 @@ const CoverageNote = ({ message, resultsScope }: { message: string; resultsScope
   );
 };
 
-/** A deploy can have replaced the engine's files, and then only a reload loads them. */
-const SearchFailure = ({ message }: { message: string }) => {
-  const engineMissing = message === ENGINE_LOAD_FAILED;
+const SearchFailure = ({ message, search }: { message: string; search: Search }) => {
+  const gone = message === ENGINE_GONE;
 
   return (
     <>
       <ResultsNote role="status">
         {message}
-        {engineMissing && ` ${reloadAdvice(window.location.search)}`}
+        {gone && ` ${loadAdvice(gone)}`}
       </ResultsNote>
-      {engineMissing && (
+      {[ENGINE_GONE, ENGINE_LOAD_FAILED, ENGINE_LOAD_SLOW].includes(message) && (
         <ActionRow className="px-3.5 pb-3">
-          <ActionButton
+          <LoadAgainButton
+            gone={gone}
             size="sm"
             className="narrow:min-h-11"
-            onClick={() => {
-              window.location.reload();
+            onClick={(event) => {
+              void search.run(search.displayedScope);
+
+              // The button goes away. After a tap, focus in the field would open the keyboard.
+              if (event.detail === 0) {
+                search.inputRef.current?.focus();
+              } else {
+                focusSearchToggle(search);
+              }
             }}
-          >
-            Reload page
-          </ActionButton>
+          />
         </ActionRow>
       )}
     </>
@@ -589,7 +594,7 @@ const ResultsBody = ({ search, textSource }: { search: Search; textSource: TextS
           Previous results for “{resultsQuery}”
         </ResultsNote>
       )}
-      {interrupted === 'failed' && message && <SearchFailure message={message} />}
+      {interrupted === 'failed' && message && <SearchFailure message={message} search={search} />}
       <Matches search={search} textSource={textSource} />
       {settled && !search.results?.length && <EmptyResults search={search} />}
       <PageTextStatus search={search} />
