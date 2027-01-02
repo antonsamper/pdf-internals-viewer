@@ -1,13 +1,17 @@
+import { OpenYourOwnPdf } from '@/components/open-your-own-pdf';
 import { ArticleActionLink, ArticleActions, ExamplePreview, Lead, StandaloneLink } from '@/components/prose';
 import { SITE_PAGES } from '@/lib/site-content';
 export const ExampleActions = function ExampleActions({ sample }: { sample: string }) {
   return (
-    <ArticleActions>
-      <ArticleActionLink href={`/?sample=${sample}`}>Open this example</ArticleActionLink>
-      <ArticleActionLink href={`/samples/${sample}.pdf`} download>
-        Download sample PDF
-      </ArticleActionLink>
-    </ArticleActions>
+    <>
+      <ArticleActions>
+        <ArticleActionLink href={`/?sample=${sample}`}>Open this example</ArticleActionLink>
+        <ArticleActionLink href={`/samples/${sample}.pdf`} download>
+          Download sample PDF
+        </ArticleActionLink>
+      </ArticleActions>
+      <OpenYourOwnPdf />
+    </>
   );
 };
 

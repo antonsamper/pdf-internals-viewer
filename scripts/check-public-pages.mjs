@@ -31,7 +31,12 @@ for (const url of urls) {
   assert.ok(schema?.['@graph'].some(node => { return node.url === url.href }))
   if (url.pathname !== '/' && url.pathname !== '/about') {
     assert.doesNotMatch(html.replace('<script src="/theme.js"></script>', ''), /<script[^>]*\bsrc=/, 'Static articles must not require inspector JavaScript')
-    assert.ok(html.includes('Back to the workspace'))
+    assert.doesNotMatch(html, /Back to the workspace<\/a>/, 'A page opened directly has no workspace to go back to')
+    assert.equal(
+      /<a [^>]*href="\/"[^>]*>Open your own PDF<\/a>\. It stays on your device and isn’t uploaded\./.test(html),
+      /^\/(?:examples|guides)\//.test(url.pathname),
+      `${url.pathname}: examples and guides, and no other pages, offer to open the reader's own PDF`
+    )
     assert.match(html, /aria-label="Main navigation"/)
     assert.match(html, /<summary[^>]*>On this site<\/summary>/)
     assert.match(html, /aria-label="Content navigation"/)

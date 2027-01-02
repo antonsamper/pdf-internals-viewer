@@ -1,17 +1,20 @@
 import type { MouseEvent, MouseEventHandler, ReactNode } from 'react';
 
 import { ArrowLeft } from 'lucide-react';
+import { useContext } from 'react';
 
 import type { SitePath } from '@/lib/site-content';
 
 import { ContentNavigation, RelatedContent } from '@/components/content-navigation';
 import { Prose } from '@/components/prose';
+import { PdfOpenContext } from '@/lib/pdf-open-context';
 import { cn } from '@/lib/utils';
 
 type FollowLink = (event: MouseEvent<HTMLAnchorElement>) => boolean;
 
+/** Shows only while a PDF is open. Without one there is no workspace to go back to. */
 export const BackToWorkspace = function BackToWorkspace({ onClick }: { onClick?: MouseEventHandler<HTMLAnchorElement> }) {
-  return (
+  return useContext(PdfOpenContext) ? (
     <a
       className={cn(
         'mb-10 inline-flex items-center gap-2 text-small text-muted-foreground',
@@ -23,7 +26,7 @@ export const BackToWorkspace = function BackToWorkspace({ onClick }: { onClick?:
     >
       <ArrowLeft size={14} aria-hidden="true" /> Back to the workspace
     </a>
-  );
+  ) : null;
 };
 
 /**

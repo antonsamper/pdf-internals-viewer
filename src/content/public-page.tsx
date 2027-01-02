@@ -3,6 +3,7 @@ import type { ComponentType, MouseEvent } from 'react';
 import type { SitePage, SitePath } from '@/lib/site-content';
 
 import { ContentHeaderLinks } from '@/components/content-navigation';
+import { OpenYourOwnPdf } from '@/components/open-your-own-pdf';
 import { ArticleActionLink, ArticleActions, ArticleSource, ComparisonTable, Lead, LinkListItem, StandaloneLink } from '@/components/prose';
 import { BackToWorkspace, ReadingPage } from '@/components/reading-page';
 import { SiteHeader } from '@/components/site-header';
@@ -219,6 +220,7 @@ const ObjectsGuide = function ObjectsGuide() {
         reused object number. The letter R marks a reference: look up that object to read its value. An indirect object has its own number
         and can be referenced from elsewhere in the PDF.
       </Lead>
+      <OpenYourOwnPdf />
       <h2>Follow a page to its drawing instructions</h2>
       <p>
         The original <strong>A simple page</strong> sample contains five indirect objects. Object 1 is the document catalogue, object 2 is
@@ -285,6 +287,7 @@ const StreamsGuide = function StreamsGuide() {
         bytes, such as compression. Decoding reverses supported encodings so you can inspect the data. Positions within the decoded data
         differ from positions in the original file.
       </Lead>
+      <OpenYourOwnPdf />
       <h2>Know what the stream contains</h2>
       <p>
         A page’s
@@ -476,6 +479,7 @@ const ResourcesGuide = function ResourcesGuide() {
         browser to inspect them, follow their references, and see which pages make them available. Availability alone does not prove that a
         resource is drawn.
       </Lead>
+      <OpenYourOwnPdf />
       <h2>Find the sample’s font and image</h2>
       <SampleLinks sample="resources" label="Fonts and resources" />
       <ol>

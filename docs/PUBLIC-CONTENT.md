@@ -24,6 +24,7 @@ The 404 page is `src/content/not-found-page.tsx`. It isn't in `SITE_PAGES`, so i
 1. Add the route to `SITE_PAGES`.
 2. Give it a label in `CONTENT_GROUPS` and three related pages in `site-navigation.ts`.
 3. Render it from `public-page.tsx`. Write the body as plain HTML; use `Lead` for the opening paragraph, `ExamplePreview` for a preview image and `ComparisonTable` for a table.
+   A guide has `OpenYourOwnPdf` after its `Lead`. An example gets it from `ExampleActions`. The public page check fails without it.
 4. Update the sitemap URL count asserted in `scripts/check-public-pages.mjs`.
 
 `pnpm run build` prerenders every route (`scripts/build-prerender.mjs`) and generates `404.html` and `sitemap.xml`. `/` and `/about` are hydrated by the app, so their first render must not use browser APIs; read browser state in effects. Every other route is static HTML with no app JavaScript. After each build, `check:public-pages` checks the metadata, structured data, navigation and links of every page, and the 404 page.

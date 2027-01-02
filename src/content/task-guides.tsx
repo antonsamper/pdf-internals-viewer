@@ -1,3 +1,4 @@
+import { OpenYourOwnPdf } from '@/components/open-your-own-pdf';
 import { Lead } from '@/components/prose';
 import { MAX_DECODED_BYTES, MAX_DISPLAY_BYTES, MAX_DOWNLOAD_ENTRIES } from '@/lib/pdf/limits';
 export const AttachmentsGuide = function AttachmentsGuide() {
@@ -7,6 +8,7 @@ export const AttachmentsGuide = function AttachmentsGuide() {
         A PDF can carry other files inside it. Use the attachment list to find them, then inspect their references or download their
         contents.
       </Lead>
+      <OpenYourOwnPdf />
       <h2>Find an embedded file</h2>
       <ol>
         <li>
@@ -87,6 +89,7 @@ export const SearchGuide = function SearchGuide() {
   return (
     <>
       <Lead>Find a value, save the place, and pin an object to compare it with another. These tools leave the original PDF unchanged.</Lead>
+      <OpenYourOwnPdf />
       <h2>Choose what to search</h2>
       <p>Use Ctrl/Cmd+K to focus search, then choose a mode:</p>
       <dl>
@@ -213,6 +216,7 @@ export const SuspiciousFeaturesGuide = function SuspiciousFeaturesGuide() {
         To check a PDF you don’t trust, look for scripts, actions that start by themselves and files stored inside it. PDF Internals shows
         them without running anything. It can’t prove that a file is safe.
       </Lead>
+      <OpenYourOwnPdf />
       <h2>1. See what was found</h2>
       <p>
         Open the PDF and start with <strong>Findings</strong>, at the top of the overview. It counts issues, scripts, web links and

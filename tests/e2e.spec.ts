@@ -790,7 +790,7 @@ test('ends sample sessions without reopening them and preserves the current publ
   await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
   await expect(page).toHaveURL(/\/guide$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('How to inspect a PDF in your browser');
-  await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+  await page.getByRole('link', { exact: true, name: 'Open the inspector →' }).click();
   await expect(page.getByRole('heading', { name: 'See how a PDF is built' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
 });
@@ -4718,7 +4718,6 @@ for (const width of [800, 390, 320]) {
   test(`gives standalone links in the content pages 44px tap areas at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ height: 844, width });
     const main = page.getByRole('main');
-    const back = main.getByRole('link', { name: 'Back to the workspace' });
     const breadcrumb = main.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link');
     const related = main.getByRole('complementary', { name: 'Related reading' }).getByRole('link');
     const guides = main
@@ -4740,9 +4739,8 @@ for (const width of [800, 390, 320]) {
     };
 
     const expectExample = async () => {
-      await expectTapAreas(back, 1);
       await expectTapAreas(breadcrumb, 2);
-      await expectTapAreas(main.getByRole('link', { name: /^(Open this example|Download sample PDF)$/ }), 2);
+      await expectTapAreas(main.getByRole('link', { name: /^(Open this example|Download sample PDF|Open your own PDF)$/ }), 3);
       await expectTapAreas(related, 3);
     };
 
@@ -4760,7 +4758,6 @@ for (const width of [800, 390, 320]) {
     await page.goto('/');
     await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'About' }).click();
     await expect(main.getByRole('heading', { level: 1 })).toHaveText('A closer look at PDF.');
-    await expectTapAreas(back, 1);
     await expectTapAreas(main.getByRole('link', { name: 'Read the limitations' }), 1);
     await expectTapAreas(related, 3);
 
@@ -4838,6 +4835,57 @@ test('underlines every link in the text of the public pages', async ({ page }) =
   }
 });
 
+for (const { height, width } of [
+  { height: 568, width: 320 },
+  { height: 844, width: 390 },
+  { height: 900, width: 1440 },
+]) {
+  test(`leads from an article to the button that opens a PDF at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ height, width });
+
+    for (const path of ['/examples/large-pdf', '/guides/find-pdf-attachments']) {
+      await page.goto(path);
+      const main = page.getByRole('main');
+
+      await expect(main).toContainText('Open your own PDF. It stays on your device and isn’t uploaded.');
+      await expect(main.getByRole('link', { name: 'Back to the workspace' })).toHaveCount(0);
+      await main.getByRole('link', { exact: true, name: 'Open your own PDF' }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.locator('[data-welcome]')).toBeFocused();
+      const open = page.getByRole('button', { name: /^Open a PDF/ }).first();
+
+      await expect(open).toBeInViewport({ ratio: 1 });
+      await tabToNextControl(page);
+      await expect(open).toBeFocused();
+    }
+  });
+}
+
+test('offers the way back to an open PDF in place of opening one', async ({ page }) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  const back = page.getByRole('link', { exact: true, name: 'Back to the workspace' });
+  const own = page.getByRole('link', { exact: true, name: 'Open your own PDF' });
+  const openStreamsGuide = async () => {
+    await page.getByRole('link', { exact: true, name: 'Read and decode PDF streams' }).click();
+    await expect(page).toHaveURL(/\/guides\/decode-pdf-streams$/);
+  };
+
+  await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Guide' }).click();
+  await openStreamsGuide();
+  await expect(own).toBeVisible();
+  await expect(back).toHaveCount(0);
+  await own.click();
+  await openMinimal(page);
+  await page.getByRole('link', { exact: true, name: 'User guide' }).click();
+  await openStreamsGuide();
+  await expect(back).toBeVisible();
+  expect((await rowTapArea(back)).down).toBeGreaterThanOrEqual(TAP_AREA);
+  await expect(own).toHaveCount(0);
+  await page.getByRole('button', { exact: true, name: 'Close PDF' }).click();
+  await expect(own).toBeVisible();
+  await expect(back).toHaveCount(0);
+});
+
 test('ignores ?sample= on About, like the other public pages', async ({ page }) => {
   const samples: string[] = [];
 
@@ -4852,7 +4900,7 @@ test('ignores ?sample= on About, like the other public pages', async ({ page }) 
   // The app moves focus here when it starts, which is also when it reads the address.
   await expect(page.locator('[data-reading-page]')).toBeFocused();
   await expect(page).toHaveURL(/\/about\?sample=minimal$/);
-  await page.getByRole('link', { name: 'Back to the workspace' }).click();
+  await page.getByRole('link', { exact: true, name: 'Open the inspector →' }).click();
   await expect(page.locator('[data-welcome]')).toBeVisible();
   expect(samples).toEqual([]);
 });
@@ -12279,7 +12327,7 @@ test('navigates About with browser history and retains the local document', asyn
   await expect(page).toHaveURL(/\/limitations$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goBack();
-  await page.getByRole('link', { name: 'Back to the workspace' }).click();
+  await page.getByRole('link', { exact: true, name: 'Open the inspector →' }).click();
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();
   await expect(page.getByRole('heading', { name: /3 0\s+obj/ })).toBeVisible();
@@ -19407,8 +19455,8 @@ const themeButton = (page: Page) => {
   return page.getByRole('button', { name: /^Switch to (dark|light) mode$/ });
 };
 
-const backToWorkspace = (page: Page) => {
-  return page.getByRole('link', { name: 'Back to the workspace' });
+const firstBreadcrumb = (page: Page) => {
+  return page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').first();
 };
 
 const resizeWidth = (page: Page, width: number) => {
@@ -19440,7 +19488,7 @@ for (const [opened, open] of Object.entries(openGuide)) {
         control: contentLink('Getting started'),
         from: 901,
         name: 'a sidebar link to "On this site"',
-        next: backToWorkspace,
+        next: firstBreadcrumb,
         target: siteMenu,
         to: 900,
       },
