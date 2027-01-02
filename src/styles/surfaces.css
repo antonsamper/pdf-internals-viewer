@@ -1,11 +1,8 @@
 /* Behind an image with transparent parts. Black and white both show on its two mid-tones, which are the same in both themes. */
-/* Not a conic gradient, as WebKit draws dotted lines between its squares. */
+/* An image, because browsers draw faint lines along the joins of gradients: Firefox inside the squares of slanted ones, and WebKit between
+   the squares of a conic one. It can't be inlined, as the content security policy blocks `data:` images. */
 @utility bg-checkerboard {
-  --square: linear-gradient(45deg, #867c8f 25%, transparent 25% 75%, #867c8f 75%);
-  background:
-    var(--square) 0 0 / 16px 16px,
-    var(--square) 8px 8px / 16px 16px,
-    #766c7f;
+  background: #766c7f url('./checkerboard.svg?no-inline') 0 0 / 16px 16px;
 }
 /* A plum surface that looks the same in light and dark mode. It redefines the
    colour tokens, so everything inside follows it. */
