@@ -4404,7 +4404,7 @@ const tapArea = (control: Locator) => {
     for (let y = Math.floor(box.top) - 30; y < box.bottom + 30; y++) {
       const row: number[] = [];
 
-      for (let x = Math.floor(box.left) - 36, column = 0; x < box.right + 36; x++, column++) {
+      for (let x = Math.floor(box.left) - 30, column = 0; x < box.right + 30; x++, column++) {
         const reached = element.contains(document.elementFromPoint(x, y));
 
         row[column] = reached ? Math.min(row[column - 1] ?? 0, above[column] ?? 0, above[column - 1] ?? 0) + 1 : 0;
@@ -4862,16 +4862,59 @@ test('explains a key on keyboard focus, and keeps the explanation for Enter and 
   await expect(icon).toBeFocused();
 });
 
-/** Each control owns a square of 44px, so no two areas overlap. */
+/**
+ * Controls that own less than 44px by 44px or less than their own box, or that lose part of a side of their area to another one.
+ * A point has one owner, so no two areas overlap when the list is empty. One call for them all: `tapArea` asks about every pixel,
+ * which takes WebKit minutes for the controls of a whole object.
+ */
+const tapAreaFaults = (controls: Locator) => {
+  return controls.evaluateAll((elements, least) => {
+    return elements.flatMap((element) => {
+      element.scrollIntoView({ behavior: 'instant', block: 'center' });
+      const box = element.getBoundingClientRect();
+      const owns = (x: number, y: number) => {
+        return element.contains(document.elementFromPoint(x, y));
+      };
+
+      const pixels = (from: number, to: number, step = 1) => {
+        return Array.from({ length: Math.max(0, Math.ceil((to - from) / step)) }, (_pixel, index) => {
+          return Math.floor(from) + index * step;
+        });
+      };
+
+      const columns = pixels(box.left - 40, box.right + 40).filter((x) => {
+        return owns(x, box.top + box.height / 2);
+      });
+      const rows = pixels(box.top - 40, box.bottom + 40).filter((y) => {
+        return owns(box.left + box.width / 2, y);
+      });
+      const [left, right, top, bottom] = [columns[0], columns.at(-1)!, rows[0] + 1, rows.at(-1)! - 1];
+      // Just inside each side, clear of a button's round corners. Another area is at least 44px wide, so none fits between two points.
+      const sides = [
+        ...pixels(left + 9, right - 8, 8).flatMap((x) => {
+          return [owns(x, top), owns(x, bottom)];
+        }),
+        ...pixels(top + 8, bottom - 7, 8).flatMap((y) => {
+          // Beside a button's round corners, and above and below it, the area starts inside the button's 1px border.
+          const inset = y > box.top + 8 && y < box.bottom - 8 ? 1 : 2;
+
+          return [owns(left + inset, y), owns(right - inset, y)];
+        }),
+      ];
+      const whole =
+        columns.length >= Math.max(least, Math.floor(box.width)) &&
+        rows.length >= Math.max(least, Math.floor(box.height)) &&
+        sides.every(Boolean);
+      const name = element.getAttribute('aria-label') ?? element.textContent;
+
+      return whole ? [] : [`${name}: ${columns.length} × ${rows.length}, ${sides.filter(Boolean).length} of ${sides.length} side points`];
+    });
+  }, TAP_AREA);
+};
+
 const expectTapAreas = async (controls: Locator, atLeast: number) => {
-  const all = await controls.all();
-
-  expect(all.length).toBeGreaterThanOrEqual(atLeast);
-
-  for (const control of all) {
-    await centre(control);
-    expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
-  }
+  expect(await controls.count()).toBeGreaterThanOrEqual(atLeast);
+  expect.soft(await tapAreaFaults(controls)).toEqual([]);
 };
 
 for (const width of [320, 390, 820, 1180]) {
@@ -4916,8 +4959,6 @@ for (const width of [320, 390, 820, 1180]) {
     });
 
     test('gives every control of an object a 44px tap area', async ({ page }) => {
-      // The areas are found pixel by pixel.
-      test.slow();
       await page.getByLabel('Open local PDF').setInputFiles({
         buffer: Buffer.from(
           pageSizesPdf(
