@@ -44,6 +44,38 @@ const useChangeFocus = (changed?: SessionBookmark<unknown>) => {
   return { button, heading };
 };
 
+/** Shows what was typed until it's saved. Going back to the old note meanwhile would move the cursor, and lose letters. */
+const NoteField = ({ id, note, onNote }: { id: string; note: string; onNote: (note: string) => Promise<void> }) => {
+  const [typed, setTyped] = useState<{ text: string }>();
+
+  return (
+    <textarea
+      id={id}
+      value={typed?.text ?? note}
+      maxLength={2000}
+      rows={2}
+      placeholder="Add a note…"
+      className={cn(
+        'mt-1 block w-full px-2 py-1',
+        'bg-background text-xs text-foreground',
+        'resize-y rounded-md border',
+        'focus-visible:outline-2 focus-visible:outline-ring'
+      )}
+      onChange={async (event) => {
+        const latest = { text: event.target.value };
+
+        setTyped(latest);
+        await onNote(latest.text);
+
+        // Leaves text typed since, which is still being saved.
+        setTyped((current) => {
+          return current === latest ? undefined : current;
+        });
+      }}
+    />
+  );
+};
+
 export const SessionBookmarks = function SessionBookmarks<T>({
   bookmarks,
   saved,
@@ -55,7 +87,7 @@ export const SessionBookmarks = function SessionBookmarks<T>({
   saved: boolean;
   bookmarks: NamedBookmark<T>[];
   onVisit: (selection: T) => void;
-  onNote: (key: number, note: string) => void;
+  onNote: (key: number, note: string) => Promise<void>;
   onRemove: (key: number) => void;
   onUndo: () => void;
 }) {
@@ -130,20 +162,11 @@ export const SessionBookmarks = function SessionBookmarks<T>({
               <label className="mt-1 block text-xs text-muted-foreground" htmlFor={`bookmark-note-${bookmark.key}`}>
                 Note for <BookmarkTitle label={bookmark.label} title={bookmark.title} />
               </label>
-              <textarea
+              <NoteField
                 id={`bookmark-note-${bookmark.key}`}
-                value={bookmark.note}
-                maxLength={2000}
-                rows={2}
-                placeholder="Add a note…"
-                className={cn(
-                  'mt-1 block w-full px-2 py-1',
-                  'bg-background text-xs text-foreground',
-                  'resize-y rounded-md border',
-                  'focus-visible:outline-2 focus-visible:outline-ring'
-                )}
-                onChange={(event) => {
-                  return onNote(bookmark.key, event.target.value);
+                note={bookmark.note}
+                onNote={(note) => {
+                  return onNote(bookmark.key, note);
                 }}
               />
             </li>
