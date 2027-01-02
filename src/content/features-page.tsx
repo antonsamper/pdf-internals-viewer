@@ -343,10 +343,11 @@ const ResourcesSection = function ResourcesSection() {
           font has one card, which says first whether it’s embedded, then whether the PDF has no record of its letters. Fonts also show
           their subtype and encoding; images show their colour space, and a thumbnail when the format allows, which an opened image shows
           too. Image masks and soft masks are labelled. Each card with an image, form, attachment or font file says how much its data takes
-          up in the PDF, and Largest first puts the biggest at the top. Overview adds up those sizes for each kind, beside the size of the
-          file, and each total opens that kind with the largest first. When part of an object is past an inspection limit, it says
-          attachments may be missing and links to that object. It also says so when the download list reaches its limit. A long download
-          list, here or in an object's view, shows its first 20 files and a Show more button.
+          up in the PDF, and Largest first puts the biggest at the top. An image’s card also gives the largest size a page draws it at, and
+          the pixels per inch that makes. Overview adds up those sizes for each kind, beside the size of the file, and each total opens that
+          kind with the largest first. When part of an object is past an inspection limit, it says attachments may be missing and links to
+          that object. It also says so when the download list reaches its limit. A long download list, here or in an object's view, shows
+          its first 20 files and a Show more button.
         </dd>
         <dt>Download font</dt>
         <dd>Save an embedded font program. Subset fonts are marked, because they may contain only the characters the PDF uses.</dd>

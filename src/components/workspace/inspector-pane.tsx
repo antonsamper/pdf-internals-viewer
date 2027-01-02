@@ -7,6 +7,7 @@ import type { Pin as PinnedObject } from '@/components/object-comparison';
 import type { PdfPreviewProps } from '@/components/pdf-preview';
 import type { ActionFilter } from '@/lib/pdf/action-kinds';
 import type { PdfActionReport } from '@/lib/pdf/document-actions';
+import type { ReadDraws } from '@/lib/pdf/drawn-images';
 import type { PdfIssue } from '@/lib/pdf/issues';
 import type { ReferenceSource } from '@/lib/pdf/page-listing';
 import type { LoadedPages, PreviewPage, PreviewReturn } from '@/lib/pdf/preview-page';
@@ -94,6 +95,7 @@ export interface InspectorPaneProps {
   extractImage: (id: string) => Promise<StreamResult>;
   extractStream: ExtractStream;
   pageOf: (id: string, source: ReferenceSource, path: string[]) => number | undefined;
+  readDraws: ReadDraws;
   readStream: (id: string, mode: 'raw' | 'decoded') => Promise<StreamResult>;
   onBookmark: () => void;
   onBrowseResources: () => void;
@@ -400,6 +402,7 @@ const SectionView = (props: InspectorPaneProps & { document: PdfDocumentInfo }) 
         objectMap={objectMap}
         extractStream={props.extractStream}
         extractImage={props.extractImage}
+        readDraws={props.readDraws}
         resources={props.resourceEntries}
         attachmentGaps={attachmentGaps}
         incomplete={props.resourceCategory === 'Attachment' && (mayMiss || downloadsTruncated || attachmentGaps.length > 0)}

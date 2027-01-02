@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 
 import { ArrowDownWideNarrow, Image as ImageIcon, Paperclip, Type, Shapes, Layers } from 'lucide-react';
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 import type { ResourceOrder } from '@/components/workspace/use-resource-filter';
+import type { DrawnImages, DrawnSize, ReadDraws } from '@/lib/pdf/drawn-images';
 import type { ResourceCategory, ResourceEntry } from '@/lib/pdf/resource-catalog';
 import type { ExtractStream, PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 import type { ScrollPosition } from '@/lib/scroll-restoration';
@@ -21,10 +22,12 @@ import { Input } from '@/components/ui/input';
 import { fileSize } from '@/lib/file-size';
 import { resourceName } from '@/lib/object-names';
 import { visibleStoredName } from '@/lib/pdf/downloads';
+import { drawnImagesOf } from '@/lib/pdf/drawn-images';
 import { property } from '@/lib/pdf/navigation';
 import { plural } from '@/lib/pdf/plural';
 import { resourcePageAccess } from '@/lib/pdf/resource-tools';
 import {
+  drawnSizeText,
   fontEmbedding,
   imageSize,
   isImageMask,
@@ -36,6 +39,7 @@ import {
 } from '@/lib/resource-list';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
+import { useVisible } from '@/lib/use-visible';
 import { cn } from '@/lib/utils';
 
 /** Only a name or string can hide characters. The text of an array or dictionary has line breaks of its own, which collapse to spaces. */
@@ -69,6 +73,43 @@ export const StoredSize = ({ shared, size }: { shared: number; size: ReturnType<
       {size === 'unknown' ? 'Size in the PDF not known' : `Takes up ${fileSize(size)} in the PDF`}
       {shared > 0 && `, shared with ${plural(shared, 'other resource')}`}
     </p>
+  );
+};
+
+/** How large the pages draw an image. It's worked out while the card is in view, and takes up the same space before and after. */
+const DrawnSizeLine = ({ access, id, images }: { access: ReturnType<typeof resourcePageAccess>; id: string; images: DrawnImages }) => {
+  const { ref, visible } = useVisible(true);
+  const [text, setText] = useState<string>();
+  // A page that isn't known to list the image could draw it larger.
+  const pages = access.incomplete ? undefined : access.pages.get(id);
+
+  useEffect(() => {
+    if (!visible || text) {
+      return;
+    }
+
+    const card = new AbortController();
+
+    const show = (size?: DrawnSize | null) => {
+      if (!card.signal.aborted) {
+        setText(drawnSizeText(size));
+      }
+    };
+
+    images.size(id, pages ?? [], card.signal).then(show, () => {
+      show();
+    });
+
+    return () => {
+      card.abort();
+    };
+  }, [id, images, pages, text, visible]);
+
+  return (
+    <div ref={ref} className="mt-1 grid text-xs tabular-nums *:[grid-area:1/1]">
+      <p className={cn(!text && 'text-muted-foreground')}>{text ?? 'Working out its drawn size…'}</p>
+      <p className="invisible">Drawn 88.88 inches (8,888 mm) wide on page 8,888, 8,888 pixels per inch</p>
+    </div>
   );
 };
 
@@ -144,6 +185,7 @@ export const ResourceBrowser = function ResourceBrowser({
   objectMap,
   extractStream,
   extractImage,
+  readDraws,
   resources,
   attachmentGaps,
   incomplete,
@@ -164,6 +206,7 @@ export const ResourceBrowser = function ResourceBrowser({
   objectMap: Map<string, PdfObjectRecord>;
   extractStream: ExtractStream;
   extractImage: (id: string) => Promise<StreamResult>;
+  readDraws: ReadDraws;
   resources: ResourceEntry[];
   /** Objects where attachments may be missing. See `AttachmentScan`. */
   attachmentGaps: string[];
@@ -181,6 +224,7 @@ export const ResourceBrowser = function ResourceBrowser({
   const access = useMemo(() => {
     return resourcePageAccess(document, objectMap);
   }, [document, objectMap]);
+  const images = drawnImagesOf({ document, objects: objectMap, readDraws });
   const matching = useMemo(() => {
     return matchingResources(resources, objectMap, category, filter);
   }, [resources, objectMap, category, filter]);
@@ -196,7 +240,8 @@ export const ResourceBrowser = function ResourceBrowser({
       <p className="mb-4 max-w-prose text-xs leading-relaxed text-muted-foreground">
         Find fonts, attachments, images, and reusable forms. Download embedded files directly, or open an object for a closer look. Page
         links show where a resource is available, including inherited and nested resources; they do not prove it is drawn on the page. Image
-        previews load automatically as you scroll.
+        previews load automatically as you scroll. Pixels per inch says how many of an image’s pixels fit in an inch of the page where it is
+        drawn largest. Print often uses 300.
       </p>
       <div className="mt-4.5 mb-3.5 flex flex-wrap gap-1.5" role="group" aria-label="Resource categories">
         {(
@@ -335,6 +380,7 @@ export const ResourceBrowser = function ResourceBrowser({
                 </dl>
               ) : kind === 'Image' ? (
                 <>
+                  <DrawnSizeLine access={access} id={object.id} images={images} />
                   <ImageDetails object={object} objectMap={objectMap} />
                   <ImageDownload
                     showPreview

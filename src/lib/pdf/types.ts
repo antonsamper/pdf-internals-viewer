@@ -1,3 +1,4 @@
+import type { ContentDraws } from './content-draws';
 import type { InspectionIndexes, DocumentTransferItem } from './document-transfer';
 
 /** Serializable inspection data. Ranges are zero-based and half-open. */
@@ -301,7 +302,8 @@ export type ParserRequest =
       objectId: string;
       mode: 'raw' | 'decoded';
       purpose?: 'preview' | 'download' | 'image' | 'size' | 'check';
-    };
+    }
+  | { requestId: number; type: 'draws'; objectIds: string[] };
 export type ParserResponse =
   | {
       requestId: number;
@@ -310,6 +312,7 @@ export type ParserResponse =
       done: boolean;
     }
   | { requestId: number; type: 'stream'; result: StreamResult }
+  | { requestId: number; type: 'draws'; result: ContentDraws }
   | { requestId: number; type: 'error'; error: string };
 
 /** Reads a stream's decoded bytes for a download, or only its decoded size. `signal` cancels a size read that has not started. */

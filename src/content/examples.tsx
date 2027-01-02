@@ -119,7 +119,7 @@ export const LargePdfExample = function LargePdfExample() {
       <p>
         In this sample's default page coordinates, the matrix draws the image 144 × 144 points, or two inches square. All 1200 × 1200 pixels
         are still stored, giving 600 pixels per inch at that size. The resource reference identifies the image; the <code>Do</code>{' '}
-        instruction shows it is drawn.
+        instruction shows it is drawn. The image’s card in Resources works out the same size and pixels per inch.
       </p>
       <h2>What to change in the generator</h2>
       <p>

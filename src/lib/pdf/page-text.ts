@@ -668,6 +668,8 @@ interface PageContents {
   damaged?: string[];
   /** True when a reference leads to no indexed object, such as one that couldn't be parsed. */
   missing?: true;
+  /** True when something is listed more than once. PDFium draws it each time, and `ids` has it once. */
+  repeated?: true;
   /**
    * True when /Contents leads to something PDFium reads no content from: anything but a stream, null or one array of streams. It follows
    * one reference to each, so an array in the array counts, and so does a reference to an object that is only another reference.
@@ -702,6 +704,7 @@ export const pageContentIds = (page: Pick<PdfObjectRecord, 'value'>, objects: Ma
   const seen = new Set<string>();
   let complete = true;
   let missing = false;
+  let repeated = false;
   let unread = false;
   const collect = (value: PdfValue | undefined, depth = 0, path: ContentsPath = { inArray: false, referenced: false }): void => {
     if (!value || depth > 32 || !complete) {
@@ -727,6 +730,7 @@ export const pageContentIds = (page: Pick<PdfObjectRecord, 'value'>, objects: Ma
     const object = objects.get(ref);
 
     if (seen.has(ref)) {
+      repeated = true;
       unread ||= inArray && isArrayRecord(object);
 
       return;
@@ -764,6 +768,7 @@ export const pageContentIds = (page: Pick<PdfObjectRecord, 'value'>, objects: Ma
     ids,
     ...(damaged.length ? { damaged } : {}),
     ...(missing ? { missing } : {}),
+    ...(repeated ? { repeated } : {}),
     ...(unread ? { unread } : {}),
   };
 };

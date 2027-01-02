@@ -31,6 +31,8 @@ self.addEventListener('message', async (event: MessageEvent<ParserRequest>) => {
       if (batch.done) {
         transfer = undefined;
       }
+    } else if (request.type === 'draws') {
+      response = { requestId: request.requestId, result: inspector.readDraws(request.objectIds), type: 'draws' };
     } else {
       response = {
         requestId: request.requestId,

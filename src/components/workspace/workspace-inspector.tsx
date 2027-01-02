@@ -260,6 +260,7 @@ export const WorkspaceInspector = ({
       extractImage={loader.extractImage}
       extractStream={loader.extractStream}
       pageOf={exploration.pageOf}
+      readDraws={loader.readDraws}
       readStream={loader.readStream}
       onBookmark={() => {
         return bookmarks.add(selection, document?.pages ?? []);

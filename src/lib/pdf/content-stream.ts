@@ -1,7 +1,7 @@
 import type { PageListing } from './exploration-trail';
 import type { PdfObjectRecord, PdfValue } from './types';
 
-import { hasSubtype, indexedProperty, property, resourceScopes } from './navigation';
+import { hasSubtype, indexedProperty, property, resourceScopes } from './navigation.ts';
 /** Lex PDF operands as complete values so strings, arrays and comments cannot invent operators. */
 export const contentInstructions = function contentInstructions(
   text: string,
@@ -78,7 +78,7 @@ const trailingOperandsInstruction = function trailingOperandsInstruction(operand
 };
 
 /** Reads one complete operand or operator at a time and records whether any value was left unterminated. */
-class ContentLexer {
+export class ContentLexer {
   private cursor = 0;
   private malformed = false;
   private readonly text: string;
@@ -90,6 +90,25 @@ class ContentLexer {
     this.skip();
 
     return this.cursor < this.text.length ? this.value() : undefined;
+  }
+  /** Goes past the inline image whose `BI` was just read. Returns false when it can't tell where the image ends. */
+  skipInlineImage(): boolean {
+    const start = this.cursor;
+    let token = this.next();
+
+    while (token && token.text !== 'ID') {
+      token = this.next();
+    }
+
+    // ASCII85 data can have EI at the end of a line, and ends with a marker of its own.
+    const ascii85 = /\/(?:A85|ASCII85Decode)\b/.test(this.text.slice(start, this.cursor));
+    const from = ascii85 ? this.text.indexOf('~>', this.cursor) : this.cursor + 1;
+    // Image data can hold these letters too. Only 15 characters of plain text after them, or the end, show that the image ends there.
+    const end = token && from >= 0 ? /EI(?:([\0\s](?:[\t\n\f\r -~]{15}|[\t\n\f\r -~]{0,14}$)|$)|[\0\s])/.exec(this.text.slice(from)) : null;
+
+    this.cursor = end ? from + end.index + 2 : this.text.length;
+
+    return end?.[1] !== undefined;
   }
   incomplete(): boolean {
     return this.malformed || this.cursor < this.text.length;
@@ -461,7 +480,7 @@ const resourceGroup = (resources: PdfValue | undefined, category: string, object
 };
 
 export const namedResource = function namedResource(
-  context: ResourceContext | undefined,
+  context: Pick<ResourceContext, 'resources'> | undefined,
   category: string,
   name: string,
   objects: Map<string, PdfObjectRecord>

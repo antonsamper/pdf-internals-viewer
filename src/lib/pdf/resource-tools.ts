@@ -26,7 +26,7 @@ export const resourceKind = (object: PdfObjectRecord): 'Font' | 'Image' | 'Form'
 const MAX_PAGE_STEPS = 1_000_000;
 
 /** A dictionary's values, without `/Parent`, which points out of resource scope and could traverse the whole page tree. */
-const scopedValues = function* scopedValues(entries: { key: string; value: PdfValue }[]) {
+export const scopedValues = function* scopedValues(entries: { key: string; value: PdfValue }[]) {
   for (const entry of entries) {
     if (entry.key.replace(/^\//, '') !== 'Parent') {
       yield entry.value;
