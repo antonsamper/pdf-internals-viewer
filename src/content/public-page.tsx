@@ -569,8 +569,9 @@ const Privacy = function Privacy() {
       <p>If browser storage is unavailable, saved places last only while the file is open, and the app explains that they are not kept.</p>
       <h2>Delete saved information</h2>
       <p>
-        Use a saved place’s trash button to remove it and its note. To remove all saved places, clear this site’s data in your browser
-        settings. Closing the tab alone does not delete saved places.
+        Use a saved place’s trash button to remove it and its note from browser storage. Undo works from memory, until you change the saved
+        places again or close the PDF. To remove all saved places, clear this site’s data in your browser settings. Closing the tab alone
+        does not delete saved places.
       </p>
       <h2>Website requests</h2>
       <p>

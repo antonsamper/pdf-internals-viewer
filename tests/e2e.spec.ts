@@ -12895,6 +12895,305 @@ test('keeps saved places usable when browser storage is blocked', async ({ page 
   await expect(bookmarks.getByRole('textbox')).toHaveValue('Temporary note');
 });
 
+/** Everything the browser stores for the site, as one string. */
+const storedText = (page: Page) => {
+  return page.evaluate(() => {
+    return JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.history.state, window.location.href]);
+  });
+};
+
+const savedPlaces = (page: Page) => {
+  const region = page.getByRole('region', { exact: true, name: 'Saved places' });
+
+  return {
+    notes: region.getByRole('textbox'),
+    region,
+    remove: region.getByRole('button', { name: /^Remove saved place/ }),
+    rows: region.getByRole('listitem'),
+    undo: region.getByRole('button', { exact: true, name: 'Undo' }),
+  };
+};
+
+/** Saves page 1, its contents and its font, as many as there are notes, in a window wide enough to show the explorer. */
+const savePlaces = async (page: Page, notes: string[]) => {
+  const inspector = documentInspection(page);
+  const places = savedPlaces(page);
+
+  await page.getByRole('button', { exact: true, name: 'First page' }).click();
+
+  for (const [index, note] of notes.entries()) {
+    if (index > 0) {
+      await inspector
+        .getByRole('button', { exact: true, name: `${index + 3} 0 R` })
+        .first()
+        .click();
+    }
+
+    await inspector.getByRole('button', { exact: true, name: 'Save place' }).click();
+    await expect(places.notes).toHaveCount(index + 1);
+    await places.notes.nth(index).fill(note);
+    await expect(places.notes.nth(index)).toHaveValue(note);
+
+    if (index > 0) {
+      await page.getByRole('button', { exact: true, name: 'Back' }).click();
+    }
+  }
+};
+
+for (const width of [1440, 390, 320]) {
+  test(`brings a removed place back with its note, trail and position at ${width}px`, async ({ page }) => {
+    await openMinimal(page);
+    const notes = ['First note', 'Middle note', 'Last note'];
+    const places = savedPlaces(page);
+    const spoken: string[] = [];
+
+    await page.exposeFunction('recordStatus', (text: string) => {
+      spoken.push(text);
+    });
+
+    await savePlaces(page, notes);
+    await page.setViewportSize({ height: 900, width });
+
+    if (width <= 900) {
+      await page.getByRole('button', { exact: true, name: 'Explorer' }).click();
+    }
+
+    await places.region.evaluate((region) => {
+      for (const status of region.querySelectorAll('[role="status"]')) {
+        new MutationObserver(() => {
+          (window as unknown as { recordStatus: (text: string) => void }).recordStatus(status.textContent);
+        }).observe(status, { characterData: true, childList: true, subtree: true });
+      }
+    });
+
+    const check = async (index: number) => {
+      const before = await storedText(page);
+      const row = places.rows.nth(index);
+      const name = await row.getByRole('button').first().textContent();
+      const boxes = async () => {
+        return Promise.all([places.region.boundingBox(), row.boundingBox(), places.rows.last().boundingBox()]);
+      };
+
+      // Away from the edges of the list, where the browser scrolls to show a margin around what it focuses.
+      await row.evaluate((element) => {
+        element.scrollIntoView({ block: 'center' });
+      });
+
+      await places.remove.nth(index).focus();
+      const placed = await boxes();
+
+      spoken.length = 0;
+      await page.keyboard.press('Enter');
+      await expect(places.undo).toBeFocused();
+      await expect(row).toHaveText(`Removed ${name}Undo`);
+      expect(await boxes()).toEqual(placed);
+      // The note is out of the browser's storage and the page, though Undo can still bring it back.
+      expect(await storedText(page)).not.toContain(notes[index]);
+      expect(await page.content()).not.toContain(notes[index]);
+      expect(spoken).toEqual([`Removed ${name}`]);
+      // With no place left, nothing is saved.
+      await expect(places.region.getByText('Saved in this browser for this PDF.')).toBeVisible({
+        visible: (await places.notes.count()) > 0,
+      });
+
+      if (width <= 900) {
+        expect((await places.undo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+
+      await page.keyboard.press('Enter');
+      await expect(row.getByRole('button').first()).toBeFocused();
+      await expect(row.getByRole('button').first()).toHaveText(name!);
+      await expect(places.undo).toHaveCount(0);
+      await expect(places.notes.nth(index)).toHaveValue(notes[index]);
+      expect(await boxes()).toEqual(placed);
+      expect(await storedText(page)).toBe(before);
+      expect(spoken).toEqual([`Removed ${name}`, `Restored ${name}`]);
+    };
+
+    await check(0);
+    await check(1);
+    await check(2);
+
+    // Only the last place removed can come back.
+    await places.remove.nth(2).click();
+    await places.remove.nth(1).click();
+    await expect(places.undo).toHaveCount(1);
+    await places.undo.click();
+    await expect(places.notes).toHaveCount(2);
+    await expect(places.notes.nth(1)).toHaveValue(notes[1]);
+
+    await places.remove.nth(1).click();
+    await places.remove.nth(0).click();
+    await expect(places.region.getByRole('heading')).toHaveText('Saved places 0');
+    await places.undo.click();
+    await expect(places.notes).toHaveCount(1);
+    await check(0);
+    expect(
+      await page.evaluate(() => {
+        return document.documentElement.scrollWidth <= window.innerWidth;
+      })
+    ).toBe(true);
+  });
+}
+
+test('presses one button while Enter is held, and still adds lines to a note', async ({ page }) => {
+  await openMinimal(page);
+  await savePlaces(page, ['First note', 'Last note']);
+  const places = savedPlaces(page);
+  const title = documentInspection(page).getByRole('heading', { level: 1 });
+  const hold = async () => {
+    for (let press = 0; press < 4; press += 1) {
+      await page.keyboard.down('Enter');
+      // Time for focus to move before the key repeats.
+      await page.waitForTimeout(100);
+    }
+
+    await page.keyboard.up('Enter');
+  };
+
+  await expect(title).toHaveText('Page 1 3 0 obj');
+  await places.remove.last().focus();
+  await hold();
+  await expect(places.undo).toBeFocused();
+  await expect(places.notes).toHaveCount(1);
+
+  await hold();
+  await expect(places.rows.last().getByRole('button').first()).toBeFocused();
+  await expect(places.notes).toHaveCount(2);
+  await expect(title).toHaveText('Page 1 3 0 obj');
+
+  await places.notes.last().click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await hold();
+  await expect(places.notes.last()).toHaveValue('\n\n\n\n');
+});
+
+test('brings a place back once when Undo is pressed twice while another tab holds the lock', async ({ page, context }) => {
+  await openMinimal(page);
+  await savePlaces(page, ['First note', 'Last note']);
+  const places = savedPlaces(page);
+  const before = await storedText(page);
+  const lock = await page.evaluate(() => {
+    return Object.keys(localStorage).find((key) => {
+      return key.startsWith('pdf-internals:bookmarks:');
+    })!;
+  });
+  const other = await context.newPage();
+
+  await other.goto('/');
+  await places.remove.last().click();
+  await expect(places.undo).toBeVisible();
+
+  await other.evaluate((name) => {
+    return new Promise<void>((held) => {
+      void navigator.locks.request(name, () => {
+        held();
+
+        return new Promise<void>((release) => {
+          window.addEventListener('release-lock', () => {
+            release();
+          });
+        });
+      });
+    });
+  }, lock);
+
+  await places.undo.click();
+  await places.undo.click();
+  await expect(places.undo).toBeVisible();
+
+  await other.evaluate(() => {
+    window.dispatchEvent(new Event('release-lock'));
+  });
+
+  await expect(places.undo).toHaveCount(0);
+
+  // Waits its turn behind both presses.
+  await page.evaluate((name) => {
+    return navigator.locks.request(name, () => {});
+  }, lock);
+
+  await expect(places.notes).toHaveCount(2);
+  expect(await storedText(page)).toBe(before);
+  await other.close();
+});
+
+test('drops a removed place at the next change or when the PDF closes', async ({ page }) => {
+  await openMinimal(page);
+  await savePlaces(page, ['Kept note', 'Gone note']);
+  const places = savedPlaces(page);
+
+  await places.remove.last().click();
+  await expect(places.undo).toBeFocused();
+  // Typing in another note takes Undo away and keeps the field in focus.
+  await places.notes.first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  await expect(places.undo).toHaveCount(0);
+  await expect(places.notes.first()).toBeFocused();
+  await expect(places.notes.first()).toHaveValue('Kept note!');
+
+  await places.remove.first().click();
+  await expect(places.undo).toBeFocused();
+
+  // A screen reader can press a button and leave focus where it was.
+  await page.getByRole('button', { exact: true, name: 'Save place' }).evaluate((button: HTMLElement) => {
+    button.click();
+  });
+
+  await expect(places.undo).toHaveCount(0);
+  await expect(places.region.getByRole('heading')).toBeFocused();
+
+  await places.remove.first().click();
+  await expect(places.undo).toBeVisible();
+  // A page of the guide replaces the workspace. Coming back shows Undo again without taking focus.
+  await page.getByRole('link', { name: 'Limitations' }).first().click();
+  await page.getByRole('link', { exact: true, name: 'Back to the workspace' }).click();
+  await expect(places.undo).toBeVisible();
+  await expect(places.undo).not.toBeFocused();
+
+  await upload(page, 'minimal.pdf');
+  await expect(page.getByRole('contentinfo')).toContainText('objects indexed');
+  await expect(places.region).toHaveText('Saved places 0');
+});
+
+test('keeps what another tab changed when a removed place comes back', async ({ page, context }) => {
+  await openMinimal(page);
+  await savePlaces(page, ['First note', 'Last note']);
+  const other = await context.newPage();
+
+  await other.goto('/');
+  await openMinimal(other);
+  const first = savedPlaces(page);
+  const second = savedPlaces(other);
+
+  await expect(second.notes).toHaveCount(2);
+  await first.remove.last().click();
+  await expect(second.notes).toHaveCount(1);
+  await expect(second.undo).toHaveCount(0);
+  expect(await storedText(other)).not.toContain('Last note');
+
+  // The other tab gives the new place the key that the removed one had.
+  await other.getByRole('button', { exact: true, name: 'First page' }).click();
+  await other.getByRole('button', { exact: true, name: 'Save place' }).click();
+  await expect(second.notes).toHaveCount(2);
+  await second.notes.last().fill('From the other tab');
+  await second.notes.first().fill('First note, edited');
+  await expect(first.notes.last()).toHaveValue('From the other tab');
+  await expect(first.notes.first()).toHaveValue('First note, edited');
+  await first.undo.click();
+
+  for (const { notes } of [first, second]) {
+    await expect(notes).toHaveCount(3);
+    await expect(notes.nth(0)).toHaveValue('First note, edited');
+    await expect(notes.nth(1)).toHaveValue('From the other tab');
+    await expect(notes.nth(2)).toHaveValue('Last note');
+  }
+
+  await expect(first.rows.last().getByRole('button').first()).toBeFocused();
+  await other.close();
+});
+
 test('synchronizes saved places and notes across tabs without overwriting additions', async ({ browserName, page, context }) => {
   await openMinimal(page);
   await page.getByRole('button', { exact: true, name: 'First page' }).click();

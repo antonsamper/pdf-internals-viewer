@@ -1,4 +1,5 @@
 import { Bookmark, Trash2 } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { ObjectName } from '@/components/inspector/object-name';
 import { ReferenceButton } from '@/components/inspector/reference-button';
@@ -25,35 +26,88 @@ const BookmarkTitle = ({ label, title }: Pick<NamedBookmark<unknown>, 'label' | 
   );
 };
 
+/** A change can remove the button that had focus. Undo gets it, then the place that came back, or the heading if there is neither. */
+const useChangeFocus = (changed?: SessionBookmark<unknown>) => {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const change = changed && `${changed.change} ${changed.key}`;
+  const seen = useRef(change);
+
+  useLayoutEffect(() => {
+    if (change !== seen.current && document.activeElement === document.body) {
+      (button.current ?? heading.current)?.focus();
+    }
+
+    seen.current = change;
+  }, [change]);
+
+  return { button, heading };
+};
+
 export const SessionBookmarks = function SessionBookmarks<T>({
   bookmarks,
   saved,
   onVisit,
   onNote,
   onRemove,
+  onUndo,
 }: {
   saved: boolean;
   bookmarks: NamedBookmark<T>[];
   onVisit: (selection: T) => void;
   onNote: (key: number, note: string) => void;
   onRemove: (key: number) => void;
+  onUndo: () => void;
 }) {
+  const changed = bookmarks.find(({ change }) => {
+    return change;
+  });
+  const focus = useChangeFocus(changed);
+  const [height, setHeight] = useState<number>();
+  const count = bookmarks.length - Number(changed?.change === 'Removed');
+
   return (
     <section className="max-h-[35%] shrink-0 overflow-auto border-t px-3 py-3" aria-label="Saved places">
-      <h2 className="flex items-center gap-2 text-xs font-[550]">
+      <h2 ref={focus.heading} tabIndex={-1} className="flex items-center gap-2 text-xs font-[550]">
         <Bookmark size={13} />
-        Saved places <span className="text-muted-foreground">{bookmarks.length.toLocaleString('en-US')}</span>
+        Saved places <span className="text-muted-foreground">{count.toLocaleString('en-US')}</span>
       </h2>
       {/* Always on the page, because screen readers can miss the text a live region arrives with. */}
       <p className={cn('text-xs leading-relaxed text-muted-foreground', bookmarks.length > 0 && 'mt-3 mb-2')} role="status">
-        {bookmarks.length > 0 && savedText(saved)}
+        {bookmarks.length > 0 && <span className={count ? undefined : 'invisible'}>{savedText(saved)}</span>}
       </p>
-      <ul className="space-y-3">
+      <p className="sr-only" role="status">
+        <span key={changed?.key}>
+          {changed?.change} {changed && <BookmarkTitle {...changed} />}
+        </span>
+      </p>
+      <ul
+        className="space-y-3"
+        onKeyDown={(event) => {
+          // A change moves focus to another button, which Enter would press too while it's held.
+          if (event.repeat && event.key === 'Enter' && event.target instanceof HTMLButtonElement) {
+            event.preventDefault();
+          }
+        }}
+      >
         {bookmarks.map((bookmark) => {
+          if (bookmark.change === 'Removed') {
+            return (
+              // As tall as the place it replaces, so nothing moves under the pointer.
+              <li key={`removed-${bookmark.key}`} className="text-xs" style={{ minHeight: height }}>
+                Removed <BookmarkTitle {...bookmark} />
+                <Button ref={focus.button} variant="outline" size="sm" className="mt-1.5 flex narrow:min-h-11" onClick={onUndo}>
+                  Undo
+                </Button>
+              </li>
+            );
+          }
+
           return (
             <li key={bookmark.key} className="min-w-0">
               <div className="flex items-start gap-1">
                 <ReferenceButton
+                  ref={bookmark.change && focus.button}
                   className="min-w-0 flex-1 text-left break-words whitespace-normal"
                   onClick={() => {
                     return onVisit(bookmark.selection);
@@ -65,8 +119,9 @@ export const SessionBookmarks = function SessionBookmarks<T>({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={`Remove saved place ${bookmark.label}`}
-                  onClick={() => {
-                    return onRemove(bookmark.key);
+                  onClick={(event) => {
+                    setHeight(event.currentTarget.closest('li')?.offsetHeight);
+                    onRemove(bookmark.key);
                   }}
                 >
                   <Trash2 size={13} />
@@ -104,6 +159,8 @@ export interface SessionBookmark<T> {
   label: string;
   selection: T;
   note: string;
+  /** What the last change did to it. Never stored. */
+  change?: 'Removed' | 'Restored';
 }
 
 interface NamedBookmark<T> extends SessionBookmark<T> {
