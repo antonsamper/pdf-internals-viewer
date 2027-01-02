@@ -9288,6 +9288,8 @@ test('heads opened objects and their trail steps with their names, on one line a
     await expect(step).toHaveText('Page 1 3 0 obj');
   }
 
+  // The app shows its step before the browser has moved. Until then the browser has no entry ahead, and ignores a Forward.
+  await expectBrowserStep(page, 1);
   await page.goForward();
   await expect(step).toContainText('5 0 obj');
   await trail.getByRole('button', { exact: true, name: '/Font' }).click();
@@ -12303,6 +12305,84 @@ test('navigates About with browser history and retains the local document', asyn
   await expect(page.locator('[data-filename]')).toContainText('resources.pdf');
 });
 
+/** Marks the page that is loaded now. The mark is gone once the browser loads another, or the same one again. */
+const markLoadedPage = async (page: Page) => {
+  await page.evaluate(() => {
+    document.documentElement.dataset.marked = '';
+  });
+
+  return page.locator('html[data-marked]');
+};
+
+test.describe('Back and Forward after a reload on a public page', () => {
+  const expectPage = async (page: Page, path: string, heading: string) => {
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
+  };
+
+  const guide = ['/guide', 'How to inspect a PDF in your browser'] as const;
+  const privacy = ['/privacy', 'Your PDFs and browser storage'] as const;
+
+  const openGuide = async (page: Page) => {
+    await page.getByRole('banner').getByRole('link', { exact: true, name: 'User guide' }).click();
+    await expectPage(page, ...guide);
+  };
+
+  test('show the pages the app opened', async ({ page }) => {
+    await page.goto('/');
+    await openGuide(page);
+    await page
+      .getByRole('navigation', { name: 'Content navigation' })
+      .getByRole('link', { name: /privacy/i })
+      .click();
+    await expectPage(page, ...privacy);
+    await page.reload();
+    await page.goBack();
+    await expectPage(page, ...guide);
+    await page.goForward();
+    await expectPage(page, ...privacy);
+    await page.goBack();
+    await expectPage(page, ...guide);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expectEmptyHome(page);
+
+    // The home page has the app, which shows the next page without loading it. An open PDF stays open that way.
+    const marked = await markLoadedPage(page);
+
+    await page.goForward();
+    await expectPage(page, ...guide);
+    await expect(marked).toBeAttached();
+  });
+
+  test('show the home page after a local PDF was open', async ({ page }) => {
+    await page.goto('/privacy');
+    await page.goto('/');
+    await upload(page, 'minimal.pdf');
+    await openGuide(page);
+    await page.reload();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expectEmptyHome(page);
+    await page.goBack();
+    await expectPage(page, ...privacy);
+  });
+
+  test('stay on a static page between its headings', async ({ page }) => {
+    await page.goto('/guide');
+    await page.reload();
+    await page.goto('/guide#keyboard-shortcuts');
+    const marked = await markLoadedPage(page);
+
+    await page.goBack();
+    await expectPage(page, ...guide);
+    await page.goForward();
+    await expect(page).toHaveURL(/#keyboard-shortcuts$/);
+    await waitFrames(page);
+    await expect(marked).toBeAttached();
+  });
+});
+
 /** The object or section the Inspector shows. */
 const openedTitle = (page: Page) => {
   return documentInspection(page).getByRole('heading', { level: 1 });
@@ -13927,6 +14007,8 @@ for (const width of [1440, 768, 390]) {
       await openManyObjects(page);
       await tabToObjectList(page);
       await page.keyboard.press('ArrowDown');
+      // WebKit scrolls to a control reached with Tab a moment after focusing it, which would undo the next scroll.
+      await waitFrames(page);
 
       await objectList(page).evaluate((element) => {
         element.scrollTop = 8000;
@@ -14274,6 +14356,9 @@ const pageLabel = (page: Page, number: number) => {
 };
 
 const scrollPageTree = async (page: Page, top: number) => {
+  // WebKit scrolls to a control reached with Tab a moment after focusing it, which would undo this scroll.
+  await waitFrames(page);
+
   await pageTree(page).evaluate((element, position) => {
     element.scrollTop = position;
   }, top);
