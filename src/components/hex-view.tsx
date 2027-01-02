@@ -281,7 +281,7 @@ const HexToolbar = ({
   title: string;
 }) => {
   return (
-    <div className="flex h-10.5 min-h-10.5 shrink-0 items-center justify-between gap-2 border-b px-3.5">
+    <div className="flex h-10.5 min-h-10.5 shrink-0 items-center justify-between gap-2 border-b px-3.5 touch:min-h-11.25">
       <div className="flex items-center gap-2 text-small font-semibold">
         <FileCode2 aria-hidden="true" size={15} />
         <span>{title}</span>

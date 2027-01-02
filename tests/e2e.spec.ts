@@ -4781,6 +4781,218 @@ for (const width of [800, 390, 320]) {
   });
 }
 
+/** The button that explains the first dictionary's `/Type`, and its text while that shows. */
+const typeExplanation = (page: Page) => {
+  return {
+    icon: tabContent(page).getByRole('button', { exact: true, name: 'Explain /Type' }).first(),
+    text: page.locator('[data-slot="tooltip-content"]', { hasText: 'The kind of object this dictionary describes.' }),
+  };
+};
+
+test('explains a key on hover, and keeps the explanation after a click until another', async ({ page }) => {
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  const { icon, text } = typeExplanation(page);
+  const away = page.getByRole('heading', { name: 'Page 1' });
+
+  await expect(icon).toHaveAccessibleDescription('The kind of object this dictionary describes.');
+  await icon.hover();
+  await expect(text).toBeVisible();
+  await away.hover();
+  await expect(text).toHaveCount(0);
+
+  // A slow click: the explanation has been open for longer than a popup part would ignore the click.
+  await icon.hover();
+  await expect(text).toBeVisible();
+  await page.waitForTimeout(700);
+
+  await text.evaluate((node) => {
+    node.setAttribute('data-same', '');
+  });
+
+  await icon.click();
+  await away.hover();
+  await page.waitForTimeout(400);
+  await expect(text).toHaveAttribute('data-same', '');
+  await icon.click();
+  await expect(text).toHaveCount(0);
+
+  // A quick click, before hover would show it.
+  await away.hover();
+  await icon.click();
+  await expect(text).toBeVisible();
+  await page.waitForTimeout(700);
+  await expect(text).toBeVisible();
+  await away.click();
+  await expect(text).toHaveCount(0);
+
+  await icon.click();
+  await page.keyboard.press('Escape');
+  await expect(text).toHaveCount(0);
+
+  // Another key's explanation replaces it.
+  await icon.click();
+  await tabContent(page).getByRole('button', { exact: true, name: 'Explain /Contents' }).hover();
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText([/^Drawing instructions/]);
+});
+
+test('explains a key on keyboard focus, and keeps the explanation for Enter and Space until the next press', async ({ page }) => {
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  const { icon, text } = typeExplanation(page);
+
+  await page.keyboard.press('Tab');
+  await icon.focus();
+  await expect(text).toBeVisible();
+  await expect(icon).toHaveAttribute('aria-expanded', 'true');
+
+  for (const key of ['Enter', 'Space']) {
+    await page.keyboard.press(key);
+    await expect(text).toBeVisible();
+    await page.keyboard.press(key);
+    await expect(text).toHaveCount(0);
+    await expect(icon).toHaveAttribute('aria-expanded', 'false');
+  }
+
+  await page.keyboard.press('Enter');
+  await expect(text).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(text).toHaveCount(0);
+  await expect(icon).toBeFocused();
+});
+
+/**
+ * Controls that own less than 44px by 44px or less than their own box, or that lose part of a side of their area to another one.
+ * A point has one owner, so no two areas overlap when the list is empty. One call for them all: `tapArea` asks about every pixel,
+ * which takes WebKit minutes for the controls of a whole object.
+ */
+const tapAreaFaults = (controls: Locator) => {
+  return controls.evaluateAll((elements, least) => {
+    return elements.flatMap((element) => {
+      element.scrollIntoView({ behavior: 'instant', block: 'center' });
+      const box = element.getBoundingClientRect();
+      const owns = (x: number, y: number) => {
+        return element.contains(document.elementFromPoint(x, y));
+      };
+
+      const pixels = (from: number, to: number, step = 1) => {
+        return Array.from({ length: Math.max(0, Math.ceil((to - from) / step)) }, (_pixel, index) => {
+          return Math.floor(from) + index * step;
+        });
+      };
+
+      const columns = pixels(box.left - 40, box.right + 40).filter((x) => {
+        return owns(x, box.top + box.height / 2);
+      });
+      const rows = pixels(box.top - 40, box.bottom + 40).filter((y) => {
+        return owns(box.left + box.width / 2, y);
+      });
+      const [left, right, top, bottom] = [columns[0], columns.at(-1)!, rows[0] + 1, rows.at(-1)! - 1];
+      // Just inside each side, clear of a button's round corners. Another area is at least 44px wide, so none fits between two points.
+      const sides = [
+        ...pixels(left + 9, right - 8, 8).flatMap((x) => {
+          return [owns(x, top), owns(x, bottom)];
+        }),
+        ...pixels(top + 8, bottom - 7, 8).flatMap((y) => {
+          // Beside a button's round corners, and above and below it, the area starts inside the button's 1px border.
+          const inset = y > box.top + 8 && y < box.bottom - 8 ? 1 : 2;
+
+          return [owns(left + inset, y), owns(right - inset, y)];
+        }),
+      ];
+      const whole =
+        columns.length >= Math.max(least, Math.floor(box.width)) &&
+        rows.length >= Math.max(least, Math.floor(box.height)) &&
+        sides.every(Boolean);
+      const name = element.getAttribute('aria-label') ?? element.textContent;
+
+      return whole ? [] : [`${name}: ${columns.length} × ${rows.length}, ${sides.filter(Boolean).length} of ${sides.length} side points`];
+    });
+  }, TAP_AREA);
+};
+
+const expectTapAreas = async (controls: Locator, atLeast: number) => {
+  expect(await controls.count()).toBeGreaterThanOrEqual(atLeast);
+  expect.soft(await tapAreaFaults(controls)).toEqual([]);
+};
+
+for (const width of [320, 390, 820, 1180]) {
+  test.describe(`inspector on a touch screen at ${width}px`, () => {
+    test.use({ hasTouch: true, viewport: { height: 844, width } });
+
+    test('explains a key after a tap, until the next tap', async ({ page }) => {
+      await openMinimal(page);
+      await openFirstPage(page).tap();
+      const { icon, text } = typeExplanation(page);
+
+      await icon.tap();
+      await expect(text).toBeVisible();
+      await icon.tap();
+      await expect(text).toHaveCount(0);
+      await icon.tap();
+      await expect(text).toBeVisible();
+      await page.getByRole('heading', { name: 'Page 1' }).tap();
+      await expect(text).toHaveCount(0);
+    });
+
+    test('keeps an array with a reference after a name level with its key', async ({ page }) => {
+      const objects: [number, string][] = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /ColorSpace [/ICCBased 8 0 R] >>'],
+        [8, '<< /N 3 >>'],
+      ];
+
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(classicPdf(objects).bytes),
+        mimeType: 'application/pdf',
+        name: 'colour-space.pdf',
+      });
+      await openFirstPage(page).tap();
+      const top = async (text: string) => {
+        return (await tabContent(page).getByText(text, { exact: true }).boundingBox())!.y;
+      };
+
+      await expect(tabContent(page).getByText('/ICCBased', { exact: true })).toBeVisible();
+      expect(Math.abs((await top('/ICCBased')) - (await top('/ColorSpace')))).toBeLessThan(3);
+    });
+
+    test('gives every control of an object a 44px tap area', async ({ page }) => {
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(
+          pageSizesPdf(
+            Array.from({ length: 5 }, () => {
+              return [200, 200];
+            })
+          ).bytes
+        ),
+        mimeType: 'application/pdf',
+        name: 'pages.pdf',
+      });
+      await openFirstPage(page).tap();
+      const inspection = documentInspection(page);
+      // A link inside a sentence has no room for an area.
+      const controls = tabContent(page).locator(':is(button, summary):not(p *)');
+
+      await expect(inspection.getByRole('tab')).toHaveCount(2);
+      await expectTapAreas(inspection.getByRole('tab'), 2);
+      await expectTapAreas(inspection.getByRole('button', { name: /^(Save place|Pin to compare|Preview|Copy as Markdown)$/ }), 4);
+
+      if (width <= 900) {
+        await expectTapAreas(page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button'), 3);
+      }
+
+      // A page with one reference expanded, then its parent, whose list of references wraps.
+      await tabContent(page).locator('summary').first().tap();
+      await expect(tabContent(page).getByText('Original-file object')).toBeVisible();
+      await expectTapAreas(controls, 12);
+      await openReference(page, '2 0').tap();
+      await expect(page.getByRole('heading', { name: /2 0\s+obj/ })).toBeVisible();
+      await expectTapAreas(controls, 15);
+    });
+  });
+}
+
 for (const { colorScheme, width } of [
   { colorScheme: 'light', width: 390 },
   { colorScheme: 'dark', width: 800 },

@@ -37,7 +37,7 @@ import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
 import { usePressFocus } from './use-press-focus';
 
 const PaneAction = ({ className, ...props }: ComponentProps<typeof Button>) => {
-  return <Button variant="ghost" size="sm" className={cn('gap-1.25 text-caption font-medium', className)} {...props} />;
+  return <Button variant="ghost" size="sm" className={cn('gap-1.25 text-caption font-medium touch:tap-area', className)} {...props} />;
 };
 
 const PdfPreview = lazy(() => {
@@ -214,7 +214,9 @@ const PaneActions = (props: InspectorPaneProps) => {
   return (
     <div
       className={cn(
-        'flex items-center gap-1 narrow:flex-wrap',
+        'flex items-center gap-1 narrow:flex-wrap touch:gap-y-4',
+        // "Browse resources" fits on the same row of most phones without the icons.
+        section === 'resources' && selected && 'narrow:max-w480:[&_svg]:hidden',
         // Without their icons, the buttons fit beside the page controls at 640px.
         props.preview && 'flex-wrap narrow:low:max-w760:[&_svg]:hidden'
       )}
