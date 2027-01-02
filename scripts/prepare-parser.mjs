@@ -1067,6 +1067,28 @@ function inspectionFittingRanges(ranges, entrySize, length) {
   }
   return fitting;
 }
+/** A field of a cross-reference stream row. One above 2^53 - 1, which a number can't hold exactly, reads as 2^53 - 1, which is out of range too. */
+function inspectionRowField(data, at, width) {
+  let value = 0;
+  for (const end = at + width; at < end; at++) value = value * 256 + data[at];
+  return Math.min(value, Number.MAX_SAFE_INTEGER);
+}
+/** The same field as PDFium reads it. It adds the bytes up in 32 bits, so only the last four count. */
+function inspectionReaderField(data, at, width) {
+  return inspectionRowField(data, at + Math.max(width - 4, 0), Math.min(width, 4));
+}
+/** Adds a stream row with a field above 32 bits. The inspector goes by the whole value, which is out of range, and PDFium by second and third. */
+function inspectionAddWideRow(entries, number, entry, end, second, third) {
+  const row = entry.type === 'compressed'
+    ? { type: entry.type, streamObjNum: second, indexInStream: third }
+    : { ...entry, offset: inspectionEntryOffset(second), generation: third };
+  inspectionAddRow(entries, number, row, end);
+  // The section gave the number earlier, so the inspector goes by that row.
+  if (entries.get(number) !== row) return;
+  entry.skipped = 'replaced';
+  entries.set(number, entry);
+  (entries.rows ??= new Map()).set(number, [row]);
+}
 /**
  * Reads an /XRefStm stream the parser rejected as PDFium does: without /Size it reads only the /Index ranges, and it skips the
  * ranges whose rows run past the data. The entries go only to the section list PDFium's entry is worked out from, never into the
@@ -3741,6 +3763,21 @@ for (const [shape, replacement] of [
   [
     '\t\tfor (const range of ranges) for (let i = 0; i < range.count; i++) {',
     '\t\tfor (const range of inspectionPdfiumXRefStm ? inspectionFittingRanges(ranges, entrySize, decodedData.length) : ranges) for (let i = 0; i < range.count; i++) {',
+  ],
+  // The engine rejected a field of more than 6 bytes. PDFium only refuses widths that add up to more than 32 bits hold, and some signing
+  // tools write 8 bytes for each offset.
+  ...['w0', 'w1Val', 'w2Val'].map((width) => { return [`${width} instanceof PdfNumber ? ${width}.value : 0;`, `${width} instanceof PdfNumber ? Math.trunc(${width}.value) : 0;`]; }),
+  [
+    'const MAX_FIELD_WIDTH = 6;',
+    'const MAX_FIELD_WIDTH = 2 ** 32 - 1;\n\t\tif (w1 + w2 + w3 > MAX_FIELD_WIDTH) throw new XRefParseError(`Invalid XRef stream field widths ${w1}, ${w2} and ${w3} (max ${MAX_FIELD_WIDTH} in total)`);',
+  ],
+  ['let entryType = w1 === 0 ? 1 : 0;', 'const entryType = w1 === 0 ? 1 : inspectionReaderField(decodedData, dataOffset, w1);\n\t\t\tconst inspectionSecond = dataOffset + w1;\n\t\t\tdataOffset += entrySize;'],
+  ['\t\t\tfor (let j = 0; j < w1; j++) entryType = entryType * 256 + decodedData[dataOffset++];\n', ''],
+  ['let field2 = 0;\n\t\t\tfor (let j = 0; j < w2; j++) field2 = field2 * 256 + decodedData[dataOffset++];', 'const field2 = inspectionRowField(decodedData, inspectionSecond, w2);'],
+  ['let field3 = 0;\n\t\t\tfor (let j = 0; j < w3; j++) field3 = field3 * 256 + decodedData[dataOffset++];', 'const field3 = inspectionRowField(decodedData, inspectionSecond + w2, w3);'],
+  [
+    '\t\t\tinspectionAddRow(entries, objNum, entry, range.first + range.count);',
+    '\t\t\tif ((entryType !== 0 && field2 > 0xffffffff) || field3 > 0xffffffff) inspectionAddWideRow(entries, objNum, entry, range.first + range.count, inspectionReaderField(decodedData, inspectionSecond, w2), inspectionReaderField(decodedData, inspectionSecond + w2, w3));\n\t\t\telse inspectionAddRow(entries, objNum, entry, range.first + range.count);',
   ],
 ]) {
   if (browserSource.split(shape).length !== 2) { throw new Error(`Unexpected xref stream shape: ${shape.trim().slice(0, 40)}`); }

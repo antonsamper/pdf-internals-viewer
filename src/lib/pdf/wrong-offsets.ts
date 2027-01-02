@@ -125,7 +125,8 @@ export const wrongOffsetsWarning = ({ count, wrong }: IndexOffsets, scanned: Par
   const distances = [...wrong].flatMap(([objectNumber, offset]) => {
     const place = found.get(objectNumber);
 
-    return place === undefined ? [] : [offset - place];
+    // The parser gives every offset from 2^53 - 1 up as that one, so how far off it is isn't known.
+    return place === undefined ? [] : [offset < Number.MAX_SAFE_INTEGER ? offset - place : Number.NaN];
   });
 
   if (!distances.length) {
@@ -134,7 +135,8 @@ export const wrongOffsetsWarning = ({ count, wrong }: IndexOffsets, scanned: Par
 
   const [distance] = distances;
   const isSame = new Set(distances).size === 1;
-  const fault = isSame ? `${plural(Math.abs(distance), 'byte')} too ${distance > 0 ? 'high' : 'low'}` : 'wrong, by different amounts';
+  const amount = Number.isNaN(distance) ? 'far' : plural(Math.abs(distance), 'byte');
+  const fault = isSame ? `${amount} too ${distance < 0 ? 'low' : 'high'}` : 'wrong, by different amounts';
   const wrongCount = distances.length.toLocaleString('en-US');
   const others = wrong.size - distances.length;
 

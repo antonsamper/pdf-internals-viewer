@@ -25,6 +25,7 @@ import { lostData } from './lost-data.ts';
 import { lengthResolver } from './numbered-object.ts';
 import { plural } from './plural.ts';
 import { omittedWarning, valueBudget, valueTree } from './value-tree.ts';
+import { rowValueText } from './xref-conflicts.ts';
 
 type InUseEntry = Exclude<XRefEntry, { type: 'free' }>;
 type UncompressedEntry = Extract<XRefEntry, { type: 'uncompressed' }>;
@@ -96,7 +97,7 @@ const isValidOffset = (offset: number, length: number) => {
 // synthetic null placeholder. It is not an indexed source object.
 const invalidOffsetWarning = (entry: InUseEntry, id: string, length: number) => {
   return entry.type === 'uncompressed' && !isValidOffset(entry.offset, length)
-    ? `Object ${id} is unavailable: invalid cross-reference offset ${entry.offset}.`
+    ? `Object ${id} is unavailable: invalid cross-reference offset ${rowValueText(entry.offset)}.`
     : undefined;
 };
 
