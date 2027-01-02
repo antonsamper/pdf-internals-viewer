@@ -3,8 +3,9 @@ import type { MouseEvent, ReactNode } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { Component } from 'react';
 
-import { ActionButton, ActionRow } from '@/components/inspector/actions';
-import { AppFileError, reloadAdvice } from '@/lib/app-files';
+import { ActionButton, ActionRow, LoadAgainButton } from '@/components/inspector/actions';
+import { focusInspectorTitle } from '@/components/workspace/focus-targets';
+import { AppFileError, loadAdvice } from '@/lib/app-files';
 import { cn } from '@/lib/utils';
 
 interface PanelBoundaryProps {
@@ -36,7 +37,6 @@ const PanelFailure = ({
   moveOn,
   onRetry,
 }: Omit<PanelBoundaryProps, 'children' | 'resetKey'> & { error: unknown; onRetry: () => void }) => {
-  // Trying again can't load a file the deploy removed, so the only way forward is a reload.
   const missingFile = error instanceof AppFileError;
   const title = `${missingFile ? "Couldn't load" : "Couldn't show"} ${label}`;
 
@@ -51,7 +51,7 @@ const PanelFailure = ({
       <h2 className="mt-3.5 mb-3 text-subheading font-[550]">{title}</h2>
       <p className="mb-3 max-w-[65ch] text-small leading-[1.8] text-muted-foreground">
         {missingFile
-          ? reloadAdvice(window.location.search)
+          ? loadAdvice(error.gone)
           : 'This view hit an error while showing this file. The rest of the workspace still works, and the error stays in this browser.'}
       </p>
       <details className="my-5 text-small">
@@ -62,13 +62,17 @@ const PanelFailure = ({
       </details>
       <ActionRow>
         {missingFile ? (
-          <ActionButton
-            onClick={() => {
-              window.location.reload();
+          <LoadAgainButton
+            gone={error.gone}
+            onClick={(event) => {
+              onRetry();
+
+              // The button goes away. After a pointer click, the preview takes focus itself once it shows.
+              if (event.detail === 0) {
+                focusInspectorTitle();
+              }
             }}
-          >
-            Reload page
-          </ActionButton>
+          />
         ) : (
           <ActionButton onClick={onRetry}>Try again</ActionButton>
         )}

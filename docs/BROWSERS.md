@@ -13,6 +13,7 @@ Every engine uses Playwright's Desktop Chrome device settings with a 1440 × 100
 - Resources: fonts, image thumbnails, PNG and JPEG export, and attachment and embedded-font downloads.
 - Saved places, notes and comparison, including blocked browser storage and synchronisation between two tabs.
 - The local EmbedPDF preview, which must make no external requests and raise no runtime errors, and must keep each render within its pixel budget.
+- Lost connections and removed releases: trying the page preview and page-text search again after each of their files fails to load, and the reload that is offered once a deploy has removed the files. Playwright's browsers are recent, so these tests don't show how Firefox before 155 remembers a failed import.
 - The security headers from `public/_headers`, `security.txt`, copying from the hex view under the Permissions-Policy, and no Content Security Policy violation while walking every public page, opening every sample, rendering a preview, searching page text, exporting an image and downloading an attachment. These run only against `wrangler pages dev` or `PLAYWRIGHT_BASE_URL`.
 - Public pages: reading them with JavaScript disabled, grouped navigation, sample links, the worked examples, keeping the open PDF while moving between content pages, keeping keyboard focus when a resize swaps the navigation, and keeping the scroll position while tabbing through the header.
 - Appearance: the theme button, persistence, blocked storage and syncing between tabs.

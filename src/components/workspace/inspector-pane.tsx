@@ -1,7 +1,7 @@
 import type { ComponentProps, CSSProperties, MouseEvent, ReactNode } from 'react';
 
 import { BookmarkPlus, Braces, Image, LoaderCircle, Pin, X } from 'lucide-react';
-import { lazy, Suspense, useMemo } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 
 import type { Pin as PinnedObject } from '@/components/object-comparison';
 import type { PdfPreviewProps } from '@/components/pdf-preview';
@@ -26,7 +26,6 @@ import { ObjectComparison } from '@/components/object-comparison';
 import { ResourceBrowser } from '@/components/resource-browser';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
-import { loadAppFile } from '@/lib/app-files';
 import { mayMissObjects } from '@/lib/triage-view';
 import { cn } from '@/lib/utils';
 
@@ -34,21 +33,12 @@ import type { Section } from './types';
 import type { ResourceOrder } from './use-resource-filter';
 
 import { focusInspectorTitle, scrollOpenedView } from './focus-targets';
+import { lazyPreview } from './lazy-preview';
 import { usePressFocus } from './use-press-focus';
 
 const PaneAction = ({ className, ...props }: ComponentProps<typeof Button>) => {
   return <Button variant="ghost" size="sm" className={cn('gap-1.25 text-caption font-medium', className)} {...props} />;
 };
-
-const PdfPreview = lazy(() => {
-  return loadAppFile(() => {
-    return import('@/components/pdf-preview');
-  }).then((module) => {
-    return {
-      default: module.PdfPreview,
-    };
-  });
-});
 
 export interface InspectorPaneProps {
   actionReport: PdfActionReport;
@@ -323,6 +313,8 @@ const PreviewView = ({
   onPreviewLoad,
   onPreviewShow,
 }: InspectorPaneProps) => {
+  const [PdfPreview] = useState(lazyPreview);
+
   return (
     <Suspense fallback={<LoadingMessage>Loading EmbedPDF…</LoadingMessage>}>
       <PdfPreview

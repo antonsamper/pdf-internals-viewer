@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AppFileError, isEngineStartFailure, loadAppFile, reloadAdvice } from '../src/lib/app-files';
+import { AppFileError, isBuildGone, isEngineStartFailure, loadAppFile, reloadAdvice } from '../src/lib/app-files';
 
 describe('loadAppFile', () => {
   it('resolves with the module when its file loads', async () => {
@@ -57,5 +57,39 @@ describe('reloadAdvice', () => {
     expect(reloadAdvice('')).toBe(
       'PDF Internals may have been updated since this page opened. Reload the page to continue. You will need to open your PDF again.'
     );
+  });
+});
+
+describe('isBuildGone', () => {
+  const answer = (status: number, type: string) => {
+    return vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { headers: { 'Content-Type': type }, status }));
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['the script is missing', 404, 'text/html; charset=utf-8', true],
+    ['a web page comes in its place', 200, 'text/html; charset=utf-8', true],
+    ['the script is there', 200, 'application/javascript', false],
+    ['the server has an error, which comes as a web page', 503, 'text/html', false],
+  ])('when %s', async (_, status, type, gone) => {
+    answer(status, type);
+    await expect(isBuildGone()).resolves.toBe(gone);
+  });
+
+  it('is false when the connection is down', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(isBuildGone()).resolves.toBe(false);
+  });
+
+  it('asks past the caches, with an address it has not used before', async () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const fetched = answer(200, 'text/javascript');
+
+    await isBuildGone();
+    vi.useRealTimers();
+    expect(fetched).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\?1800000000000$/), expect.objectContaining({ method: 'HEAD' }));
   });
 });

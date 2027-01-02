@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
+import { appFiles } from './vite/app-files-plugin.ts';
 import { port } from './vite/port.ts';
 import { publicPages } from './vite/public-pages-plugin.ts';
 
@@ -26,7 +27,7 @@ export default defineConfig({
     // full dependency graph so native development workers never load raw CJS.
     include: ['pdf-internals-viewer/inspection'],
   },
-  plugins: [react(), tailwindcss(), publicPages()],
+  plugins: [react(), tailwindcss(), publicPages(), appFiles()],
   preview: { port, strictPort: true },
   resolve: {
     alias: {

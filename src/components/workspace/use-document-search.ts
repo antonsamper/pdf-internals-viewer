@@ -6,7 +6,9 @@ import type { ExplorationStep } from '@/lib/pdf/exploration-trail';
 import type { PageTextLocation, TextSource } from '@/lib/pdf/page-text';
 import type { PdfDocumentInfo, PdfObjectRecord, StreamResult } from '@/lib/pdf/types';
 
+import { isBuildGone } from '@/lib/app-files';
 import { runDocumentSearch } from '@/lib/pdf/document-search';
+import { ENGINE_GONE, ENGINE_LOAD_FAILED } from '@/lib/pdf/engine-load';
 
 import type { Section, Selection } from './types';
 import type { usePreviewState } from './use-preview-state';
@@ -29,6 +31,12 @@ interface SearchDeps {
   setMobilePane: (pane: string) => void;
   visit: (next: Selection) => void;
 }
+
+const searchProblem = async (reason: unknown) => {
+  const notLoaded = reason instanceof Error && reason.message === ENGINE_LOAD_FAILED;
+
+  return notLoaded && (await isBuildGone()) ? new Error(ENGINE_GONE, { cause: reason }) : reason;
+};
 
 export const useDocumentSearch = (deps: SearchDeps) => {
   const { document, preview, reveal, setMobilePane } = deps;
@@ -395,8 +403,10 @@ export const useDocumentSearch = (deps: SearchDeps) => {
       setSearchedText(outcome.searchedText);
       setChecking(false);
     } catch (reason) {
+      const problem = await searchProblem(reason);
+
       if (token === requestId.current) {
-        fail(reason);
+        fail(problem);
       }
     }
   };
