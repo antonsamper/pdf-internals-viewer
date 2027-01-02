@@ -1,6 +1,6 @@
 // Shared by the workspace and static articles; run before styles to avoid a flash.
-// Also applies the home page's saved pause before its animations start, and keeps focus in the public pages'
-// navigation, because static articles load no other script.
+// Also applies the home page's saved pause before its animations start, and handles the browser's Back and Forward and
+// keeps focus in the public pages' navigation, because static articles load no other script.
 (() => {
   const key = 'pdf-internals-theme';
   const root = document.documentElement;
@@ -98,5 +98,13 @@
     const links = shown.matches('details:not([open])') ? [] : [...shown.querySelectorAll('a')];
     const control = links.find((link) => link.href === target.href) ?? shown.querySelector('summary, a');
     control?.focus();
+  });
+
+  // Reloading a page the app opened loads the static article, but the browser still counts the app's other entries as this
+  // document: a move to one changes only the address. Load the page it names. Pages with the app show it themselves.
+  const { pathname } = window.location;
+  window.addEventListener('popstate', () => {
+    const hasApp = document.querySelector('script[type="module"][src*="/main"]');
+    if (!hasApp && window.location.pathname !== pathname) window.location.reload();
   });
 })();
