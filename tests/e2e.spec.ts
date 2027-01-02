@@ -13208,21 +13208,16 @@ test('presses one button while Enter is held, and still adds lines to a note', a
   await expect(places.notes.last()).toHaveValue('\n\n\n\n');
 });
 
-test('brings a place back once when Undo is pressed twice while another tab holds the lock', async ({ page, context }) => {
-  await openMinimal(page);
-  await savePlaces(page, ['First note', 'Last note']);
-  const places = savedPlaces(page);
-  const before = await storedText(page);
+/** Another tab holds the lock that saving a place waits for. Returns how to let go of it, which waits for what was queued here. */
+const holdLock = async (page: Page) => {
+  const other = await page.context().newPage();
   const lock = await page.evaluate(() => {
     return Object.keys(localStorage).find((key) => {
       return key.startsWith('pdf-internals:bookmarks:');
     })!;
   });
-  const other = await context.newPage();
 
   await other.goto('/');
-  await places.remove.last().click();
-  await expect(places.undo).toBeVisible();
 
   await other.evaluate((name) => {
     return new Promise<void>((held) => {
@@ -13238,23 +13233,118 @@ test('brings a place back once when Undo is pressed twice while another tab hold
     });
   }, lock);
 
+  return async () => {
+    await other.evaluate(() => {
+      window.dispatchEvent(new Event('release-lock'));
+    });
+
+    await page.evaluate((name) => {
+      return navigator.locks.request(name, () => {});
+    }, lock);
+
+    await other.close();
+  };
+};
+
+test('brings a place back once when Undo is pressed twice while another tab holds the lock', async ({ page }) => {
+  await openMinimal(page);
+  await savePlaces(page, ['First note', 'Last note']);
+  const places = savedPlaces(page);
+  const before = await storedText(page);
+
+  await places.remove.last().click();
+  await expect(places.undo).toBeVisible();
+  const release = await holdLock(page);
+
   await places.undo.click();
   await places.undo.click();
   await expect(places.undo).toBeVisible();
-
-  await other.evaluate(() => {
-    window.dispatchEvent(new Event('release-lock'));
-  });
-
+  await release();
   await expect(places.undo).toHaveCount(0);
-
-  // Waits its turn behind both presses.
-  await page.evaluate((name) => {
-    return navigator.locks.request(name, () => {});
-  }, lock);
-
   await expect(places.notes).toHaveCount(2);
   expect(await storedText(page)).toBe(before);
+});
+
+test('keeps the cursor and every letter typed in the middle of a note', async ({ browserName, page }) => {
+  await openMinimal(page);
+  await savePlaces(page, ['abcdef', 'Other note']);
+  const places = savedPlaces(page);
+  const note = places.notes.first();
+  const placeCursor = (at: number) => {
+    return note.evaluate((element: HTMLTextAreaElement, position) => {
+      element.focus();
+      element.setSelectionRange(position, position);
+    }, at);
+  };
+
+  const cursor = () => {
+    return note.evaluate((element: HTMLTextAreaElement) => {
+      return element.selectionStart;
+    });
+  };
+
+  await placeCursor(2);
+  await page.keyboard.type('XYZ', { delay: 50 });
+  await expect(note).toHaveValue('abXYZcdef');
+  expect(await cursor()).toBe(5);
+  await page.keyboard.press('Backspace');
+  await page.waitForTimeout(50);
+  await page.keyboard.press('Backspace');
+  await expect(note).toHaveValue('abXcdef');
+  expect(await cursor()).toBe(3);
+
+  // While another tab holds the lock, nothing typed is saved yet.
+  const release = await holdLock(page);
+
+  await page.keyboard.type(' the quick brown fox ');
+  await expect(note).toHaveValue('abX the quick brown fox cdef');
+  expect(await cursor()).toBe(24);
+  expect(await storedText(page)).not.toContain('quick');
+  // Undo brings back the note as it was last typed.
+  await places.remove.first().click();
+  await release();
+  await places.undo.click();
+  await expect(note).toHaveValue('abX the quick brown fox cdef');
+  await expect(places.notes.last()).toHaveValue('Other note');
+  expect(await storedText(page)).toContain('abX the quick brown fox cdef');
+
+  if (browserName === 'chromium') {
+    // An input method replaces its own text until the word is chosen.
+    const session = await page.context().newCDPSession(page);
+
+    await placeCursor(2);
+
+    for (const text of ['n', 'に', 'にh', 'にほ', 'にほn', 'にほん']) {
+      await session.send('Input.imeSetComposition', { selectionEnd: text.length, selectionStart: text.length, text });
+      await page.waitForTimeout(50);
+    }
+
+    await session.send('Input.insertText', { text: '日本' });
+    await expect(note).toHaveValue('ab日本X the quick brown fox cdef');
+    expect(await cursor()).toBe(4);
+  }
+});
+
+test('shows what another tab changed in a note once typing here is saved', async ({ page, context }) => {
+  await openMinimal(page);
+  await savePlaces(page, ['Note']);
+  const other = await context.newPage();
+
+  await other.goto('/');
+  await openMinimal(other);
+  const here = savedPlaces(page).notes;
+  const there = savedPlaces(other).notes;
+
+  await here.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Typed here');
+  await expect(there).toHaveValue('Typed here');
+  await there.fill('Changed there');
+  await expect(here).toHaveValue('Changed there');
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Here again');
+  await expect(there).toHaveValue('Here again');
+  await expect(here).toHaveValue('Here again');
   await other.close();
 });
 

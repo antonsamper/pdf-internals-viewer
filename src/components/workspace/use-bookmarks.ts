@@ -58,7 +58,8 @@ export const useBookmarks = () => {
     };
   }, [storageKey]);
 
-  const update = (mutate: (current: SessionBookmark<Selection>[]) => SessionBookmark<Selection>[]) => {
+  /** Resolves once the change is saved. */
+  const update = async (mutate: (current: SessionBookmark<Selection>[]) => SessionBookmark<Selection>[]) => {
     const key = storageKey;
     const apply = () => {
       if (activeStorageKey.current !== key) {
@@ -81,7 +82,7 @@ export const useBookmarks = () => {
 
     // Serialize edits across tabs, reading the latest snapshot inside the lock.
     if (key && navigator.locks) {
-      void navigator.locks.request(key, apply);
+      await navigator.locks.request(key, apply);
     } else {
       apply();
     }
