@@ -16862,10 +16862,13 @@ const pngPixels = (page: Page, png: Buffer, places: [number, number][]) => {
       const context = canvas.getContext('2d')!;
 
       context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
 
       return {
         pixels: points.map(([x, y]) => {
-          return [...context.getImageData(x, y, 1, 1).data];
+          const start = (y * bitmap.width + x) * 4;
+
+          return [...data.subarray(start, start + 4)];
         }),
         size: [bitmap.width, bitmap.height],
       };
@@ -17085,13 +17088,54 @@ for (const width of [320, 390, 900]) {
   });
 }
 
-test.describe('on a screen with three pixels to a point', () => {
-  // WebKit draws more of a gradient's faults there.
-  test.use({ deviceScaleFactor: 3 });
+/**
+ * The faults in a picture of the squares behind an image, 16 CSS pixels wide, where a dark square starts at `corner` in its own pixels.
+ * Browsers can soften the edges of the squares by a pixel on each side. So a pixel near an edge only has to match the middle of that
+ * edge, which part of a dotted line doesn't. The pixels near a corner aren't checked.
+ */
+const squareFaults = async (page: Page, png: Buffer, corner: number, scale: number) => {
+  const [side, square] = [16 * scale, 8 * scale];
+  const { pixels, size } = await pngPixels(
+    page,
+    png,
+    Array.from({ length: side * side }, (_, index) => {
+      return [index % side, Math.floor(index / side)];
+    })
+  );
+  const place = (index: number) => {
+    const offset = index + 0.5 - corner;
+    const number = Math.floor(offset / square);
+    const within = offset - number * square;
 
-  for (const colorScheme of ['light', 'dark'] as const) {
-    test(`shows a shape without colours against its background in ${colorScheme} mode`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme });
+    // The browser can also move the squares by half a pixel, to start on a whole one.
+    return { edge: Math.min(within, square - within) < 2, middle: Math.floor(corner + (number + 0.5) * square), number };
+  };
+
+  expect(size).toEqual([side, side]);
+
+  return pixels.flatMap((pixel, index) => {
+    const [x, y] = [index % side, Math.floor(index / side)];
+    const [column, row] = [place(x), place(y)];
+
+    if (column.edge && row.edge) {
+      return [];
+    }
+
+    const red = (column.number + row.number) % 2 === 0 ? 118 : 134;
+    const expected = column.edge ? pixels[row.middle * side + x] : row.edge ? pixels[y * side + column.middle] : [red, red - 10, red + 9];
+    const matches = [0, 1, 2].every((channel) => {
+      return Math.abs(pixel[channel] - expected[channel]) <= 2;
+    });
+
+    return matches ? [] : [`${x},${y}: ${pixel.join(' ')}`];
+  });
+};
+
+for (const scale of [1, 2, 3]) {
+  test.describe(`on a screen with a pixel ratio of ${scale}`, () => {
+    test.use({ deviceScaleFactor: scale });
+
+    test('shows a shape without colours against flat squares, wherever it is', async ({ page }) => {
       const resources = await openResources(
         page,
         imageExportPdf({
@@ -17100,47 +17144,51 @@ test.describe('on a screen with three pixels to a point', () => {
         /^Images 2$/
       );
       const card = resources.getByRole('article', { name: /\b7 0 obj$/ });
+      const picture = card.getByRole('img');
 
       await expect(card.getByText('It has no colour of its own')).toHaveCount(1);
-
-      // Firefox shows the joins in the gradients at some positions, and WebKit on Linux softens the squares at others. So the drawn
-      // sizes, and the sentences about them, must not move the picture from where it was first checked.
-      await resources.evaluate((element) => {
-        const intro = element.querySelector('p')!;
-
-        intro.textContent = intro.textContent!.replace(/ Pixels per inch says .*/, '');
-      });
-
-      await resources.getByText(/^Drawn 88\.88 inches/).evaluateAll((texts) => {
-        for (const text of texts) {
-          text.parentElement!.style.display = 'none';
-        }
-      });
-
       // The picture loads once it's in view.
       await centre(card);
-      // It's one row across the middle, so above it there are only the two colours of the squares.
-      await centre(card.getByRole('img'));
-      const { height, width, x, y } = (await card.getByRole('img').boundingBox())!;
-      const squares = await page.screenshot({ clip: { height: height / 3, width: width - 32, x: x + 16, y: y + 16 } });
-      const colours = await pngPixels(
-        page,
-        squares,
-        Array.from({ length: 96 * 96 }, (_, index) => {
-          return [index % 96, Math.floor(index / 96)];
-        })
-      );
+      await centre(picture);
 
-      // WebKit softens the edges of the squares by up to 3 on Linux. The colours are 16 apart, and a dotted line is between them.
-      const stray = colours.pixels.filter((pixel) => {
-        return ![118, 134].some((red) => {
-          return [red, red - 10, red + 9].every((value, channel) => {
-            return Math.abs(pixel[channel] - value) <= 4;
-          });
-        });
-      });
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
 
-      expect(stray).toEqual([]);
+        for (const fraction of [0, 0.25, 0.5, 0.75]) {
+          // Moves the picture to the fraction of a pixel, whatever the text above it does.
+          const corner = await picture.evaluate((element, wanted) => {
+            element.style.position = 'relative';
+            element.style.left = '0px';
+            element.style.top = '0px';
+            const { left, top } = element.getBoundingClientRect();
+
+            element.style.left = `${Math.ceil(left) - left + wanted}px`;
+            element.style.top = `${Math.ceil(top) - top + wanted}px`;
+            const box = element.getBoundingClientRect();
+
+            return { x: box.left + element.clientLeft, y: box.top + element.clientTop };
+          }, fraction);
+          const [x, y] = [Math.round(corner.x - fraction), Math.round(corner.y - fraction)];
+
+          expect(corner.x - x).toBeCloseTo(fraction, 1);
+          expect(corner.y - y).toBeCloseTo(fraction, 1);
+
+          // The shape is one row across the middle, so above it there are only the squares.
+          // The squares are an image of their own, which can load after the picture.
+          await expect
+            .poll(
+              async () => {
+                const squares = await page.screenshot({ clip: { height: 16, width: 16, x: x + 16, y: y + 16 } });
+
+                return squareFaults(page, squares, fraction * scale, scale);
+              },
+              { message: `${colorScheme} mode, ${fraction} of a pixel` }
+            )
+            .toEqual([]);
+        }
+      }
+
       await expect(resources.getByRole('article', { name: /\b6 0 obj$/ }).getByRole('img')).toHaveCSS('background-image', 'none');
       const { bytes } = await savedFile(page, card.getByRole('button', { exact: true, name: 'Download image' }));
       const { pixels } = await pngPixels(page, bytes, [
@@ -17153,8 +17201,8 @@ test.describe('on a screen with three pixels to a point', () => {
         [0, 0, 0, 0],
       ]);
     });
-  }
-});
+  });
+}
 
 test('says an image cannot be saved when it has no preview and its data cannot be read', async ({ page }) => {
   const resources = await openResources(
