@@ -545,11 +545,7 @@ describe('catalogue choice in a file recovered by scanning', () => {
         .filter((evidence) => {
           return evidence.includes('12 0');
         })
-    ).toEqual([
-      `Failed to parse object 12 0: ${reason}`,
-      'Object 12 0 appears corrupted or truncated',
-      'Object 12 0 could not be resolved.',
-    ]);
+    ).toEqual([`Failed to parse object 12 0: ${reason}\nObject 12 0 could not be resolved.`, 'Object 12 0 appears corrupted or truncated']);
   });
 
   it.each([

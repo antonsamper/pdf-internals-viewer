@@ -119,6 +119,8 @@ export interface PdfDocumentInfo {
    */
   pageTreeMembers?: number[];
   objects: PdfObjectRecord[];
+  /** Where the index puts each object that couldn't be read, when that is inside the file. */
+  unreadOffsets?: Map<string, number>;
   indexes?: InspectionIndexes;
   trailer: PdfValue;
   warnings: string[];

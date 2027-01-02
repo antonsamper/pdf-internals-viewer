@@ -15,7 +15,7 @@ import { SeverityPill } from '@/components/inspector/severity-pill';
 import { SEVERITY_TONE } from '@/components/inspector/severity-tone';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { issueGroups, issueOrder, issueSummary } from '@/lib/pdf/issues';
+import { issueGroups, issueOrder, issueSummary, sharedCause } from '@/lib/pdf/issues';
 import { plural } from '@/lib/pdf/plural';
 import { useScrollRestoration } from '@/lib/scroll-restoration';
 import { useRevealedItemFocus } from '@/lib/use-list-focus';
@@ -105,17 +105,17 @@ const CoverageNotes = ({ locked, pdfiumShown }: { locked: boolean; pdfiumShown: 
   );
 };
 
-const InspectIssue = ({ objectId, onNavigate, onStructure }: Pick<PdfIssue, 'objectId'> & IssueActions) => {
+const InspectIssue = ({ objectId, place, onNavigate, onStructure }: Pick<PdfIssue, 'objectId' | 'place'> & IssueActions) => {
   return (
     <Button
       variant="outline"
       size="sm"
       className="text-small leading-[1.7]"
       onClick={() => {
-        return objectId ? onNavigate(objectId) : onStructure();
+        return objectId ? onNavigate(objectId) : onStructure(place);
       }}
     >
-      {objectId ? `Inspect ${objectId} obj` : 'Inspect file structure'}
+      {objectId ? `Inspect ${objectId} obj` : place ? `Show offset ${place.offset}` : 'Inspect file structure'}
     </Button>
   );
 };
@@ -165,7 +165,7 @@ const IssueList = ({
           return (
             <ListItem key={issue.id} {...focus.itemProps(index)} className="py-3 first:border-t-0">
               <Evidence className="mt-0">{issue.evidence}</Evidence>
-              <InspectIssue objectId={issue.objectId} {...actions} />
+              <InspectIssue objectId={issue.objectId} place={issue.place} {...actions} />
             </ListItem>
           );
         })}
@@ -189,6 +189,23 @@ const SharedEvidence = ({ issues: [{ evidence }, ...others] }: Pick<IssueGroup, 
   });
 
   return isShared && <Evidence>{evidence}</Evidence>;
+};
+
+/** Names the missing object behind a long list of references, and leads to the place it should be. */
+const SharedCause = ({ issues, ...actions }: Pick<IssueGroup, 'issues'> & IssueActions) => {
+  const cause = sharedCause(issues);
+
+  return (
+    cause && (
+      <div className="my-2.5">
+        <p className="mb-1.5">
+          {cause.count.toLocaleString('en-US')} of these {issues.length.toLocaleString('en-US')} have the same cause: object {cause.id}{' '}
+          can’t be found or read.
+        </p>
+        {cause.place && <InspectIssue place={cause.place} {...actions} />}
+      </div>
+    )
+  );
 };
 
 const TechnicalName = ({ children }: { children: string | undefined }) => {
@@ -247,6 +264,7 @@ const IssueRow = ({
       </div>
       <p className="my-1.5">{issue.summary}</p>
       <SharedEvidence issues={issues} />
+      <SharedCause issues={issues} {...actions} />
       <TechnicalName>{issue.technicalName}</TechnicalName>
       {isRepeated && (
         <Disclosure label={listLabel} name={`${listLabel}: ${issue.title}`} {...list}>
@@ -268,7 +286,7 @@ const IssueRow = ({
           <IssueNote>{issue.explanation}</IssueNote>
         </Disclosure>
       )}
-      {!isRepeated && <InspectIssue objectId={issue.objectId} {...actions} />}
+      {!isRepeated && <InspectIssue objectId={issue.objectId} place={issue.place} {...actions} />}
     </ListItem>
   );
 };
@@ -376,7 +394,8 @@ export const IssuesPanel = ({
 
 interface IssueActions {
   onNavigate: (id: string) => void;
-  onStructure: () => void;
+  /** Opens the file structure, or the place in the file where an object should be. */
+  onStructure: (place: PdfIssue['place']) => void;
 }
 
 interface IssueRowState extends IssueActions {

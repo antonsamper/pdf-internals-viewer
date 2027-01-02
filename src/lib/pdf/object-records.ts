@@ -92,6 +92,17 @@ const isValidOffset = (offset: number, length: number) => {
   return Number.isSafeInteger(offset) && offset > 0 && offset < length;
 };
 
+/** Where the cross-references put each object that couldn't be read, when that is inside the file. */
+export const unreadOffsets = (entries: IndexedEntry[], records: Map<string, PdfObjectRecord>, length: number) => {
+  return new Map(
+    entries.flatMap(([number, entry]) => {
+      const id = entryId(number, entry);
+
+      return entry.type === 'uncompressed' && !records.has(id) && isValidOffset(entry.offset, length) ? [[id, entry.offset] as const] : [];
+    })
+  );
+};
+
 // A malformed in-use xref at offset zero may resolve to the engine's
 // synthetic null placeholder. It is not an indexed source object.
 const invalidOffsetWarning = (entry: InUseEntry, id: string, length: number) => {

@@ -6,7 +6,7 @@ import type { PdfDocumentInfo } from '../src/lib/pdf/types';
 // @ts-expect-error local JavaScript fixtures have no declarations
 import { classicPdf, minimalPdf } from '../scripts/fixtures/pdf-fixtures.mjs';
 import { PdfInspector } from '../src/lib/pdf/inspector';
-import { diagnosticIssue, documentIssues, issueGroups, issueSummary } from '../src/lib/pdf/issues';
+import { ISSUE_TEXTS, diagnosticIssue, documentIssues, issueGroups, issueSummary, mainIssueText, sharedCause } from '../src/lib/pdf/issues';
 import { MAX_DANGLING_WARNINGS, MAX_DOCUMENT_DANGLING_WARNINGS, MAX_PACKED_DAMAGE_ISSUES } from '../src/lib/pdf/limits';
 import { omittedWarning } from '../src/lib/pdf/value-tree';
 
@@ -512,6 +512,7 @@ describe('issue summary', () => {
 describe('issueGroups', () => {
   const OTHER_IDENTITY = 'Cross-reference target has a different object identity';
   const MISSING_VALUE = 'Missing value for key Limit';
+  const CUT_STRING = 'Encrypted string data truncated: 1 string';
   const CUT_OFF = 'File end unclear: no %%EOF follows object 7 0, which starts at offset 1200.';
   const outline = (issues: PdfIssue[]) => {
     return issueGroups(issues).map(({ issues: [first, ...others] }) => {
@@ -539,9 +540,9 @@ describe('issueGroups', () => {
 
   it('keeps issues apart when their opening points to a message that differs', () => {
     const issues = [
-      diagnosticIssue(MISSING_VALUE, '3 0'),
-      diagnosticIssue('Missing value for key Budget', '4 0'),
-      diagnosticIssue(MISSING_VALUE, '5 0'),
+      diagnosticIssue(CUT_STRING, '3 0'),
+      diagnosticIssue('Encrypted string data truncated: 2 strings', '4 0'),
+      diagnosticIssue(CUT_STRING, '5 0'),
     ];
 
     expect(
@@ -567,7 +568,7 @@ describe('issueGroups', () => {
 
   it('gives issues that point to long evidence a row each', () => {
     const issues = ['3 0', '4 0'].map((objectId) => {
-      return { ...diagnosticIssue(MISSING_VALUE, objectId), evidence: 'x'.repeat(1001) };
+      return { ...diagnosticIssue(CUT_STRING, objectId), evidence: 'x'.repeat(1001) };
     });
 
     expect(issueGroups(issues)).toHaveLength(2);
@@ -583,5 +584,162 @@ describe('issueGroups', () => {
       ['Something unexpected in the file', 1],
       ['Document unlocked locally', 1],
     ]);
+  });
+});
+
+describe('objects that could not be read', () => {
+  const lostObjects = async () => {
+    const objects = [
+      [1, '<< /Type /Catalog /Pages 2 0 R /A [5 0 R 9 0 R] >>'],
+      [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 /A 5 0 R >>'],
+      [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [5 0 R 6 0 R] >>'],
+      [5, '<< /A 1 >>'],
+      [6, '<< /A 2 >>'],
+    ];
+    const { bytes, offsets, ranges } = classicPdf(objects);
+
+    for (const id of [5, 6]) {
+      bytes.fill(0x20, ranges.get(id).start, ranges.get(id).end);
+    }
+
+    return { issues: documentIssues(await new PdfInspector().open(bytes)), offsets };
+  };
+
+  it('share one row, with one entry and the offset from the index for each', async () => {
+    const { issues, offsets } = await lostObjects();
+    const rows = issueGroups(issues).filter(({ issues: [{ title }] }) => {
+      return title === 'Object could not be read';
+    });
+
+    expect(rows).toHaveLength(1);
+    expect(
+      rows[0].issues.map(({ evidence, objectId, place }) => {
+        return [evidence, objectId, place];
+      })
+    ).toEqual(
+      [5, 6].map((id) => {
+        return [
+          `Failed to parse object ${id} 0: Expected integer object number\nObject ${id} 0 could not be resolved.`,
+          undefined,
+          { id: `${id} 0`, offset: offsets.get(id) },
+        ];
+      })
+    );
+    expect(mainIssueText(issues)).toBe("2 objects couldn't be read, so pages, text or images may be missing.");
+  });
+
+  it('count once each on Overview, with those whose offset is outside the file', () => {
+    const warnings = [
+      'Failed to parse object 4 0: Expected integer object number',
+      'Object 4 0 could not be resolved.',
+      'Object 5 0 is unavailable: invalid cross-reference offset 9999.',
+      'Object 6 0 is unavailable: invalid cross-reference offset 9999.',
+    ];
+
+    expect(mainIssueText(documentIssues({ objects: [], warnings } as unknown as PdfDocumentInfo))).toBe(
+      "3 objects couldn't be read, so pages, text or images may be missing."
+    );
+  });
+
+  it('give no offset for an issue about the copy Chrome reads', () => {
+    const evidence = 'Object 1 0: PDFium reads an object for this number, the last copy, at offset 223, and the inspector has none.';
+    const document = { objects: [], unreadOffsets: new Map([['1 0', 15]]), warnings: [evidence] } as unknown as PdfDocumentInfo;
+
+    expect(documentIssues(document)[0].place).toBeUndefined();
+  });
+
+  it('are named as the cause when three references or more lead to one', async () => {
+    const { issues, offsets } = await lostObjects();
+
+    expect(sharedCause(issues)).toEqual({ count: 3, id: '5 0', place: { id: '5 0', offset: offsets.get(5) } });
+    expect(
+      sharedCause(
+        issues.filter(({ objectId }) => {
+          return objectId !== '1 0';
+        })
+      )
+    ).toBeUndefined();
+  });
+
+  it('are not named as the cause when their numbers are too large to tell apart', () => {
+    const issues = ['18446744073243310896', '18446744073243310784', '18446744073243311008'].map((id) => {
+      return diagnosticIssue(`Dangling or unresolved reference: ${Number(id)} 0 R`, '3 0');
+    });
+
+    expect(issues[0].evidence).toBe('Dangling or unresolved reference: 18446744073243310000 0 R');
+    expect(sharedCause(issues)).toBeUndefined();
+  });
+
+  it('count with those whose index entry leads to another object', () => {
+    const elsewhere = [7, 8, 8].map((id) => {
+      return diagnosticIssue(
+        "Cross-reference target has a different object identity: the entry leads to object 9 0, so PDFium can't load this one from it.",
+        `${id} 0`
+      );
+    });
+
+    expect(mainIssueText([...elsewhere, diagnosticIssue('Object 5 0 could not be resolved.')])).toBe(
+      "3 objects couldn't be read, so pages, text or images may be missing."
+    );
+  });
+
+  it('keep a limit of the inspector apart from damage', () => {
+    const reason = 'Failed to parse object 5 0: Encrypted objects that share an offset pass the inspection limit of 8 MiB in all.';
+    const document = { objects: [], warnings: [reason, 'Object 5 0 could not be resolved.'] } as unknown as PdfDocumentInfo;
+
+    expect(
+      documentIssues(document).map(({ evidence, severity }) => {
+        return [evidence, severity];
+      })
+    ).toEqual([[`${reason}\nObject 5 0 could not be resolved.`, 'limitation']]);
+  });
+});
+
+describe('mainIssueText', () => {
+  const PARSER_WARNING = diagnosticIssue('Missing value for key Limit', '3 0');
+  const REFERENCE = diagnosticIssue('Dangling or unresolved reference: 9 0 R', '3 0');
+
+  it.each<[string, PdfIssue[], string | undefined]>([
+    ['nothing without issues', [], undefined],
+    ['nothing for notes', [diagnosticIssue('Encrypted document unlocked locally')], undefined],
+    [
+      'the issue that may affect what you see before one that may not',
+      [PARSER_WARNING, REFERENCE],
+      "An object refers to another one that the inspector can't find or read, so some content may be missing.",
+    ],
+    [
+      'an error before a warning',
+      [REFERENCE, diagnosticIssue('Object 1 0 is unavailable: invalid cross-reference offset 99.')],
+      "The file's index gives the wrong place for an object, so the inspector can't read it.",
+    ],
+    [
+      'that it can’t tell when nothing more is known',
+      [PARSER_WARNING],
+      "The inspector found something it didn't expect in the file, and can't tell whether it changes what you see.",
+    ],
+    [
+      'the title of the issue that can explain the others',
+      [diagnosticIssue('Object 5 0 could not be resolved.'), diagnosticIssue('File end unclear: no %%EOF follows object 7 0.')],
+      'This file may be incomplete.',
+    ],
+  ])('gives %s', (_, issues, text) => {
+    expect(mainIssueText(issues)).toBe(text);
+  });
+
+  it.each(
+    ISSUE_TEXTS.flatMap(({ summary, variants = [] }) => {
+      return [
+        summary,
+        ...variants.map((variant) => {
+          return variant.summary;
+        }),
+      ];
+    })
+  )('is one sentence that makes sense away from its row: %s', (summary) => {
+    const text = mainIssueText([{ ...PARSER_WARNING, summary, title: '' }]);
+
+    expect(text).toMatch(/^[A-Z$][^.]+\.$/);
+    expect(text).not.toMatch(/\b(?:this|these|the) (?:blocks?|entry|issues?|lists?|messages?|objects?|ones?|rows?)\b(?! itself)/i);
+    expect(text).not.toMatch(/\b(?:above|below|listed one by one|more (?:blocks|objects|streams))\b/i);
   });
 });

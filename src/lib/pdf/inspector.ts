@@ -71,7 +71,7 @@ import {
   STREAM_CHECK_MS,
 } from './limits.ts';
 import { hasOnlyVector, lostData } from './lost-data.ts';
-import { indexObjects, inUseEntries, linkRecords } from './object-records.ts';
+import { indexObjects, inUseEntries, linkRecords, unreadOffsets } from './object-records.ts';
 import { pageSizeWarnings } from './page-sizes.ts';
 import { parsedTreeMembers } from './page-tree-members.ts';
 import { chainUse, followsCount, keepsSections, pdfiumReading, pdfiumRebuildReport, unusedChainWarnings } from './pdfium-rebuild.ts';
@@ -1318,7 +1318,7 @@ export class PdfInspector {
     // The conflicts are about the file as a whole, so they come before the warnings about its objects.
     warnings.splice(conflictsAt, 0, ...conflicts.warnings);
 
-    return documentInfo({
+    const info = documentInfo({
       bytes,
       details: documentDetails(index, locked),
       encryptionError: lockedReason,
@@ -1337,6 +1337,9 @@ export class PdfInspector {
       xrefConflicts: conflicts.summary,
       xrefFormat: xrefFormat(parsed),
     });
+    const unread = unreadOffsets(locked ? [] : entries, records, bytes.length);
+
+    return unread.size ? { ...info, unreadOffsets: unread } : info;
   }
   readStream(objectId: string, mode: StreamMode, purpose: StreamPurpose | 'check' = 'preview'): StreamResult {
     const object = this.streams.get(objectId);
