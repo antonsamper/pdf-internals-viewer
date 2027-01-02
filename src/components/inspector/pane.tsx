@@ -6,7 +6,10 @@ import { cn } from '@/lib/utils';
 export const PaneHeading = ({ className, ...props }: ComponentProps<'div'>) => {
   return (
     <div
-      className={cn('flex h-10.5 min-h-10.5 shrink-0 items-center gap-2 border-b px-3.5 text-detail font-medium', className)}
+      className={cn(
+        'flex h-10.5 min-h-10.5 shrink-0 items-center gap-2 border-b px-3.5 text-detail font-medium touch:min-h-11.25',
+        className
+      )}
       {...props}
     />
   );

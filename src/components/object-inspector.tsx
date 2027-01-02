@@ -47,7 +47,7 @@ const ObjectTab = ({ className, ...props }: ComponentProps<typeof TabsTrigger>) 
   return (
     <TabsTrigger
       className={cn(
-        'h-8 flex-initial px-0.75 py-0 text-detail',
+        'h-8 flex-initial px-0.75 py-0 text-detail touch:tap-area',
         'data-active:text-brand-purple data-active:after:bg-brand-red data-active:hover:text-brand-purple',
         'dark:data-active:text-brand-purple dark:data-active:hover:text-brand-purple',
         className
@@ -82,6 +82,7 @@ const RelationshipLink = ({ children, onClick }: { children: ReactNode; onClick:
       className={cn(
         'flex flex-wrap justify-between gap-x-3 gap-y-1 p-2',
         'rounded-[5px] text-left text-detail leading-[inherit] [overflow-wrap:anywhere]',
+        'pointer-coarse:min-h-11 pointer-coarse:content-center',
         'hover:bg-accent'
       )}
       onClick={onClick}
@@ -837,7 +838,13 @@ export const ObjectInspector = function ObjectInspector({
         // skips no content.
         className="min-h-[min(15rem,100%)] flex-1 gap-0"
       >
-        <TabsList variant="line" className="w-full shrink-0 justify-start gap-3.25 border-b px-4.5 py-0 group-data-horizontal/tabs:h-9.25">
+        <TabsList
+          variant="line"
+          className={cn(
+            'w-full shrink-0 justify-start gap-3.25 border-b px-4.5 py-0',
+            'group-data-horizontal/tabs:h-9.25 touch:group-data-horizontal/tabs:h-11.25'
+          )}
+        >
           <ObjectTab value="properties">Properties</ObjectTab>
           <ObjectTab value="source">Source</ObjectTab>
           {object.stream && (

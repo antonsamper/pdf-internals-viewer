@@ -1,15 +1,15 @@
 import type { ComponentProps, RefObject } from 'react';
 
-import { ChevronRight, Info } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
 import type { PdfObjectRecord, PdfValue } from '@/lib/pdf/types';
 import type { ListExpansion } from '@/lib/use-list-expansion';
 
+import { KeyExplanation } from '@/components/inspector/key-explanation';
 import { Note } from '@/components/inspector/notes';
 import { ReferenceButton } from '@/components/inspector/reference-button';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { objectTitle } from '@/lib/object-names';
 import { keyExplanation } from '@/lib/pdf/name-labels';
 import { hasSubtype } from '@/lib/pdf/navigation';
@@ -63,6 +63,7 @@ const ReferenceValue = ({ value, ...context }: ValueContext & { value: Extract<P
   return (
     <span className="inline-block max-w-full align-top">
       <ReferenceButton
+        className="pointer-coarse:min-h-11 pointer-coarse:items-center"
         onClick={() => {
           return context.onNavigate(value.ref, context.path);
         }}
@@ -87,20 +88,21 @@ const EntryKey = ({ name }: { name: string }) => {
     <div
       className={cn(
         'flex flex-wrap items-center gap-1.25',
+        // Level with a value beside it. Above its value, only a key with an icon needs the height.
+        'pointer-coarse:not-in-data-[slot=pdf-value]:min-h-11',
+        !explanation && 'pointer-coarse:items-start pointer-coarse:pt-3.5',
         'font-mono text-detail leading-[inherit] [overflow-wrap:anywhere] text-muted-foreground'
       )}
     >
-      <span>/{name}</span>
-      {explanation && (
-        <Tooltip>
-          <TooltipTrigger aria-label={`Explain /${name}`} className="inline-flex bg-transparent p-0 text-muted-foreground opacity-70">
-            <Info size={12} />
-          </TooltipTrigger>
-          <TooltipContent>{explanation}</TooltipContent>
-        </Tooltip>
-      )}
+      <span className="pointer-coarse:min-w-0">/{name}</span>
+      {explanation && <KeyExplanation explanation={explanation} name={name} />}
     </div>
   );
+};
+
+/** Whether a value's first line is as high as its key's on a touch screen, because it has a key or a reference. */
+const startsTall = (value: PdfValue): boolean => {
+  return value.type === 'reference' || ((value.type === 'dictionary' || value.type === 'stream') && value.entries.length > 0);
 };
 
 const DictionaryValue = ({ value, ...context }: ValueContext & { value: Extract<PdfValue, { type: 'dictionary' | 'stream' }> }) => {
@@ -115,13 +117,25 @@ const DictionaryValue = ({ value, ...context }: ValueContext & { value: Extract<
             className={cn(
               'grid grid-cols-[minmax(90px,32%)_minmax(0,1fr)] items-start',
               'gap-3 border-b py-2.75',
+              // Keys, references and "Expand" are 44px high on a touch screen, so the row needs no space of its own.
+              'pointer-coarse:py-0',
               // Inside another entry's value, the two-column row stacks.
               'first:pt-0.75 in-data-[slot=pdf-value]:flex in-data-[slot=pdf-value]:flex-col in-data-[slot=pdf-value]:gap-1.5 in-data-[slot=pdf-value]:last:border-0'
             )}
             key={`${key}-${index}`}
           >
             <EntryKey name={bareKey} />
-            <div className="min-w-0 text-detail leading-[inherit] [overflow-wrap:anywhere]" data-slot="pdf-value">
+            <div
+              className={cn(
+                'min-w-0 text-detail leading-[inherit] [overflow-wrap:anywhere] pointer-coarse:pb-1.5',
+                // Level with its key. Aligning the row by baseline instead makes long objects open more slowly in WebKit.
+                // An array's items line up with its bracket, so the space goes above that: a reference may come later on the line.
+                child.type === 'array'
+                  ? 'pointer-coarse:not-in-data-[slot=pdf-value]:[&>div>:first-child]:pt-3.5'
+                  : !startsTall(child) && 'pointer-coarse:not-in-data-[slot=pdf-value]:pt-3.5'
+              )}
+              data-slot="pdf-value"
+            >
               <ValueView {...context} value={child} depth={context.depth + 1} path={[...context.path, `/${bareKey}`]} />
             </div>
           </div>
@@ -179,7 +193,7 @@ const ArrayItems = ({
 
 /** One of the buttons that load more of a long array. */
 const ArrayButton = (props: ComponentProps<typeof Button>) => {
-  return <Button variant="outline" size="xs" className="text-detail" {...props} />;
+  return <Button variant="outline" size="xs" className="text-detail pointer-coarse:min-h-11" {...props} />;
 };
 
 const ArrayValue = ({ value, ...context }: ValueContext & { value: Extract<PdfValue, { type: 'array' }> }) => {
@@ -306,14 +320,14 @@ const InlineReference = function InlineReference({
 
   return (
     <details
-      className="mt-1.5 text-detail leading-[inherit]"
+      className="mt-1.5 text-detail leading-[inherit] pointer-coarse:mt-0"
       onToggle={(event) => {
         return setExpanded(event.currentTarget.open);
       }}
     >
       <summary
         className={cn(
-          'cursor-pointer py-0.75 text-muted-foreground',
+          'cursor-pointer py-0.75 text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:py-3.5',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
         )}
       >

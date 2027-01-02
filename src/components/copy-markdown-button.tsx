@@ -103,7 +103,7 @@ export const CopyMarkdownButton = ({ readStream, ...input }: Omit<ObjectMarkdown
       >
         {message}
       </span>
-      <Button variant="outline" size="sm" className="text-detail narrow:min-h-11" onClick={copy}>
+      <Button variant="outline" size="sm" className="text-detail touch:min-h-11" onClick={copy}>
         {state === 'copying' && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
         {state === 'copied' && <Check aria-hidden="true" />}
         {state === 'idle' && <ClipboardCopy aria-hidden="true" />}

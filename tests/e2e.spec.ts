@@ -4404,7 +4404,7 @@ const tapArea = (control: Locator) => {
     for (let y = Math.floor(box.top) - 30; y < box.bottom + 30; y++) {
       const row: number[] = [];
 
-      for (let x = Math.floor(box.left) - 30, column = 0; x < box.right + 30; x++, column++) {
+      for (let x = Math.floor(box.left) - 36, column = 0; x < box.right + 36; x++, column++) {
         const reached = element.contains(document.elementFromPoint(x, y));
 
         row[column] = reached ? Math.min(row[column - 1] ?? 0, above[column] ?? 0, above[column - 1] ?? 0) + 1 : 0;
@@ -4779,6 +4779,177 @@ for (const width of [800, 390, 320]) {
     await page.getByRole('navigation', { exact: true, name: 'Project' }).getByRole('link', { name: 'Examples' }).click();
     await expect(page).toHaveURL(/\/examples$/);
     await expectTapAreas(main.getByRole('heading', { level: 2 }).getByRole('link'), 10);
+  });
+}
+
+/** The button that explains the first dictionary's `/Type`, and its text while that shows. */
+const typeExplanation = (page: Page) => {
+  return {
+    icon: tabContent(page).getByRole('button', { exact: true, name: 'Explain /Type' }).first(),
+    text: page.locator('[data-slot="tooltip-content"]', { hasText: 'The kind of object this dictionary describes.' }),
+  };
+};
+
+test('explains a key on hover, and keeps the explanation after a click until another', async ({ page }) => {
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  const { icon, text } = typeExplanation(page);
+  const away = page.getByRole('heading', { name: 'Page 1' });
+
+  await expect(icon).toHaveAccessibleDescription('The kind of object this dictionary describes.');
+  await icon.hover();
+  await expect(text).toBeVisible();
+  await away.hover();
+  await expect(text).toHaveCount(0);
+
+  // A slow click: the explanation has been open for longer than a popup part would ignore the click.
+  await icon.hover();
+  await expect(text).toBeVisible();
+  await page.waitForTimeout(700);
+
+  await text.evaluate((node) => {
+    node.setAttribute('data-same', '');
+  });
+
+  await icon.click();
+  await away.hover();
+  await page.waitForTimeout(400);
+  await expect(text).toHaveAttribute('data-same', '');
+  await icon.click();
+  await expect(text).toHaveCount(0);
+
+  // A quick click, before hover would show it.
+  await away.hover();
+  await icon.click();
+  await expect(text).toBeVisible();
+  await page.waitForTimeout(700);
+  await expect(text).toBeVisible();
+  await away.click();
+  await expect(text).toHaveCount(0);
+
+  await icon.click();
+  await page.keyboard.press('Escape');
+  await expect(text).toHaveCount(0);
+
+  // Another key's explanation replaces it.
+  await icon.click();
+  await tabContent(page).getByRole('button', { exact: true, name: 'Explain /Contents' }).hover();
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText([/^Drawing instructions/]);
+});
+
+test('explains a key on keyboard focus, and keeps the explanation for Enter and Space until the next press', async ({ page }) => {
+  await openMinimal(page);
+  await openFirstPage(page).click();
+  const { icon, text } = typeExplanation(page);
+
+  await page.keyboard.press('Tab');
+  await icon.focus();
+  await expect(text).toBeVisible();
+  await expect(icon).toHaveAttribute('aria-expanded', 'true');
+
+  for (const key of ['Enter', 'Space']) {
+    await page.keyboard.press(key);
+    await expect(text).toBeVisible();
+    await page.keyboard.press(key);
+    await expect(text).toHaveCount(0);
+    await expect(icon).toHaveAttribute('aria-expanded', 'false');
+  }
+
+  await page.keyboard.press('Enter');
+  await expect(text).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(text).toHaveCount(0);
+  await expect(icon).toBeFocused();
+});
+
+/** Each control owns a square of 44px, so no two areas overlap. */
+const expectTapAreas = async (controls: Locator, atLeast: number) => {
+  const all = await controls.all();
+
+  expect(all.length).toBeGreaterThanOrEqual(atLeast);
+
+  for (const control of all) {
+    await centre(control);
+    expect.soft((await tapArea(control)).side, `${control}`).toBeGreaterThanOrEqual(TAP_AREA);
+  }
+};
+
+for (const width of [320, 390, 820, 1180]) {
+  test.describe(`inspector on a touch screen at ${width}px`, () => {
+    test.use({ hasTouch: true, viewport: { height: 844, width } });
+
+    test('explains a key after a tap, until the next tap', async ({ page }) => {
+      await openMinimal(page);
+      await openFirstPage(page).tap();
+      const { icon, text } = typeExplanation(page);
+
+      await icon.tap();
+      await expect(text).toBeVisible();
+      await icon.tap();
+      await expect(text).toHaveCount(0);
+      await icon.tap();
+      await expect(text).toBeVisible();
+      await page.getByRole('heading', { name: 'Page 1' }).tap();
+      await expect(text).toHaveCount(0);
+    });
+
+    test('keeps an array with a reference after a name level with its key', async ({ page }) => {
+      const objects: [number, string][] = [
+        [1, '<< /Type /Catalog /Pages 2 0 R >>'],
+        [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
+        [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /ColorSpace [/ICCBased 8 0 R] >>'],
+        [8, '<< /N 3 >>'],
+      ];
+
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(classicPdf(objects).bytes),
+        mimeType: 'application/pdf',
+        name: 'colour-space.pdf',
+      });
+      await openFirstPage(page).tap();
+      const top = async (text: string) => {
+        return (await tabContent(page).getByText(text, { exact: true }).boundingBox())!.y;
+      };
+
+      await expect(tabContent(page).getByText('/ICCBased', { exact: true })).toBeVisible();
+      expect(Math.abs((await top('/ICCBased')) - (await top('/ColorSpace')))).toBeLessThan(3);
+    });
+
+    test('gives every control of an object a 44px tap area', async ({ page }) => {
+      // The areas are found pixel by pixel.
+      test.slow();
+      await page.getByLabel('Open local PDF').setInputFiles({
+        buffer: Buffer.from(
+          pageSizesPdf(
+            Array.from({ length: 5 }, () => {
+              return [200, 200];
+            })
+          ).bytes
+        ),
+        mimeType: 'application/pdf',
+        name: 'pages.pdf',
+      });
+      await openFirstPage(page).tap();
+      const inspection = documentInspection(page);
+      // A link inside a sentence has no room for an area.
+      const controls = tabContent(page).locator(':is(button, summary):not(p *)');
+
+      await expect(inspection.getByRole('tab')).toHaveCount(2);
+      await expectTapAreas(inspection.getByRole('tab'), 2);
+      await expectTapAreas(inspection.getByRole('button', { name: /^(Save place|Pin to compare|Preview|Copy as Markdown)$/ }), 4);
+
+      if (width <= 900) {
+        await expectTapAreas(page.getByRole('navigation', { name: 'Workspace pane' }).getByRole('button'), 3);
+      }
+
+      // A page with one reference expanded, then its parent, whose list of references wraps.
+      await tabContent(page).locator('summary').first().tap();
+      await expect(tabContent(page).getByText('Original-file object')).toBeVisible();
+      await expectTapAreas(controls, 12);
+      await openReference(page, '2 0').tap();
+      await expect(page.getByRole('heading', { name: /2 0\s+obj/ })).toBeVisible();
+      await expectTapAreas(controls, 15);
+    });
   });
 }
 

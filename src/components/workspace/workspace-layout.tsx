@@ -25,7 +25,7 @@ const PaneSwitcher = ({ shown, onShow }: { shown: string; onShow: (pane: string)
           <Button
             key={pane}
             variant={pane === shown ? 'secondary' : 'ghost'}
-            className="text-detail"
+            className="text-detail narrow:tap-area"
             onClick={() => {
               return onShow(pane);
             }}
