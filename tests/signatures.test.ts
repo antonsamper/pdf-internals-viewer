@@ -93,7 +93,50 @@ const cannotTell = (detail: string) => {
   return { 'after-signature': ['Can’t tell', detail, ['10 0']], approval: signatures(['10 0']) };
 };
 
+/** The file with its last `startxref` one byte early, as node-signpdf writes it. That byte is the line feed before the xref table. */
+const withEarlyStart = (bytes: Uint8Array) => {
+  return edit(bytes, /\d+(?=\n%%EOF\n$)/, (offset) => {
+    return String(Number(offset) - 1);
+  });
+};
+
+/** The form as ReportLab would write it, with a comment in its trailer. Offsets lead to places before the trailer, so none moves. */
+const reportLabForm = (comment: string) => {
+  const text = Buffer.from(signatureFormPdf()).toString('latin1');
+
+  return new Uint8Array(Buffer.from(text.replace(/(?<=trailer\n<< \/Size \d+ )/, comment), 'latin1'));
+};
+
 describe('signature counts', () => {
+  // PDFium (@embedpdf/engine) reads these files by their index: it doesn't take the title of a later /Info that only a rebuild finds.
+  it.each([
+    ['a comment', '\n% ReportLab generated PDF document -- digest (opensource)\n\n'],
+    ['a comment with >> and trailer in it', '% >> trailer << /Root 9 0 R >>\n'],
+    ['a comment with startxref in it', '% startxref 5\n'],
+    ['a comment that ends in a carriage return', '% >> (\r'],
+  ])('is exact for a file with %s in its trailer that node-signpdf signed once or twice', async (_, comment) => {
+    const once = withEarlyStart(
+      signedPdf(reportLabForm(comment), [
+        [5, FIELD],
+        [10, signatureObject()],
+      ])
+    );
+    const twice = withEarlyStart(
+      signedPdf(once, [
+        [6, '<< /FT /Sig /T (second) /V 11 0 R >>'],
+        [11, signatureObject()],
+      ])
+    );
+
+    for (const [bytes, ids] of [
+      [once, ['10 0']],
+      [twice, ['10 0', '11 0']],
+    ] as const) {
+      expect(await new PdfInspector().open(bytes, 'signed.pdf')).toMatchObject({ recovered: false, warnings: [] });
+      expect((await rowsOf(bytes)).approval).toEqual(signatures([...ids]));
+    }
+  });
+
   it('gives one empty row for a file without a signature, and for signature fields nobody has signed', async () => {
     expect(await rowsOf(minimalPdf().bytes)).toEqual({ approval: signatures([]) });
     expect(await rowsOf(signatureFormPdf())).toEqual({ approval: signatures([]) });
