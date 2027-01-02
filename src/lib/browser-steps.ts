@@ -21,7 +21,8 @@ let askedTwice = { entry: -1, until: 0 };
 let landings = 0;
 /**
  * Whether the browser says the reader made the last move. Chromium says so for its own buttons. WebKit says so only for the page's
- * moves within a second of a click, so the second request must wait longer than that.
+ * moves within a second of a click, so the second request must wait longer than that. Firefox seems not to say so for a Back from
+ * Playwright, and its own button hasn't been checked.
  */
 let isReaders = false;
 /** Whether the app is on its way to the page before the steps. */

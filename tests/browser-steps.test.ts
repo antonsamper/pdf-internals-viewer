@@ -15,7 +15,7 @@ const fakeBrowser = () => {
   let index = 2;
   const listeners = new Map<string, (event: { persisted: boolean }) => void>();
 
-  const faults = { delay: 1, isChromium: false, lostMoves: 0, moves: 0, reloads: 0, slow: false, throttled: false };
+  const faults = { delay: 1, isChromium: false, isUnmarked: false, lostMoves: 0, moves: 0, reloads: 0, slow: false, throttled: false };
   const first = {
     listener: () => {
       return undefined as void;
@@ -48,7 +48,7 @@ const fakeBrowser = () => {
         return;
       }
 
-      onNavigate({ userInitiated: faults.isChromium && isReaders });
+      onNavigate({ userInitiated: faults.isChromium && isReaders && !faults.isUnmarked });
       index = target();
 
       // WebKit counts from a page as soon as it asks for it, and the workspace stays until the page answers.
@@ -288,6 +288,24 @@ describe.each([
     expect(browser.now().state).toEqual({ away: 0, entry: 4 });
     expect(shown).toEqual([4]);
   });
+});
+
+test('counts the second Back after a dropped move when the browser never marks a press', async () => {
+  const { browser, shown, steps } = await open();
+
+  Object.assign(browser.faults, { isChromium: true, isUnmarked: true, lostMoves: 1 });
+  steps.setStep(4);
+  await vi.advanceTimersByTimeAsync(2300);
+  steps.setStep(5, true);
+  // Taken for the second request, so the step stays.
+  browser.go(-1);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(browser.now().state).toEqual({ away: 0, entry: 5 });
+  expect(shown).toEqual([]);
+  browser.go(-1);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(browser.now().state).toEqual({ away: 0, entry: 4 });
+  expect(shown).toEqual([4]);
 });
 
 test('keeps a Back pressed in the app while its Forward takes over a second', async () => {
