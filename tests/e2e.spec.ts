@@ -16305,24 +16305,26 @@ test.describe('on a screen with three pixels to a point', () => {
       const card = resources.getByRole('article', { name: /\b7 0 obj$/ });
 
       await expect(card.getByText('It has no colour of its own')).toHaveCount(1);
+
+      // Firefox shows the joins in the gradients at some positions, and WebKit on Linux softens the squares at others. So the drawn
+      // sizes, and the sentences about them, must not move the picture from where it was first checked.
+      await resources.evaluate((element) => {
+        const intro = element.querySelector('p')!;
+
+        intro.textContent = intro.textContent!.replace(/ Pixels per inch says .*/, '');
+      });
+
+      await resources.getByText(/^Drawn 88\.88 inches/).evaluateAll((texts) => {
+        for (const text of texts) {
+          text.parentElement!.style.display = 'none';
+        }
+      });
+
       // The picture loads once it's in view.
       await centre(card);
       // It's one row across the middle, so above it there are only the two colours of the squares.
       await centre(card.getByRole('img'));
-
-      // The text above can put it between two pixels. WebKit can hide the dotted lines there, and on Linux it softens the squares more.
-      await card.getByRole('img').evaluate((element) => {
-        const { left, top } = element.getBoundingClientRect();
-
-        element.style.position = 'relative';
-        element.style.left = `${Math.round(left) - left}px`;
-        element.style.top = `${Math.round(top) - top}px`;
-      });
-
       const { height, width, x, y } = (await card.getByRole('img').boundingBox())!;
-
-      expect([x, y].every(Number.isInteger)).toBe(true);
-
       const squares = await page.screenshot({ clip: { height: height / 3, width: width - 32, x: x + 16, y: y + 16 } });
       const colours = await pngPixels(
         page,
